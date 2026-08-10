@@ -89,8 +89,17 @@ const UsuariosPage = () => {
 
     const abrirEdicion = (usuario: Usuario) => {
         setEditando(usuario);
+        // Campo por campo y no `{...usuario}`: la entidad trae `id` (y mañana puede traer
+        // más cosas) que la API rechaza en el payload de actualización.
         // La contraseña nunca se precarga: vacía significa "no cambiar".
-        setFormulario({ ...usuario, contrasenia: '' });
+        setFormulario({
+            usuario: usuario.usuario,
+            nombre: usuario.nombre,
+            correo: usuario.correo,
+            contrasenia: '',
+            rolId: usuario.rolId,
+            activo: usuario.activo
+        });
         setErrores({});
         setDialogoVisible(true);
     };
@@ -148,10 +157,12 @@ const UsuariosPage = () => {
 
         try {
             const datos: Formulario = {
-                ...formulario,
                 usuario: formulario.usuario.trim(),
                 nombre: formulario.nombre.trim(),
-                correo: formulario.correo.trim()
+                correo: formulario.correo.trim(),
+                contrasenia: formulario.contrasenia,
+                rolId: formulario.rolId,
+                activo: formulario.activo
             };
 
             if (editando) {

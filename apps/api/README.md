@@ -3,8 +3,8 @@
 API NestJS del Taller Mecánico. Arquitectura **Controller → Service → Repository** con TypeORM
 sobre SQL Server.
 
-> Estado: **scaffold**. La infraestructura está lista y conecta a la base; los módulos
-> `usuarios` y `roles` están creados pero vacíos — las entidades y el CRUD son la issue #10.
+> Estado: **CRUD de usuarios y roles funcionando** contra SQL Server, más `POST /auth/login`.
+> Todavía sin JWT: la sesión la maneja el front.
 
 ## Levantar el entorno
 
@@ -40,10 +40,39 @@ src/
   common/filters/
     filtro-de-excepciones.ts    # forma única de error: { statusCode, message, path, timestamp }
   health/                       # GET /api/health
+  config/semilla.service.ts     # datos mínimos si la base está vacía (admin/admin123)
   modules/
-    usuarios/                   # vacío — #10
-    roles/                      # vacío — #10
+    usuarios/                   # entidad, DTOs, service y CRUD
+    roles/                      # entidad, DTOs, service y CRUD
+    auth/                       # POST /auth/login
 ```
+
+## Endpoints
+
+| Método | Ruta | Notas |
+|---|---|---|
+| GET | `/api/health` | Estado de la API y de la base |
+| POST | `/api/auth/login` | `{ usuario, contrasenia }` → `{ usuario, rol }` |
+| GET | `/api/usuarios` | La contraseña **nunca** se devuelve |
+| GET | `/api/usuarios/:id` | |
+| POST | `/api/usuarios` | |
+| PATCH | `/api/usuarios/:id` | Omitir `contrasenia` conserva la actual |
+| DELETE | `/api/usuarios/:id` | 204 |
+| GET | `/api/roles` | |
+| GET | `/api/roles/:id` | |
+| POST | `/api/roles` | |
+| PATCH | `/api/roles/:id` | |
+| DELETE | `/api/roles/:id` | Rechaza si el rol tiene usuarios |
+
+## Contraseñas
+
+Se guardan como **hash bcrypt** (10 vueltas de sal). La columna está marcada `select: false`,
+así que no sale en ninguna consulta salvo que se pida explícitamente — sólo lo hace
+`buscarPorNombreConContrasenia()`, que usa el módulo de autenticación.
+
+Como la comparación es contra el hash, el login **tiene que** pasar por la API: el front ya no
+puede validar credenciales por su cuenta (sí lo hace en modo mock, donde la contraseña está en
+claro a propósito).
 
 ## Convenciones
 
