@@ -1,79 +1,64 @@
 /**
- * Catálogo de pantallas del sistema.
+ * Catálogo de módulos y niveles de acceso.
  *
- * Cada rol guarda las pantallas a las que tiene acceso en UN SOLO campo de texto,
- * con las claves separadas por coma. Ejemplo del campo `pantallas` de un rol:
+ * Cada módulo es UNA pantalla que resuelve alta, edición y baja en el mismo lugar.
+ * Lo que cambia entre roles es el NIVEL: sin acceso, solo lectura o edición.
  *
- *     usuarios/lista,usuarios/registrar
+ * El rol guarda sus permisos en UN SOLO campo separado por coma, con una clave
+ * por nivel otorgado:
  *
- * En la UI se editan como casillas agrupadas por módulo; al guardar se unen con
- * `pantallasACsv()` y al abrir se separan con `csvAPantallas()`.
+ *     usuarios/ver,usuarios/editar,roles/ver
  *
- * Al agregar un módulo nuevo hay que sumarlo acá y en `layout/AppMenu.tsx`.
+ * `edicion` siempre implica `ver`, así que se persisten las dos claves: cualquier
+ * guarda que pregunte por `ver` funciona sin conocer la jerarquía.
  */
 
-export interface Pantalla {
-    /** Clave que se persiste en el CSV del rol. Formato: `modulo/pantalla`. */
-    clave: string;
-    /** Texto que ve el usuario en la grilla de permisos. */
-    etiqueta: string;
-    /** Ruta de Next.js que protege esta pantalla. */
-    ruta: string;
-}
+export type NivelAcceso = 'ninguno' | 'lectura' | 'edicion';
 
-export interface ModuloPantallas {
-    /** Prefijo de las claves del módulo. */
+export interface Modulo {
+    /** Prefijo de las claves. */
     modulo: string;
-    /** Título del grupo en la UI de permisos. */
+    /** Título en la UI de permisos y en el menú. */
     etiqueta: string;
-    pantallas: Pantalla[];
+    /** Ruta de Next.js que protege el módulo. */
+    ruta: string;
+    /** `false` para módulos de consulta pura, como el dashboard. */
+    permiteEdicion: boolean;
 }
 
-export const CATALOGO_PANTALLAS: ModuloPantallas[] = [
-    {
-        modulo: 'inicio',
-        etiqueta: 'Inicio',
-        pantallas: [{ clave: 'inicio/dashboard', etiqueta: 'Dashboard', ruta: '/' }]
-    },
-    {
-        modulo: 'usuarios',
-        etiqueta: 'Usuarios',
-        pantallas: [
-            { clave: 'usuarios/lista', etiqueta: 'Lista de usuarios', ruta: '/usuarios' },
-            { clave: 'usuarios/registrar', etiqueta: 'Registrar / editar usuario', ruta: '/usuarios/registrar' }
-        ]
-    },
-    {
-        modulo: 'roles',
-        etiqueta: 'Roles y permisos',
-        pantallas: [
-            { clave: 'roles/lista', etiqueta: 'Lista de roles', ruta: '/roles' },
-            { clave: 'roles/registrar', etiqueta: 'Registrar / editar rol', ruta: '/roles/registrar' }
-        ]
-    }
+export const MODULOS: Modulo[] = [
+    { modulo: 'inicio', etiqueta: 'Dashboard', ruta: '/', permiteEdicion: false },
+    { modulo: 'usuarios', etiqueta: 'Usuarios', ruta: '/usuarios', permiteEdicion: true },
+    { modulo: 'roles', etiqueta: 'Roles y permisos', ruta: '/roles', permiteEdicion: true }
 ];
 
-/** Todas las pantallas del catálogo, aplanadas y en el orden en que se declararon. */
-export const TODAS_LAS_PANTALLAS: Pantalla[] = CATALOGO_PANTALLAS.flatMap((modulo) => modulo.pantallas);
+/** Opciones del selector de nivel en la pantalla de roles. */
+export const NIVELES: { valor: NivelAcceso; etiqueta: string }[] = [
+    { valor: 'ninguno', etiqueta: 'Sin acceso' },
+    { valor: 'lectura', etiqueta: 'Solo lectura' },
+    { valor: 'edicion', etiqueta: 'Edición' }
+];
 
-/** Todas las claves válidas. Útil para el rol Administrador. */
-export const TODAS_LAS_CLAVES: string[] = TODAS_LAS_PANTALLAS.map((pantalla) => pantalla.clave);
+export const claveVer = (modulo: string) => `${modulo}/ver`;
+export const claveEditar = (modulo: string) => `${modulo}/editar`;
+
+export const buscarModulo = (modulo: string) => MODULOS.find((item) => item.modulo === modulo);
 
 /**
- * Une las claves seleccionadas en el campo único que se persiste.
- * Descarta vacíos y repetidos, y respeta el orden del catálogo para que el
- * valor guardado sea estable (dos ediciones equivalentes producen el mismo texto).
+ * Módulo que corresponde a una ruta. Prefiere el match exacto y si no, la ruta más
+ * específica que sea prefijo (ej. `/usuarios` cuando se navega a `/usuarios/8`).
+ * `/` queda fuera del match por prefijo porque capturaría todo.
  */
-export function pantallasACsv(claves: string[]): string {
-    const seleccionadas = new Set(claves.map((clave) => clave.trim()).filter(Boolean));
+export function moduloDeRuta(ruta: string): Modulo | undefined {
+    const exacto = MODULOS.find((item) => item.ruta === ruta);
+    if (exacto) {
+        return exacto;
+    }
 
-    return TODAS_LAS_CLAVES.filter((clave) => seleccionadas.has(clave)).join(',');
+    return MODULOS.filter((item) => item.ruta !== '/' && ruta.startsWith(`${item.ruta}/`)).sort((a, b) => b.ruta.length - a.ruta.length)[0];
 }
 
-/**
- * Separa el campo único en la lista de claves. Tolera espacios, comas de más
- * y valores nulos (roles viejos o recién creados).
- */
+/** Separa el campo único en claves. Tolera espacios, comas de más, nulos y duplicados. */
 export function csvAPantallas(csv?: string | null): string[] {
     if (!csv) {
         return [];
@@ -87,34 +72,80 @@ export function csvAPantallas(csv?: string | null): string[] {
     return Array.from(new Set(claves));
 }
 
-/** Busca una pantalla por su clave. */
-export function buscarPantalla(clave: string): Pantalla | undefined {
-    return TODAS_LAS_PANTALLAS.find((pantalla) => pantalla.clave === clave);
+/**
+ * Une las claves en el campo único. Respeta el orden del catálogo (módulo, y dentro
+ * ver antes que editar) para que el valor guardado sea estable: dos ediciones
+ * equivalentes producen exactamente el mismo texto.
+ */
+export function pantallasACsv(claves: string[]): string {
+    const otorgadas = new Set(claves.map((clave) => clave.trim()).filter(Boolean));
+    const ordenadas: string[] = [];
+
+    MODULOS.forEach((item) => {
+        if (otorgadas.has(claveVer(item.modulo))) {
+            ordenadas.push(claveVer(item.modulo));
+        }
+
+        if (item.permiteEdicion && otorgadas.has(claveEditar(item.modulo))) {
+            ordenadas.push(claveEditar(item.modulo));
+        }
+    });
+
+    return ordenadas.join(',');
 }
 
-/**
- * Busca la pantalla que corresponde a una ruta. Prefiere la coincidencia exacta
- * y si no encuentra, la ruta más específica que sea prefijo (ej. `/usuarios/registrar`
- * cuando se navega a `/usuarios/registrar/7`).
- */
-export function buscarPantallaPorRuta(ruta: string): Pantalla | undefined {
-    const exacta = TODAS_LAS_PANTALLAS.find((pantalla) => pantalla.ruta === ruta);
-    if (exacta) {
-        return exacta;
+/** Nivel que tiene un rol sobre un módulo. */
+export function nivelDeAcceso(csvDelRol: string | null | undefined, modulo: string): NivelAcceso {
+    const claves = csvAPantallas(csvDelRol);
+
+    if (claves.includes(claveEditar(modulo))) {
+        return 'edicion';
     }
 
-    return TODAS_LAS_PANTALLAS.filter((pantalla) => pantalla.ruta !== '/' && ruta.startsWith(`${pantalla.ruta}/`)).sort((a, b) => b.ruta.length - a.ruta.length)[0];
+    if (claves.includes(claveVer(modulo))) {
+        return 'lectura';
+    }
+
+    return 'ninguno';
+}
+
+export const puedeVer = (csvDelRol: string | null | undefined, modulo: string) => nivelDeAcceso(csvDelRol, modulo) !== 'ninguno';
+export const puedeEditar = (csvDelRol: string | null | undefined, modulo: string) => nivelDeAcceso(csvDelRol, modulo) === 'edicion';
+
+/** Estado que edita la pantalla de roles: un nivel por módulo. */
+export type NivelesPorModulo = Record<string, NivelAcceso>;
+
+export function nivelesDesdeCsv(csvDelRol: string | null | undefined): NivelesPorModulo {
+    return MODULOS.reduce<NivelesPorModulo>((acumulado, item) => {
+        acumulado[item.modulo] = nivelDeAcceso(csvDelRol, item.modulo);
+        return acumulado;
+    }, {});
 }
 
 /**
- * Descarta claves que ya no existen en el catálogo. Se usa al leer un rol viejo,
- * para no arrastrar permisos de pantallas que se renombraron o eliminaron.
+ * Arma el campo único a partir de los niveles elegidos. `edicion` agrega también
+ * la clave de lectura, y las claves de módulos que ya no existen se descartan solas
+ * porque se reconstruye desde el catálogo.
  */
-export function filtrarClavesValidas(claves: string[]): string[] {
-    return claves.filter((clave) => TODAS_LAS_CLAVES.includes(clave));
+export function nivelesACsv(niveles: NivelesPorModulo): string {
+    const claves: string[] = [];
+
+    MODULOS.forEach((item) => {
+        const nivel = niveles[item.modulo] ?? 'ninguno';
+
+        if (nivel === 'ninguno') {
+            return;
+        }
+
+        claves.push(claveVer(item.modulo));
+
+        if (nivel === 'edicion' && item.permiteEdicion) {
+            claves.push(claveEditar(item.modulo));
+        }
+    });
+
+    return pantallasACsv(claves);
 }
 
-/** Indica si un rol (por su campo CSV) tiene acceso a una pantalla. */
-export function tieneAcceso(csvDelRol: string | null | undefined, clave: string): boolean {
-    return csvAPantallas(csvDelRol).includes(clave);
-}
+/** Todas las claves posibles. Útil para el rol Administrador. */
+export const TODAS_LAS_CLAVES: string[] = MODULOS.flatMap((item) => (item.permiteEdicion ? [claveVer(item.modulo), claveEditar(item.modulo)] : [claveVer(item.modulo)]));

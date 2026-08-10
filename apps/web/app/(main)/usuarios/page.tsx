@@ -1,24 +1,51 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
 import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { DataTable } from 'primereact/datatable';
+import { Dialog } from 'primereact/dialog';
+import { Dropdown } from 'primereact/dropdown';
+import { InputSwitch } from 'primereact/inputswitch';
 import { InputText } from 'primereact/inputtext';
+import { Password } from 'primereact/password';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { Rol, Usuario } from '@/types';
+import { classNames } from 'primereact/utils';
+import { Rol, Usuario, UsuarioNuevo } from '@/types';
 import { ErrorDeNegocio, rolesService, usuariosService } from '../../../services';
+import { usePermisos } from '../../../hooks/usePermisos';
+
+type Formulario = UsuarioNuevo;
+type Errores = Partial<Record<keyof Formulario, string>>;
+
+const FORMULARIO_VACIO: Formulario = {
+    usuario: '',
+    nombre: '',
+    correo: '',
+    contrasenia: '',
+    rolId: 0,
+    activo: true
+};
+
+const FORMATO_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const UsuariosPage = () => {
     const [usuarios, setUsuarios] = useState<Usuario[]>([]);
     const [roles, setRoles] = useState<Rol[]>([]);
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
+
+    const [dialogoVisible, setDialogoVisible] = useState(false);
+    const [editando, setEditando] = useState<Usuario | null>(null);
+    const [formulario, setFormulario] = useState<Formulario>(FORMULARIO_VACIO);
+    const [errores, setErrores] = useState<Errores>({});
+    const [guardando, setGuardando] = useState(false);
+
     const toast = useRef<Toast>(null);
-    const router = useRouter();
+    const permisos = usePermisos('usuarios');
+    const soloLectura = !permisos.puedeEditar;
 
     const cargar = async () => {
         setCargando(true);
@@ -45,6 +72,113 @@ const UsuariosPage = () => {
     };
 
     const nombreDelRol = (rolId: number) => roles.find((rol) => rol.id === rolId)?.nombre ?? 'Sin rol';
+
+    /* --- diálogo --- */
+
+    const abrirNuevo = () => {
+        setEditando(null);
+        setFormulario({ ...FORMULARIO_VACIO, rolId: roles.find((rol) => rol.activo)?.id ?? 0 });
+        setErrores({});
+        setDialogoVisible(true);
+    };
+
+    const abrirEdicion = (usuario: Usuario) => {
+        setEditando(usuario);
+        // La contraseña nunca se precarga: vacía significa "no cambiar".
+        setFormulario({ ...usuario, contrasenia: '' });
+        setErrores({});
+        setDialogoVisible(true);
+    };
+
+    const cerrarDialogo = () => {
+        setDialogoVisible(false);
+        setEditando(null);
+        setErrores({});
+    };
+
+    const cambiar = <C extends keyof Formulario>(campo: C, valor: Formulario[C]) => {
+        setFormulario((previo) => ({ ...previo, [campo]: valor }));
+        setErrores((previos) => ({ ...previos, [campo]: undefined }));
+    };
+
+    const validar = (): boolean => {
+        const nuevos: Errores = {};
+
+        if (!formulario.usuario.trim()) {
+            nuevos.usuario = 'El usuario es obligatorio.';
+        }
+
+        if (!formulario.nombre.trim()) {
+            nuevos.nombre = 'El nombre es obligatorio.';
+        }
+
+        if (!formulario.correo.trim()) {
+            nuevos.correo = 'El correo es obligatorio.';
+        } else if (!FORMATO_CORREO.test(formulario.correo.trim())) {
+            nuevos.correo = 'El correo no tiene un formato válido.';
+        }
+
+        // En edición se permite dejarla vacía para conservar la actual.
+        if (!editando && !formulario.contrasenia) {
+            nuevos.contrasenia = 'La contraseña es obligatoria.';
+        } else if (formulario.contrasenia && formulario.contrasenia.length < 6) {
+            nuevos.contrasenia = 'La contraseña debe tener al menos 6 caracteres.';
+        }
+
+        if (!formulario.rolId) {
+            nuevos.rolId = 'Seleccioná un rol.';
+        }
+
+        setErrores(nuevos);
+
+        return Object.keys(nuevos).length === 0;
+    };
+
+    const guardar = async () => {
+        if (!validar()) {
+            return;
+        }
+
+        setGuardando(true);
+
+        try {
+            const datos: Formulario = {
+                ...formulario,
+                usuario: formulario.usuario.trim(),
+                nombre: formulario.nombre.trim(),
+                correo: formulario.correo.trim()
+            };
+
+            if (editando) {
+                const cambios: Partial<Formulario> = { ...datos };
+
+                if (!cambios.contrasenia) {
+                    delete cambios.contrasenia;
+                }
+
+                const actualizado = await usuariosService.actualizar(editando.id, cambios);
+                setUsuarios((previos) => previos.map((item) => (item.id === actualizado.id ? actualizado : item)));
+            } else {
+                const creado = await usuariosService.crear(datos);
+                setUsuarios((previos) => [...previos, creado]);
+            }
+
+            toast.current?.show({
+                severity: 'success',
+                summary: editando ? 'Usuario actualizado' : 'Usuario creado',
+                detail: datos.usuario,
+                life: 3000
+            });
+
+            cerrarDialogo();
+        } catch (error) {
+            mostrarError(error);
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    /* --- acciones de la grilla --- */
 
     const cambiarEstado = async (usuario: Usuario) => {
         try {
@@ -81,36 +215,66 @@ const UsuariosPage = () => {
         });
     };
 
+    /* --- render --- */
+
     const columnaEstado = (usuario: Usuario) => <Tag value={usuario.activo ? 'Activo' : 'Inactivo'} severity={usuario.activo ? 'success' : 'danger'} />;
 
     const columnaAcciones = (usuario: Usuario) => (
         <div className="flex gap-2 justify-content-end">
-            <Button icon="pi pi-pencil" rounded text tooltip="Editar" tooltipOptions={{ position: 'top' }} onClick={() => router.push(`/usuarios/registrar?id=${usuario.id}`)} />
             <Button
-                icon={usuario.activo ? 'pi pi-ban' : 'pi pi-check'}
+                icon={soloLectura ? 'pi pi-eye' : 'pi pi-pencil'}
                 rounded
                 text
-                severity={usuario.activo ? 'warning' : 'success'}
-                tooltip={usuario.activo ? 'Desactivar' : 'Activar'}
+                tooltip={soloLectura ? 'Ver' : 'Editar'}
                 tooltipOptions={{ position: 'top' }}
-                onClick={() => cambiarEstado(usuario)}
+                onClick={() => abrirEdicion(usuario)}
             />
-            <Button icon="pi pi-trash" rounded text severity="danger" tooltip="Eliminar" tooltipOptions={{ position: 'top' }} onClick={() => confirmarEliminar(usuario)} />
+            {!soloLectura && (
+                <>
+                    <Button
+                        icon={usuario.activo ? 'pi pi-ban' : 'pi pi-check'}
+                        rounded
+                        text
+                        severity={usuario.activo ? 'warning' : 'success'}
+                        tooltip={usuario.activo ? 'Desactivar' : 'Activar'}
+                        tooltipOptions={{ position: 'top' }}
+                        onClick={() => cambiarEstado(usuario)}
+                    />
+                    <Button icon="pi pi-trash" rounded text severity="danger" tooltip="Eliminar" tooltipOptions={{ position: 'top' }} onClick={() => confirmarEliminar(usuario)} />
+                </>
+            )}
         </div>
     );
 
     const encabezado = (
         <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
-            <h5 className="m-0">Usuarios</h5>
+            <div className="flex align-items-center gap-2">
+                <h5 className="m-0">Usuarios</h5>
+                {soloLectura && !permisos.cargando && <Tag value="Solo lectura" severity="info" icon="pi pi-eye" />}
+            </div>
             <div className="flex gap-2">
                 <span className="p-input-icon-left">
                     <i className="pi pi-search" />
                     <InputText value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder="Buscar..." />
                 </span>
-                <Button label="Nuevo" icon="pi pi-plus" onClick={() => router.push('/usuarios/registrar')} />
+                {!soloLectura && <Button label="Nuevo" icon="pi pi-plus" onClick={abrirNuevo} />}
             </div>
         </div>
     );
+
+    const claseCampo = (campo: keyof Formulario) => classNames('w-full', { 'p-invalid': errores[campo] });
+    /** En modo lectura no hay nada obligatorio, así que el asterisco sobra. */
+    const obligatorio = soloLectura ? '' : ' *';
+    const mensaje = (campo: keyof Formulario) => errores[campo] && <small className="p-error block mt-1">{errores[campo]}</small>;
+
+    const pieDelDialogo = (
+        <div className="flex justify-content-end gap-2">
+            <Button label={soloLectura ? 'Cerrar' : 'Cancelar'} severity="secondary" outlined onClick={cerrarDialogo} disabled={guardando} />
+            {!soloLectura && <Button label="Guardar" icon="pi pi-check" onClick={guardar} loading={guardando} />}
+        </div>
+    );
+
+    const tituloDelDialogo = soloLectura ? 'Detalle del usuario' : editando ? 'Editar usuario' : 'Nuevo usuario';
 
     return (
         <div className="grid">
@@ -121,7 +285,7 @@ const UsuariosPage = () => {
 
                     <DataTable
                         value={usuarios}
-                        loading={cargando}
+                        loading={cargando || permisos.cargando}
                         dataKey="id"
                         header={encabezado}
                         globalFilter={filtro}
@@ -139,6 +303,71 @@ const UsuariosPage = () => {
                         <Column header="Estado" sortable sortField="activo" body={columnaEstado} style={{ width: '8rem' }} />
                         <Column body={columnaAcciones} style={{ width: '10rem' }} />
                     </DataTable>
+
+                    <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header={tituloDelDialogo} footer={pieDelDialogo} modal style={{ width: '32rem' }} breakpoints={{ '640px': '95vw' }} draggable={false}>
+                        <div className="formgrid grid pt-2">
+                            <div className="field col-12 md:col-6">
+                                <label htmlFor="usuario">Usuario{obligatorio}</label>
+                                <InputText id="usuario" value={formulario.usuario} onChange={(e) => cambiar('usuario', e.target.value)} className={claseCampo('usuario')} disabled={soloLectura} autoFocus />
+                                {mensaje('usuario')}
+                            </div>
+
+                            <div className="field col-12 md:col-6">
+                                <label htmlFor="nombre">Nombre{obligatorio}</label>
+                                <InputText id="nombre" value={formulario.nombre} onChange={(e) => cambiar('nombre', e.target.value)} className={claseCampo('nombre')} disabled={soloLectura} />
+                                {mensaje('nombre')}
+                            </div>
+
+                            <div className="field col-12">
+                                <label htmlFor="correo">Correo{obligatorio}</label>
+                                <InputText id="correo" value={formulario.correo} onChange={(e) => cambiar('correo', e.target.value)} className={claseCampo('correo')} disabled={soloLectura} />
+                                {mensaje('correo')}
+                            </div>
+
+                            {!soloLectura && (
+                                <div className="field col-12 md:col-6">
+                                    <label htmlFor="contrasenia">Contraseña {editando ? '' : '*'}</label>
+                                    <Password
+                                        inputId="contrasenia"
+                                        value={formulario.contrasenia}
+                                        onChange={(e) => cambiar('contrasenia', e.target.value)}
+                                        toggleMask
+                                        feedback={false}
+                                        className={claseCampo('contrasenia')}
+                                        inputClassName="w-full"
+                                        placeholder={editando ? 'Dejar vacío para no cambiarla' : ''}
+                                    />
+                                    {mensaje('contrasenia')}
+                                </div>
+                            )}
+
+                            <div className={classNames('field col-12', { 'md:col-6': !soloLectura })}>
+                                <label htmlFor="rol">Rol{obligatorio}</label>
+                                <Dropdown
+                                    inputId="rol"
+                                    value={formulario.rolId}
+                                    options={roles}
+                                    optionLabel="nombre"
+                                    optionValue="id"
+                                    onChange={(e) => cambiar('rolId', e.value)}
+                                    placeholder="Seleccioná un rol"
+                                    className={claseCampo('rolId')}
+                                    disabled={soloLectura}
+                                />
+                                {mensaje('rolId')}
+                            </div>
+
+                            <div className="field col-12">
+                                <label htmlFor="activo" className="block">
+                                    Estado
+                                </label>
+                                <div className="flex align-items-center gap-2">
+                                    <InputSwitch inputId="activo" checked={formulario.activo} onChange={(e) => cambiar('activo', e.value as boolean)} disabled={soloLectura} />
+                                    <span>{formulario.activo ? 'Activo' : 'Inactivo'}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </Dialog>
                 </div>
             </div>
         </div>
