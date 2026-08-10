@@ -10,7 +10,10 @@ const AppMenu = () => {
         },
         {
             label: 'Administración',
-            items: [{ label: 'Usuarios', icon: 'pi pi-fw pi-users', to: '/usuarios' }]
+            items: [
+                { label: 'Usuarios', icon: 'pi pi-fw pi-users', to: '/usuarios' },
+                { label: 'Roles y permisos', icon: 'pi pi-fw pi-shield', to: '/roles' }
+            ]
         }
     ];
 
