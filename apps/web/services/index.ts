@@ -1,0 +1,20 @@
+import { RolesService, UsuariosService } from './contratos';
+import { rolesApi } from './api/rolesApi';
+import { usuariosApi } from './api/usuariosApi';
+import { rolesLocal } from './local/rolesLocal';
+import { usuariosLocal } from './local/usuariosLocal';
+
+/**
+ * Punto único de entrada a los datos: las pantallas importan siempre desde acá.
+ *
+ * Mientras `NEXT_PUBLIC_API_URL` no esté definida se usa el mock de `localStorage`.
+ * Cuando la API NestJS esté lista, alcanza con setear esa variable en `.env.local`
+ * para que todas las pantallas pasen a HTTP sin tocar un solo componente.
+ */
+export const usaApi = Boolean(process.env.NEXT_PUBLIC_API_URL);
+
+export const usuariosService: UsuariosService = usaApi ? usuariosApi : usuariosLocal;
+export const rolesService: RolesService = usaApi ? rolesApi : rolesLocal;
+
+export { ErrorDeNegocio } from './contratos';
+export type { RolesService, UsuariosService } from './contratos';

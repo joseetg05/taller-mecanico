@@ -7,6 +7,10 @@ const AppMenu = () => {
         {
             label: 'Inicio',
             items: [{ label: 'Dashboard', icon: 'pi pi-fw pi-home', to: '/' }]
+        },
+        {
+            label: 'Administración',
+            items: [{ label: 'Usuarios', icon: 'pi pi-fw pi-users', to: '/usuarios' }]
         }
     ];
 

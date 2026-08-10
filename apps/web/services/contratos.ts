@@ -1,0 +1,31 @@
+import { Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+
+/**
+ * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
+ * y mañana la API NestJS: mientras la interfaz no cambie, las pantallas no se tocan.
+ * Todo es async desde ya, justamente para que ese reemplazo sea transparente.
+ */
+export interface UsuariosService {
+    listar(): Promise<Usuario[]>;
+    obtener(id: number): Promise<Usuario | null>;
+    crear(datos: UsuarioNuevo): Promise<Usuario>;
+    actualizar(id: number, cambios: Partial<UsuarioNuevo>): Promise<Usuario>;
+    cambiarEstado(id: number, activo: boolean): Promise<Usuario>;
+    eliminar(id: number): Promise<void>;
+}
+
+export interface RolesService {
+    listar(): Promise<Rol[]>;
+    obtener(id: number): Promise<Rol | null>;
+    crear(datos: RolNuevo): Promise<Rol>;
+    actualizar(id: number, cambios: Partial<RolNuevo>): Promise<Rol>;
+    eliminar(id: number): Promise<void>;
+}
+
+/** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */
+export class ErrorDeNegocio extends Error {
+    constructor(mensaje: string) {
+        super(mensaje);
+        this.name = 'ErrorDeNegocio';
+    }
+}
