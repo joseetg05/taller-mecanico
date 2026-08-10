@@ -1,0 +1,11 @@
+{
+  "name": "taller-mecanico",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "dev": "npm run dev -w @taller/web",
+    "build": "npm run build -w @taller/web",
+    "preview": "npm run preview -w @taller/web"
+  }
+}
