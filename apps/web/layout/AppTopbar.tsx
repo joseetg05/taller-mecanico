@@ -5,12 +5,21 @@ import { classNames } from 'primereact/utils';
 import React, { forwardRef, useContext, useImperativeHandle, useRef } from 'react';
 import { AppTopbarRef } from '@/types';
 import { LayoutContext } from './context/layoutcontext';
+import { useSesion } from './context/sesioncontext';
+import { useRouter } from 'next/navigation';
 
 const AppTopbar = forwardRef<AppTopbarRef>((props, ref) => {
     const { layoutConfig, layoutState, onMenuToggle, showProfileSidebar } = useContext(LayoutContext);
+    const { usuario, rol, salir } = useSesion();
+    const router = useRouter();
     const menubuttonRef = useRef(null);
     const topbarmenuRef = useRef(null);
     const topbarmenubuttonRef = useRef(null);
+
+    const cerrar = () => {
+        salir();
+        router.replace('/auth/login');
+    };
 
     useImperativeHandle(ref, () => ({
         menubutton: menubuttonRef.current,
@@ -34,9 +43,18 @@ const AppTopbar = forwardRef<AppTopbarRef>((props, ref) => {
             </button>
 
             <div ref={topbarmenuRef} className={classNames('layout-topbar-menu', { 'layout-topbar-menu-mobile-active': layoutState.profileSidebarVisible })}>
-                <button type="button" className="p-link layout-topbar-button">
-                    <i className="pi pi-user"></i>
-                    <span>Perfil</span>
+                {usuario && (
+                    <div className="flex align-items-center gap-2 mr-2">
+                        <i className="pi pi-user" />
+                        <div className="flex flex-column">
+                            <span className="font-medium">{usuario.nombre}</span>
+                            <span className="text-500 text-sm">{rol?.nombre ?? 'Sin rol'}</span>
+                        </div>
+                    </div>
+                )}
+                <button type="button" className="p-link layout-topbar-button" onClick={cerrar} title="Cerrar sesión">
+                    <i className="pi pi-sign-out"></i>
+                    <span>Cerrar sesión</span>
                 </button>
             </div>
         </div>

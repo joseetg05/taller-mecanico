@@ -1,5 +1,6 @@
 'use client';
 import { LayoutProvider } from '../layout/context/layoutcontext';
+import { SesionProvider } from '../layout/context/sesioncontext';
 import { PrimeReactProvider } from 'primereact/api';
 import 'primereact/resources/primereact.css';
 import 'primeflex/primeflex.css';
@@ -18,7 +19,9 @@ export default function RootLayout({ children }: RootLayoutProps) {
             </head>
             <body>
                 <PrimeReactProvider>
-                    <LayoutProvider>{children}</LayoutProvider>
+                    <LayoutProvider>
+                        <SesionProvider>{children}</SesionProvider>
+                    </LayoutProvider>
                 </PrimeReactProvider>
             </body>
         </html>

@@ -16,6 +16,7 @@ import { classNames } from 'primereact/utils';
 import { Rol, Usuario, UsuarioNuevo } from '@/types';
 import { ErrorDeNegocio, rolesService, usuariosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
+import { useSesion } from '../../../layout/context/sesioncontext';
 
 type Formulario = UsuarioNuevo;
 type Errores = Partial<Record<keyof Formulario, string>>;
@@ -46,6 +47,10 @@ const UsuariosPage = () => {
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('usuarios');
     const soloLectura = !permisos.puedeEditar;
+    const { usuario: usuarioLogueado, refrescar } = useSesion();
+
+    /** Nadie puede desactivarse ni borrarse a sí mismo: se quedaría afuera del sistema. */
+    const esUnoMismo = (usuario: Usuario) => usuario.id === usuarioLogueado?.id;
 
     const cargar = async () => {
         setCargando(true);
@@ -158,6 +163,11 @@ const UsuariosPage = () => {
 
                 const actualizado = await usuariosService.actualizar(editando.id, cambios);
                 setUsuarios((previos) => previos.map((item) => (item.id === actualizado.id ? actualizado : item)));
+
+                // Si me edité a mí mismo puedo haber cambiado de rol: hay que releer la sesión.
+                if (esUnoMismo(actualizado)) {
+                    await refrescar();
+                }
             } else {
                 const creado = await usuariosService.crear(datos);
                 setUsuarios((previos) => [...previos, creado]);
@@ -229,7 +239,7 @@ const UsuariosPage = () => {
                 tooltipOptions={{ position: 'top' }}
                 onClick={() => abrirEdicion(usuario)}
             />
-            {!soloLectura && (
+            {!soloLectura && !esUnoMismo(usuario) && (
                 <>
                     <Button
                         icon={usuario.activo ? 'pi pi-ban' : 'pi pi-check'}
