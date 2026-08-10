@@ -11,17 +11,24 @@ consumirá una **API NestJS** (Controller → Service → Repository, TypeORM) s
 ```
 taller-mecanico/
   apps/
-    web/          # Next.js + PrimeReact + TypeScript (base limpia)
-    api/          # NestJS (fase 2)
+    web/          # Next.js + PrimeReact + TypeScript
+    api/          # NestJS + TypeORM + SQL Server (scaffold)
   scripts/
     setup-github.sh  # crea el repo y el tablero de GitHub Projects
 ```
 
-## Cómo correr el frontend
+## Cómo correr
 
 ```bash
 npm install
-npm run dev          # http://localhost:3000
+npm run dev          # frontend  -> http://localhost:3000
+```
+
+La API todavía no expone endpoints de negocio (ver `apps/api/README.md`):
+
+```bash
+npm run db:up        # SQL Server en Docker
+npm run api:dev      # API       -> http://localhost:3001/api
 ```
 
 Usuario de ejemplo (semilla): **admin / admin123** (rol Administrador).

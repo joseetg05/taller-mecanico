@@ -2,10 +2,16 @@
   "name": "taller-mecanico",
   "private": true,
   "version": "0.1.0",
-  "workspaces": ["apps/*"],
+  "workspaces": [
+    "apps/*"
+  ],
   "scripts": {
     "dev": "npm run dev -w @taller/web",
     "build": "npm run build -w @taller/web",
-    "preview": "npm run preview -w @taller/web"
+    "preview": "npm run preview -w @taller/web",
+    "api:dev": "npm run start:dev -w @taller/api",
+    "api:build": "npm run build -w @taller/api",
+    "db:up": "npm run db:up -w @taller/api",
+    "db:down": "npm run db:down -w @taller/api"
   }
 }
