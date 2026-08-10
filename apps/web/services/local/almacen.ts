@@ -1,5 +1,5 @@
 import { Rol, Usuario } from '@/types';
-import { TODAS_LAS_CLAVES, pantallasACsv } from '../../data/pantallas';
+import { TODAS_LAS_CLAVES, nivelesACsv, pantallasACsv } from '../../data/pantallas';
 
 /**
  * Acceso a `localStorage` con la semilla inicial. Es el back-end temporal hasta que
@@ -20,8 +20,8 @@ const ROLES_SEMILLA: Rol[] = [
     {
         id: 2,
         nombre: 'Operador',
-        descripcion: 'Consulta de usuarios',
-        pantallas: pantallasACsv(['inicio/dashboard', 'usuarios/lista']),
+        descripcion: 'Consulta de usuarios, sin edición',
+        pantallas: nivelesACsv({ inicio: 'lectura', usuarios: 'lectura' }),
         activo: true
     }
 ];

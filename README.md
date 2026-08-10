@@ -1,4 +1,4 @@
-# Taller Mecánico — Sistema web
+11# Taller Mecánico — Sistema web
 
 Monorepo del proyecto. Arquitectura: **Next.js 13 (App Router) + PrimeReact** (cliente) que
 consumirá una **API NestJS** (Controller → Service → Repository, TypeORM) sobre **SQL Server**.
