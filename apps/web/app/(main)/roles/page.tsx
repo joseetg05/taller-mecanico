@@ -16,6 +16,7 @@ import { Rol, RolNuevo } from '@/types';
 import { MODULOS, NIVELES, NivelAcceso, NivelesPorModulo, nivelDeAcceso, nivelesACsv, nivelesDesdeCsv } from '../../../data/pantallas';
 import { ErrorDeNegocio, rolesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
+import { useSesion } from '../../../layout/context/sesioncontext';
 
 type Errores = Partial<Record<'nombre' | 'descripcion' | 'permisos', string>>;
 
@@ -41,6 +42,10 @@ const RolesPage = () => {
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('roles');
     const soloLectura = !permisos.puedeEditar;
+    const { rol: rolPropio, refrescar } = useSesion();
+
+    /** El rol con el que estoy logueado: no me puedo dejar sin acceso a esta pantalla. */
+    const esMiRol = (rol: Rol) => rol.id === rolPropio?.id;
 
     const cargar = async () => {
         setCargando(true);
@@ -116,6 +121,9 @@ const RolesPage = () => {
         // Un rol sin ninguna pantalla no puede ni entrar al sistema.
         if (!nivelesACsv(niveles)) {
             nuevos.permisos = 'Asigná acceso a al menos un módulo.';
+        } else if (editando && esMiRol(editando) && niveles.roles !== 'edicion') {
+            // Si me quito la edición sobre roles, ya no puedo volver a dárela a nadie.
+            nuevos.permisos = 'No podés quitarle la edición de roles a tu propio rol: quedarías sin forma de administrar los permisos.';
         }
 
         setErrores(nuevos);
@@ -141,6 +149,11 @@ const RolesPage = () => {
             if (editando) {
                 const actualizado = await rolesService.actualizar(editando.id, datos);
                 setRoles((previos) => previos.map((item) => (item.id === actualizado.id ? actualizado : item)));
+
+                // Si edité mi propio rol, los permisos vigentes cambiaron: hay que releerlos.
+                if (esMiRol(actualizado)) {
+                    await refrescar();
+                }
             } else {
                 const creado = await rolesService.crear(datos);
                 setRoles((previos) => [...previos, creado]);
@@ -208,7 +221,7 @@ const RolesPage = () => {
     const columnaAcciones = (rol: Rol) => (
         <div className="flex gap-2 justify-content-end">
             <Button icon={soloLectura ? 'pi pi-eye' : 'pi pi-pencil'} rounded text tooltip={soloLectura ? 'Ver' : 'Editar'} tooltipOptions={{ position: 'top' }} onClick={() => abrirEdicion(rol)} />
-            {!soloLectura && <Button icon="pi pi-trash" rounded text severity="danger" tooltip="Eliminar" tooltipOptions={{ position: 'top' }} onClick={() => confirmarEliminar(rol)} />}
+            {!soloLectura && !esMiRol(rol) && <Button icon="pi pi-trash" rounded text severity="danger" tooltip="Eliminar" tooltipOptions={{ position: 'top' }} onClick={() => confirmarEliminar(rol)} />}
         </div>
     );
 
@@ -288,8 +301,9 @@ const RolesPage = () => {
                             <div className="field col-12">
                                 <label className="block">Estado</label>
                                 <div className="flex align-items-center gap-2">
-                                    <InputSwitch checked={activo} onChange={(e) => setActivo(e.value as boolean)} disabled={soloLectura} />
+                                    <InputSwitch checked={activo} onChange={(e) => setActivo(e.value as boolean)} disabled={soloLectura || Boolean(editando && esMiRol(editando))} />
                                     <span>{activo ? 'Activo' : 'Inactivo'}</span>
+                                    {editando && esMiRol(editando) && <small className="text-500">No podés desactivar tu propio rol.</small>}
                                 </div>
                             </div>
 

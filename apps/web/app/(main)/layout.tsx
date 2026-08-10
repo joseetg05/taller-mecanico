@@ -1,5 +1,6 @@
 import { Metadata } from 'next';
 import Layout from '../../layout/layout';
+import GuardaDeAcceso from '../../layout/GuardaDeAcceso';
 
 interface AppLayoutProps {
     children: React.ReactNode;
@@ -16,5 +17,9 @@ export const metadata: Metadata = {
 };
 
 export default function AppLayout({ children }: AppLayoutProps) {
-    return <Layout>{children}</Layout>;
+    return (
+        <Layout>
+            <GuardaDeAcceso>{children}</GuardaDeAcceso>
+        </Layout>
+    );
 }

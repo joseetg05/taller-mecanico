@@ -3,9 +3,8 @@
 Monorepo del proyecto. Arquitectura: **Next.js 13 (App Router) + PrimeReact** (cliente) que
 consumirá una **API NestJS** (Controller → Service → Repository, TypeORM) sobre **SQL Server**.
 
-> Fase actual: plantilla Sakai **depurada** (shell de layout, login y dashboard vacío). Los módulos
-> de **Usuarios** y **Roles/Permisos** todavía no están implementados; se harán primero con datos
-> **mockeados en `localStorage`**.
+> Fase actual: módulos de **Usuarios** y **Roles/Permisos** funcionando con login y datos
+> **mockeados en `localStorage`** (sin backend todavía).
 
 ## Estructura
 
@@ -25,20 +24,38 @@ npm install
 npm run dev          # http://localhost:3000
 ```
 
-El login (`/auth/login`) todavía no autentica: el botón redirige al dashboard.
+Usuario de ejemplo (semilla): **admin / admin123** (rol Administrador).
 
-## Módulo de usuarios y permisos (planeado)
+## Módulo de usuarios y permisos
 
-- **Usuarios**: alta, edición, activar/desactivar y eliminar. Cada usuario tiene un rol.
-- **Roles y permisos**: cada rol define a qué **pantallas** tiene acceso.
-- **Pantallas guardadas en un solo campo, separadas por coma**. Ejemplo del campo `pantallas`
-  de un rol: `usuarios/registrar,usuarios/lista`.
-  - En la UI se editan con casillas agrupadas por módulo; al guardar se unen en el campo único
-    con `pantallasACsv()` y al abrir se separan con `csvAPantallas()`
-    (ver `data/pantallas.ts`).
+- **Usuarios**: alta, edición, activar/desactivar y eliminar, todo en **una sola pantalla**
+  (el formulario vive en un diálogo de la lista).
+- **Roles y permisos**: cada rol define un **nivel de acceso por módulo**:
+  `Sin acceso` / `Solo lectura` / `Edición`.
+- **Permisos guardados en un solo campo, separados por coma**, con una clave por nivel otorgado:
 
-El catálogo de pantallas disponibles vivirá en `data/pantallas.ts` y crecerá a medida que se
-agregan módulos. Cada pantalla nueva se registra además en `layout/AppMenu.tsx`.
+  ```
+  Administrador -> inicio/ver,usuarios/ver,usuarios/editar,roles/ver,roles/editar
+  Operador      -> inicio/ver,usuarios/ver
+  ```
+
+  `edicion` siempre persiste también la clave `ver`, así cualquier guarda que pregunte por
+  lectura funciona sin conocer la jerarquía. Se arma con `nivelesACsv()` y se lee con
+  `nivelesDesdeCsv()` (ver `data/pantallas.ts`).
+
+El catálogo de módulos está en `data/pantallas.ts`. Al agregar uno hay que sumarlo ahí **y** en
+`layout/AppMenu.tsx`.
+
+## Login y guardas
+
+- `/auth/login` valida contra el mock y guarda la sesión en `localStorage`.
+- `layout/GuardaDeAcceso.tsx` protege todo el layout principal: sin sesión manda a `/auth/login`,
+  y sin permiso de lectura sobre el módulo de la ruta, a `/auth/access`.
+- El menú lateral oculta las entradas sin permiso.
+- Es una guarda **de cliente**: sirve para la UX, no es seguridad. La autorización real la
+  impondrá la API.
+- Protecciones para no quedarse afuera: no podés desactivarte ni borrarte a vos mismo, ni
+  desactivar/borrar tu propio rol, ni quitarle a tu rol la edición de roles.
 
 ### Notas para la fase real (API)
 - `contrasenia` es solo mock; en la API se guardará como **hash + sal** (bcrypt/argon2).
