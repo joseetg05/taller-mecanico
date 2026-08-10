@@ -5,8 +5,14 @@ import { BaseDeDatosModule } from './config/base-de-datos.module';
 import { HealthModule } from './health/health.module';
 import { UsuariosModule } from './modules/usuarios/usuarios.module';
 import { RolesModule } from './modules/roles/roles.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { Rol } from './modules/roles/rol.entity';
+import { Usuario } from './modules/usuarios/usuario.entity';
+import { SemillaService } from './config/semilla.service';
 
 @Module({
+    providers: [SemillaService],
     imports: [
         ConfigModule.forRoot({
             isGlobal: true,
@@ -16,7 +22,9 @@ import { RolesModule } from './modules/roles/roles.module';
         BaseDeDatosModule,
         HealthModule,
         UsuariosModule,
-        RolesModule
+        RolesModule,
+        AuthModule,
+        TypeOrmModule.forFeature([Rol, Usuario])
     ]
 })
 export class AppModule {}

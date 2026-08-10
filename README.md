@@ -3,8 +3,8 @@
 Monorepo del proyecto. Arquitectura: **Next.js 13 (App Router) + PrimeReact** (cliente) que
 consumirá una **API NestJS** (Controller → Service → Repository, TypeORM) sobre **SQL Server**.
 
-> Fase actual: módulos de **Usuarios** y **Roles/Permisos** funcionando con login y datos
-> **mockeados en `localStorage`** (sin backend todavía).
+> Fase actual: módulos de **Usuarios** y **Roles/Permisos** funcionando de punta a punta, con la
+> API NestJS sobre SQL Server. El mock de `localStorage` sigue disponible como modo alternativo.
 
 ## Estructura
 
@@ -24,12 +24,22 @@ npm install
 npm run dev          # frontend  -> http://localhost:3000
 ```
 
-La API todavía no expone endpoints de negocio (ver `apps/api/README.md`):
-
 ```bash
 npm run db:up        # SQL Server en Docker
 npm run api:dev      # API       -> http://localhost:3001/api
 ```
+
+### Los dos modos del frontend
+
+El front funciona contra la API **o** contra un mock en `localStorage`, según una variable:
+
+```bash
+# apps/web/.env.local  -> usa la API
+NEXT_PUBLIC_API_URL=http://localhost:3001/api
+```
+
+Sin esa variable usa el mock, que no necesita ni base ni API. El cambio no toca ningún
+componente: lo resuelve `apps/web/services/index.ts`. Ver `apps/api/README.md`.
 
 Usuario de ejemplo (semilla): **admin / admin123** (rol Administrador).
 

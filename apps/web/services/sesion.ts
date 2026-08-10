@@ -1,6 +1,7 @@
 import { Rol, Usuario } from '@/types';
 import { ErrorDeNegocio } from './contratos';
-import { rolesService, usuariosService } from './index';
+import { rolesService, usaApi, usuariosService } from './index';
+import { authApi } from './api/authApi';
 
 /**
  * Sesión del usuario logueado.
@@ -55,6 +56,14 @@ export function cerrarSesion(): void {
  * para no confirmar qué usuarios existen.
  */
 export async function iniciarSesion(nombreUsuario: string, contrasenia: string): Promise<{ usuario: Usuario; rol: Rol }> {
+    // Contra la API la contraseña está hasheada: la validación es del servidor.
+    if (usaApi) {
+        const { usuario, rol } = await authApi.login(nombreUsuario.trim(), contrasenia);
+        guardarSesion(usuario.id);
+
+        return { usuario, rol };
+    }
+
     const usuarios = await usuariosService.listar();
     const usuario = usuarios.find((item) => item.usuario.trim().toLowerCase() === nombreUsuario.trim().toLowerCase());
 

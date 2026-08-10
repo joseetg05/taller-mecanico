@@ -1,9 +1,12 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { RolesController } from './roles.controller';
 import { RolesService } from './roles.service';
+import { Rol } from './rol.entity';
+import { Usuario } from '../usuarios/usuario.entity';
 
-// TODO (#10): importar TypeOrmModule.forFeature([Rol]) al crear la entidad.
 @Module({
+    imports: [TypeOrmModule.forFeature([Rol, Usuario])],
     controllers: [RolesController],
     providers: [RolesService],
     exports: [RolesService]

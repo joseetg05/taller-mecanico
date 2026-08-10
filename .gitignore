@@ -6,3 +6,5 @@ out
 next-env.d.ts
 CLAUDE.md
 .claude/
+.env
+.env.local
