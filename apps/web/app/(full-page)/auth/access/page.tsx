@@ -10,8 +10,8 @@ const AccessDeniedPage = () => {
     const { salir } = useSesion();
     const router = useRouter();
 
-    const cerrar = () => {
-        salir();
+    const cerrar = async () => {
+        await salir();
         router.replace('/auth/login');
     };
 

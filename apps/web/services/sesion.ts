@@ -4,17 +4,26 @@ import { rolesService, usaApi, usuariosService } from './index';
 import { authApi } from './api/authApi';
 
 /**
- * Sesión del usuario logueado.
+ * Sesión del usuario logueado. Dos modos bien separados:
  *
- * Mock: la contraseña se compara en texto plano porque así está el almacenamiento
- * temporal. Cuando exista la API, `iniciarSesion()` pasa a hacer POST /auth/login y
- * a guardar el token; el resto del código (contexto, guardas, menú) no se toca.
+ * - **API** (`NEXT_PUBLIC_API_URL` definida): la sesión vive en el servidor y viaja en
+ *   una cookie `httpOnly` que el front no puede leer (issue #25). Quién es el usuario y
+ *   qué permisos tiene lo responde `GET /auth/sesion` en cada carga; `localStorage` no
+ *   se usa para nada.
+ * - **Mock**: sin API no hay servidor que recuerde nada, así que la sesión sigue siendo
+ *   un `{ usuarioId }` en `localStorage` y la contraseña se compara en texto plano.
  */
 
 export const CLAVE_SESION = 'taller.sesion';
 
 export interface Sesion {
     usuarioId: number;
+}
+
+/** Usuario y rol vigentes. En modo API el rol trae los permisos que valida el servidor. */
+export interface SesionResuelta {
+    usuario: Usuario;
+    rol: Rol | null;
 }
 
 const hayNavegador = () => typeof window !== 'undefined';
@@ -44,10 +53,20 @@ export function guardarSesion(usuarioId: number): void {
     }
 }
 
-export function cerrarSesion(): void {
+/** Sólo limpia el rastro local; contra la API la sesión la cierra el servidor. */
+export function olvidarSesionLocal(): void {
     if (hayNavegador()) {
         window.localStorage.removeItem(CLAVE_SESION);
     }
+}
+
+export async function cerrarSesion(): Promise<void> {
+    if (usaApi) {
+        await authApi.logout().catch(() => undefined);
+        return;
+    }
+
+    olvidarSesionLocal();
 }
 
 /**
@@ -55,13 +74,13 @@ export function cerrarSesion(): void {
  * Los mensajes de error no distinguen usuario inexistente de contraseña incorrecta,
  * para no confirmar qué usuarios existen.
  */
-export async function iniciarSesion(nombreUsuario: string, contrasenia: string): Promise<{ usuario: Usuario; rol: Rol }> {
-    // Contra la API la contraseña está hasheada: la validación es del servidor.
+export async function iniciarSesion(nombreUsuario: string, contrasenia: string): Promise<SesionResuelta> {
+    // Contra la API la contraseña está hasheada: la validación es del servidor, que
+    // además responde con la cookie de sesión.
     if (usaApi) {
-        const { usuario, rol } = await authApi.login(nombreUsuario.trim(), contrasenia);
-        guardarSesion(usuario.id);
+        const { usuario, rol, permisos } = await authApi.login(nombreUsuario.trim(), contrasenia);
 
-        return { usuario, rol };
+        return { usuario, rol: { ...rol, permisos } };
     }
 
     const usuarios = await usuariosService.listar();
@@ -87,35 +106,34 @@ export async function iniciarSesion(nombreUsuario: string, contrasenia: string):
 }
 
 /**
- * Usuario de la sesión, revalidado contra el almacenamiento: si lo desactivaron o
- * eliminaron mientras tenía la sesión abierta, se cierra sola.
+ * Sesión vigente, o `null` si ya no vale.
+ *
+ * Contra la API es una sola llamada y la verdad la tiene el servidor: si desactivaron
+ * al usuario o a su rol, responde 401 y acá se traduce a `null`. En el mock se
+ * revalida contra `localStorage`, que es todo lo que hay.
  */
-export async function usuarioDeLaSesion(): Promise<Usuario | null> {
-    const sesion = sesionGuardada();
+export async function sesionActual(): Promise<SesionResuelta | null> {
+    if (usaApi) {
+        const sesion = await authApi.sesion();
 
-    if (!sesion) {
+        return sesion ? { usuario: sesion.usuario, rol: { ...sesion.rol, permisos: sesion.permisos } } : null;
+    }
+
+    const guardada = sesionGuardada();
+
+    if (!guardada) {
         return null;
     }
 
-    const usuario = await usuariosService.obtener(sesion.usuarioId);
+    const usuario = await usuariosService.obtener(guardada.usuarioId);
 
     if (!usuario || !usuario.activo) {
-        cerrarSesion();
-        return null;
-    }
-
-    return usuario;
-}
-
-export async function rolDeLaSesion(): Promise<Rol | null> {
-    const usuario = await usuarioDeLaSesion();
-
-    if (!usuario) {
+        olvidarSesionLocal();
         return null;
     }
 
     const rol = await rolesService.obtener(usuario.rolId);
 
     // Un rol desactivado deja al usuario sin permisos, no con los permisos viejos.
-    return rol?.activo ? rol : null;
+    return { usuario, rol: rol?.activo ? rol : null };
 }

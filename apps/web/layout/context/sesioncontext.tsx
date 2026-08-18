@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { ChildContainerProps, Rol, Usuario } from '@/types';
-import { cerrarSesion, iniciarSesion, rolDeLaSesion, usuarioDeLaSesion } from '../../services/sesion';
+import { cerrarSesion, iniciarSesion, sesionActual } from '../../services/sesion';
 
 export interface SesionContextProps {
     usuario: Usuario | null;
@@ -10,7 +10,8 @@ export interface SesionContextProps {
     /** `true` mientras se resuelve la sesión guardada: nada debe decidir antes de que termine. */
     cargando: boolean;
     entrar: (usuario: string, contrasenia: string) => Promise<void>;
-    salir: () => void;
+    /** Cierra la sesión: contra la API la invalida también del lado del servidor. */
+    salir: () => Promise<void>;
     /** Vuelve a leer usuario y rol. Se llama al editar los permisos propios. */
     refrescar: () => Promise<void>;
 }
@@ -25,9 +26,9 @@ export const SesionProvider = ({ children }: ChildContainerProps) => {
     const [cargando, setCargando] = useState(true);
 
     const releer = useCallback(async () => {
-        const [usuarioActual, rolActual] = await Promise.all([usuarioDeLaSesion(), rolDeLaSesion()]);
-        setUsuario(usuarioActual);
-        setRol(rolActual);
+        const sesion = await sesionActual();
+        setUsuario(sesion?.usuario ?? null);
+        setRol(sesion?.rol ?? null);
     }, []);
 
     useEffect(() => {
@@ -40,8 +41,8 @@ export const SesionProvider = ({ children }: ChildContainerProps) => {
         setRol(rolIngresado);
     }, []);
 
-    const salir = useCallback(() => {
-        cerrarSesion();
+    const salir = useCallback(async () => {
+        await cerrarSesion();
         setUsuario(null);
         setRol(null);
     }, []);
