@@ -1,4 +1,4 @@
-import { Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { Empleado, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -12,6 +12,15 @@ export interface UsuariosService {
     actualizar(id: number, cambios: Partial<UsuarioNuevo>): Promise<Usuario>;
     cambiarEstado(id: number, activo: boolean): Promise<Usuario>;
     eliminar(id: number): Promise<void>;
+}
+
+/**
+ * Sólo lectura: alimenta el desplegable de empleados en la pantalla de usuarios.
+ * `Usuarios.EmpleadoID` es NOT NULL y el nombre de la persona sale de `Empleados.Nombre`.
+ */
+export interface EmpleadosService {
+    listar(): Promise<Empleado[]>;
+    obtener(id: number): Promise<Empleado | null>;
 }
 
 export interface RolesService {

@@ -1,29 +1,37 @@
-import { Column, Entity, Index, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, Entity, JoinTable, ManyToMany, PrimaryGeneratedColumn } from 'typeorm';
+import { Permiso } from '../permisos/permiso.entity';
 import { Usuario } from '../usuarios/usuario.entity';
 
-@Entity({ name: 'roles' })
+/**
+ * Tabla `Roles` del schema oficial: `RolID`, `Nombre`, `Descripcion`, `Estado`.
+ *
+ * El campo de texto `pantallas` que tenía la versión anterior NO existe en la base.
+ * Los permisos viven en `PermisosXRoles`; el CSV que sigue consumiendo el front se
+ * arma en el servicio a partir de `permisos` (ver `RolesService`). La pantalla que
+ * los administra de verdad es la issue #23.
+ */
+@Entity({ name: 'Roles' })
 export class Rol {
-    @PrimaryGeneratedColumn()
+    @PrimaryGeneratedColumn({ name: 'RolID' })
     id: number;
 
-    /** Único: es lo que identifica al rol para el usuario final. */
-    @Index('UQ_roles_nombre', { unique: true })
-    @Column({ type: 'nvarchar', length: 60 })
+    @Column({ name: 'Nombre', type: 'varchar', length: 100 })
     nombre: string;
 
-    @Column({ type: 'nvarchar', length: 200 })
-    descripcion: string;
+    @Column({ name: 'Descripcion', type: 'varchar', length: 200, nullable: true })
+    descripcion: string | null;
 
-    /**
-     * Permisos en un solo campo separado por coma: `usuarios/ver,usuarios/editar`.
-     * El catálogo y los helpers viven en `apps/web/data/pantallas.ts`.
-     */
-    @Column({ type: 'nvarchar', length: 1000, default: '' })
-    pantallas: string;
-
-    @Column({ type: 'bit', default: true })
+    @Column({ name: 'Estado', type: 'bit', default: true })
     activo: boolean;
 
-    @OneToMany(() => Usuario, (usuario) => usuario.rol)
+    @ManyToMany(() => Permiso, (permiso) => permiso.roles)
+    @JoinTable({
+        name: 'PermisosXRoles',
+        joinColumn: { name: 'RolID', referencedColumnName: 'id' },
+        inverseJoinColumn: { name: 'PermisoID', referencedColumnName: 'id' }
+    })
+    permisos: Permiso[];
+
+    @ManyToMany(() => Usuario, (usuario) => usuario.roles)
     usuarios: Usuario[];
 }

@@ -11,7 +11,12 @@ export interface ConfiguracionBaseDeDatos {
     /** Azure SQL exige TLS; el contenedor local no tiene certificado válido. */
     cifrado: boolean;
     confiarEnCertificado: boolean;
-    /** Sólo para desarrollo: TypeORM crea/actualiza las tablas al arrancar. */
+    /**
+     * TypeORM crea/actualiza tablas al arrancar. Va SIEMPRE en `false`: el DDL lo
+     * define únicamente `sql/01_TallerMecanico_Schema.sql` y SQL Server no distingue
+     * mayúsculas en los identificadores, así que con `true` la API le alteraría las
+     * tablas a la base compartida.
+     */
     sincronizar: boolean;
 }
 
@@ -53,8 +58,8 @@ export const configuracion = (): Configuracion => {
             base: process.env.DB_NAME ?? 'taller_mecanico',
             cifrado: booleano(process.env.DB_ENCRYPT, false),
             confiarEnCertificado: booleano(process.env.DB_TRUST_SERVER_CERTIFICATE, true),
-            // Nunca en producción: puede alterar tablas con datos reales.
-            sincronizar: booleano(process.env.DB_SYNCHRONIZE, entorno !== 'production')
+            // Por defecto apagado, y sólo se puede encender a mano fuera de producción.
+            sincronizar: entorno !== 'production' && booleano(process.env.DB_SYNCHRONIZE, false)
         }
     };
 };

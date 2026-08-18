@@ -9,9 +9,24 @@ export interface Rol {
     activo: boolean;
 }
 
+/** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
+export interface Empleado {
+    id: number;
+    identificacion: string;
+    nombre: string;
+    correo?: string | null;
+    telefono?: string | null;
+    puesto?: string | null;
+    activo: boolean;
+}
+
 export interface Usuario {
     id: number;
     usuario: string;
+    /**
+     * Sólo lectura: `Usuarios` no tiene columna de nombre, la API lo resuelve desde
+     * `Empleados.Nombre`. Se elige el empleado, no se escribe el nombre.
+     */
     nombre: string;
     correo: string;
     /**
@@ -20,12 +35,17 @@ export interface Usuario {
      * El mock de `localStorage` sí la conserva en claro, a propósito.
      */
     contrasenia?: string;
+    /** `Usuarios.EmpleadoID` es NOT NULL: no hay usuario sin empleado. */
+    empleadoId: number;
     rolId: number;
     activo: boolean;
 }
 
-/** Payload de alta: el id lo asigna el almacenamiento y la contraseña es obligatoria. */
-export type UsuarioNuevo = Omit<Usuario, 'id' | 'contrasenia'> & { contrasenia: string };
+/**
+ * Payload de alta: el id lo asigna el almacenamiento, la contraseña es obligatoria y
+ * `nombre` no viaja porque lo determina el empleado elegido.
+ */
+export type UsuarioNuevo = Omit<Usuario, 'id' | 'contrasenia' | 'nombre'> & { contrasenia: string };
 export type RolNuevo = Omit<Rol, 'id'>;
 
 /** Usuario con el rol ya resuelto, para las grillas. */
