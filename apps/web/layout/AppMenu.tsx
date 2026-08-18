@@ -21,7 +21,8 @@ const MENU: EntradaDelMenu[] = [
         label: 'Administración',
         items: [
             { label: 'Usuarios', icon: 'pi pi-fw pi-users', to: '/usuarios', modulo: 'usuarios' },
-            { label: 'Roles y permisos', icon: 'pi pi-fw pi-shield', to: '/roles', modulo: 'roles' }
+            { label: 'Roles y permisos', icon: 'pi pi-fw pi-shield', to: '/roles', modulo: 'roles' },
+            { label: 'Catálogo de permisos', icon: 'pi pi-fw pi-key', to: '/permisos', modulo: 'permisos' }
         ]
     }
 ];

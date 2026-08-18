@@ -2,9 +2,12 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Empleado } from '../modules/empleados/empleado.entity';
+import { Permiso } from '../modules/permisos/permiso.entity';
+import { PermisosService } from '../modules/permisos/permisos.service';
 import { Rol } from '../modules/roles/rol.entity';
 import { RolesService } from '../modules/roles/roles.service';
 import { UsuariosService } from '../modules/usuarios/usuarios.service';
+import { CATALOGO_PERMISOS } from './catalogo-permisos';
 
 /**
  * Datos mínimos para poder entrar al sistema en una base recién creada con
@@ -22,11 +25,16 @@ export class SemillaService implements OnApplicationBootstrap {
     constructor(
         @InjectRepository(Rol) private readonly roles: Repository<Rol>,
         @InjectRepository(Empleado) private readonly empleados: Repository<Empleado>,
+        @InjectRepository(Permiso) private readonly permisos: Repository<Permiso>,
+        private readonly permisosService: PermisosService,
         private readonly rolesService: RolesService,
         private readonly usuariosService: UsuariosService
     ) {}
 
     async onApplicationBootstrap(): Promise<void> {
+        // Los permisos van primero: los roles se crean asignándose los que ya existen.
+        await this.sembrarPermisos();
+
         if ((await this.roles.count()) > 0) {
             return;
         }
@@ -34,14 +42,14 @@ export class SemillaService implements OnApplicationBootstrap {
         const administrador = await this.rolesService.crear({
             nombre: 'Administrador',
             descripcion: 'Acceso total al sistema',
-            pantallas: 'inicio/ver,usuarios/ver,usuarios/editar,roles/ver,roles/editar',
+            pantallas: 'inicio/consultar,usuarios/consultar,usuarios/modificar,roles/consultar,roles/modificar,permisos/consultar,permisos/modificar',
             activo: true
         });
 
         await this.rolesService.crear({
             nombre: 'Operador',
             descripcion: 'Consulta de usuarios, sin edición',
-            pantallas: 'inicio/ver,usuarios/ver',
+            pantallas: 'inicio/consultar,usuarios/consultar',
             activo: true
         });
 
@@ -66,5 +74,22 @@ export class SemillaService implements OnApplicationBootstrap {
         });
 
         this.logger.log('Semilla aplicada: empleado y usuario admin, roles Administrador y Operador.');
+    }
+
+    /**
+     * Catálogo de permisos (RF-014: mínimo 30). Se siembra por su propio servicio,
+     * así que las altas pasan por `sp_Permisos_Insertar` igual que las de la pantalla.
+     * Sólo corre con la tabla vacía: nunca pisa un catálogo ya administrado.
+     */
+    private async sembrarPermisos(): Promise<void> {
+        if ((await this.permisos.count()) > 0) {
+            return;
+        }
+
+        for (const permiso of CATALOGO_PERMISOS) {
+            await this.permisosService.crear(permiso);
+        }
+
+        this.logger.log(`Semilla aplicada: ${CATALOGO_PERMISOS.length} permisos del catálogo.`);
     }
 }

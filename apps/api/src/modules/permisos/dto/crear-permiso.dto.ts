@@ -1,0 +1,31 @@
+import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+
+/**
+ * Mensaje único para los campos obligatorios: es el que pide el criterio de aceptación.
+ *
+ * El orden de los decoradores importa: `class-validator` los evalúa de abajo hacia
+ * arriba y el pipe corta en el primer error, así que `IsNotEmpty` va último para que
+ * un campo vacío no responda con el error de longitud.
+ */
+const OBLIGATORIO = 'Debe completar los campos obligatorios.';
+
+export class CrearPermisoDto {
+    @MaxLength(100)
+    @IsString({ message: OBLIGATORIO })
+    @IsNotEmpty({ message: OBLIGATORIO })
+    nombre: string;
+
+    @IsOptional()
+    @MaxLength(200)
+    @IsString()
+    descripcion?: string;
+
+    @MaxLength(100)
+    @IsString({ message: OBLIGATORIO })
+    @IsNotEmpty({ message: OBLIGATORIO })
+    modulo: string;
+
+    @IsOptional()
+    @IsBoolean()
+    activo?: boolean;
+}

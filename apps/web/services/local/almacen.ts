@@ -1,4 +1,5 @@
-import { Empleado, Rol, Usuario } from '@/types';
+import { Empleado, Permiso, Rol, Usuario } from '@/types';
+import { CATALOGO_PERMISOS } from '../../data/catalogo-permisos';
 import { TODAS_LAS_CLAVES, nivelesACsv, pantallasACsv } from '../../data/pantallas';
 
 /**
@@ -9,12 +10,22 @@ import { TODAS_LAS_CLAVES, nivelesACsv, pantallasACsv } from '../../data/pantall
 export const CLAVE_USUARIOS = 'taller.usuarios';
 export const CLAVE_ROLES = 'taller.roles';
 export const CLAVE_EMPLEADOS = 'taller.empleados';
+export const CLAVE_PERMISOS = 'taller.permisos';
 
 /**
  * Lo que se guarda de un usuario. `nombre` queda afuera a propósito: igual que en la
  * base, vive en `Empleados.Nombre` y se resuelve al leer (ver `usuariosLocal`).
  */
 export type UsuarioAlmacenado = Omit<Usuario, 'nombre'>;
+
+/** Mismo catálogo que siembra la API en la tabla `Permisos` (RF-014). */
+const PERMISOS_SEMILLA: Permiso[] = CATALOGO_PERMISOS.map((permiso, indice) => ({
+    id: indice + 1,
+    nombre: permiso.nombre,
+    descripcion: permiso.descripcion,
+    modulo: permiso.modulo,
+    activo: true
+}));
 
 const ROLES_SEMILLA: Rol[] = [
     {
@@ -106,6 +117,9 @@ export const escribirUsuarios = (usuarios: UsuarioAlmacenado[]) => escribir(CLAV
 /** Sólo lectura: el alta de empleados no es parte de este módulo. */
 export const leerEmpleados = () => leer<Empleado>(CLAVE_EMPLEADOS, EMPLEADOS_SEMILLA);
 
+export const leerPermisos = () => leer<Permiso>(CLAVE_PERMISOS, PERMISOS_SEMILLA);
+export const escribirPermisos = (permisos: Permiso[]) => escribir(CLAVE_PERMISOS, permisos);
+
 export const leerRoles = () => leer<Rol>(CLAVE_ROLES, ROLES_SEMILLA);
 export const escribirRoles = (roles: Rol[]) => escribir(CLAVE_ROLES, roles);
 
@@ -121,6 +135,7 @@ export function demora<T>(valor: T): Promise<T> {
 
 /** Borra los datos y vuelve a la semilla. Útil durante el desarrollo. */
 export function reiniciarDatos(): void {
+    escribir(CLAVE_PERMISOS, PERMISOS_SEMILLA);
     escribir(CLAVE_ROLES, ROLES_SEMILLA);
     escribir(CLAVE_EMPLEADOS, EMPLEADOS_SEMILLA);
     escribir(CLAVE_USUARIOS, USUARIOS_SEMILLA);
