@@ -1,6 +1,6 @@
 import { Empleado, Permiso, Rol, Usuario } from '@/types';
 import { CATALOGO_PERMISOS } from '../../data/catalogo-permisos';
-import { TODAS_LAS_CLAVES, nivelesACsv, pantallasACsv } from '../../data/pantallas';
+import { ordenarClaves } from '../../data/permisos';
 
 /**
  * Acceso a `localStorage` con la semilla inicial. Es el back-end temporal hasta que
@@ -32,14 +32,15 @@ const ROLES_SEMILLA: Rol[] = [
         id: 1,
         nombre: 'Administrador',
         descripcion: 'Acceso total al sistema',
-        pantallas: pantallasACsv(TODAS_LAS_CLAVES),
+        // Acceso total es el catálogo completo, igual que la semilla de la API.
+        permisos: ordenarClaves(CATALOGO_PERMISOS.map((permiso) => permiso.nombre)),
         activo: true
     },
     {
         id: 2,
         nombre: 'Operador',
         descripcion: 'Consulta de usuarios, sin edición',
-        pantallas: nivelesACsv({ inicio: 'lectura', usuarios: 'lectura' }),
+        permisos: ordenarClaves(['inicio/consultar', 'usuarios/consultar']),
         activo: true
     }
 ];
@@ -120,7 +121,58 @@ export const leerEmpleados = () => leer<Empleado>(CLAVE_EMPLEADOS, EMPLEADOS_SEM
 export const leerPermisos = () => leer<Permiso>(CLAVE_PERMISOS, PERMISOS_SEMILLA);
 export const escribirPermisos = (permisos: Permiso[]) => escribir(CLAVE_PERMISOS, permisos);
 
-export const leerRoles = () => leer<Rol>(CLAVE_ROLES, ROLES_SEMILLA);
+/**
+ * Rol tal como pudo quedar guardado por una versión anterior del front: los permisos
+ * vivían en un solo campo separado por coma y con la nomenclatura vieja.
+ */
+type RolAlmacenado = Rol & { pantallas?: string };
+
+/**
+ * Equivalencias de la nomenclatura vieja (criterio 3 de la #23). El mismo mapeo que
+ * hace `sp_PermisosXRoles_MigrarClavesLegado` en la base.
+ */
+const ACCIONES_LEGADO: Record<string, string> = { ver: 'consultar', editar: 'modificar' };
+
+const migrarClave = (clave: string): string => {
+    const [modulo, accion] = clave.split('/');
+
+    return accion && ACCIONES_LEGADO[accion] ? `${modulo}/${ACCIONES_LEGADO[accion]}` : clave;
+};
+
+/**
+ * Convierte un rol guardado por una versión anterior al modelo de lista de permisos.
+ * Ningún rol pierde accesos: cada clave del CSV se conserva, traducida si hacía falta.
+ */
+function migrarRol(rol: RolAlmacenado): Rol {
+    if (Array.isArray(rol.permisos)) {
+        const { pantallas: _pantallas, ...limpio } = rol;
+
+        return limpio;
+    }
+
+    const claves = (rol.pantallas ?? '')
+        .split(',')
+        .map((clave) => clave.trim())
+        .filter(Boolean)
+        .map(migrarClave);
+
+    const { pantallas: _pantallas, ...limpio } = rol;
+
+    return { ...limpio, permisos: ordenarClaves(claves) };
+}
+
+export const leerRoles = (): Rol[] => {
+    const guardados = leer<RolAlmacenado>(CLAVE_ROLES, ROLES_SEMILLA);
+    const migrados = guardados.map(migrarRol);
+
+    // Se persiste una sola vez: la próxima lectura ya encuentra el modelo nuevo.
+    if (guardados.some((rol) => !Array.isArray(rol.permisos))) {
+        escribir(CLAVE_ROLES, migrados);
+    }
+
+    return migrados;
+};
+
 export const escribirRoles = (roles: Rol[]) => escribir(CLAVE_ROLES, roles);
 
 /** Siguiente id autoincremental, como haría la base. */

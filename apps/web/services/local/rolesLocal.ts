@@ -1,8 +1,30 @@
 import { Rol, RolNuevo } from '@/types';
 import { ErrorDeNegocio, RolesService } from '../contratos';
-import { demora, escribirRoles, leerRoles, leerUsuarios, siguienteId } from './almacen';
+import { demora, escribirRoles, leerPermisos, leerRoles, leerUsuarios, siguienteId } from './almacen';
+import { ordenarClaves } from '../../data/permisos';
 
 const normalizar = (texto: string) => texto.trim().toLowerCase();
+
+/**
+ * Mismas reglas que `sp_PermisosXRoles_Asignar`: el rol sin permisos se rechaza y las
+ * claves fuera del catálogo (o inactivas) no se asignan.
+ */
+function validarPermisos(permisos: string[]): string[] {
+    const claves = ordenarClaves(permisos ?? []);
+
+    if (claves.length === 0) {
+        throw new ErrorDeNegocio('Debe asignar al menos un permiso al rol.');
+    }
+
+    const catalogo = leerPermisos();
+    const desconocidas = claves.filter((clave) => !catalogo.some((permiso) => permiso.nombre === clave && permiso.activo));
+
+    if (desconocidas.length > 0) {
+        throw new ErrorDeNegocio(`Hay permisos que no existen en el catálogo o están inactivos: ${desconocidas.join(', ')}.`);
+    }
+
+    return claves;
+}
 
 function validarNombreLibre(roles: Rol[], nombre: string, idAExcluir?: number): void {
     const repetido = roles.some((rol) => normalizar(rol.nombre) === normalizar(nombre) && rol.id !== idAExcluir);
@@ -25,7 +47,7 @@ export const rolesLocal: RolesService = {
         const roles = leerRoles();
         validarNombreLibre(roles, datos.nombre);
 
-        const nuevo: Rol = { ...datos, nombre: datos.nombre.trim(), id: siguienteId(roles) };
+        const nuevo: Rol = { ...datos, nombre: datos.nombre.trim(), permisos: validarPermisos(datos.permisos), id: siguienteId(roles) };
         escribirRoles([...roles, nuevo]);
 
         return demora(nuevo);
@@ -43,7 +65,13 @@ export const rolesLocal: RolesService = {
             validarNombreLibre(roles, cambios.nombre, id);
         }
 
-        const actualizado: Rol = { ...actual, ...cambios, id };
+        const actualizado: Rol = {
+            ...actual,
+            ...cambios,
+            // `undefined` no toca la relación, igual que el `@Permisos` en NULL del SP.
+            permisos: cambios.permisos === undefined ? actual.permisos : validarPermisos(cambios.permisos),
+            id
+        };
         escribirRoles(roles.map((rol) => (rol.id === id ? actualizado : rol)));
 
         return demora(actualizado);

@@ -1,32 +1,67 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Accordion, AccordionTab } from 'primereact/accordion';
 import { Button } from 'primereact/button';
+import { Checkbox } from 'primereact/checkbox';
 import { Column } from 'primereact/column';
 import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { DataTable } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { InputSwitch } from 'primereact/inputswitch';
 import { InputText } from 'primereact/inputtext';
-import { SelectButton } from 'primereact/selectbutton';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
-import { Rol, RolNuevo } from '@/types';
-import { MODULOS, NIVELES, NivelAcceso, NivelesPorModulo, nivelDeAcceso, nivelesACsv, nivelesDesdeCsv } from '../../../data/pantallas';
-import { ErrorDeNegocio, rolesService } from '../../../services';
+import { Permiso, Rol, RolNuevo } from '@/types';
+import { CLAVES_DE_ADMINISTRACION, accionDeClave, claveConsultar, claveModificar, etiquetaDeModulo, moduloDeClave, ordenarClaves } from '../../../data/permisos';
+import { ErrorDeNegocio, permisosService, rolesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
 
 type Errores = Partial<Record<'nombre' | 'descripcion' | 'permisos', string>>;
 
-const SIN_PERMISOS: NivelesPorModulo = MODULOS.reduce<NivelesPorModulo>((acumulado, modulo) => {
-    acumulado[modulo.modulo] = 'ninguno';
-    return acumulado;
-}, {});
+/** El catálogo son 43 permisos: se piden todos de una, no paginados. */
+const TAMANIO_DEL_CATALOGO = 200;
+
+const SIN_PERMISOS = 'Debe asignar al menos un permiso al rol.';
+
+/**
+ * Mensaje del criterio 5. Sin estas claves el rol propio pierde la única vía para
+ * volver a repartir accesos, así que la casilla no se puede desmarcar.
+ */
+const NO_AUTO_BLOQUEO: Record<string, string> = {
+    [claveModificar('roles')]: 'No puede quitarle a su propio rol el permiso de administrar roles: quedaría sin forma de administrar los accesos.',
+    [claveModificar('permisos')]: 'No puede quitarle a su propio rol el permiso de administrar permisos: quedaría sin forma de administrar el catálogo.'
+};
+
+/** El catálogo agrupado por módulo, en el orden en que se muestra el acordeón. */
+interface GrupoDeModulo {
+    modulo: string;
+    etiqueta: string;
+    permisos: Permiso[];
+}
+
+function agruparPorModulo(permisos: Permiso[]): GrupoDeModulo[] {
+    const porModulo = new Map<string, Permiso[]>();
+
+    permisos.forEach((permiso) => {
+        const modulo = permiso.modulo || moduloDeClave(permiso.nombre);
+        porModulo.set(modulo, [...(porModulo.get(modulo) ?? []), permiso]);
+    });
+
+    return Array.from(porModulo.entries())
+        .map(([modulo, delModulo]) => ({
+            modulo,
+            etiqueta: etiquetaDeModulo(modulo),
+            permisos: [...delModulo].sort((a, b) => accionDeClave(a.nombre).localeCompare(accionDeClave(b.nombre)))
+        }))
+        .sort((a, b) => a.etiqueta.localeCompare(b.etiqueta));
+}
 
 const RolesPage = () => {
     const [roles, setRoles] = useState<Rol[]>([]);
+    const [catalogo, setCatalogo] = useState<Permiso[]>([]);
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
 
@@ -35,7 +70,7 @@ const RolesPage = () => {
     const [nombre, setNombre] = useState('');
     const [descripcion, setDescripcion] = useState('');
     const [activo, setActivo] = useState(true);
-    const [niveles, setNiveles] = useState<NivelesPorModulo>(SIN_PERMISOS);
+    const [seleccionados, setSeleccionados] = useState<string[]>([]);
     const [errores, setErrores] = useState<Errores>({});
     const [guardando, setGuardando] = useState(false);
 
@@ -47,11 +82,18 @@ const RolesPage = () => {
     /** El rol con el que estoy logueado: no me puedo dejar sin acceso a esta pantalla. */
     const esMiRol = (rol: Rol) => rol.id === rolPropio?.id;
 
+    const grupos = useMemo(() => agruparPorModulo(catalogo), [catalogo]);
+    const marcados = useMemo(() => new Set(seleccionados), [seleccionados]);
+
     const cargar = async () => {
         setCargando(true);
 
         try {
-            setRoles(await rolesService.listar());
+            // Sólo los permisos activos: un permiso desactivado ya no se otorga.
+            const [listaDeRoles, pagina] = await Promise.all([rolesService.listar(), permisosService.listar({ pagina: 1, tamanioPagina: TAMANIO_DEL_CATALOGO })]);
+
+            setRoles(listaDeRoles);
+            setCatalogo(pagina.items.filter((permiso) => permiso.activo));
         } catch (error) {
             mostrarError(error);
         } finally {
@@ -76,7 +118,7 @@ const RolesPage = () => {
         setNombre('');
         setDescripcion('');
         setActivo(true);
-        setNiveles(SIN_PERMISOS);
+        setSeleccionados([]);
         setErrores({});
         setDialogoVisible(true);
     };
@@ -86,7 +128,7 @@ const RolesPage = () => {
         setNombre(rol.nombre);
         setDescripcion(rol.descripcion);
         setActivo(rol.activo);
-        setNiveles(nivelesDesdeCsv(rol.pantallas));
+        setSeleccionados(ordenarClaves(rol.permisos));
         setErrores({});
         setDialogoVisible(true);
     };
@@ -97,14 +139,64 @@ const RolesPage = () => {
         setErrores({});
     };
 
-    const cambiarNivel = (modulo: string, nivel: NivelAcceso | null) => {
-        // SelectButton devuelve null al hacer clic sobre la opción ya activa.
-        if (nivel === null) {
+    const existeEnCatalogo = (clave: string) => catalogo.some((permiso) => permiso.nombre === clave);
+
+    /**
+     * Criterio 5: si estoy editando mi propio rol, las claves de administración no se
+     * pueden desmarcar. Se avisa y la selección queda como estaba.
+     */
+    const bloqueaElDesmarcado = (clave: string): boolean => {
+        if (!editando || !esMiRol(editando) || !CLAVES_DE_ADMINISTRACION.includes(clave)) {
+            return false;
+        }
+
+        const mensaje = NO_AUTO_BLOQUEO[clave];
+
+        setErrores((previos) => ({ ...previos, permisos: mensaje }));
+        toast.current?.show({ severity: 'warn', summary: 'Permiso obligatorio', detail: mensaje, life: 6000 });
+
+        return true;
+    };
+
+    const aplicarSeleccion = (claves: string[]) => {
+        setSeleccionados(ordenarClaves(claves));
+        setErrores((previos) => ({ ...previos, permisos: undefined }));
+    };
+
+    const alternarPermiso = (clave: string, marcar: boolean) => {
+        if (marcar) {
+            // Sin `modulo/consultar` no se puede abrir la pantalla del módulo, así que
+            // marcar cualquier acción arrastra la de consulta si el catálogo la tiene.
+            const consultar = claveConsultar(moduloDeClave(clave));
+            const arrastradas = consultar !== clave && existeEnCatalogo(consultar) ? [consultar] : [];
+
+            aplicarSeleccion([...seleccionados, clave, ...arrastradas]);
             return;
         }
 
-        setNiveles((previos) => ({ ...previos, [modulo]: nivel }));
-        setErrores((previos) => ({ ...previos, permisos: undefined }));
+        if (bloqueaElDesmarcado(clave)) {
+            return;
+        }
+
+        aplicarSeleccion(seleccionados.filter((item) => item !== clave));
+    };
+
+    const alternarModulo = (grupo: GrupoDeModulo, marcar: boolean) => {
+        const delModulo = grupo.permisos.map((permiso) => permiso.nombre);
+
+        if (marcar) {
+            aplicarSeleccion([...seleccionados, ...delModulo]);
+            return;
+        }
+
+        // Desmarcar el módulo entero no puede saltearse el criterio 5.
+        const protegidas = delModulo.filter((clave) => CLAVES_DE_ADMINISTRACION.includes(clave) && marcados.has(clave));
+
+        if (protegidas.some((clave) => bloqueaElDesmarcado(clave))) {
+            return;
+        }
+
+        aplicarSeleccion(seleccionados.filter((clave) => !delModulo.includes(clave)));
     };
 
     const validar = (): boolean => {
@@ -118,12 +210,15 @@ const RolesPage = () => {
             nuevos.descripcion = 'La descripción es obligatoria.';
         }
 
-        // Un rol sin ninguna pantalla no puede ni entrar al sistema.
-        if (!nivelesACsv(niveles)) {
-            nuevos.permisos = 'Asigná acceso a al menos un módulo.';
-        } else if (editando && esMiRol(editando) && niveles.roles !== 'edicion') {
-            // Si me quito la edición sobre roles, ya no puedo volver a dárela a nadie.
-            nuevos.permisos = 'No podés quitarle la edición de roles a tu propio rol: quedarías sin forma de administrar los permisos.';
+        if (seleccionados.length === 0) {
+            // Criterio 4: un rol sin permisos no puede ni entrar al sistema.
+            nuevos.permisos = SIN_PERMISOS;
+        } else if (editando && esMiRol(editando)) {
+            const faltante = CLAVES_DE_ADMINISTRACION.filter((clave) => existeEnCatalogo(clave)).find((clave) => !marcados.has(clave));
+
+            if (faltante) {
+                nuevos.permisos = NO_AUTO_BLOQUEO[faltante];
+            }
         }
 
         setErrores(nuevos);
@@ -142,7 +237,7 @@ const RolesPage = () => {
             const datos: RolNuevo = {
                 nombre: nombre.trim(),
                 descripcion: descripcion.trim(),
-                pantallas: nivelesACsv(niveles),
+                permisos: ordenarClaves(seleccionados),
                 activo
             };
 
@@ -197,21 +292,25 @@ const RolesPage = () => {
 
     /* --- render --- */
 
-    /** Resumen legible de los permisos, para no mostrar el CSV crudo en la grilla. */
+    /** Resumen por módulo: 43 claves crudas no se leen en una grilla. */
     const columnaAccesos = (rol: Rol) => {
-        const conAcceso = MODULOS.filter((modulo) => nivelDeAcceso(rol.pantallas, modulo.modulo) !== 'ninguno');
-
-        if (conAcceso.length === 0) {
-            return <span className="text-500">Sin acceso</span>;
+        if (rol.permisos.length === 0) {
+            return <span className="text-500">Sin permisos</span>;
         }
+
+        const porModulo = new Map<string, number>();
+        rol.permisos.forEach((clave) => {
+            const modulo = moduloDeClave(clave);
+            porModulo.set(modulo, (porModulo.get(modulo) ?? 0) + 1);
+        });
 
         return (
             <div className="flex flex-wrap gap-1">
-                {conAcceso.map((modulo) => {
-                    const nivel = nivelDeAcceso(rol.pantallas, modulo.modulo);
-
-                    return <Tag key={modulo.modulo} value={modulo.etiqueta} severity={nivel === 'edicion' ? 'success' : 'info'} icon={nivel === 'edicion' ? 'pi pi-pencil' : 'pi pi-eye'} />;
-                })}
+                {Array.from(porModulo.entries())
+                    .sort((a, b) => etiquetaDeModulo(a[0]).localeCompare(etiquetaDeModulo(b[0])))
+                    .map(([modulo, cantidad]) => (
+                        <Tag key={modulo} value={`${etiquetaDeModulo(modulo)} (${cantidad})`} severity="info" />
+                    ))}
             </div>
         );
     };
@@ -251,6 +350,35 @@ const RolesPage = () => {
     const tituloDelDialogo = soloLectura ? 'Detalle del rol' : editando ? 'Editar rol' : 'Nuevo rol';
     const obligatorio = soloLectura ? '' : ' *';
 
+    /** Encabezado del acordeón: nombre del módulo, contador y «marcar todo». */
+    const encabezadoDelModulo = (grupo: GrupoDeModulo) => {
+        const delModulo = grupo.permisos.map((permiso) => permiso.nombre);
+        const cantidad = delModulo.filter((clave) => marcados.has(clave)).length;
+        const todos = cantidad === delModulo.length;
+
+        return (
+            <div className="flex align-items-center justify-content-between w-full gap-3">
+                <span className="flex align-items-center gap-2">
+                    <span className="font-medium">{grupo.etiqueta}</span>
+                    <Tag value={`${cantidad}/${delModulo.length}`} severity={cantidad === 0 ? undefined : todos ? 'success' : 'info'} />
+                </span>
+                {!soloLectura && (
+                    <Button
+                        label={todos ? 'Quitar todo' : 'Marcar todo'}
+                        text
+                        size="small"
+                        className="p-0"
+                        onClick={(evento) => {
+                            // El botón vive en el header del tab: sin esto se abre o cierra.
+                            evento.stopPropagation();
+                            alternarModulo(grupo, !todos);
+                        }}
+                    />
+                )}
+            </div>
+        );
+    };
+
     return (
         <div className="grid">
             <div className="col-12">
@@ -278,7 +406,7 @@ const RolesPage = () => {
                         <Column body={columnaAcciones} style={{ width: '8rem' }} />
                     </DataTable>
 
-                    <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header={tituloDelDialogo} footer={pieDelDialogo} modal style={{ width: '42rem' }} breakpoints={{ '640px': '95vw' }} draggable={false}>
+                    <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header={tituloDelDialogo} footer={pieDelDialogo} modal style={{ width: '52rem' }} breakpoints={{ '960px': '95vw' }} draggable={false}>
                         <div className="formgrid grid pt-2">
                             <div className="field col-12 md:col-5">
                                 <label htmlFor="nombre">Nombre{obligatorio}</label>
@@ -303,32 +431,45 @@ const RolesPage = () => {
                                 <div className="flex align-items-center gap-2">
                                     <InputSwitch checked={activo} onChange={(e) => setActivo(e.value as boolean)} disabled={soloLectura || Boolean(editando && esMiRol(editando))} />
                                     <span>{activo ? 'Activo' : 'Inactivo'}</span>
-                                    {editando && esMiRol(editando) && <small className="text-500">No podés desactivar tu propio rol.</small>}
+                                    {editando && esMiRol(editando) && <small className="text-500">No puede desactivar su propio rol.</small>}
                                 </div>
                             </div>
 
                             <div className="field col-12">
-                                <label className="block">Permisos por módulo{obligatorio}</label>
-
-                                <div className="flex flex-column gap-2">
-                                    {MODULOS.map((modulo) => (
-                                        <div key={modulo.modulo} className="flex flex-column md:flex-row md:align-items-center md:justify-content-between gap-2 p-2 border-round surface-hover">
-                                            <div>
-                                                <span className="font-medium">{modulo.etiqueta}</span>
-                                                {!modulo.permiteEdicion && <div className="text-500 text-sm">Módulo de consulta</div>}
-                                            </div>
-                                            <SelectButton
-                                                value={niveles[modulo.modulo] ?? 'ninguno'}
-                                                onChange={(e) => cambiarNivel(modulo.modulo, e.value)}
-                                                options={modulo.permiteEdicion ? NIVELES : NIVELES.filter((nivel) => nivel.valor !== 'edicion')}
-                                                optionLabel="etiqueta"
-                                                optionValue="valor"
-                                                disabled={soloLectura}
-                                                allowEmpty={false}
-                                            />
-                                        </div>
-                                    ))}
+                                <div className="flex align-items-center justify-content-between mb-2">
+                                    <label className="m-0">Permisos{obligatorio}</label>
+                                    <small className="text-500">
+                                        {seleccionados.length} de {catalogo.length} permisos
+                                    </small>
                                 </div>
+
+                                {catalogo.length === 0 && !cargando && <small className="text-500 block">No hay permisos activos en el catálogo.</small>}
+
+                                {/* Sin `activeIndex`: el acordeón se maneja solo y arranca con todo cerrado. */}
+                                <Accordion multiple>
+                                    {grupos.map((grupo) => (
+                                        <AccordionTab key={grupo.modulo} header={encabezadoDelModulo(grupo)}>
+                                            <div className="grid">
+                                                {grupo.permisos.map((permiso) => (
+                                                    <div key={permiso.nombre} className="col-12 md:col-6">
+                                                        <div className="flex align-items-start gap-2">
+                                                            <Checkbox
+                                                                inputId={permiso.nombre}
+                                                                checked={marcados.has(permiso.nombre)}
+                                                                disabled={soloLectura}
+                                                                onChange={(e) => alternarPermiso(permiso.nombre, Boolean(e.checked))}
+                                                            />
+                                                            <label htmlFor={permiso.nombre} className="cursor-pointer">
+                                                                <span className="block">{permiso.descripcion || permiso.nombre}</span>
+                                                                <small className="text-500">{permiso.nombre}</small>
+                                                            </label>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </AccordionTab>
+                                    ))}
+                                </Accordion>
 
                                 {errores.permisos && <small className="p-error block mt-2">{errores.permisos}</small>}
                             </div>

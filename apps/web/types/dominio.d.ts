@@ -4,8 +4,12 @@ export interface Rol {
     id: number;
     nombre: string;
     descripcion: string;
-    /** Pantallas permitidas, en un solo campo separado por coma. Ver `data/pantallas.ts`. */
-    pantallas: string;
+    /**
+     * Claves del catálogo otorgadas al rol (`Permisos.Nombre`), tal cual salen de
+     * `PermisosXRoles`: `['usuarios/consultar', 'citas/cancelar']`.
+     * Ver `data/permisos.ts`.
+     */
+    permisos: string[];
     activo: boolean;
 }
 

@@ -1,25 +1,34 @@
 'use client';
 
-import { NivelAcceso, nivelDeAcceso } from '../data/pantallas';
+import { puedeEditar, puedeVer } from '../data/permisos';
 import { useSesion } from '../layout/context/sesioncontext';
 
 export interface Permisos {
-    nivel: NivelAcceso;
+    /** `modulo/consultar` otorgado. */
     puedeVer: boolean;
+    /** `modulo/modificar` otorgado. */
     puedeEditar: boolean;
     /** `true` mientras se resuelve la sesión: evita que la UI parpadee de lectura a edición. */
     cargando: boolean;
+    /** Cualquier otra clave del catálogo: `tiene('citas/cancelar')`. */
+    tiene: (clave: string) => boolean;
 }
 
-/** Nivel de acceso del usuario logueado sobre un módulo. */
+/**
+ * Permisos del usuario logueado sobre un módulo.
+ *
+ * Mantiene la firma que ya consumían las pantallas (`puedeVer`, `puedeEditar`,
+ * `cargando`) resolviendo internamente `modulo/consultar` y `modulo/modificar`, y
+ * agrega `tiene` para las acciones que no son ninguna de esas dos.
+ */
 export function usePermisos(modulo: string): Permisos {
     const { rol, cargando } = useSesion();
-    const nivel = nivelDeAcceso(rol?.pantallas, modulo);
+    const claves = rol?.permisos;
 
     return {
-        nivel,
-        puedeVer: nivel !== 'ninguno',
-        puedeEditar: nivel === 'edicion',
-        cargando
+        puedeVer: puedeVer(claves, modulo),
+        puedeEditar: puedeEditar(claves, modulo),
+        cargando,
+        tiene: (clave: string) => (claves ?? []).includes(clave)
     };
 }

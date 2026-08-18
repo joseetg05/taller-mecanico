@@ -4,7 +4,7 @@ import React, { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ProgressSpinner } from 'primereact/progressspinner';
 import { ChildContainerProps } from '@/types';
-import { moduloDeRuta, puedeVer } from '../data/pantallas';
+import { moduloDeRuta, puedeVer } from '../data/permisos';
 import { useSesion } from './context/sesioncontext';
 
 /**
@@ -22,7 +22,7 @@ const GuardaDeAcceso = ({ children }: ChildContainerProps) => {
     const pathname = usePathname();
 
     const modulo = moduloDeRuta(pathname ?? '/');
-    const autorizado = Boolean(usuario) && (!modulo || puedeVer(rol?.pantallas, modulo.modulo));
+    const autorizado = Boolean(usuario) && (!modulo || puedeVer(rol?.permisos, modulo.modulo));
 
     useEffect(() => {
         if (cargando) {
@@ -34,7 +34,7 @@ const GuardaDeAcceso = ({ children }: ChildContainerProps) => {
             return;
         }
 
-        if (modulo && !puedeVer(rol?.pantallas, modulo.modulo)) {
+        if (modulo && !puedeVer(rol?.permisos, modulo.modulo)) {
             router.replace('/auth/access');
         }
     }, [cargando, usuario, rol, modulo, router]);

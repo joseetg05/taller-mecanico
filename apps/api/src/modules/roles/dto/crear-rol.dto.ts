@@ -1,4 +1,4 @@
-import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class CrearRolDto {
     @IsString()
@@ -11,11 +11,19 @@ export class CrearRolDto {
     @MaxLength(200)
     descripcion: string;
 
-    /** CSV de permisos: `usuarios/consultar,usuarios/modificar`. */
-    @IsString()
-    @IsNotEmpty({ message: 'Asigná acceso a al menos un módulo.' })
-    @MaxLength(1000)
-    pantallas: string;
+    /**
+     * Nombres del catálogo tal cual están en `Permisos.Nombre`:
+     * `['usuarios/consultar', 'citas/cancelar']`.
+     *
+     * El tope de 100 claves acompaña al `VARCHAR(4000)` con el que el SP recibe el
+     * CSV: un payload más grande no cabría y se rechaza acá, no en la base.
+     */
+    @IsArray()
+    @ArrayNotEmpty({ message: 'Debe asignar al menos un permiso al rol.' })
+    @ArrayMaxSize(100)
+    @IsString({ each: true })
+    @MaxLength(100, { each: true })
+    permisos: string[];
 
     @IsOptional()
     @IsBoolean()
