@@ -1,15 +1,16 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { configuracion } from './config/configuracion';
 import { BaseDeDatosModule } from './config/base-de-datos.module';
-import { HealthModule } from './health/health.module';
-import { UsuariosModule } from './modules/usuarios/usuarios.module';
-import { RolesModule } from './modules/roles/roles.module';
-import { AuthModule } from './modules/auth/auth.module';
-import { TypeOrmModule } from '@nestjs/typeorm';
-import { Rol } from './modules/roles/rol.entity';
-import { Usuario } from './modules/usuarios/usuario.entity';
 import { SemillaService } from './config/semilla.service';
+import { HealthModule } from './health/health.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { EmpleadosModule } from './modules/empleados/empleados.module';
+import { RolesModule } from './modules/roles/roles.module';
+import { UsuariosModule } from './modules/usuarios/usuarios.module';
+import { Empleado } from './modules/empleados/empleado.entity';
+import { Rol } from './modules/roles/rol.entity';
 
 @Module({
     providers: [SemillaService],
@@ -21,10 +22,11 @@ import { SemillaService } from './config/semilla.service';
         }),
         BaseDeDatosModule,
         HealthModule,
+        EmpleadosModule,
         UsuariosModule,
         RolesModule,
         AuthModule,
-        TypeOrmModule.forFeature([Rol, Usuario])
+        TypeOrmModule.forFeature([Rol, Empleado])
     ]
 })
 export class AppModule {}

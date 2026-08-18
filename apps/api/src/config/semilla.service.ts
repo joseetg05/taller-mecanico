@@ -1,15 +1,19 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import * as bcrypt from 'bcryptjs';
+import { Empleado } from '../modules/empleados/empleado.entity';
 import { Rol } from '../modules/roles/rol.entity';
-import { Usuario } from '../modules/usuarios/usuario.entity';
+import { RolesService } from '../modules/roles/roles.service';
+import { UsuariosService } from '../modules/usuarios/usuarios.service';
 
 /**
- * Datos mínimos para poder entrar al sistema en una base vacía: los mismos que
- * siembra el mock del front (`apps/web/services/local/almacen.ts`).
+ * Datos mínimos para poder entrar al sistema en una base recién creada con
+ * `sql/01_TallerMecanico_Schema.sql`: los mismos que siembra el mock del front
+ * (`apps/web/services/local/almacen.ts`).
  *
- * Sólo corre si no hay roles cargados, así que nunca pisa datos existentes.
+ * Sólo corre si no hay roles cargados, así que nunca pisa datos existentes. Va por
+ * los servicios y no por SQL directo para que los permisos queden en `PermisosXRoles`
+ * con el mismo camino que usa la pantalla de roles.
  */
 @Injectable()
 export class SemillaService implements OnApplicationBootstrap {
@@ -17,7 +21,9 @@ export class SemillaService implements OnApplicationBootstrap {
 
     constructor(
         @InjectRepository(Rol) private readonly roles: Repository<Rol>,
-        @InjectRepository(Usuario) private readonly usuarios: Repository<Usuario>
+        @InjectRepository(Empleado) private readonly empleados: Repository<Empleado>,
+        private readonly rolesService: RolesService,
+        private readonly usuariosService: UsuariosService
     ) {}
 
     async onApplicationBootstrap(): Promise<void> {
@@ -25,37 +31,40 @@ export class SemillaService implements OnApplicationBootstrap {
             return;
         }
 
-        const administrador = await this.roles.save(
-            this.roles.create({
+        const administrador = await this.rolesService.crear({
+            nombre: 'Administrador',
+            descripcion: 'Acceso total al sistema',
+            pantallas: 'inicio/ver,usuarios/ver,usuarios/editar,roles/ver,roles/editar',
+            activo: true
+        });
+
+        await this.rolesService.crear({
+            nombre: 'Operador',
+            descripcion: 'Consulta de usuarios, sin edición',
+            pantallas: 'inicio/ver,usuarios/ver',
+            activo: true
+        });
+
+        // `Usuarios.EmpleadoID` es NOT NULL: primero la persona, después la cuenta.
+        const empleado = await this.empleados.save(
+            this.empleados.create({
+                identificacion: '000000000',
                 nombre: 'Administrador',
-                descripcion: 'Acceso total al sistema',
-                pantallas: 'inicio/ver,usuarios/ver,usuarios/editar,roles/ver,roles/editar',
+                correo: 'admin@taller.local',
+                puesto: 'Administración',
                 activo: true
             })
         );
 
-        await this.roles.save(
-            this.roles.create({
-                nombre: 'Operador',
-                descripcion: 'Consulta de usuarios, sin edición',
-                pantallas: 'inicio/ver,usuarios/ver',
-                activo: true
-            })
-        );
+        await this.usuariosService.crear({
+            usuario: 'admin',
+            correo: 'admin@taller.local',
+            contrasenia: 'admin123',
+            empleadoId: empleado.id,
+            rolId: administrador.id,
+            activo: true
+        });
 
-        if ((await this.usuarios.count()) === 0) {
-            await this.usuarios.save(
-                this.usuarios.create({
-                    usuario: 'admin',
-                    nombre: 'Administrador',
-                    correo: 'admin@taller.local',
-                    contrasenia: await bcrypt.hash('admin123', 10),
-                    rolId: administrador.id,
-                    activo: true
-                })
-            );
-        }
-
-        this.logger.log('Semilla aplicada: roles Administrador y Operador, usuario admin.');
+        this.logger.log('Semilla aplicada: empleado y usuario admin, roles Administrador y Operador.');
     }
 }

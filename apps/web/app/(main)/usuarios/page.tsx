@@ -13,8 +13,8 @@ import { Password } from 'primereact/password';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
-import { Rol, Usuario, UsuarioNuevo } from '@/types';
-import { ErrorDeNegocio, rolesService, usuariosService } from '../../../services';
+import { Empleado, Rol, Usuario, UsuarioNuevo } from '@/types';
+import { ErrorDeNegocio, empleadosService, rolesService, usuariosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
 
@@ -23,9 +23,9 @@ type Errores = Partial<Record<keyof Formulario, string>>;
 
 const FORMULARIO_VACIO: Formulario = {
     usuario: '',
-    nombre: '',
     correo: '',
     contrasenia: '',
+    empleadoId: 0,
     rolId: 0,
     activo: true
 };
@@ -35,6 +35,7 @@ const FORMATO_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UsuariosPage = () => {
     const [usuarios, setUsuarios] = useState<Usuario[]>([]);
     const [roles, setRoles] = useState<Rol[]>([]);
+    const [empleados, setEmpleados] = useState<Empleado[]>([]);
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
 
@@ -56,9 +57,10 @@ const UsuariosPage = () => {
         setCargando(true);
 
         try {
-            const [listaUsuarios, listaRoles] = await Promise.all([usuariosService.listar(), rolesService.listar()]);
+            const [listaUsuarios, listaRoles, listaEmpleados] = await Promise.all([usuariosService.listar(), rolesService.listar(), empleadosService.listar()]);
             setUsuarios(listaUsuarios);
             setRoles(listaRoles);
+            setEmpleados(listaEmpleados);
         } catch (error) {
             mostrarError(error);
         } finally {
@@ -94,9 +96,9 @@ const UsuariosPage = () => {
         // La contraseña nunca se precarga: vacía significa "no cambiar".
         setFormulario({
             usuario: usuario.usuario,
-            nombre: usuario.nombre,
             correo: usuario.correo,
             contrasenia: '',
+            empleadoId: usuario.empleadoId,
             rolId: usuario.rolId,
             activo: usuario.activo
         });
@@ -122,8 +124,8 @@ const UsuariosPage = () => {
             nuevos.usuario = 'El usuario es obligatorio.';
         }
 
-        if (!formulario.nombre.trim()) {
-            nuevos.nombre = 'El nombre es obligatorio.';
+        if (!formulario.empleadoId) {
+            nuevos.empleadoId = 'Seleccioná un empleado.';
         }
 
         if (!formulario.correo.trim()) {
@@ -158,9 +160,9 @@ const UsuariosPage = () => {
         try {
             const datos: Formulario = {
                 usuario: formulario.usuario.trim(),
-                nombre: formulario.nombre.trim(),
                 correo: formulario.correo.trim(),
                 contrasenia: formulario.contrasenia,
+                empleadoId: formulario.empleadoId,
                 rolId: formulario.rolId,
                 activo: formulario.activo
             };
@@ -318,7 +320,8 @@ const UsuariosPage = () => {
                         responsiveLayout="scroll"
                     >
                         <Column field="usuario" header="Usuario" sortable />
-                        <Column field="nombre" header="Nombre" sortable />
+                        {/* `Usuarios` no tiene columna de nombre: la API lo trae de `Empleados.Nombre`. */}
+                        <Column field="nombre" header="Empleado" sortable />
                         <Column field="correo" header="Correo" sortable />
                         <Column header="Rol" sortable sortField="rolId" body={(usuario: Usuario) => nombreDelRol(usuario.rolId)} />
                         <Column header="Estado" sortable sortField="activo" body={columnaEstado} style={{ width: '8rem' }} />
@@ -334,9 +337,20 @@ const UsuariosPage = () => {
                             </div>
 
                             <div className="field col-12 md:col-6">
-                                <label htmlFor="nombre">Nombre{obligatorio}</label>
-                                <InputText id="nombre" value={formulario.nombre} onChange={(e) => cambiar('nombre', e.target.value)} className={claseCampo('nombre')} disabled={soloLectura} />
-                                {mensaje('nombre')}
+                                <label htmlFor="empleado">Empleado{obligatorio}</label>
+                                <Dropdown
+                                    inputId="empleado"
+                                    value={formulario.empleadoId}
+                                    options={empleados}
+                                    optionLabel="nombre"
+                                    optionValue="id"
+                                    onChange={(e) => cambiar('empleadoId', e.value)}
+                                    placeholder="Seleccioná un empleado"
+                                    filter
+                                    className={claseCampo('empleadoId')}
+                                    disabled={soloLectura}
+                                />
+                                {mensaje('empleadoId')}
                             </div>
 
                             <div className="field col-12">

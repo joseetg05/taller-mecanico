@@ -1,4 +1,4 @@
-import { Rol, Usuario } from '@/types';
+import { Empleado, Rol, Usuario } from '@/types';
 import { TODAS_LAS_CLAVES, nivelesACsv, pantallasACsv } from '../../data/pantallas';
 
 /**
@@ -8,6 +8,13 @@ import { TODAS_LAS_CLAVES, nivelesACsv, pantallasACsv } from '../../data/pantall
 
 export const CLAVE_USUARIOS = 'taller.usuarios';
 export const CLAVE_ROLES = 'taller.roles';
+export const CLAVE_EMPLEADOS = 'taller.empleados';
+
+/**
+ * Lo que se guarda de un usuario. `nombre` queda afuera a propósito: igual que en la
+ * base, vive en `Empleados.Nombre` y se resuelve al leer (ver `usuariosLocal`).
+ */
+export type UsuarioAlmacenado = Omit<Usuario, 'nombre'>;
 
 const ROLES_SEMILLA: Rol[] = [
     {
@@ -26,13 +33,34 @@ const ROLES_SEMILLA: Rol[] = [
     }
 ];
 
-const USUARIOS_SEMILLA: Usuario[] = [
+const EMPLEADOS_SEMILLA: Empleado[] = [
+    {
+        id: 1,
+        identificacion: '000000000',
+        nombre: 'Administrador',
+        correo: 'admin@taller.local',
+        telefono: null,
+        puesto: 'Administración',
+        activo: true
+    },
+    {
+        id: 2,
+        identificacion: '111111111',
+        nombre: 'Mecánico de prueba',
+        correo: 'mecanico@taller.local',
+        telefono: null,
+        puesto: 'Mecánico',
+        activo: true
+    }
+];
+
+const USUARIOS_SEMILLA: UsuarioAlmacenado[] = [
     {
         id: 1,
         usuario: 'admin',
-        nombre: 'Administrador',
         correo: 'admin@taller.local',
         contrasenia: 'admin123',
+        empleadoId: 1,
         rolId: 1,
         activo: true
     }
@@ -72,8 +100,11 @@ function escribir<T>(clave: string, datos: T[]): void {
     window.localStorage.setItem(clave, JSON.stringify(datos));
 }
 
-export const leerUsuarios = () => leer<Usuario>(CLAVE_USUARIOS, USUARIOS_SEMILLA);
-export const escribirUsuarios = (usuarios: Usuario[]) => escribir(CLAVE_USUARIOS, usuarios);
+export const leerUsuarios = () => leer<UsuarioAlmacenado>(CLAVE_USUARIOS, USUARIOS_SEMILLA);
+export const escribirUsuarios = (usuarios: UsuarioAlmacenado[]) => escribir(CLAVE_USUARIOS, usuarios);
+
+/** Sólo lectura: el alta de empleados no es parte de este módulo. */
+export const leerEmpleados = () => leer<Empleado>(CLAVE_EMPLEADOS, EMPLEADOS_SEMILLA);
 
 export const leerRoles = () => leer<Rol>(CLAVE_ROLES, ROLES_SEMILLA);
 export const escribirRoles = (roles: Rol[]) => escribir(CLAVE_ROLES, roles);
@@ -91,5 +122,6 @@ export function demora<T>(valor: T): Promise<T> {
 /** Borra los datos y vuelve a la semilla. Útil durante el desarrollo. */
 export function reiniciarDatos(): void {
     escribir(CLAVE_ROLES, ROLES_SEMILLA);
+    escribir(CLAVE_EMPLEADOS, EMPLEADOS_SEMILLA);
     escribir(CLAVE_USUARIOS, USUARIOS_SEMILLA);
 }
