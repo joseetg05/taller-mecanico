@@ -1,0 +1,219 @@
+# Contexto de desarrollo — Taller Mecánico
+
+> Documento de arranque para retomar el desarrollo. Resume el estado real del código,
+> las convenciones acordadas y las trampas ya encontradas.
+> Fuentes de verdad: `docs/CONTEXTO.MD` (requerimientos y casos de uso),
+> `docs/Examen 3 bd 2-2026 (1).pdf` (enunciado oficial) y
+> `sql/01_TallerMecanico_Schema.sql` (DDL).
+
+---
+
+## 1. Reparto del trabajo
+
+El proyecto es de **2 personas**:
+
+- **Base de datos** (la otra persona): el DDL, los índices, los procedimientos y los datos
+  de prueba. Milestone *Fase 0*.
+- **Código** (nosotros): frontend, API y todo lo demás.
+
+**Regla de convivencia: el DDL lo manda el script.** `sql/01_TallerMecanico_Schema.sql` es la
+única fuente de verdad del esquema; la API mapea contra él y **nunca** lo modifica.
+Por eso `synchronize` está **fijo en `false`** y ya no existe la variable `DB_SYNCHRONIZE`
+(issue #147, hecho): no hay forma de encenderlo por configuración.
+
+**Los procedimientos almacenados son nuestros.** Se acordó que cada tiquete crea los suyos, así
+que las transacciones de ventas, compras, inventario y facturación viven dentro de los SPs que
+escribimos nosotros, no en el trabajo de base de datos. El tiquete #19, que era el dedicado a
+procedimientos, quedó cerrado por este patrón.
+
+---
+
+## 2. Estado real del código
+
+### Monorepo
+
+```
+apps/
+  web/   Next.js 13 (App Router) + PrimeReact + TypeScript
+  api/   NestJS 11 + TypeORM + SQL Server
+sql/     schema oficial (lo mantiene la otra persona)
+docs/    requerimientos, enunciado, plantilla de tiquetes
+```
+
+### Lo que YA funciona
+
+- **Frontend**: shell de layout, login, guardas por ruta, menú filtrado por permisos, y los
+  módulos de **Usuarios** y **Roles** completos (lista + diálogo de alta/edición/borrado).
+- **API**: scaffold NestJS con config tipada, `ValidationPipe` global, CORS, filtro de errores
+  unificado, `GET /api/health`, CRUD de usuarios y roles, `GET /api/empleados` y
+  `POST /api/auth/login` con bcrypt. Las entidades mapean al schema oficial (#147).
+- **Doble modo de datos**: el front funciona contra la API **o** contra un mock en
+  `localStorage`, según `NEXT_PUBLIC_API_URL`.
+
+### Lo que NO cumple el enunciado todavía
+
+Esto es lo importante: **el modelo de permisos actual está mal** respecto al schema oficial.
+
+| Schema oficial | Lo implementado | Issue |
+|---|---|---|
+| `RolesXUsuarios` (N:M) — RF-009 pide uno o varios roles | la tabla ya se usa, pero la UI asigna **un solo rol** | #24 |
+| Tabla `Permisos` + `PermisosXRoles` — RF-014, mínimo 30 permisos | las tablas ya se usan; falta el catálogo de 30 y su pantalla | #22, #23 |
+| `Usuarios.EmpleadoID NOT NULL` | hecho: se elige empleado al crear el usuario | ~~#147~~ |
+| `Usuarios` sin columna de nombre (vive en `Empleados.Nombre`) | hecho: la API lo resuelve desde `Empleados` | ~~#147~~ |
+| Endpoints protegidos | **la API está abierta**: sin JWT ni guard | #25 |
+
+---
+
+## 3. Arquitectura que hay que respetar
+
+### La capa de datos del frontend
+
+```
+services/
+  contratos.ts    interfaces UsuariosService / RolesService / EmpleadosService + ErrorDeNegocio
+  index.ts        elige implementación según NEXT_PUBLIC_API_URL
+  local/          localStorage + semilla   ← modo mock
+  api/            fetch contra NestJS      ← modo real
+```
+
+**Las pantallas importan siempre desde `services/`**, nunca de `local/` o `api/` directo.
+Todos los métodos son `async` aunque `localStorage` sea síncrono: si no, conectar la API
+obligaría a tocar cada componente.
+
+Sin `NEXT_PUBLIC_API_URL` el front usa el mock y no necesita ni base ni API. Eso permite
+desarrollar pantallas sin depender del avance de la base de datos.
+
+### El contrato de errores
+
+El filtro de la API devuelve `{ statusCode, message, path, timestamp }`, con `message` como
+string o array. Es exactamente lo que parsea `apps/web/services/api/cliente.ts`, así que un
+error de negocio del backend llega al toast del front **sin adaptador**. Mantenerlo así.
+
+### Permisos
+
+Hoy: `data/pantallas.ts` define módulos con nivel (`ninguno` / `lectura` / `edicion`) y el rol
+expone un CSV tipo `usuarios/ver,usuarios/editar`. `usePermisos` lee del contexto de sesión y
+`layout/GuardaDeAcceso.tsx` protege el layout principal.
+
+Ese CSV **ya no es una columna**: `Roles` no tiene campo `pantallas`. Desde #147 el servicio lo
+arma leyendo `PermisosXRoles` → `Permisos.Nombre`, y al guardar hace el camino inverso (las
+claves que todavía no están en el catálogo se dan de alta al vuelo). Es un puente deliberado
+para no romper la pantalla actual mientras llegan #22 y #23; el contrato HTTP no cambió.
+
+**Esto se reescribe completo en #23.** No invertir en mejorarlo: migra a `PermisosXRoles`.
+
+La guarda del front es **de experiencia de usuario, no de seguridad**: los datos están en el
+cliente. La autorización real la tiene que imponer la API (#25).
+
+---
+
+## 4. Convenciones
+
+- **Idioma del dominio en español**, incluidos nombres de campos, rutas y variables:
+  `usuarios`, `roles`, `pantallas`, `contrasenia`, `cargando`, `guardando`.
+- **Una pantalla por módulo**: alta, edición y borrado viven en un diálogo dentro de la lista.
+  No se crean rutas `/registrar` separadas.
+- **Los procedimientos almacenados van con su tiquete, nunca en uno aparte.** Convención
+  `sp_<Entidad>_<Operacion>` (uno por operación), versionados en `sql/procedimientos/<modulo>.sql`.
+  El ORM no emite `INSERT`, `UPDATE` ni `DELETE` directos: toda escritura pasa por un SP, y el que
+  toca varias tablas maneja su propia transacción con `ROLLBACK`. Detalle en
+  `docs/plantilla-tiquetes.md`.
+- **Formato de tiquetes**: `docs/plantilla-tiquetes.md`. Historia de Usuario, Ruta,
+  6 criterios de aceptación con los mensajes literales entre comillas, y Estimación.
+  El título lleva el código de trazabilidad: `[USR-04] ...`.
+- **Flujo de trabajo**: un branch por tiquete → revisión → PR → la persona dueña mergea.
+  Nada se commitea directo a `main`.
+- **En git no se sube nada relacionado con la herramienta de IA** (ni en commits ni en PRs).
+
+---
+
+## 5. Trampas ya encontradas
+
+Errores que costaron tiempo. No repetirlos.
+
+1. **No correr `npm run build` con el dev server levantado.** Ambos escriben en `.next` y el
+   dev server queda roto (`Cannot find module './undefined'`). Además, matar el dev server
+   deja *workers huérfanos* que provocan un bucle de recargas. Receta:
+   `pkill -f "next dev"; rm -rf apps/web/.next; npm run dev`.
+2. **`ON DELETE RESTRICT` no existe en SQL Server.** El equivalente es `NO ACTION`. Con
+   `RESTRICT` la API ni siquiera arranca.
+3. **No esparcir la entidad en el formulario.** `{...usuario}` arrastra el `id`, y el
+   `whitelist` del `ValidationPipe` responde `400 property id should not exist`. Hay que armar
+   el payload campo por campo. Rompió toda la edición de usuarios.
+4. **El mock es más permisivo que la API.** Un flujo que anda contra `localStorage` puede
+   fallar contra HTTP. Probar siempre en el modo que se va a entregar.
+5. **SQL Server no distingue mayúsculas en los identificadores.** La entidad `usuarios` apunta
+   a la misma tabla que `Usuarios`: con `synchronize: true` TypeORM puede alterar la tabla de
+   la otra persona. Por eso `synchronize` está fijo en `false` y no es configurable.
+6. **`NEXT_PUBLIC_*` se incrusta al compilar.** Agregar o sacar `.env.local` no cambia de modo
+   solo: hay que reiniciar el dev server o se sigue probando contra el modo anterior.
+7. **Relación N:M y borrado.** Antes de borrar un usuario o un rol hay que vaciar su lado de
+   `RolesXUsuarios` / `PermisosXRoles`; si no, la llave foránea rechaza el `DELETE`.
+
+---
+
+## 6. Comandos
+
+```bash
+npm install            # desde la raíz (workspaces)
+
+npm run dev            # frontend  -> http://localhost:3000
+npm run db:up          # SQL Server en Docker
+# y después, una sola vez, cargar el esquema oficial (ya no lo crea TypeORM):
+docker cp sql/01_TallerMecanico_Schema.sql taller-sqlserver:/tmp/schema.sql
+docker exec taller-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+  -S localhost -U sa -P 'Taller_2026!' -C -i /tmp/schema.sql
+npm run api:dev        # API       -> http://localhost:3001/api
+
+npm run build          # build del front  (bajar el dev server antes)
+npm run api:build      # build de la API
+cd apps/web && npm run lint && npx tsc --noEmit
+```
+
+Semilla del mock y de la API: **admin / admin123**. La API sólo siembra si la tabla `Roles`
+está vacía, así que nunca pisa datos de la otra persona.
+
+Para trabajar contra la API, en `apps/web/.env.local`:
+`NEXT_PUBLIC_API_URL=http://localhost:3001/api` (sin esa variable, modo mock).
+
+---
+
+## 7. Próximos pasos
+
+Orden acordado. Cada uno depende del anterior:
+
+```
+#147  Mapear entidades al schema oficial + Empleados   ← HECHO
+  ↓
+#22   Catálogo de permisos (tabla Permisos, 30 semilla)
+  ↓
+#23   Asignar permisos a rol (PermisosXRoles)   ← reescribe data/pantallas.ts
+  ↓
+#24   Roles N:M por usuario (RolesXUsuarios)
+  ↓
+#25   Guard de autorización en la API
+```
+
+Dos advertencias:
+
+- **#23 rompe el modelo de permisos actual** (`data/pantallas.ts`, `usePermisos`,
+  `GuardaDeAcceso`). Hacerlo de una sola pasada, no en dos.
+- **#25 va junto con los anteriores, no después.** Si la API queda abierta mientras se migra,
+  se prueba con permisos que el servidor todavía no valida y los bugs aparecen tarde.
+
+En paralelo, sin depender de la base: el **frontend en modo mock** de la Fase 2
+(clientes y vehículos), issues #40 a #48.
+
+---
+
+## 8. El tablero
+
+Repo: `joseetg05/taller-mecanico` · Project #2 *Taller Mecánico - Kanban* · 133 issues abiertos.
+
+Milestones por fase: Fase 0 (base de datos) → Fases 1 a 9 → Cierre (entregables y pruebas).
+Labels por tipo (`frontend`, `backend`, `base-de-datos`, `documentacion`, `pruebas`,
+`seguridad`), por módulo y por prioridad.
+
+**Ojo con la Fase 0**: `sql/01_TallerMecanico_Schema.sql` todavía no está en git y trae la
+contraseña del servidor en el encabezado. Hay que limpiarla **antes** del primer commit
+(issue #21), porque después queda en el historial.

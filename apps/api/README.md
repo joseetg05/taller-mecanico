@@ -83,8 +83,9 @@ claro a propósito).
   ya espera `apps/web/services/api/cliente.ts`.
 - `GET /api/health` responde **200 aunque la base esté caída**, informando su estado en
   `baseDeDatos`. Sirve para distinguir "la API no está" de "la base no está".
-- `DB_SYNCHRONIZE` crea y actualiza las tablas al arrancar. Está bien en desarrollo, **nunca en
-  producción**: puede alterar tablas con datos reales. Ahí van migraciones.
+- **TypeORM nunca modifica el esquema**: `synchronize` está fijo en `false` y no hay variable de
+  entorno que lo encienda. El DDL lo define `sql/01_TallerMecanico_Schema.sql`, que mantiene la
+  otra persona del equipo; la API sólo mapea contra él.
 
 ## Conectar el frontend
 

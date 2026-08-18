@@ -11,7 +11,7 @@ export class CrearRolDto {
     @MaxLength(200)
     descripcion: string;
 
-    /** CSV de permisos: `usuarios/ver,usuarios/editar`. */
+    /** CSV de permisos: `usuarios/consultar,usuarios/modificar`. */
     @IsString()
     @IsNotEmpty({ message: 'Asigná acceso a al menos un módulo.' })
     @MaxLength(1000)

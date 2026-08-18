@@ -9,6 +9,34 @@ export interface Rol {
     activo: boolean;
 }
 
+/** Tabla `Permisos`: el catálogo de acciones que un rol puede tener otorgadas. */
+export interface Permiso {
+    id: number;
+    /** Clave con formato `modulo/accion`, ej. `usuarios/modificar`. */
+    nombre: string;
+    descripcion: string;
+    modulo: string;
+    activo: boolean;
+}
+
+export type PermisoNuevo = Omit<Permiso, 'id'>;
+
+/** Filtros del listado de permisos. Los resuelve `sp_Permisos_Listar` en la base. */
+export interface ConsultaPermisos {
+    busqueda?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    orden?: string;
+}
+
+/** Página devuelta por `GET /api/permisos`: la grilla pagina contra el servidor. */
+export interface PaginaDePermisos {
+    items: Permiso[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+}
+
 /** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
 export interface Empleado {
     id: number;

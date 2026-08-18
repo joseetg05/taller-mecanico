@@ -58,8 +58,10 @@ export const configuracion = (): Configuracion => {
             base: process.env.DB_NAME ?? 'taller_mecanico',
             cifrado: booleano(process.env.DB_ENCRYPT, false),
             confiarEnCertificado: booleano(process.env.DB_TRUST_SERVER_CERTIFICATE, true),
-            // Por defecto apagado, y sólo se puede encender a mano fuera de producción.
-            sincronizar: entorno !== 'production' && booleano(process.env.DB_SYNCHRONIZE, false)
+            // Siempre apagado y sin variable de entorno que lo encienda: el DDL lo define
+            // `sql/01_TallerMecanico_Schema.sql`, que mantiene la otra persona del equipo.
+            // Dejarlo configurable permitía alterarle las tablas a la base compartida.
+            sincronizar: false
         }
     };
 };

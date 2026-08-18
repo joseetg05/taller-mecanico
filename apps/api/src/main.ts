@@ -20,7 +20,10 @@ async function bootstrap(): Promise<void> {
             // Descarta propiedades no declaradas en el DTO en vez de persistirlas.
             whitelist: true,
             forbidNonWhitelisted: true,
-            transform: true
+            transform: true,
+            // Un mensaje por campo: si falta el valor no se suman los errores de
+            // formato encima del 'Debe completar los campos obligatorios.'
+            stopAtFirstError: true
         })
     );
 

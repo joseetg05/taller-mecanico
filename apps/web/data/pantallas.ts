@@ -7,10 +7,15 @@
  * El rol guarda sus permisos en UN SOLO campo separado por coma, con una clave
  * por nivel otorgado:
  *
- *     usuarios/ver,usuarios/editar,roles/ver
+ *     usuarios/consultar,usuarios/modificar,roles/consultar
  *
- * `edicion` siempre implica `ver`, así que se persisten las dos claves: cualquier
- * guarda que pregunte por `ver` funciona sin conocer la jerarquía.
+ * Las claves son las del catálogo real de la tabla `Permisos`
+ * (`apps/api/src/config/catalogo-permisos.ts`): `consultar` para lectura y
+ * `modificar` para edición. Así el CSV que viaja al back se resuelve contra
+ * permisos ya sembrados y no se dan de alta claves fuera de catálogo.
+ *
+ * `edicion` siempre implica `consultar`, así que se persisten las dos claves:
+ * cualquier guarda que pregunte por lectura funciona sin conocer la jerarquía.
  */
 
 export type NivelAcceso = 'ninguno' | 'lectura' | 'edicion';
@@ -29,7 +34,8 @@ export interface Modulo {
 export const MODULOS: Modulo[] = [
     { modulo: 'inicio', etiqueta: 'Dashboard', ruta: '/', permiteEdicion: false },
     { modulo: 'usuarios', etiqueta: 'Usuarios', ruta: '/usuarios', permiteEdicion: true },
-    { modulo: 'roles', etiqueta: 'Roles y permisos', ruta: '/roles', permiteEdicion: true }
+    { modulo: 'roles', etiqueta: 'Roles y permisos', ruta: '/roles', permiteEdicion: true },
+    { modulo: 'permisos', etiqueta: 'Catálogo de permisos', ruta: '/permisos', permiteEdicion: true }
 ];
 
 /** Opciones del selector de nivel en la pantalla de roles. */
@@ -39,8 +45,8 @@ export const NIVELES: { valor: NivelAcceso; etiqueta: string }[] = [
     { valor: 'edicion', etiqueta: 'Edición' }
 ];
 
-export const claveVer = (modulo: string) => `${modulo}/ver`;
-export const claveEditar = (modulo: string) => `${modulo}/editar`;
+export const claveVer = (modulo: string) => `${modulo}/consultar`;
+export const claveEditar = (modulo: string) => `${modulo}/modificar`;
 
 export const buscarModulo = (modulo: string) => MODULOS.find((item) => item.modulo === modulo);
 

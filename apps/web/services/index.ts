@@ -1,8 +1,10 @@
-import { EmpleadosService, RolesService, UsuariosService } from './contratos';
+import { EmpleadosService, PermisosService, RolesService, UsuariosService } from './contratos';
 import { empleadosApi } from './api/empleadosApi';
+import { permisosApi } from './api/permisosApi';
 import { rolesApi } from './api/rolesApi';
 import { usuariosApi } from './api/usuariosApi';
 import { empleadosLocal } from './local/empleadosLocal';
+import { permisosLocal } from './local/permisosLocal';
 import { rolesLocal } from './local/rolesLocal';
 import { usuariosLocal } from './local/usuariosLocal';
 
@@ -18,6 +20,7 @@ export const usaApi = Boolean(process.env.NEXT_PUBLIC_API_URL);
 export const usuariosService: UsuariosService = usaApi ? usuariosApi : usuariosLocal;
 export const rolesService: RolesService = usaApi ? rolesApi : rolesLocal;
 export const empleadosService: EmpleadosService = usaApi ? empleadosApi : empleadosLocal;
+export const permisosService: PermisosService = usaApi ? permisosApi : permisosLocal;
 
 export { ErrorDeNegocio } from './contratos';
-export type { EmpleadosService, RolesService, UsuariosService } from './contratos';
+export type { EmpleadosService, PermisosService, RolesService, UsuariosService } from './contratos';

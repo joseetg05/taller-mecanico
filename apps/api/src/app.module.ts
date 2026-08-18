@@ -7,9 +7,11 @@ import { SemillaService } from './config/semilla.service';
 import { HealthModule } from './health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { EmpleadosModule } from './modules/empleados/empleados.module';
+import { PermisosModule } from './modules/permisos/permisos.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { UsuariosModule } from './modules/usuarios/usuarios.module';
 import { Empleado } from './modules/empleados/empleado.entity';
+import { Permiso } from './modules/permisos/permiso.entity';
 import { Rol } from './modules/roles/rol.entity';
 
 @Module({
@@ -25,8 +27,9 @@ import { Rol } from './modules/roles/rol.entity';
         EmpleadosModule,
         UsuariosModule,
         RolesModule,
+        PermisosModule,
         AuthModule,
-        TypeOrmModule.forFeature([Rol, Empleado])
+        TypeOrmModule.forFeature([Rol, Empleado, Permiso])
     ]
 })
 export class AppModule {}

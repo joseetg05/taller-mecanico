@@ -1,4 +1,4 @@
-import { Empleado, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { ConsultaPermisos, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -28,6 +28,18 @@ export interface RolesService {
     obtener(id: number): Promise<Rol | null>;
     crear(datos: RolNuevo): Promise<Rol>;
     actualizar(id: number, cambios: Partial<RolNuevo>): Promise<Rol>;
+    eliminar(id: number): Promise<void>;
+}
+
+/**
+ * Catálogo de permisos (#22). `listar` devuelve una página, no la lista completa:
+ * la búsqueda, el orden y la paginación se resuelven en la base (RF-078).
+ */
+export interface PermisosService {
+    listar(consulta?: ConsultaPermisos): Promise<PaginaDePermisos>;
+    obtener(id: number): Promise<Permiso | null>;
+    crear(datos: PermisoNuevo): Promise<Permiso>;
+    actualizar(id: number, cambios: Partial<PermisoNuevo>): Promise<Permiso>;
     eliminar(id: number): Promise<void>;
 }
 
