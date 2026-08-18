@@ -39,17 +39,19 @@ export class SemillaService implements OnApplicationBootstrap {
             return;
         }
 
+        // Acceso total es el catálogo completo: si mañana se agrega un permiso, el rol
+        // Administrador de una base nueva lo tiene sin tocar esta lista.
         const administrador = await this.rolesService.crear({
             nombre: 'Administrador',
             descripcion: 'Acceso total al sistema',
-            pantallas: 'inicio/consultar,usuarios/consultar,usuarios/modificar,roles/consultar,roles/modificar,permisos/consultar,permisos/modificar',
+            permisos: CATALOGO_PERMISOS.map((permiso) => permiso.nombre),
             activo: true
         });
 
         await this.rolesService.crear({
             nombre: 'Operador',
             descripcion: 'Consulta de usuarios, sin edición',
-            pantallas: 'inicio/consultar,usuarios/consultar',
+            permisos: ['inicio/consultar', 'usuarios/consultar'],
             activo: true
         });
 

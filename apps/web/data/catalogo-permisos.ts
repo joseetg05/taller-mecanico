@@ -4,7 +4,7 @@
  * `localStorage`: contra la API real los permisos vienen de la tabla `Permisos`.
  *
  * Si se agrega un permiso allá, se agrega acá. Son las mismas claves
- * `modulo/accion` que consume `data/pantallas.ts`.
+ * `modulo/accion` que consume `data/permisos.ts`.
  */
 export interface PermisoDeCatalogo {
     nombre: string;

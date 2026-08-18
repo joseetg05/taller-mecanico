@@ -1,7 +1,6 @@
 import { ConsultaPermisos, PaginaDePermisos, Permiso, PermisoNuevo } from '@/types';
 import { ErrorDeNegocio, PermisosService } from '../contratos';
 import { demora, escribirPermisos, leerPermisos, leerRoles, siguienteId } from './almacen';
-import { csvAPantallas } from '../../data/pantallas';
 
 const normalizar = (texto: string) => texto.trim().toLowerCase();
 
@@ -25,9 +24,9 @@ function validarNombreLibre(permisos: Permiso[], nombre: string, idAExcluir?: nu
     }
 }
 
-/** Cuántos roles tienen la clave del permiso en su CSV: equivale a `PermisosXRoles`. */
+/** Cuántos roles tienen la clave otorgada: equivale a contar en `PermisosXRoles`. */
 function rolesQueLoUsan(nombre: string): number {
-    return leerRoles().filter((rol) => csvAPantallas(rol.pantallas).includes(nombre)).length;
+    return leerRoles().filter((rol) => rol.permisos.includes(nombre)).length;
 }
 
 export const permisosLocal: PermisosService = {

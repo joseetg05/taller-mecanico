@@ -4,9 +4,9 @@ import AppMenuitem from './AppMenuitem';
 import { MenuProvider } from './context/menucontext';
 import { useSesion } from './context/sesioncontext';
 import { AppMenuItem } from '@/types';
-import { puedeVer } from '../data/pantallas';
+import { puedeVer } from '../data/permisos';
 
-/** Cada entrada declara el módulo que la habilita; ver `data/pantallas.ts`. */
+/** Cada entrada declara el módulo que la habilita; ver `data/permisos.ts`. */
 interface EntradaDelMenu extends AppMenuItem {
     modulo?: string;
     items?: EntradaDelMenu[];
@@ -33,7 +33,7 @@ const AppMenu = () => {
     // Se ocultan las entradas sin permiso de lectura y los grupos que quedan vacíos.
     const model = MENU.map((grupo) => ({
         ...grupo,
-        items: grupo.items?.filter((item) => !item.modulo || puedeVer(rol?.pantallas, item.modulo))
+        items: grupo.items?.filter((item) => !item.modulo || puedeVer(rol?.permisos, item.modulo))
     })).filter((grupo) => grupo.items && grupo.items.length > 0);
 
     return (

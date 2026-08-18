@@ -1,0 +1,117 @@
+/**
+ * Modelo de permisos del front.
+ *
+ * Un rol tiene una lista explícita de claves del catálogo (`Permisos.Nombre`), con
+ * formato `modulo/accion`:
+ *
+ *     ['inicio/consultar', 'usuarios/modificar', 'citas/cancelar']
+ *
+ * No hay niveles. El modelo anterior de tres niveles por módulo (sin acceso / solo
+ * lectura / edición) sólo podía expresar `modulo/consultar` y `modulo/modificar`, así
+ * que dejaba fuera de la interfaz 20 de los 43 permisos del catálogo (`citas/cancelar`,
+ * `diagnosticos/aprobar`, `ventas/anular`...). Ahora la pantalla de roles marca
+ * casillas sobre el catálogo real y acá sólo se pregunta por claves concretas.
+ *
+ * El catálogo vive en la base: este archivo NO lo enumera. Lo único que enumera son
+ * los módulos que tienen pantalla propia, porque de eso depende el menú y la guarda de
+ * rutas.
+ */
+
+export interface Modulo {
+    /** Prefijo de las claves de permiso del módulo. */
+    modulo: string;
+    /** Título en el menú y en el diálogo de roles. */
+    etiqueta: string;
+    /** Ruta de Next.js que protege el módulo. */
+    ruta: string;
+}
+
+/** Módulos con pantalla construida. El catálogo de permisos cubre bastantes más. */
+export const MODULOS: Modulo[] = [
+    { modulo: 'inicio', etiqueta: 'Dashboard', ruta: '/' },
+    { modulo: 'usuarios', etiqueta: 'Usuarios', ruta: '/usuarios' },
+    { modulo: 'roles', etiqueta: 'Roles y permisos', ruta: '/roles' },
+    { modulo: 'permisos', etiqueta: 'Catálogo de permisos', ruta: '/permisos' }
+];
+
+/**
+ * Nombre legible de cada módulo del catálogo, para agrupar el diálogo de roles.
+ *
+ * Un módulo que todavía no esté acá no rompe nada: `etiquetaDeModulo` cae en el propio
+ * prefijo capitalizado. La lista se completa a medida que se agregan permisos.
+ */
+const ETIQUETAS_DE_MODULO: Record<string, string> = {
+    inicio: 'Inicio',
+    usuarios: 'Usuarios',
+    roles: 'Roles',
+    permisos: 'Permisos',
+    clientes: 'Clientes',
+    vehiculos: 'Vehículos',
+    citas: 'Citas',
+    diagnosticos: 'Diagnósticos',
+    ordenes: 'Órdenes de trabajo',
+    inventario: 'Inventario',
+    compras: 'Compras',
+    ventas: 'Ventas',
+    facturas: 'Facturas',
+    pagos: 'Pagos',
+    reportes: 'Reportes'
+};
+
+export const etiquetaDeModulo = (modulo: string): string => ETIQUETAS_DE_MODULO[modulo] ?? modulo.charAt(0).toUpperCase() + modulo.slice(1);
+
+/** `usuarios/modificar` -> `usuarios`. */
+export const moduloDeClave = (clave: string): string => clave.split('/')[0] ?? '';
+
+/** `usuarios/modificar` -> `modificar`. */
+export const accionDeClave = (clave: string): string => clave.split('/')[1] ?? '';
+
+export const claveConsultar = (modulo: string) => `${modulo}/consultar`;
+export const claveModificar = (modulo: string) => `${modulo}/modificar`;
+
+export const buscarModulo = (modulo: string) => MODULOS.find((item) => item.modulo === modulo);
+
+/**
+ * Módulo que corresponde a una ruta. Prefiere el match exacto y si no, la ruta más
+ * específica que sea prefijo (ej. `/usuarios` cuando se navega a `/usuarios/8`).
+ * `/` queda fuera del match por prefijo porque capturaría todo.
+ */
+export function moduloDeRuta(ruta: string): Modulo | undefined {
+    const exacto = MODULOS.find((item) => item.ruta === ruta);
+
+    if (exacto) {
+        return exacto;
+    }
+
+    return MODULOS.filter((item) => item.ruta !== '/' && ruta.startsWith(`${item.ruta}/`)).sort((a, b) => b.ruta.length - a.ruta.length)[0];
+}
+
+/** Claves de un rol, tolerando el nulo mientras se resuelve la sesión. */
+export const clavesDelRol = (permisos?: string[] | null): string[] => permisos ?? [];
+
+export const tienePermiso = (permisos: string[] | null | undefined, clave: string): boolean => clavesDelRol(permisos).includes(clave);
+
+/**
+ * Lectura y edición de un módulo, para las guardas y los botones de las pantallas.
+ *
+ * `modificar` no implica `consultar`: las dos claves se otorgan por separado en el
+ * catálogo, así que la pantalla de roles marca las dos cuando corresponde y acá no se
+ * infiere ninguna jerarquía.
+ */
+export const puedeVer = (permisos: string[] | null | undefined, modulo: string) => tienePermiso(permisos, claveConsultar(modulo));
+export const puedeEditar = (permisos: string[] | null | undefined, modulo: string) => tienePermiso(permisos, claveModificar(modulo));
+
+/**
+ * Sin estas dos claves nadie puede volver a repartir accesos: son las que protege el
+ * criterio 5 cuando alguien edita su propio rol.
+ */
+export const CLAVES_DE_ADMINISTRACION = [claveModificar('roles'), claveModificar('permisos')];
+
+/**
+ * Orden estable de las claves: por módulo y dentro por acción, alfabético. Dos
+ * ediciones equivalentes producen exactamente la misma lista, así que comparar dos
+ * roles o mostrar sus permisos no depende del orden en que se marcaron las casillas.
+ */
+export function ordenarClaves(claves: string[]): string[] {
+    return Array.from(new Set(claves.map((clave) => clave.trim()).filter(Boolean))).sort((a, b) => moduloDeClave(a).localeCompare(moduloDeClave(b)) || accionDeClave(a).localeCompare(accionDeClave(b)));
+}

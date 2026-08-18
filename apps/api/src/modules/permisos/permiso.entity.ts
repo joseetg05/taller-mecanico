@@ -2,12 +2,11 @@ import { Column, Entity, ManyToMany, PrimaryGeneratedColumn } from 'typeorm';
 import { Rol } from '../roles/rol.entity';
 
 /**
- * Tabla `Permisos` del schema oficial. El catálogo completo (mínimo 30 permisos,
- * RF-014) y su pantalla de administración son la issue #22; acá sólo se mapea la
- * tabla para poder resolver los permisos de un rol vía `PermisosXRoles`.
+ * Tabla `Permisos` del schema oficial: el catálogo de acciones que puede otorgar un rol.
  *
- * `Nombre` guarda la clave con formato `modulo/accion` (`usuarios/editar`), que es
- * exactamente lo que consume `apps/web/data/pantallas.ts`.
+ * `Nombre` guarda la clave con formato `modulo/accion` (`usuarios/modificar`), que es
+ * exactamente lo que consume `apps/web/data/permisos.ts` y lo que viaja en
+ * `permisos: string[]` al asignárselo a un rol.
  */
 @Entity({ name: 'Permisos' })
 export class Permiso {

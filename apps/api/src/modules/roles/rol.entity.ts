@@ -5,10 +5,12 @@ import { Usuario } from '../usuarios/usuario.entity';
 /**
  * Tabla `Roles` del schema oficial: `RolID`, `Nombre`, `Descripcion`, `Estado`.
  *
- * El campo de texto `pantallas` que tenía la versión anterior NO existe en la base.
- * Los permisos viven en `PermisosXRoles`; el CSV que sigue consumiendo el front se
- * arma en el servicio a partir de `permisos` (ver `RolesService`). La pantalla que
- * los administra de verdad es la issue #23.
+ * El campo de texto `pantallas` que tenía la versión anterior NO existe en la base ni
+ * en el contrato: los permisos viven en `PermisosXRoles` y el servicio los expone como
+ * `permisos: string[]` (ver `RolesService`).
+ *
+ * La relación se declara para poder LEERLA (`listar()` la trae en una sola consulta).
+ * Las escrituras no pasan por ella: van por `sp_PermisosXRoles_Asignar`.
  */
 @Entity({ name: 'Roles' })
 export class Rol {
