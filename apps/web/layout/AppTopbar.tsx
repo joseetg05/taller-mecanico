@@ -16,8 +16,8 @@ const AppTopbar = forwardRef<AppTopbarRef>((props, ref) => {
     const topbarmenuRef = useRef(null);
     const topbarmenubuttonRef = useRef(null);
 
-    const cerrar = () => {
-        salir();
+    const cerrar = async () => {
+        await salir();
         router.replace('/auth/login');
     };
 

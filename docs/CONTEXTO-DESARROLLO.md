@@ -47,6 +47,8 @@ docs/    requerimientos, enunciado, plantilla de tiquetes
 - **API**: scaffold NestJS con config tipada, `ValidationPipe` global, CORS, filtro de errores
   unificado, `GET /api/health`, CRUD de usuarios y roles, `GET /api/empleados` y
   `POST /api/auth/login` con bcrypt. Las entidades mapean al schema oficial (#147).
+  Desde #25 **la API está cerrada**: guard global, sesión en cookie `httpOnly` y
+  permisos resueltos por SP en cada petición.
 - **Doble modo de datos**: el front funciona contra la API **o** contra un mock en
   `localStorage`, según `NEXT_PUBLIC_API_URL`.
 
@@ -60,7 +62,7 @@ Esto es lo importante: **el modelo de permisos actual está mal** respecto al sc
 | Tabla `Permisos` + `PermisosXRoles` — RF-014, mínimo 30 permisos | las tablas ya se usan; falta el catálogo de 30 y su pantalla | #22, #23 |
 | `Usuarios.EmpleadoID NOT NULL` | hecho: se elige empleado al crear el usuario | ~~#147~~ |
 | `Usuarios` sin columna de nombre (vive en `Empleados.Nombre`) | hecho: la API lo resuelve desde `Empleados` | ~~#147~~ |
-| Endpoints protegidos | **la API está abierta**: sin JWT ni guard | #25 |
+| Endpoints protegidos | hecho: guard global por permisos y sesión en cookie | ~~#25~~ |
 
 ---
 
@@ -103,7 +105,24 @@ para no romper la pantalla actual mientras llegan #22 y #23; el contrato HTTP no
 **Esto se reescribe completo en #23.** No invertir en mejorarlo: migra a `PermisosXRoles`.
 
 La guarda del front es **de experiencia de usuario, no de seguridad**: los datos están en el
-cliente. La autorización real la tiene que imponer la API (#25).
+cliente. La autorización real la impone la API desde #25.
+
+### Autorización en la API (#25)
+
+- **Sesión en cookie `httpOnly`** (`taller.sesion`), no JWT: el enunciado pide sesiones
+  (RNF-001, RNF-007) y CSRF (RNF-006), que sólo tiene sentido con la credencial en cookie.
+  El estado vive en `SesionesService` (en memoria: un reinicio de la API cierra sesiones).
+- **Guard global** (`APP_GUARD` en `AppModule`), con lista blanca de dos rutas:
+  `/api/auth/login` y `/api/health`. Un endpoint sin `@RequierePermiso` **igual exige
+  sesión**: si alguien olvida el decorador queda cerrado, no abierto.
+- **Los permisos no se cachean**: cada petición ejecuta `sp_Permisos_ListarPorUsuario`, que
+  filtra por `Usuarios.Estado`, `Roles.Estado` y `Permisos.Estado`. Lista vacía = sesión
+  inválida (401). Por eso desactivar un usuario o un rol pega en la petición siguiente.
+- **El 403 se audita** en `Bitacoras` con `sp_Bitacoras_Insertar` (creado acá; la #128 lo
+  reutiliza y le suma el resto de los eventos).
+- **El front ya no guarda la sesión**: `services/sesion.ts` pregunta por `GET /api/auth/sesion`
+  en modo API, y el 401 se maneja en un solo lugar (`services/api/cliente.ts`), que saca al
+  usuario a `/auth/login`. El modo mock sigue usando `localStorage`.
 
 ---
 
@@ -163,6 +182,12 @@ npm run db:up          # SQL Server en Docker
 docker cp sql/01_TallerMecanico_Schema.sql taller-sqlserver:/tmp/schema.sql
 docker exec taller-sqlserver /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P 'Taller_2026!' -C -i /tmp/schema.sql
+# y los procedimientos de cada tiquete (permisos.sql, roles.sql, usuarios.sql):
+for archivo in sql/procedimientos/*.sql; do
+  docker cp "$archivo" taller-sqlserver:/tmp/sp.sql
+  docker exec taller-sqlserver /opt/mssql-tools18/bin/sqlcmd \
+    -S localhost -U sa -P 'Taller_2026!' -C -d tiusr23pl_TallerMecanicoDB -i /tmp/sp.sql
+done
 npm run api:dev        # API       -> http://localhost:3001/api
 
 npm run build          # build del front  (bajar el dev server antes)
@@ -191,7 +216,7 @@ Orden acordado. Cada uno depende del anterior:
   ↓
 #24   Roles N:M por usuario (RolesXUsuarios)
   ↓
-#25   Guard de autorización en la API
+#25   Guard de autorización en la API   ← HECHO
 ```
 
 Dos advertencias:

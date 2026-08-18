@@ -1,15 +1,44 @@
 import { ErrorDeNegocio } from '../contratos';
 
 /**
- * Cliente HTTP contra la API NestJS. Todavía no se usa: `services/index.ts` sólo lo
- * activa cuando `NEXT_PUBLIC_API_URL` está definida. Ver `.env.example`.
+ * Cliente HTTP contra la API NestJS. `services/index.ts` sólo lo activa cuando
+ * `NEXT_PUBLIC_API_URL` está definida. Ver `.env.example`.
+ *
+ * La sesión viaja en una cookie `httpOnly` que emite la API (issue #25), así que TODA
+ * petición va con `credentials: 'include'`; el front no guarda ni envía credenciales.
  */
 
 export const URL_API = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ?? '';
 
-export async function pedir<T>(ruta: string, opciones: RequestInit = {}): Promise<T> {
+/** Ruta a la que se manda al usuario cuando el servidor da por muerta la sesión. */
+const RUTA_LOGIN = '/auth/login';
+
+export interface OpcionesDePeticion {
+    /**
+     * `false` para las llamadas que preguntan por la sesión: un 401 ahí es la respuesta
+     * esperada ("no hay sesión"), no una sesión que se cayó, y redirigir sería un bucle.
+     */
+    redirigirEn401?: boolean;
+}
+
+/**
+ * Un 401 se maneja en UN solo lugar y no repartido por las pantallas (criterio 5):
+ * si el usuario o su rol fueron desactivados con la sesión abierta, la próxima
+ * petición lo saca al login.
+ */
+function alPerderLaSesion(): void {
+    if (typeof window === 'undefined' || window.location.pathname === RUTA_LOGIN) {
+        return;
+    }
+
+    window.location.replace(RUTA_LOGIN);
+}
+
+export async function pedir<T>(ruta: string, opciones: RequestInit = {}, { redirigirEn401 = true }: OpcionesDePeticion = {}): Promise<T> {
     const respuesta = await fetch(`${URL_API}${ruta}`, {
         ...opciones,
+        // Sin esto el navegador no manda la cookie de sesión y todo responde 401.
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json', ...opciones.headers }
     });
 
@@ -17,6 +46,10 @@ export async function pedir<T>(ruta: string, opciones: RequestInit = {}): Promis
         // La API devuelve { message } al estilo NestJS; si no, se usa el status.
         const detalle = await respuesta.json().catch(() => null);
         const mensaje = detalle?.message ?? `Error ${respuesta.status} al llamar a ${ruta}`;
+
+        if (respuesta.status === 401 && redirigirEn401) {
+            alPerderLaSesion();
+        }
 
         throw new ErrorDeNegocio(Array.isArray(mensaje) ? mensaje.join(' ') : mensaje);
     }

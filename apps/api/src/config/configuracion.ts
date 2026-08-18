@@ -25,6 +25,12 @@ export interface Configuracion {
     puerto: number;
     prefijoApi: string;
     origenesPermitidos: string[];
+    /**
+     * `secure` de la cookie de sesión. En desarrollo va apagada (http://localhost no
+     * acepta cookies `secure`); al desplegar con HTTPS se enciende con `COOKIE_SEGURA`
+     * (issue #142).
+     */
+    cookieSegura: boolean;
     baseDeDatos: ConfiguracionBaseDeDatos;
 }
 
@@ -50,6 +56,7 @@ export const configuracion = (): Configuracion => {
         puerto: numero(process.env.PORT, 3001),
         prefijoApi: process.env.API_PREFIX ?? 'api',
         origenesPermitidos: (process.env.CORS_ORIGINS ?? 'http://localhost:3000').split(',').map((origen) => origen.trim()),
+        cookieSegura: booleano(process.env.COOKIE_SEGURA, entorno === 'production'),
         baseDeDatos: {
             host: process.env.DB_HOST ?? 'localhost',
             puerto: numero(process.env.DB_PORT, 1433),
