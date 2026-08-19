@@ -1,9 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import { generarContraseniaTemporal } from '../../common/contrasenia';
-import { ACCION_RESTABLECIMIENTO, BitacorasService } from '../bitacoras/bitacoras.service';
+import { ACCION_RESTABLECIMIENTO, BitacorasService, EventoDeBitacora } from '../bitacoras/bitacoras.service';
 import { SesionesService } from '../auth/sesiones.service';
 import { Usuario } from './usuario.entity';
 import { Rol } from '../roles/rol.entity';
@@ -294,7 +294,7 @@ export class UsuariosService {
      * Quién puede cambiarla y contra qué se valida la actual es decisión de
      * `AuthService`: acá sólo llega la contraseña nueva ya autorizada.
      */
-    async actualizarContrasenia(id: number, contrasenia: string): Promise<void> {
+    async actualizarContrasenia(id: number, contrasenia: string, ejecutor?: EntityManager): Promise<void> {
         const { hash, sal } = await this.hashear(contrasenia);
 
         // La sal viaja por una variable tipada por la misma razón que en `actualizar()`:
@@ -302,8 +302,27 @@ export class UsuariosService {
         await this.ejecutar(
             `DECLARE @sal VARBINARY(64) = CONVERT(VARBINARY(64), @2);
              EXEC sp_Usuarios_ActualizarContrasenia @0, @1, @sal;`,
-            [id, hash, sal]
+            [id, hash, sal],
+            ejecutor
         );
+    }
+
+    /**
+     * La contraseña y el evento que la explica, en **una sola transacción**.
+     *
+     * Desde la #29 esos dos eventos —restablecimiento y cambio— no son sólo auditoría:
+     * son el dato que dice si la contraseña vigente es temporal. Escribirlos por
+     * separado deja dos medias verdades posibles, y una es grave: si el UPDATE pasa y el
+     * INSERT falla, el usuario queda con una contraseña que **nadie conoce** (el
+     * administrador recibió el error y no llegó a ver la temporal) y sin obligación de
+     * cambiarla. Con la transacción, o pasan las dos cosas o no pasa ninguna, y quien
+     * llamó puede reintentar sin haber roto nada.
+     */
+    async actualizarContraseniaAuditada(id: number, contrasenia: string, evento: EventoDeBitacora): Promise<void> {
+        await this.dataSource.transaction(async (manager) => {
+            await this.actualizarContrasenia(id, contrasenia, manager);
+            await this.bitacoras.registrarObligatorio(evento, manager);
+        });
     }
 
     /**
@@ -316,10 +335,11 @@ export class UsuariosService {
      * Reusa `sp_Usuarios_ActualizarContrasenia` de la #28 (criterio 6): este tiquete no
      * crea procedimientos.
      *
-     * El evento de bitácora va **antes** de cerrar las sesiones y es obligatorio: es lo
-     * que sostiene el criterio 3 —`debeCambiarContrasenia` se deriva de él—, así que si
-     * no se puede escribir, la operación falla en vez de dejar una contraseña temporal
-     * que nadie está obligado a cambiar.
+     * El evento de bitácora es lo que sostiene el criterio 3 —`debeCambiarContrasenia`
+     * se deriva de él—, así que se escribe en la **misma transacción** que la
+     * contraseña: si no se puede registrar, la contraseña tampoco cambia y el
+     * administrador puede reintentar. Las sesiones se cierran después, con las dos
+     * escrituras ya confirmadas.
      */
     async restablecerContrasenia(id: number, administradorId: number, direccionIp?: string | null): Promise<{ contraseniaTemporal: string }> {
         const usuario = await this.buscar(id);
@@ -332,11 +352,13 @@ export class UsuariosService {
 
         const contraseniaTemporal = generarContraseniaTemporal();
 
-        await this.actualizarContrasenia(id, contraseniaTemporal);
-
         // Criterio 5: quién restableció (`usuarioId`) y a quién (`registroAfectadoId`),
         // sin el valor ni su hash en ninguna columna ni en la descripción.
-        await this.bitacoras.registrarObligatorio({
+        //
+        // Va junto con el UPDATE en una transacción: si el evento no se puede escribir,
+        // la contraseña tampoco cambia. Sin eso, un fallo de la bitácora dejaba al
+        // usuario con una temporal que nadie conoce.
+        await this.actualizarContraseniaAuditada(id, contraseniaTemporal, {
             usuarioId: administradorId,
             direccionIp: direccionIp ?? null,
             modulo: 'usuarios',
@@ -415,9 +437,9 @@ export class UsuariosService {
      * si dos altas simultáneas pasan el chequeo previo, acá se convierte en un 409 y no
      * en un 500.
      */
-    private async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
+    private async ejecutar<T>(sentencia: string, parametros: unknown[], ejecutor: Pick<DataSource, 'query'> | Pick<EntityManager, 'query'> = this.dataSource): Promise<T> {
         try {
-            return (await this.dataSource.query(sentencia, parametros)) as T;
+            return (await ejecutor.query(sentencia, parametros)) as T;
         } catch (error) {
             const { number: numero, message } = error as { number?: number; message?: string };
 

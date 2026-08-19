@@ -175,23 +175,17 @@ export class AuthService {
             throw new BadRequestException('La contraseña actual es incorrecta.');
         }
 
-        await this.usuariosService.actualizarContrasenia(usuarioId, contraseniaNueva);
-
-        // Las demás sesiones dejan de valer; la actual se conserva, que es la de quien
-        // acaba de probar que conoce su contraseña. No lo piden los criterios: se
-        // menciona en el PR.
-        this.sesiones.cerrarLasDe(usuarioId, identificadorDeSesion);
-
         /*
          * Criterio 4 de la #28: NINGÚN valor de contraseña en la bitácora — ni en
          * claro, ni hasheado, ni en `valoresAnteriores`/`valoresNuevos`.
          *
          * Desde la #29 este registro es obligatorio y ya no best-effort: es el que
          * cancela el `debeCambiarContrasenia` que dejó un restablecimiento. Si se
-         * perdiera, el usuario quedaría obligado a cambiar una contraseña que ya
-         * cambió, sin forma de salir del bucle.
+         * perdiera, el usuario quedaría obligado a cambiar una contraseña que ya cambió.
+         * Por eso va en la MISMA transacción que el UPDATE: o cambian las dos cosas, o
+         * ninguna, y el usuario puede reintentar sobre un estado consistente.
          */
-        await this.bitacoras.registrarObligatorio({
+        await this.usuariosService.actualizarContraseniaAuditada(usuarioId, contraseniaNueva, {
             usuarioId,
             direccionIp: direccionIp ?? null,
             modulo: 'auth',
@@ -201,6 +195,11 @@ export class AuthService {
             registroAfectadoId: usuarioId,
             descripcion: 'El usuario cambió su propia contraseña.'
         });
+
+        // Con las dos escrituras confirmadas: las demás sesiones dejan de valer y la
+        // actual se conserva, que es la de quien acaba de probar que conoce su
+        // contraseña. No lo piden los criterios: se menciona en el PR.
+        this.sesiones.cerrarLasDe(usuarioId, identificadorDeSesion);
     }
 
     /**

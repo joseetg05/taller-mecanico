@@ -1,6 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
+
+/**
+ * Con quién ejecutar la escritura: el `DataSource` de siempre, o el `EntityManager` de
+ * una transacción abierta por quien llama, para que el evento entre o no entre junto
+ * con la operación que audita.
+ */
+type Ejecutor = Pick<DataSource, 'query'> | Pick<EntityManager, 'query'>;
 
 /** Evento a registrar. Sólo `usuarioId` es obligatorio: la tabla acepta el resto en NULL. */
 export interface EventoDeBitacora {
@@ -56,9 +63,13 @@ export class BitacorasService {
      * (`debeCambiarContrasenia`). Si el del restablecimiento se pierde, el usuario nunca
      * queda obligado a cambiarla; si se pierde el del cambio, queda obligado para
      * siempre. En los dos casos es preferible que la operación falle y se reintente.
+     *
+     * Con `ejecutor` el INSERT entra en la transacción de quien llama, que es lo que
+     * hace que la contraseña y su evento sean atómicos: fallar acá tiene que deshacer
+     * también el cambio de contraseña, o quedaría una temporal que nadie conoce.
      */
-    async registrarObligatorio(evento: EventoDeBitacora): Promise<void> {
-        await this.insertar(evento);
+    async registrarObligatorio(evento: EventoDeBitacora, ejecutor?: Ejecutor): Promise<void> {
+        await this.insertar(evento, ejecutor);
     }
 
     /**
@@ -94,8 +105,8 @@ export class BitacorasService {
         return restablecimiento !== null && restablecimiento > (cambio ?? 0);
     }
 
-    private async insertar(evento: EventoDeBitacora): Promise<void> {
-        await this.dataSource.query('EXEC sp_Bitacoras_Insertar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9', [
+    private async insertar(evento: EventoDeBitacora, ejecutor: Ejecutor = this.dataSource): Promise<void> {
+        await ejecutor.query('EXEC sp_Bitacoras_Insertar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9', [
             evento.usuarioId,
             evento.direccionIp ?? null,
             evento.modulo ?? null,
