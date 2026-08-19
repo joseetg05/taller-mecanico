@@ -103,15 +103,33 @@ const RolesPage = () => {
     const grupos = useMemo(() => agruparPorModulo(catalogo), [catalogo]);
     const marcados = useMemo(() => new Set(seleccionados), [seleccionados]);
 
+    /**
+     * La grilla se arma con los roles; el catálogo de permisos es del diálogo (también
+     * en modo lectura, que muestra las casillas marcadas).
+     *
+     * Los dos se piden a la vez pero el catálogo tolera su propio fallo: quien tiene
+     * `roles/consultar` y no `permisos/consultar` recibe un 403 sólo por el catálogo, y
+     * antes ese 403 tumbaba la carga entera y dejaba la grilla vacía — la pantalla que
+     * sí podía ver no le mostraba nada.
+     */
     const cargar = async () => {
         setCargando(true);
 
         try {
             // Sólo los permisos activos: un permiso desactivado ya no se otorga.
-            const [listaDeRoles, pagina] = await Promise.all([rolesService.listar(), permisosService.listar({ pagina: 1, tamanioPagina: TAMANIO_DEL_CATALOGO })]);
+            const [listaDeRoles, pagina] = await Promise.all([rolesService.listar(), permisosService.listar({ pagina: 1, tamanioPagina: TAMANIO_DEL_CATALOGO }).catch(() => null)]);
 
             setRoles(listaDeRoles);
-            setCatalogo(pagina.items.filter((permiso) => permiso.activo));
+            setCatalogo((pagina?.items ?? []).filter((permiso) => permiso.activo));
+
+            if (!pagina) {
+                toast.current?.show({
+                    severity: 'warn',
+                    summary: 'Catálogo de permisos no disponible',
+                    detail: 'No se pudo cargar el catálogo. Falta permiso de consulta sobre el módulo de permisos.',
+                    life: 6000
+                });
+            }
         } catch (error) {
             mostrarError(error);
         } finally {
