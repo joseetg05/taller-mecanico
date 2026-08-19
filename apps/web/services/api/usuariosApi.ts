@@ -19,5 +19,8 @@ export const usuariosApi: UsuariosService = {
      * lo decide la cookie de sesión del lado del servidor.
      */
     cambiarContraseniaPropia: (_id, contraseniaActual, contraseniaNueva) =>
-        pedir<void>('/auth/contrasenia', { method: 'POST', body: JSON.stringify({ contraseniaActual, contraseniaNueva }) })
+        // `redirigirEn401: false`: acá un 401 sería de la sesión, no de la contraseña
+        // —la actual incorrecta responde 400—, y el diálogo tiene que poder mostrar el
+        // mensaje en vez de que el manejo global saque al usuario al login.
+        pedir<void>('/auth/contrasenia', { method: 'POST', body: JSON.stringify({ contraseniaActual, contraseniaNueva }) }, { redirigirEn401: false })
 };

@@ -1,4 +1,4 @@
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { UsuariosService, UsuarioRespuesta } from '../usuarios/usuarios.service';
@@ -155,10 +155,17 @@ export class AuthService {
     async cambiarContrasenia(usuarioId: number, { contraseniaActual, contraseniaNueva }: CambiarContraseniaDto, identificadorDeSesion?: string, direccionIp?: string | null): Promise<void> {
         const credencial = await this.usuariosService.credencialDe(usuarioId);
 
-        // Criterio 2: mensaje propio, distinto del genérico del login. Acá no hay nada
-        // que ocultar — el usuario ya está autenticado y es su propia cuenta.
+        /*
+         * Criterio 2: mensaje propio, distinto del genérico del login. Acá no hay nada
+         * que ocultar — el usuario ya está autenticado y es su propia cuenta.
+         *
+         * Es un 400 y NO un 401 a propósito: la sesión es válida, lo que está mal es un
+         * dato del cuerpo. Con un 401 el cliente lo leía como "se perdió la sesión" y
+         * sacaba al usuario al login en vez de mostrar el mensaje (el 401 se maneja en
+         * un solo lugar, `services/api/cliente.ts`).
+         */
         if (!(await bcrypt.compare(contraseniaActual, credencial.contrasenia))) {
-            throw new UnauthorizedException('La contraseña actual es incorrecta.');
+            throw new BadRequestException('La contraseña actual es incorrecta.');
         }
 
         await this.usuariosService.actualizarContrasenia(usuarioId, contraseniaNueva);

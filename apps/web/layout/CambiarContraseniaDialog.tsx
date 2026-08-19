@@ -7,12 +7,31 @@ import { Password } from 'primereact/password';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
 import { LARGO_MINIMO_CONTRASENIA, MENSAJE_CAMBIO_EXITOSO, MENSAJE_CAMBIO_FALLIDO, MENSAJE_CONTRASENIAS_DISTINTAS, MENSAJE_LARGO_MINIMO_CONTRASENIA } from '../data/contrasenia';
-import { ErrorDeNegocio, usuariosService } from '../services';
+import { ErrorDeNegocio, ErrorHttp, usuariosService } from '../services';
 import { useSesion } from './context/sesioncontext';
 
 interface Props {
     visible: boolean;
     onHide: () => void;
+}
+
+/**
+ * Qué mostrar cuando el cambio falla.
+ *
+ * Sólo los mensajes que la API redacta para el usuario se muestran tal cual: la
+ * contraseña actual incorrecta (400) y el largo mínimo del DTO. Cualquier otra cosa
+ * —un 5xx, una caída de red— es el mensaje del criterio 5, no el texto interno del
+ * servidor: `'Internal server error'` en un toast no le dice nada a nadie.
+ *
+ * El modo mock lanza `ErrorDeNegocio` sin código HTTP y sus mensajes son los mismos que
+ * los de la API, así que se muestran igual.
+ */
+function detalleDelFallo(excepcion: unknown): string {
+    if (excepcion instanceof ErrorHttp) {
+        return excepcion.estado < 500 ? excepcion.message : MENSAJE_CAMBIO_FALLIDO;
+    }
+
+    return excepcion instanceof ErrorDeNegocio ? excepcion.message : MENSAJE_CAMBIO_FALLIDO;
 }
 
 type Campo = 'contraseniaActual' | 'contraseniaNueva' | 'confirmacion';
@@ -82,12 +101,7 @@ export function CambiarContraseniaDialog({ visible, onHide }: Props) {
             toast.current?.show({ severity: 'success', summary: 'Contraseña actualizada', detail: MENSAJE_CAMBIO_EXITOSO, life: 3000 });
             cerrar();
         } catch (excepcion) {
-            // Los errores de negocio traen el mensaje que corresponde mostrar tal cual
-            // —el de la contraseña actual incorrecta, sobre todo—; cualquier otro fallo
-            // (red, 5xx) cae en el mensaje del criterio 5.
-            const detalle = excepcion instanceof ErrorDeNegocio ? excepcion.message : MENSAJE_CAMBIO_FALLIDO;
-
-            toast.current?.show({ severity: 'error', summary: 'Error', detail: detalle, life: 4000 });
+            toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(excepcion), life: 4000 });
             limpiarContrasenias();
         } finally {
             setGuardando(false);
