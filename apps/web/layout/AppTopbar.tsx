@@ -6,7 +6,6 @@ import React, { forwardRef, useContext, useImperativeHandle, useRef } from 'reac
 import { AppTopbarRef, Rol } from '@/types';
 import { LayoutContext } from './context/layoutcontext';
 import { useSesion } from './context/sesioncontext';
-import { useRouter } from 'next/navigation';
 
 /**
  * Un usuario puede tener varios roles (RF-009, issue #24). Con uno o dos se nombran;
@@ -24,15 +23,9 @@ function resumenDeRoles(roles: Rol[]): string {
 const AppTopbar = forwardRef<AppTopbarRef>((props, ref) => {
     const { layoutConfig, layoutState, onMenuToggle, showProfileSidebar } = useContext(LayoutContext);
     const { usuario, roles, salir } = useSesion();
-    const router = useRouter();
     const menubuttonRef = useRef(null);
     const topbarmenuRef = useRef(null);
     const topbarmenubuttonRef = useRef(null);
-
-    const cerrar = async () => {
-        await salir();
-        router.replace('/auth/login');
-    };
 
     useImperativeHandle(ref, () => ({
         menubutton: menubuttonRef.current,
@@ -67,7 +60,7 @@ const AppTopbar = forwardRef<AppTopbarRef>((props, ref) => {
                         </div>
                     </div>
                 )}
-                <button type="button" className="p-link layout-topbar-button" onClick={cerrar} title="Cerrar sesión">
+                <button type="button" className="p-link layout-topbar-button" onClick={() => void salir()} title="Cerrar sesión">
                     <i className="pi pi-sign-out"></i>
                     <span>Cerrar sesión</span>
                 </button>

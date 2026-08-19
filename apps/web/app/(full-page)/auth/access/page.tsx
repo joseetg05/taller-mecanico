@@ -2,23 +2,16 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { Button } from 'primereact/button';
 import { useSesion } from '../../../../layout/context/sesioncontext';
 import { rutaInicial } from '../../../../data/permisos';
 
 const AccessDeniedPage = () => {
     const { permisos, salir } = useSesion();
-    const router = useRouter();
 
     // La primera pantalla que sus permisos habilitan. Si no hay ninguna, ofrecer
     // "volver al inicio" sería mandarlo de nuevo acá: sólo queda cerrar sesión (#26).
     const destino = rutaInicial(permisos);
-
-    const cerrar = async () => {
-        await salir();
-        router.replace('/auth/login');
-    };
 
     return (
         <div className="surface-ground flex align-items-center justify-content-center min-h-screen min-w-screen overflow-hidden">
@@ -32,7 +25,7 @@ const AccessDeniedPage = () => {
                             Volver al inicio
                         </Link>
                     )}
-                    <Button label="Cerrar sesión" icon="pi pi-sign-out" onClick={cerrar} />
+                    <Button label="Cerrar sesión" icon="pi pi-sign-out" onClick={() => void salir()} />
                 </div>
             </div>
         </div>

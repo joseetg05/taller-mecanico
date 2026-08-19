@@ -118,8 +118,27 @@ export class AuthService {
         return { usuario, roles, permisos };
     }
 
-    cerrar(identificador: string | undefined): void {
+    /**
+     * Cierra la sesión y deja constancia de la salida (criterio 4 de la #27, AUD-01).
+     *
+     * El par simétrico de `dejarConstanciaDelAcceso`: misma llamada a la bitácora con
+     * otra acción, sin SQL nuevo — `sp_Bitacoras_Insertar` ya existe desde la #25 y
+     * `FechaHora` la pone la base con `DEFAULT SYSDATETIME()`.
+     *
+     * Primero se invalida la sesión y después se audita: si la bitácora falla, la sesión
+     * ya está cerrada. Quedarse dentro del sistema porque no se pudo escribir un
+     * registro sería lo peor de los dos mundos, y `registrar` ya se traga sus errores.
+     */
+    async cerrar(identificador: string | undefined, usuarioId: number, direccionIp?: string | null): Promise<void> {
         this.sesiones.cerrar(identificador);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp: direccionIp ?? null,
+            modulo: 'auth',
+            accion: 'Cierre de sesión',
+            descripcion: 'Salida de la aplicación solicitada por el usuario.'
+        });
     }
 
     /**

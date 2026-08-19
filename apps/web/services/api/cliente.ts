@@ -13,6 +13,24 @@ export const URL_API = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ?? ''
 /** Ruta a la que se manda al usuario cuando el servidor da por muerta la sesión. */
 const RUTA_LOGIN = '/auth/login';
 
+/**
+ * Error de una respuesta HTTP con su código, para los pocos casos donde el código
+ * cambia la decisión: el logout necesita distinguir un 401 —"ya no había sesión",
+ * que es el caso feliz— de un fallo real de red o un 5xx (criterio 5 de la #27).
+ *
+ * Sigue siendo un `ErrorDeNegocio`, así que las pantallas que sólo muestran
+ * `excepcion.message` no se enteran del cambio.
+ */
+export class ErrorHttp extends ErrorDeNegocio {
+    constructor(
+        mensaje: string,
+        readonly estado: number
+    ) {
+        super(mensaje);
+        this.name = 'ErrorHttp';
+    }
+}
+
 export interface OpcionesDePeticion {
     /**
      * `false` para las llamadas que preguntan por la sesión: un 401 ahí es la respuesta
@@ -51,7 +69,7 @@ export async function pedir<T>(ruta: string, opciones: RequestInit = {}, { redir
             alPerderLaSesion();
         }
 
-        throw new ErrorDeNegocio(Array.isArray(mensaje) ? mensaje.join(' ') : mensaje);
+        throw new ErrorHttp(Array.isArray(mensaje) ? mensaje.join(' ') : mensaje, respuesta.status);
     }
 
     if (respuesta.status === 204) {
