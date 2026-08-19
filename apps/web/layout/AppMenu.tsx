@@ -28,12 +28,13 @@ const MENU: EntradaDelMenu[] = [
 ];
 
 const AppMenu = () => {
-    const { rol } = useSesion();
+    // La unión de los permisos de todos los roles activos, ya resuelta (issue #24).
+    const { permisos } = useSesion();
 
     // Se ocultan las entradas sin permiso de lectura y los grupos que quedan vacíos.
     const model = MENU.map((grupo) => ({
         ...grupo,
-        items: grupo.items?.filter((item) => !item.modulo || puedeVer(rol?.permisos, item.modulo))
+        items: grupo.items?.filter((item) => !item.modulo || puedeVer(permisos, item.modulo))
     })).filter((grupo) => grupo.items && grupo.items.length > 0);
 
     return (

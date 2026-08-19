@@ -6,13 +6,24 @@ import { cerrarSesion, iniciarSesion, sesionActual } from '../../services/sesion
 
 export interface SesionContextProps {
     usuario: Usuario | null;
-    rol: Rol | null;
+    /**
+     * Todos los roles activos del usuario (RF-009, issue #24). Es para mostrar y para
+     * preguntar "¿este rol es mío?"; para decidir qué puede hacer, lo que vale es
+     * `permisos`.
+     */
+    roles: Rol[];
+    /**
+     * Unión de los permisos de todos los roles activos, tal como la resolvió el
+     * servidor. Se expone acá ya unida para que el menú, la guarda y `usePermisos` no
+     * la vuelvan a calcular cada uno por su lado.
+     */
+    permisos: string[];
     /** `true` mientras se resuelve la sesión guardada: nada debe decidir antes de que termine. */
     cargando: boolean;
     entrar: (usuario: string, contrasenia: string) => Promise<void>;
     /** Cierra la sesión: contra la API la invalida también del lado del servidor. */
     salir: () => Promise<void>;
-    /** Vuelve a leer usuario y rol. Se llama al editar los permisos propios. */
+    /** Vuelve a leer usuario, roles y permisos. Se llama al editar los accesos propios. */
     refrescar: () => Promise<void>;
 }
 
@@ -22,13 +33,15 @@ export const useSesion = () => useContext(SesionContext);
 
 export const SesionProvider = ({ children }: ChildContainerProps) => {
     const [usuario, setUsuario] = useState<Usuario | null>(null);
-    const [rol, setRol] = useState<Rol | null>(null);
+    const [roles, setRoles] = useState<Rol[]>([]);
+    const [permisos, setPermisos] = useState<string[]>([]);
     const [cargando, setCargando] = useState(true);
 
     const releer = useCallback(async () => {
         const sesion = await sesionActual();
         setUsuario(sesion?.usuario ?? null);
-        setRol(sesion?.rol ?? null);
+        setRoles(sesion?.roles ?? []);
+        setPermisos(sesion?.permisos ?? []);
     }, []);
 
     useEffect(() => {
@@ -36,18 +49,23 @@ export const SesionProvider = ({ children }: ChildContainerProps) => {
     }, [releer]);
 
     const entrar = useCallback(async (nombreUsuario: string, contrasenia: string) => {
-        const { usuario: usuarioIngresado, rol: rolIngresado } = await iniciarSesion(nombreUsuario, contrasenia);
-        setUsuario(usuarioIngresado);
-        setRol(rolIngresado);
+        const sesion = await iniciarSesion(nombreUsuario, contrasenia);
+        setUsuario(sesion.usuario);
+        setRoles(sesion.roles);
+        setPermisos(sesion.permisos);
     }, []);
 
     const salir = useCallback(async () => {
         await cerrarSesion();
         setUsuario(null);
-        setRol(null);
+        setRoles([]);
+        setPermisos([]);
     }, []);
 
-    const valor = useMemo<SesionContextProps>(() => ({ usuario, rol, cargando, entrar, salir, refrescar: releer }), [usuario, rol, cargando, entrar, salir, releer]);
+    const valor = useMemo<SesionContextProps>(
+        () => ({ usuario, roles, permisos, cargando, entrar, salir, refrescar: releer }),
+        [usuario, roles, permisos, cargando, entrar, salir, releer]
+    );
 
     return <SesionContext.Provider value={valor}>{children}</SesionContext.Provider>;
 };

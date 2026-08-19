@@ -22,8 +22,9 @@ export interface Permisos {
  * agrega `tiene` para las acciones que no son ninguna de esas dos.
  */
 export function usePermisos(modulo: string): Permisos {
-    const { rol, cargando } = useSesion();
-    const claves = rol?.permisos;
+    // `permisos` es la unión de los permisos de todos los roles activos, ya resuelta
+    // por el contexto (issue #24): acá no hay que volver a unir nada.
+    const { permisos: claves, cargando } = useSesion();
 
     return {
         puedeVer: puedeVer(claves, modulo),

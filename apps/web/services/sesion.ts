@@ -1,4 +1,5 @@
 import { Rol, Usuario } from '@/types';
+import { ordenarClaves } from '../data/permisos';
 import { ErrorDeNegocio } from './contratos';
 import { rolesService, usaApi, usuariosService } from './index';
 import { authApi } from './api/authApi';
@@ -20,10 +21,19 @@ export interface Sesion {
     usuarioId: number;
 }
 
-/** Usuario y rol vigentes. En modo API el rol trae los permisos que valida el servidor. */
+/**
+ * Usuario, roles y permisos vigentes.
+ *
+ * `roles` son todos los roles ACTIVOS del usuario (RF-009, issue #24); un rol
+ * desactivado no aparece porque tampoco aporta accesos. `permisos` es la unión de los
+ * permisos de todos ellos, y es lo único que hay que mirar para decidir qué se puede
+ * hacer: en modo API la resuelve el servidor con `sp_Permisos_ListarPorUsuario`, los
+ * mismos que valida el guard.
+ */
 export interface SesionResuelta {
     usuario: Usuario;
-    rol: Rol | null;
+    roles: Rol[];
+    permisos: string[];
 }
 
 const hayNavegador = () => typeof window !== 'undefined';
@@ -78,9 +88,9 @@ export async function iniciarSesion(nombreUsuario: string, contrasenia: string):
     // Contra la API la contraseña está hasheada: la validación es del servidor, que
     // además responde con la cookie de sesión.
     if (usaApi) {
-        const { usuario, rol, permisos } = await authApi.login(nombreUsuario.trim(), contrasenia);
+        const { usuario, roles, permisos } = await authApi.login(nombreUsuario.trim(), contrasenia);
 
-        return { usuario, rol: { ...rol, permisos } };
+        return { usuario, roles, permisos };
     }
 
     const usuarios = await usuariosService.listar();
@@ -94,15 +104,15 @@ export async function iniciarSesion(nombreUsuario: string, contrasenia: string):
         throw new ErrorDeNegocio('El usuario está inactivo. Contactá a un administrador.');
     }
 
-    const rol = await rolesService.obtener(usuario.rolId);
+    const roles = await rolesActivosDe(usuario);
 
-    if (!rol || !rol.activo) {
-        throw new ErrorDeNegocio('El rol asignado no está disponible. Contactá a un administrador.');
+    if (roles.length === 0) {
+        throw new ErrorDeNegocio('Los roles asignados no están disponibles. Contactá a un administrador.');
     }
 
     guardarSesion(usuario.id);
 
-    return { usuario, rol };
+    return { usuario, roles, permisos: unirPermisos(roles) };
 }
 
 /**
@@ -116,7 +126,7 @@ export async function sesionActual(): Promise<SesionResuelta | null> {
     if (usaApi) {
         const sesion = await authApi.sesion();
 
-        return sesion ? { usuario: sesion.usuario, rol: { ...sesion.rol, permisos: sesion.permisos } } : null;
+        return sesion ? { usuario: sesion.usuario, roles: sesion.roles, permisos: sesion.permisos } : null;
     }
 
     const guardada = sesionGuardada();
@@ -132,8 +142,28 @@ export async function sesionActual(): Promise<SesionResuelta | null> {
         return null;
     }
 
-    const rol = await rolesService.obtener(usuario.rolId);
+    // Un rol desactivado no aporta permisos, pero los de los otros roles siguen
+    // valiendo: el mock replica lo que hace `sp_Permisos_ListarPorUsuario`.
+    const roles = await rolesActivosDe(usuario);
 
-    // Un rol desactivado deja al usuario sin permisos, no con los permisos viejos.
-    return { usuario, rol: rol?.activo ? rol : null };
+    return { usuario, roles, permisos: unirPermisos(roles) };
 }
+
+/**
+ * Los roles activos del usuario, en el mock. Contra la API esto lo resuelve el
+ * servidor; acá hay que cruzarlo a mano contra la lista de roles.
+ */
+async function rolesActivosDe(usuario: Usuario): Promise<Rol[]> {
+    const asignados = usuario.roles ?? [];
+
+    if (asignados.length === 0) {
+        return [];
+    }
+
+    const todos = await rolesService.listar();
+
+    return todos.filter((rol) => rol.activo && asignados.some((asignado) => asignado.id === rol.id));
+}
+
+/** Unión de los permisos de varios roles, sin repetidos (criterio 3 de la #24). */
+const unirPermisos = (roles: Rol[]): string[] => ordenarClaves(roles.flatMap((rol) => rol.permisos));

@@ -9,7 +9,14 @@ import { SesionesService } from './sesiones.service';
 /** Lo que devuelven tanto el login como `GET /auth/sesion`. */
 export interface SesionRespuesta {
     usuario: UsuarioRespuesta;
-    rol: RolRespuesta;
+    /**
+     * Todos los roles del usuario (RF-009, issue #24), con sus permisos. Es una lista
+     * incluso cuando tiene uno solo: el front ya no razona con un rol propio.
+     *
+     * Para decidir qué puede hacer, lo que vale es `permisos` — la unión que resolvió
+     * el servidor. `roles` es para mostrar.
+     */
+    roles: RolRespuesta[];
     /** Permisos efectivos resueltos en el servidor. El cliente no los envía nunca. */
     permisos: string[];
 }
@@ -41,15 +48,16 @@ export class AuthService {
             throw new UnauthorizedException('El usuario está inactivo. Contactá a un administrador.');
         }
 
-        const rol = await this.rolDelUsuario(usuario.roles?.[0]?.id ?? null);
+        const roles = await this.rolesDelUsuario((usuario.roles ?? []).map((rol) => rol.id));
 
         // Los mismos permisos que va a validar el guard, resueltos por el SP: si acá se
-        // devolviera `rol.permisos` podrían incluirse permisos desactivados y el front
-        // mostraría opciones que la API rechaza.
+        // devolvieran los permisos de los roles podrían incluirse permisos desactivados
+        // y el front mostraría opciones que la API rechaza. El SP ya devuelve la unión
+        // de todos los roles activos (criterio 3 de la #24).
         const permisos = await this.permisosDeUsuario.listar(usuario.id);
 
         if (permisos.length === 0) {
-            throw new UnauthorizedException('El rol asignado no tiene permisos habilitados. Contactá a un administrador.');
+            throw new UnauthorizedException('Los roles asignados no tienen permisos habilitados. Contactá a un administrador.');
         }
 
         await this.usuariosService.registrarAcceso(usuario.id);
@@ -57,7 +65,7 @@ export class AuthService {
         return {
             identificador: this.sesiones.abrir(usuario.id),
             // El hash nunca sale del servidor: la respuesta se arma con el mapeo público.
-            sesion: { usuario: this.usuariosService.aRespuestaPublica(usuario), rol, permisos }
+            sesion: { usuario: this.usuariosService.aRespuestaPublica(usuario), roles, permisos }
         };
     }
 
@@ -70,23 +78,30 @@ export class AuthService {
      */
     async sesionActual(usuarioId: number, permisos: string[]): Promise<SesionRespuesta> {
         const usuario = await this.usuariosService.obtener(usuarioId);
-        const rol = await this.rolDelUsuario(usuario.rolId);
+        const roles = await this.rolesDelUsuario(usuario.roles.map((rol) => rol.id));
 
-        return { usuario, rol, permisos };
+        return { usuario, roles, permisos };
     }
 
     cerrar(identificador: string | undefined): void {
         this.sesiones.cerrar(identificador);
     }
 
-    /** Un rol inexistente o desactivado deja al usuario sin sesión, no con permisos viejos. */
-    private async rolDelUsuario(rolId: number | null): Promise<RolRespuesta> {
-        const rol = rolId ? await this.rolesService.obtener(rolId).catch(() => null) : null;
+    /**
+     * Los roles activos del usuario. Un rol desactivado no se devuelve — tampoco aporta
+     * permisos, porque `sp_Permisos_ListarPorUsuario` filtra por `Roles.Estado`.
+     *
+     * Quedarse sin ningún rol activo deja al usuario sin sesión, no con permisos viejos.
+     * Con varios roles alcanza que uno siga activo (criterio 3 de la #24).
+     */
+    private async rolesDelUsuario(rolesIds: number[]): Promise<RolRespuesta[]> {
+        const encontrados = await Promise.all(rolesIds.map((rolId) => this.rolesService.obtener(rolId).catch(() => null)));
+        const activos = encontrados.filter((rol): rol is RolRespuesta => Boolean(rol?.activo));
 
-        if (!rol || !rol.activo) {
-            throw new UnauthorizedException('El rol asignado no está disponible. Contactá a un administrador.');
+        if (activos.length === 0) {
+            throw new UnauthorizedException('Los roles asignados no están disponibles. Contactá a un administrador.');
         }
 
-        return rol;
+        return activos;
     }
 }

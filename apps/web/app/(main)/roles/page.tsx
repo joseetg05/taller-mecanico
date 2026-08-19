@@ -27,8 +27,9 @@ const TAMANIO_DEL_CATALOGO = 200;
 const SIN_PERMISOS = 'Debe asignar al menos un permiso al rol.';
 
 /**
- * Mensaje del criterio 5. Sin estas claves el rol propio pierde la única vía para
- * volver a repartir accesos, así que la casilla no se puede desmarcar.
+ * Mensaje del criterio 5 de la #23. Sin estas claves nadie puede volver a repartir
+ * accesos, así que la casilla no se puede desmarcar cuando quitarla dejaría al usuario
+ * logueado sin el permiso por ningún otro de sus roles (#24).
  */
 const NO_AUTO_BLOQUEO: Record<string, string> = {
     [claveModificar('roles')]: 'No puede quitarle a su propio rol el permiso de administrar roles: quedaría sin forma de administrar los accesos.',
@@ -77,10 +78,27 @@ const RolesPage = () => {
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('roles');
     const soloLectura = !permisos.puedeEditar;
-    const { rol: rolPropio, refrescar } = useSesion();
+    const { roles: misRoles, permisos: misPermisos, refrescar } = useSesion();
 
-    /** El rol con el que estoy logueado: no me puedo dejar sin acceso a esta pantalla. */
-    const esMiRol = (rol: Rol) => rol.id === rolPropio?.id;
+    /** Uno de los roles con los que estoy logueado. Con varios, alcanza que esté entre ellos. */
+    const esMiRol = (rol: Rol) => misRoles.some((mio) => mio.id === rol.id);
+
+    /**
+     * ¿Quitarle esta clave al rol que estoy editando me deja sin ella?
+     *
+     * Con varios roles la pregunta ya no es "¿es mi rol?" sino "¿me queda el permiso
+     * por algún otro?" (#24). Si otro de mis roles activos también la otorga, sacarla
+     * de este no me bloquea; si es el único que la aporta, sí.
+     */
+    const perderiaLaClave = (clave: string): boolean => {
+        if (!editando || !esMiRol(editando)) {
+            return false;
+        }
+
+        const laAportaOtro = misRoles.some((mio) => mio.id !== editando.id && mio.activo && mio.permisos.includes(clave));
+
+        return misPermisos.includes(clave) && !laAportaOtro;
+    };
 
     const grupos = useMemo(() => agruparPorModulo(catalogo), [catalogo]);
     const marcados = useMemo(() => new Set(seleccionados), [seleccionados]);
@@ -142,11 +160,18 @@ const RolesPage = () => {
     const existeEnCatalogo = (clave: string) => catalogo.some((permiso) => permiso.nombre === clave);
 
     /**
+     * Desactivar un rol lo deja sin aportar permisos. Sólo se bloquea si es el único de
+     * mis roles que otorga la administración: con dos roles administradores, desactivar
+     * uno no me deja afuera (#24).
+     */
+    const esMiUnicoRolAdministrador = Boolean(editando) && CLAVES_DE_ADMINISTRACION.some((clave) => perderiaLaClave(clave));
+
+    /**
      * Criterio 5: si estoy editando mi propio rol, las claves de administración no se
      * pueden desmarcar. Se avisa y la selección queda como estaba.
      */
     const bloqueaElDesmarcado = (clave: string): boolean => {
-        if (!editando || !esMiRol(editando) || !CLAVES_DE_ADMINISTRACION.includes(clave)) {
+        if (!CLAVES_DE_ADMINISTRACION.includes(clave) || !perderiaLaClave(clave)) {
             return false;
         }
 
@@ -214,7 +239,7 @@ const RolesPage = () => {
             // Criterio 4: un rol sin permisos no puede ni entrar al sistema.
             nuevos.permisos = SIN_PERMISOS;
         } else if (editando && esMiRol(editando)) {
-            const faltante = CLAVES_DE_ADMINISTRACION.filter((clave) => existeEnCatalogo(clave)).find((clave) => !marcados.has(clave));
+            const faltante = CLAVES_DE_ADMINISTRACION.filter((clave) => existeEnCatalogo(clave) && perderiaLaClave(clave)).find((clave) => !marcados.has(clave));
 
             if (faltante) {
                 nuevos.permisos = NO_AUTO_BLOQUEO[faltante];
@@ -429,9 +454,9 @@ const RolesPage = () => {
                             <div className="field col-12">
                                 <label className="block">Estado</label>
                                 <div className="flex align-items-center gap-2">
-                                    <InputSwitch checked={activo} onChange={(e) => setActivo(e.value as boolean)} disabled={soloLectura || Boolean(editando && esMiRol(editando))} />
+                                    <InputSwitch checked={activo} onChange={(e) => setActivo(e.value as boolean)} disabled={soloLectura || esMiUnicoRolAdministrador} />
                                     <span>{activo ? 'Activo' : 'Inactivo'}</span>
-                                    {editando && esMiRol(editando) && <small className="text-500">No puede desactivar su propio rol.</small>}
+                                    {esMiUnicoRolAdministrador && <small className="text-500">No puede desactivar el único de sus roles que administra los accesos.</small>}
                                 </div>
                             </div>
 
