@@ -21,7 +21,7 @@ const LoginPage = () => {
     const [aviso, setAviso] = useState<string | null>(null);
 
     const { layoutConfig } = useContext(LayoutContext);
-    const { usuario: usuarioLogueado, permisos, cargando, entrar } = useSesion();
+    const { usuario: usuarioLogueado, permisos, debeCambiarContrasenia, cargando, entrar } = useSesion();
     const router = useRouter();
 
     // Mensaje que dejó el cierre de sesión cuando no pudo notificar al servidor
@@ -35,9 +35,9 @@ const LoginPage = () => {
     // corresponde al rol, igual que después de ingresar.
     useEffect(() => {
         if (!cargando && usuarioLogueado) {
-            router.replace(rutaInicial(permisos) ?? '/auth/access');
+            router.replace(debeCambiarContrasenia ? '/' : (rutaInicial(permisos) ?? '/auth/access'));
         }
-    }, [cargando, usuarioLogueado, permisos, router]);
+    }, [cargando, usuarioLogueado, permisos, debeCambiarContrasenia, router]);
 
     const containerClassName = classNames('surface-ground flex align-items-center justify-content-center min-h-screen min-w-screen overflow-hidden', { 'p-input-filled': layoutConfig.inputStyle === 'filled' });
 
@@ -53,6 +53,16 @@ const LoginPage = () => {
 
         try {
             const sesion = await entrar(usuario, contrasenia);
+
+            /*
+             * Con la contraseña temporal sin cambiar no se elige panel: se entra al
+             * layout principal, donde la guarda muestra el cambio obligatorio (#29,
+             * criterio 3). `/auth/access` sería un callejón: está fuera de ese layout.
+             */
+            if (sesion.debeCambiarContrasenia) {
+                router.replace('/');
+                return;
+            }
 
             // El panel principal que corresponde al rol: la primera pantalla que sus
             // permisos habilitan (criterio 5 de la #26). Sin ninguna, `/` sería un

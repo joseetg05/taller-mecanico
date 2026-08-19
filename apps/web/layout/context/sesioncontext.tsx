@@ -19,6 +19,12 @@ export interface SesionContextProps {
      * la vuelvan a calcular cada uno por su lado.
      */
     permisos: string[];
+    /**
+     * `true` mientras la contraseña vigente sea la temporal de un restablecimiento
+     * (#29, criterio 3): `GuardaDeAcceso` no muestra ninguna pantalla hasta que el
+     * usuario defina la nueva. La API impone lo mismo por su cuenta.
+     */
+    debeCambiarContrasenia: boolean;
     /** `true` mientras se resuelve la sesión guardada: nada debe decidir antes de que termine. */
     cargando: boolean;
     /**
@@ -48,6 +54,7 @@ export const SesionProvider = ({ children }: ChildContainerProps) => {
     const [usuario, setUsuario] = useState<Usuario | null>(null);
     const [roles, setRoles] = useState<Rol[]>([]);
     const [permisos, setPermisos] = useState<string[]>([]);
+    const [debeCambiarContrasenia, setDebeCambiarContrasenia] = useState(false);
     const [cargando, setCargando] = useState(true);
     const router = useRouter();
 
@@ -56,6 +63,7 @@ export const SesionProvider = ({ children }: ChildContainerProps) => {
         setUsuario(sesion?.usuario ?? null);
         setRoles(sesion?.roles ?? []);
         setPermisos(sesion?.permisos ?? []);
+        setDebeCambiarContrasenia(sesion?.debeCambiarContrasenia ?? false);
     }, []);
 
     useEffect(() => {
@@ -67,6 +75,7 @@ export const SesionProvider = ({ children }: ChildContainerProps) => {
         setUsuario(sesion.usuario);
         setRoles(sesion.roles);
         setPermisos(sesion.permisos);
+        setDebeCambiarContrasenia(sesion.debeCambiarContrasenia);
 
         return sesion;
     }, []);
@@ -77,6 +86,7 @@ export const SesionProvider = ({ children }: ChildContainerProps) => {
         setUsuario(null);
         setRoles([]);
         setPermisos([]);
+        setDebeCambiarContrasenia(false);
 
         // El aviso lo muestra el login: el cierre redirige, así que un toast de la
         // pantalla que se está dejando no llegaría a verse (criterio 5 de la #27).
@@ -124,8 +134,8 @@ export const SesionProvider = ({ children }: ChildContainerProps) => {
     }, [releer]);
 
     const valor = useMemo<SesionContextProps>(
-        () => ({ usuario, roles, permisos, cargando, entrar, salir, refrescar: releer }),
-        [usuario, roles, permisos, cargando, entrar, salir, releer]
+        () => ({ usuario, roles, permisos, debeCambiarContrasenia, cargando, entrar, salir, refrescar: releer }),
+        [usuario, roles, permisos, debeCambiarContrasenia, cargando, entrar, salir, releer]
     );
 
     return <SesionContext.Provider value={valor}>{children}</SesionContext.Provider>;

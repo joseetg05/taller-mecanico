@@ -25,7 +25,7 @@ function resumenDeRoles(roles: Rol[]): string {
 
 const AppTopbar = forwardRef<AppTopbarRef>((props, ref) => {
     const { layoutConfig, layoutState, onMenuToggle, showProfileSidebar } = useContext(LayoutContext);
-    const { usuario, roles, salir } = useSesion();
+    const { usuario, roles, debeCambiarContrasenia, salir } = useSesion();
     const menubuttonRef = useRef(null);
     // Menú del usuario (#28): hoy cuelga sólo 'Cambiar contraseña', pero es el lugar
     // donde van a ir el resto de las opciones de la cuenta.
@@ -34,7 +34,10 @@ const AppTopbar = forwardRef<AppTopbarRef>((props, ref) => {
     const topbarmenuRef = useRef(null);
     const topbarmenubuttonRef = useRef(null);
 
-    const opcionesDelUsuario: MenuItem[] = [{ label: 'Cambiar contraseña', icon: 'pi pi-key', command: () => setDialogoDeContrasenia(true) }];
+    // Con la contraseña temporal sin cambiar, el diálogo obligatorio de la guarda ya
+    // está pidiendo exactamente esto (#29): ofrecerlo otra vez acá abriría un segundo
+    // diálogo encima del primero.
+    const opcionesDelUsuario: MenuItem[] = debeCambiarContrasenia ? [] : [{ label: 'Cambiar contraseña', icon: 'pi pi-key', command: () => setDialogoDeContrasenia(true) }];
 
     useImperativeHandle(ref, () => ({
         menubutton: menubuttonRef.current,

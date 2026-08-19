@@ -4,6 +4,7 @@ import { ErrorDeNegocio } from './contratos';
 import { rolesService, usaApi, usuariosService } from './index';
 import { authApi } from './api/authApi';
 import { ErrorHttp } from './api/cliente';
+import { debeCambiarContraseniaLocal } from './local/usuariosLocal';
 
 /**
  * Sesión del usuario logueado. Dos modos bien separados:
@@ -35,6 +36,15 @@ export interface SesionResuelta {
     usuario: Usuario;
     roles: Rol[];
     permisos: string[];
+    /**
+     * `true` mientras la contraseña vigente sea la temporal que dejó un
+     * restablecimiento (#29, criterio 3). Con esto puesto no se muestra ninguna
+     * pantalla: sólo el cambio obligatorio y la salida.
+     *
+     * Es para la UX. Lo que de verdad cierra el paso es la API, que responde 409 a todo
+     * lo que no sea ver la sesión, cambiar la contraseña o cerrar sesión.
+     */
+    debeCambiarContrasenia: boolean;
 }
 
 const hayNavegador = () => typeof window !== 'undefined';
@@ -152,9 +162,9 @@ export async function iniciarSesion(identificador: string, contrasenia: string):
     // Contra la API la contraseña está hasheada: la validación es del servidor, que
     // además responde con la cookie de sesión.
     if (usaApi) {
-        const { usuario, roles, permisos } = await authApi.login(identificador.trim(), contrasenia);
+        const { usuario, roles, permisos, debeCambiarContrasenia } = await authApi.login(identificador.trim(), contrasenia);
 
-        return { usuario, roles, permisos };
+        return { usuario, roles, permisos, debeCambiarContrasenia };
     }
 
     const buscado = identificador.trim().toLowerCase();
@@ -181,7 +191,7 @@ export async function iniciarSesion(identificador: string, contrasenia: string):
 
     guardarSesion(usuario.id);
 
-    return { usuario, roles, permisos: unirPermisos(roles) };
+    return { usuario, roles, permisos: unirPermisos(roles), debeCambiarContrasenia: debeCambiarContraseniaLocal(usuario.id) };
 }
 
 /**
@@ -195,7 +205,7 @@ export async function sesionActual(): Promise<SesionResuelta | null> {
     if (usaApi) {
         const sesion = await authApi.sesion();
 
-        return sesion ? { usuario: sesion.usuario, roles: sesion.roles, permisos: sesion.permisos } : null;
+        return sesion ? { usuario: sesion.usuario, roles: sesion.roles, permisos: sesion.permisos, debeCambiarContrasenia: sesion.debeCambiarContrasenia } : null;
     }
 
     const guardada = sesionGuardada();
@@ -215,7 +225,7 @@ export async function sesionActual(): Promise<SesionResuelta | null> {
     // valiendo: el mock replica lo que hace `sp_Permisos_ListarPorUsuario`.
     const roles = await rolesActivosDe(usuario);
 
-    return { usuario, roles, permisos: unirPermisos(roles) };
+    return { usuario, roles, permisos: unirPermisos(roles), debeCambiarContrasenia: debeCambiarContraseniaLocal(usuario.id) };
 }
 
 /**

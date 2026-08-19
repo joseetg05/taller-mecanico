@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
-import { BitacorasService } from '../bitacoras/bitacoras.service';
+import { ACCION_CAMBIO_DE_CONTRASENIA, BitacorasService } from '../bitacoras/bitacoras.service';
 import { UsuariosService, UsuarioRespuesta } from '../usuarios/usuarios.service';
 import { RolesService, RolRespuesta } from '../roles/roles.service';
 import { CambiarContraseniaDto } from './dto/cambiar-contrasenia.dto';
@@ -21,6 +21,13 @@ export interface SesionRespuesta {
     roles: RolRespuesta[];
     /** Permisos efectivos resueltos en el servidor. El cliente no los envía nunca. */
     permisos: string[];
+    /**
+     * `true` mientras la contraseña vigente sea la temporal que generó un
+     * restablecimiento (criterio 3 de la #29). El front lo usa para abrir el cambio
+     * obligatorio en vez de llevar al panel; el guard lo vuelve a resolver por su
+     * cuenta en cada petición, así que mentir acá no abre ninguna puerta.
+     */
+    debeCambiarContrasenia: boolean;
 }
 
 @Injectable()
@@ -75,7 +82,7 @@ export class AuthService {
 
         return {
             identificador: this.sesiones.abrir(credencial.id),
-            sesion: { usuario, roles, permisos }
+            sesion: { usuario, roles, permisos, debeCambiarContrasenia: await this.bitacoras.debeCambiarContrasenia(credencial.id) }
         };
     }
 
@@ -116,7 +123,7 @@ export class AuthService {
         const usuario = await this.usuariosService.obtener(usuarioId);
         const roles = await this.rolesDelUsuario(usuario.roles.map((rol) => rol.id));
 
-        return { usuario, roles, permisos };
+        return { usuario, roles, permisos, debeCambiarContrasenia: await this.bitacoras.debeCambiarContrasenia(usuarioId) };
     }
 
     /**
@@ -175,13 +182,20 @@ export class AuthService {
         // menciona en el PR.
         this.sesiones.cerrarLasDe(usuarioId, identificadorDeSesion);
 
-        // Criterio 4: NINGÚN valor de contraseña en la bitácora — ni en claro, ni
-        // hasheado, ni en `valoresAnteriores`/`valoresNuevos`. La descripción alcanza.
-        await this.bitacoras.registrar({
+        /*
+         * Criterio 4 de la #28: NINGÚN valor de contraseña en la bitácora — ni en
+         * claro, ni hasheado, ni en `valoresAnteriores`/`valoresNuevos`.
+         *
+         * Desde la #29 este registro es obligatorio y ya no best-effort: es el que
+         * cancela el `debeCambiarContrasenia` que dejó un restablecimiento. Si se
+         * perdiera, el usuario quedaría obligado a cambiar una contraseña que ya
+         * cambió, sin forma de salir del bucle.
+         */
+        await this.bitacoras.registrarObligatorio({
             usuarioId,
             direccionIp: direccionIp ?? null,
             modulo: 'auth',
-            accion: 'Cambio de contraseña',
+            accion: ACCION_CAMBIO_DE_CONTRASENIA,
             tipoOperacion: 'UPDATE',
             tablaAfectada: 'Usuarios',
             registroAfectadoId: usuarioId,

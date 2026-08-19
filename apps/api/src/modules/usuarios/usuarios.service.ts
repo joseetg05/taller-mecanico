@@ -2,6 +2,9 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
+import { generarContraseniaTemporal } from '../../common/contrasenia';
+import { ACCION_RESTABLECIMIENTO, BitacorasService } from '../bitacoras/bitacoras.service';
+import { SesionesService } from '../auth/sesiones.service';
 import { Usuario } from './usuario.entity';
 import { Rol } from '../roles/rol.entity';
 import { ActualizarUsuarioDto } from './dto/actualizar-usuario.dto';
@@ -104,7 +107,11 @@ export class UsuariosService {
     constructor(
         @InjectRepository(Usuario) private readonly usuarios: Repository<Usuario>,
         @InjectRepository(Rol) private readonly roles: Repository<Rol>,
-        private readonly dataSource: DataSource
+        private readonly dataSource: DataSource,
+        // Los dos vienen de módulos globales (`AuthModule` y `BitacorasModule`): no se
+        // importan acá, que además sería una dependencia circular con auth.
+        private readonly sesiones: SesionesService,
+        private readonly bitacoras: BitacorasService
     ) {}
 
     private aRespuesta(usuario: Usuario, roles: RolAsignado[]): UsuarioRespuesta {
@@ -297,6 +304,54 @@ export class UsuariosService {
              EXEC sp_Usuarios_ActualizarContrasenia @0, @1, @sal;`,
             [id, hash, sal]
         );
+    }
+
+    /**
+     * Restablece la contraseña de OTRO usuario (issue #29, SEG-04, USR-04, RF-004).
+     *
+     * Devuelve la contraseña temporal en claro, y esa es la **única** vez que existe:
+     * no se guarda, no se loguea y no hay forma de volver a verla. Si el administrador
+     * la pierde, se restablece de nuevo.
+     *
+     * Reusa `sp_Usuarios_ActualizarContrasenia` de la #28 (criterio 6): este tiquete no
+     * crea procedimientos.
+     *
+     * El evento de bitácora va **antes** de cerrar las sesiones y es obligatorio: es lo
+     * que sostiene el criterio 3 —`debeCambiarContrasenia` se deriva de él—, así que si
+     * no se puede escribir, la operación falla en vez de dejar una contraseña temporal
+     * que nadie está obligado a cambiar.
+     */
+    async restablecerContrasenia(id: number, administradorId: number, direccionIp?: string | null): Promise<{ contraseniaTemporal: string }> {
+        const usuario = await this.buscar(id);
+
+        // El autoservicio es la #28: acá el administrador no conoce la contraseña
+        // actual, y para la propia no hace falta generarse una temporal.
+        if (id === administradorId) {
+            throw new BadRequestException('Para cambiar tu propia contraseña usá "Cambiar contraseña".');
+        }
+
+        const contraseniaTemporal = generarContraseniaTemporal();
+
+        await this.actualizarContrasenia(id, contraseniaTemporal);
+
+        // Criterio 5: quién restableció (`usuarioId`) y a quién (`registroAfectadoId`),
+        // sin el valor ni su hash en ninguna columna ni en la descripción.
+        await this.bitacoras.registrarObligatorio({
+            usuarioId: administradorId,
+            direccionIp: direccionIp ?? null,
+            modulo: 'usuarios',
+            accion: ACCION_RESTABLECIMIENTO,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Usuarios',
+            registroAfectadoId: id,
+            descripcion: `Restablecimiento de la contraseña del usuario "${usuario.usuario}".`
+        });
+
+        // Sin `conservar` (trampa 7): el afectado no es quien pide el cambio, y no
+        // puede seguir navegando con la sesión que abrió con la contraseña vieja.
+        this.sesiones.cerrarLasDe(id);
+
+        return { contraseniaTemporal };
     }
 
     /** Deja constancia del ingreso y reinicia el contador de intentos fallidos. */

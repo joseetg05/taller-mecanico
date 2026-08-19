@@ -21,6 +21,21 @@ export interface UsuariosService {
      * porque el mock no tiene servidor que recuerde quién es quién.
      */
     cambiarContraseniaPropia(id: number, contraseniaActual: string, contraseniaNueva: string): Promise<void>;
+    /**
+     * Restablecimiento administrativo (#29, SEG-04): reemplaza la contraseña de otro
+     * usuario por una temporal, sin conocer la actual. Pide el permiso
+     * `usuarios/modificar`.
+     *
+     * La temporal viene en la respuesta y es la **única** vez que existe en claro: no
+     * se guarda en ningún lado y no hay forma de volver a leerla. Si se pierde, se
+     * restablece otra vez.
+     */
+    restablecerContrasenia(id: number): Promise<ContraseniaTemporal>;
+}
+
+/** Lo que devuelve un restablecimiento (#29). Se muestra una sola vez. */
+export interface ContraseniaTemporal {
+    contraseniaTemporal: string;
 }
 
 /**

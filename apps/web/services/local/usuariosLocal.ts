@@ -1,5 +1,5 @@
 import { RolAsignado, Usuario, UsuarioNuevo } from '@/types';
-import { LARGO_MINIMO_CONTRASENIA, MENSAJE_ACTUAL_INCORRECTA, MENSAJE_LARGO_MINIMO_CONTRASENIA } from '../../data/contrasenia';
+import { LARGO_MINIMO_CONTRASENIA, MENSAJE_ACTUAL_INCORRECTA, MENSAJE_LARGO_MINIMO_CONTRASENIA, generarContraseniaTemporal } from '../../data/contrasenia';
 import { ErrorDeNegocio, UsuariosService } from '../contratos';
 import { UsuarioAlmacenado, demora, escribirUsuarios, leerEmpleados, leerRoles, leerUsuarios, siguienteId } from './almacen';
 
@@ -135,8 +135,29 @@ export const usuariosLocal: UsuariosService = {
             throw new ErrorDeNegocio(MENSAJE_LARGO_MINIMO_CONTRASENIA);
         }
 
-        escribirUsuarios(usuarios.map((usuario) => (usuario.id === id ? { ...usuario, contrasenia: contraseniaNueva } : usuario)));
+        // Definir la contraseña nueva cancela la obligación que dejó un
+        // restablecimiento (#29): contra la API eso lo hace el evento de bitácora.
+        escribirUsuarios(usuarios.map((usuario) => (usuario.id === id ? { ...usuario, contrasenia: contraseniaNueva, debeCambiarContrasenia: false } : usuario)));
         await demora(null);
+    },
+
+    /**
+     * Restablecimiento administrativo (#29). El mock guarda la contraseña en claro, así
+     * que la temporal se guarda tal cual y se devuelve una sola vez, igual que la API
+     * —que la guarda hasheada— y marca al usuario como obligado a cambiarla.
+     */
+    async restablecerContrasenia(id) {
+        const usuarios = leerUsuarios();
+
+        if (!usuarios.some((usuario) => usuario.id === id)) {
+            throw new ErrorDeNegocio('El usuario no existe.');
+        }
+
+        const contraseniaTemporal = generarContraseniaTemporal();
+
+        escribirUsuarios(usuarios.map((usuario) => (usuario.id === id ? { ...usuario, contrasenia: contraseniaTemporal, debeCambiarContrasenia: true } : usuario)));
+
+        return demora({ contraseniaTemporal });
     },
 
     async eliminar(id) {
@@ -150,3 +171,15 @@ export const usuariosLocal: UsuariosService = {
         await demora(null);
     }
 };
+
+/**
+ * Si la contraseña guardada del usuario es la temporal de un restablecimiento (#29).
+ *
+ * Va fuera del contrato `UsuariosService` a propósito: contra la API este dato viaja en
+ * la sesión —lo resuelve el servidor y el guard lo vuelve a validar en cada petición—,
+ * así que no es una operación del servicio de usuarios sino un detalle del mock. Lo usa
+ * `services/sesion.ts` sólo en el modo sin `NEXT_PUBLIC_API_URL`.
+ */
+export function debeCambiarContraseniaLocal(id: number): boolean {
+    return Boolean(leerUsuarios().find((usuario) => usuario.id === id)?.debeCambiarContrasenia);
+}

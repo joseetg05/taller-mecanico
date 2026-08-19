@@ -18,7 +18,7 @@ import { Empleado, Rol, Usuario, UsuarioNuevo } from '@/types';
 import { ErrorDeNegocio, empleadosService, rolesService, usuariosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
-import { LARGO_MINIMO_CONTRASENIA, MENSAJE_LARGO_MINIMO_CONTRASENIA } from '../../../data/contrasenia';
+import { CONFIRMAR_RESTABLECIMIENTO, LARGO_MINIMO_CONTRASENIA, MENSAJE_LARGO_MINIMO_CONTRASENIA, mensajeContraseniaTemporal } from '../../../data/contrasenia';
 
 type Formulario = UsuarioNuevo;
 type Errores = Partial<Record<keyof Formulario, string>>;
@@ -49,6 +49,13 @@ const UsuariosPage = () => {
     const [formulario, setFormulario] = useState<Formulario>(FORMULARIO_VACIO);
     const [errores, setErrores] = useState<Errores>({});
     const [guardando, setGuardando] = useState(false);
+    /**
+     * La contraseña temporal recién generada (#29, criterio 2). Vive sólo en este
+     * estado y sólo hasta que se cierra el diálogo: no se guarda, no se puede volver a
+     * pedir y recargar la pantalla la pierde. Si el administrador la pierde, restablece
+     * de nuevo.
+     */
+    const [temporal, setTemporal] = useState<{ usuario: string; contrasenia: string } | null>(null);
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('usuarios');
@@ -275,6 +282,29 @@ const UsuariosPage = () => {
         }
     };
 
+    /**
+     * Restablecimiento administrativo (#29). Confirmación con el texto literal del
+     * criterio 1 y, al volver, la temporal en un diálogo que se lee con calma: un toast
+     * de tres segundos no alcanza para algo que no se puede volver a ver.
+     */
+    const confirmarRestablecer = (usuario: Usuario) => {
+        confirmDialog({
+            message: CONFIRMAR_RESTABLECIMIENTO,
+            header: 'Restablecer contraseña',
+            icon: 'pi pi-exclamation-triangle',
+            acceptLabel: 'Restablecer',
+            rejectLabel: 'Cancelar',
+            accept: async () => {
+                try {
+                    const { contraseniaTemporal } = await usuariosService.restablecerContrasenia(usuario.id);
+                    setTemporal({ usuario: usuario.usuario, contrasenia: contraseniaTemporal });
+                } catch (error) {
+                    mostrarError(error);
+                }
+            }
+        });
+    };
+
     const confirmarEliminar = (usuario: Usuario) => {
         confirmDialog({
             message: `¿Eliminar al usuario "${usuario.usuario}"? Esta acción no se puede deshacer.`,
@@ -334,6 +364,17 @@ const UsuariosPage = () => {
                         tooltip={usuario.activo ? 'Desactivar' : 'Activar'}
                         tooltipOptions={{ position: 'top' }}
                         onClick={() => cambiarEstado(usuario)}
+                    />
+                    {/* Criterio 4 de la #29: la opción sólo se ve con permiso de edición, y
+                        sobre uno mismo no se ofrece — para eso está 'Cambiar contraseña' (#28). */}
+                    <Button
+                        icon="pi pi-key"
+                        rounded
+                        text
+                        severity="help"
+                        tooltip="Restablecer contraseña"
+                        tooltipOptions={{ position: 'top' }}
+                        onClick={() => confirmarRestablecer(usuario)}
                     />
                     <Button icon="pi pi-trash" rounded text severity="danger" tooltip="Eliminar" tooltipOptions={{ position: 'top' }} onClick={() => confirmarEliminar(usuario)} />
                 </>
@@ -478,6 +519,37 @@ const UsuariosPage = () => {
                                 </div>
                             </div>
                         </div>
+                    </Dialog>
+
+                    {/*
+                     * Criterio 2 de la #29: la temporal se muestra UNA sola vez, con el
+                     * texto literal, en algo que se pueda leer y copiar con calma. Al
+                     * cerrar se pierde: no hay dónde volver a buscarla.
+                     */}
+                    <Dialog
+                        visible={temporal !== null}
+                        onHide={() => setTemporal(null)}
+                        header={`Contraseña temporal de "${temporal?.usuario ?? ''}"`}
+                        modal
+                        style={{ width: '30rem' }}
+                        breakpoints={{ '640px': '95vw' }}
+                        draggable={false}
+                        footer={<Button label="Listo, la anoté" icon="pi pi-check" onClick={() => setTemporal(null)} />}
+                    >
+                        <p className="mt-0">{mensajeContraseniaTemporal(temporal?.contrasenia ?? '')}</p>
+                        <div className="flex align-items-center gap-2">
+                            <InputText value={temporal?.contrasenia ?? ''} readOnly className="w-full font-bold" onFocus={(e) => e.target.select()} />
+                            <Button
+                                icon="pi pi-copy"
+                                tooltip="Copiar"
+                                tooltipOptions={{ position: 'top' }}
+                                onClick={() => {
+                                    void navigator.clipboard?.writeText(temporal?.contrasenia ?? '');
+                                    toast.current?.show({ severity: 'info', summary: 'Copiada', life: 2000 });
+                                }}
+                            />
+                        </div>
+                        <small className="text-500">El usuario deberá definir una contraseña nueva la próxima vez que ingrese.</small>
                     </Dialog>
                 </div>
             </div>
