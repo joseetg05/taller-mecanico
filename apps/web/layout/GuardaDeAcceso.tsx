@@ -17,12 +17,13 @@ import { useSesion } from './context/sesioncontext';
  * la impone la API cuando exista (hoy cualquiera puede leer el localStorage).
  */
 const GuardaDeAcceso = ({ children }: ChildContainerProps) => {
-    const { usuario, rol, cargando } = useSesion();
+    // Lo que decide es la unión de los permisos de todos los roles activos (issue #24).
+    const { usuario, permisos, cargando } = useSesion();
     const router = useRouter();
     const pathname = usePathname();
 
     const modulo = moduloDeRuta(pathname ?? '/');
-    const autorizado = Boolean(usuario) && (!modulo || puedeVer(rol?.permisos, modulo.modulo));
+    const autorizado = Boolean(usuario) && (!modulo || puedeVer(permisos, modulo.modulo));
 
     useEffect(() => {
         if (cargando) {
@@ -34,10 +35,10 @@ const GuardaDeAcceso = ({ children }: ChildContainerProps) => {
             return;
         }
 
-        if (modulo && !puedeVer(rol?.permisos, modulo.modulo)) {
+        if (modulo && !puedeVer(permisos, modulo.modulo)) {
             router.replace('/auth/access');
         }
-    }, [cargando, usuario, rol, modulo, router]);
+    }, [cargando, usuario, permisos, modulo, router]);
 
     // Mientras se resuelve o se redirige no se muestra el contenido protegido.
     if (cargando || !autorizado) {

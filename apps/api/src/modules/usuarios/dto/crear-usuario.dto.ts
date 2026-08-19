@@ -1,4 +1,4 @@
-import { IsBoolean, IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { ArrayNotEmpty, IsArray, IsBoolean, IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class CrearUsuarioDto {
     @IsString()
@@ -21,8 +21,17 @@ export class CrearUsuarioDto {
     @IsInt({ message: 'Seleccioná un empleado.' })
     empleadoId: number;
 
-    @IsInt({ message: 'Seleccioná un rol.' })
-    rolId: number;
+    /**
+     * Uno o varios roles (RF-009). Se escribe con los identificadores y se lee con
+     * `roles: [{ id, nombre }]`: la relación vive en `RolesXUsuarios`, no en una
+     * columna de rol único.
+     *
+     * La lista vacía se rechaza acá y también en `sp_RolesXUsuarios_Asignar`.
+     */
+    @IsArray()
+    @ArrayNotEmpty({ message: 'Debe asignar al menos un rol al usuario.' })
+    @IsInt({ each: true, message: 'Seleccioná al menos un rol.' })
+    rolesIds: number[];
 
     @IsOptional()
     @IsBoolean()

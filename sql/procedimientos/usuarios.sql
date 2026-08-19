@@ -1,5 +1,6 @@
 /* ============================================================
-   Procedimientos almacenados de la autorización por permisos (#25)
+   Procedimientos almacenados de `Usuarios` y de la relación
+   `RolesXUsuarios` (#25 y #24)
 
    El guard global de la API resuelve los permisos del usuario en
    CADA petición con `sp_Permisos_ListarPorUsuario`, y registra en
@@ -12,8 +13,18 @@
    (sqlcmd ... -d <base> -i sql/procedimientos/usuarios.sql). No lleva `USE`:
    el nombre de la base lo elige quien lo ejecuta.
 
+   Desde la #24 toda escritura sobre `Usuarios` y `RolesXUsuarios`
+   pasa por los procedimientos de este archivo: el ORM no emite
+   INSERT, UPDATE ni DELETE directos (RNF-004, criterio 6 de la #24).
+
    Códigos de error de negocio que devuelve este archivo:
      50201  el usuario de la bitácora no existe
+     50202  el usuario no existe
+     50203  ya existe un usuario con ese nombre
+     50204  faltan campos obligatorios
+     50205  el empleado no existe
+     50206  el usuario quedaría sin ningún rol
+     50207  la lista trae roles inexistentes o inactivos
    ============================================================ */
 
 /* ------------------------------------------------------------
@@ -121,5 +132,464 @@ BEGIN
     );
 
     SELECT CAST(SCOPE_IDENTITY() AS INT) AS BitacoraID;
+END;
+GO
+
+/* ============================================================
+   Roles por usuario (#24)
+
+   `RolesXUsuarios` ya era N:M desde la #147, pero la escritura la
+   hacía TypeORM al sincronizar la relación en `save()`. Estos dos
+   procedimientos son la única vía de lectura y escritura de la
+   relación (criterio 6).
+
+   La lista de roles viaja como CSV de identificadores y se abre con
+   `STRING_SPLIT`: no hay SQL dinámico por concatenación.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_RolesXUsuarios_ListarPorUsuario
+   Los roles asignados al usuario, en orden estable por nombre para
+   que dos lecturas devuelvan siempre lo mismo.
+
+   Devuelve también los roles desactivados: la grilla y el diálogo
+   tienen que mostrar lo que el usuario tiene asignado, aunque ese
+   rol ya no aporte permisos. Quien decide qué aporta accesos es
+   `sp_Permisos_ListarPorUsuario`, que sí filtra por `Roles.Estado`.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_RolesXUsuarios_ListarPorUsuario', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_RolesXUsuarios_ListarPorUsuario;
+GO
+
+CREATE PROCEDURE dbo.sp_RolesXUsuarios_ListarPorUsuario
+    @UsuarioID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID)
+    BEGIN
+        THROW 50202, 'El usuario no existe.', 1;
+    END
+
+    SELECT
+        r.RolID,
+        r.Nombre,
+        r.Descripcion,
+        r.Estado
+    FROM dbo.RolesXUsuarios AS rxu
+        INNER JOIN dbo.Roles AS r ON r.RolID = rxu.RolID
+    WHERE rxu.UsuarioID = @UsuarioID
+    ORDER BY r.Nombre ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_RolesXUsuarios_Asignar
+   Reemplaza el conjunto completo de roles del usuario: borra los
+   que ya no vienen en la lista e inserta los nuevos. Es el mismo
+   patrón que `sp_PermisosXRoles_Asignar` de la #23.
+
+   @Roles es un CSV de identificadores de `Roles` (`1,3`). Se valida
+   que todos existan y estén activos antes de tocar una sola fila:
+   no se asigna «lo que se pudo» y se ignora el resto.
+
+   Todo ocurre en una transacción propia con ROLLBACK completo ante
+   cualquier error (criterio 6): el usuario nunca queda con los
+   roles a medio asignar.
+
+   No devuelve conjuntos: el estado resultante lo lee
+   `sp_RolesXUsuarios_ListarPorUsuario`, así los procedimientos que
+   lo invocan no arrastran recordsets ajenos.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_RolesXUsuarios_Asignar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_RolesXUsuarios_Asignar;
+GO
+
+CREATE PROCEDURE dbo.sp_RolesXUsuarios_Asignar
+    @UsuarioID INT,
+    @Roles     VARCHAR(4000)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID)
+    BEGIN
+        THROW 50202, 'El usuario no existe.', 1;
+    END
+
+    -- Identificadores pedidos, sin espacios, sin vacíos y sin repetidos.
+    -- Lo que no sea un entero entra como NULL y se denuncia más abajo.
+    DECLARE @Pedidos TABLE (
+        Crudo VARCHAR(100) NOT NULL PRIMARY KEY,
+        RolID INT NULL
+    );
+
+    INSERT INTO @Pedidos (Crudo, RolID)
+    SELECT DISTINCT LTRIM(RTRIM(valor.value)), TRY_CAST(LTRIM(RTRIM(valor.value)) AS INT)
+    FROM STRING_SPLIT(ISNULL(@Roles, ''), ',') AS valor
+    WHERE LTRIM(RTRIM(valor.value)) <> '';
+
+    -- Criterio 4: el usuario sin roles se rechaza también en la base, no sólo en la UI.
+    IF NOT EXISTS (SELECT 1 FROM @Pedidos)
+    BEGIN
+        THROW 50206, 'Debe asignar al menos un rol al usuario.', 1;
+    END
+
+    DECLARE @Invalidos VARCHAR(2000) =
+        (SELECT STRING_AGG(pedido.Crudo, ', ')
+         FROM @Pedidos AS pedido
+         WHERE pedido.RolID IS NULL
+            OR NOT EXISTS (
+                SELECT 1 FROM dbo.Roles AS r
+                WHERE r.RolID = pedido.RolID AND r.Estado = 1
+            ));
+
+    IF @Invalidos IS NOT NULL
+    BEGIN
+        DECLARE @Mensaje VARCHAR(2100) =
+            'Hay roles que no existen o están inactivos: ' + @Invalidos + '.';
+
+        THROW 50207, @Mensaje, 1;
+    END
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        -- Los que ya no vienen en la lista.
+        DELETE FROM dbo.RolesXUsuarios
+        WHERE UsuarioID = @UsuarioID
+          AND RolID NOT IN (SELECT RolID FROM @Pedidos WHERE RolID IS NOT NULL);
+
+        -- Los nuevos. La PK compuesta ya impide duplicados; el NOT EXISTS evita el error.
+        INSERT INTO dbo.RolesXUsuarios (UsuarioID, RolID)
+        SELECT @UsuarioID, pedido.RolID
+        FROM @Pedidos AS pedido
+        WHERE pedido.RolID IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM dbo.RolesXUsuarios AS rxu
+              WHERE rxu.UsuarioID = @UsuarioID AND rxu.RolID = pedido.RolID
+          );
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0
+            ROLLBACK TRANSACTION;
+
+        THROW;
+    END CATCH
+END;
+GO
+
+/* ============================================================
+   Escrituras de `Usuarios` (#24)
+
+   La #24 las convierte a procedimientos aunque el tiquete pidiera
+   sólo los dos de la relación: mientras la API llamara a
+   `usuarios.save(usuario)` con `usuario.roles` cargado, TypeORM
+   sincronizaba `RolesXUsuarios` por su cuenta y la escritura la
+   seguía haciendo el ORM. Con estos cuatro no queda ambigüedad.
+
+   El hash y la sal los calcula la API con bcrypt: la base recibe el
+   resultado, nunca la contraseña en claro.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Usuarios_Insertar
+   Crea el usuario y le asigna sus roles en una sola transacción:
+   un usuario sin roles no llega a existir (criterio 4).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Usuarios_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Usuarios_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_Usuarios_Insertar
+    @NombreUsuario   VARCHAR(50),
+    @Correo          VARCHAR(100) = NULL,
+    @ContraseniaHash VARCHAR(256),
+    @Sal             VARBINARY(64),
+    @EmpleadoID      INT,
+    @Roles           VARCHAR(4000),
+    @Estado          BIT = 1
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @NombreUsuario = LTRIM(RTRIM(ISNULL(@NombreUsuario, '')));
+    SET @Correo = NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), '');
+
+    IF @NombreUsuario = '' OR ISNULL(@ContraseniaHash, '') = '' OR @Sal IS NULL OR @EmpleadoID IS NULL
+    BEGIN
+        THROW 50204, 'Debe completar los campos obligatorios.', 1;
+    END
+
+    IF EXISTS (SELECT 1 FROM dbo.Usuarios WHERE LOWER(NombreUsuario) = LOWER(@NombreUsuario))
+    BEGIN
+        THROW 50203, 'Ya existe un usuario con ese nombre.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Empleados WHERE EmpleadoID = @EmpleadoID)
+    BEGIN
+        THROW 50205, 'El empleado seleccionado no existe.', 1;
+    END
+
+    DECLARE @UsuarioID INT;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        INSERT INTO dbo.Usuarios (NombreUsuario, Correo, ContraseniaHash, Sal, EmpleadoID, Estado, IntentosFallidos)
+        VALUES (@NombreUsuario, @Correo, @ContraseniaHash, @Sal, @EmpleadoID, ISNULL(@Estado, 1), 0);
+
+        SET @UsuarioID = CAST(SCOPE_IDENTITY() AS INT);
+
+        -- Valida la lista y arma la relación. Si algo falla, el usuario tampoco queda.
+        EXEC dbo.sp_RolesXUsuarios_Asignar @UsuarioID, @Roles;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0
+            ROLLBACK TRANSACTION;
+
+        THROW;
+    END CATCH
+
+    SELECT UsuarioID, NombreUsuario, Correo, EmpleadoID, Estado
+    FROM dbo.Usuarios
+    WHERE UsuarioID = @UsuarioID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Usuarios_Actualizar
+   Los parámetros en NULL dejan la columna como está, para servir un
+   PATCH parcial sin releer la fila desde la API. `@Roles` en NULL
+   no toca la relación; una lista vacía se rechaza.
+
+   La contraseña se cambia sólo si vienen hash y sal juntos: no hay
+   forma de dejar una sal que no corresponda al hash guardado.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Usuarios_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Usuarios_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_Usuarios_Actualizar
+    @UsuarioID       INT,
+    @NombreUsuario   VARCHAR(50)   = NULL,
+    @Correo          VARCHAR(100)  = NULL,
+    @ContraseniaHash VARCHAR(256)  = NULL,
+    @Sal             VARBINARY(64) = NULL,
+    @EmpleadoID      INT           = NULL,
+    @Roles           VARCHAR(4000) = NULL,
+    @Estado          BIT           = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID)
+    BEGIN
+        THROW 50202, 'El usuario no existe.', 1;
+    END
+
+    SET @NombreUsuario = NULLIF(LTRIM(RTRIM(ISNULL(@NombreUsuario, ''))), '');
+
+    IF @NombreUsuario IS NOT NULL AND EXISTS (
+        SELECT 1 FROM dbo.Usuarios
+        WHERE LOWER(NombreUsuario) = LOWER(@NombreUsuario) AND UsuarioID <> @UsuarioID
+    )
+    BEGIN
+        THROW 50203, 'Ya existe un usuario con ese nombre.', 1;
+    END
+
+    IF @EmpleadoID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM dbo.Empleados WHERE EmpleadoID = @EmpleadoID)
+    BEGIN
+        THROW 50205, 'El empleado seleccionado no existe.', 1;
+    END
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        UPDATE dbo.Usuarios
+        SET NombreUsuario   = ISNULL(@NombreUsuario, NombreUsuario),
+            Correo          = CASE WHEN @Correo IS NULL THEN Correo
+                                   ELSE NULLIF(LTRIM(RTRIM(@Correo)), '') END,
+            ContraseniaHash = CASE WHEN @ContraseniaHash IS NOT NULL AND @Sal IS NOT NULL
+                                   THEN @ContraseniaHash ELSE ContraseniaHash END,
+            Sal             = CASE WHEN @ContraseniaHash IS NOT NULL AND @Sal IS NOT NULL
+                                   THEN @Sal ELSE Sal END,
+            EmpleadoID      = ISNULL(@EmpleadoID, EmpleadoID),
+            Estado          = ISNULL(@Estado, Estado)
+        WHERE UsuarioID = @UsuarioID;
+
+        IF @Roles IS NOT NULL
+            EXEC dbo.sp_RolesXUsuarios_Asignar @UsuarioID, @Roles;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0
+            ROLLBACK TRANSACTION;
+
+        THROW;
+    END CATCH
+
+    SELECT UsuarioID, NombreUsuario, Correo, EmpleadoID, Estado
+    FROM dbo.Usuarios
+    WHERE UsuarioID = @UsuarioID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Usuarios_CambiarEstado
+   Activar o desactivar sin tocar el resto de la fila. Es su propio
+   procedimiento y no un `sp_Usuarios_Actualizar` con un solo
+   parámetro porque es la operación que expone la grilla, y así el
+   endpoint de desactivar no puede modificar nada más por descuido.
+
+   Desactivar corta el acceso en la petición siguiente: los permisos
+   los resuelve `sp_Permisos_ListarPorUsuario`, que filtra por
+   `Usuarios.Estado`.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Usuarios_CambiarEstado', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Usuarios_CambiarEstado;
+GO
+
+CREATE PROCEDURE dbo.sp_Usuarios_CambiarEstado
+    @UsuarioID INT,
+    @Estado    BIT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID)
+    BEGIN
+        THROW 50202, 'El usuario no existe.', 1;
+    END
+
+    UPDATE dbo.Usuarios
+    SET Estado = ISNULL(@Estado, Estado)
+    WHERE UsuarioID = @UsuarioID;
+
+    SELECT UsuarioID, NombreUsuario, Correo, EmpleadoID, Estado
+    FROM dbo.Usuarios
+    WHERE UsuarioID = @UsuarioID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Usuarios_RegistrarAcceso
+   Sella el ingreso y reinicia el contador de intentos fallidos. La
+   hora la pone la base (`SYSDATETIME()`), no el cliente.
+
+   Existe por el criterio 6: era el `usuarios.update()` que le
+   quedaba al servicio de autenticación.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Usuarios_RegistrarAcceso', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Usuarios_RegistrarAcceso;
+GO
+
+CREATE PROCEDURE dbo.sp_Usuarios_RegistrarAcceso
+    @UsuarioID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID)
+    BEGIN
+        THROW 50202, 'El usuario no existe.', 1;
+    END
+
+    UPDATE dbo.Usuarios
+    SET UltimoAcceso     = SYSDATETIME(),
+        IntentosFallidos = 0
+    WHERE UsuarioID = @UsuarioID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Usuarios_Eliminar
+   Borra el usuario y sus filas de `RolesXUsuarios` en una
+   transacción: sin vaciar la relación primero, la llave foránea
+   rechaza el DELETE (trampa 7 de `docs/CONTEXTO-DESARROLLO.md`).
+
+   Las demás tablas que referencian `Usuarios` (Bitacoras, Compras,
+   Facturas...) no se tocan: si el usuario tiene movimientos, la FK
+   rechaza el borrado y eso es lo correcto — la baja lógica es
+   `sp_Usuarios_CambiarEstado`.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Usuarios_Eliminar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Usuarios_Eliminar;
+GO
+
+CREATE PROCEDURE dbo.sp_Usuarios_Eliminar
+    @UsuarioID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID)
+    BEGIN
+        THROW 50202, 'El usuario no existe.', 1;
+    END
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        DELETE FROM dbo.RolesXUsuarios WHERE UsuarioID = @UsuarioID;
+        DELETE FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0
+            ROLLBACK TRANSACTION;
+
+        THROW;
+    END CATCH
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_RolesXUsuarios_Verificar
+   Control del criterio 5: ningún usuario existente pierde su rol al
+   pasar del contrato de rol único al de varios roles.
+
+   No migra nada porque no hay nada que migrar — `RolesXUsuarios` ya
+   era la fuente desde la #147 y cada usuario tiene su fila. Lo que
+   hace es dejar constancia: la cantidad de usuarios, cuántos tienen
+   al menos un rol y cuántos roles hay asignados en total; y en un
+   segundo conjunto, los usuarios que quedaron sin ningún rol, que
+   son exactamente los que habría que revisar a mano.
+
+   Es de sólo lectura: se puede correr antes y después del cambio de
+   contrato y comparar las dos salidas.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_RolesXUsuarios_Verificar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_RolesXUsuarios_Verificar;
+GO
+
+CREATE PROCEDURE dbo.sp_RolesXUsuarios_Verificar
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        (SELECT COUNT(*) FROM dbo.Usuarios)                                  AS Usuarios,
+        (SELECT COUNT(DISTINCT UsuarioID) FROM dbo.RolesXUsuarios)           AS UsuariosConRol,
+        (SELECT COUNT(*) FROM dbo.RolesXUsuarios)                            AS RolesAsignados,
+        (SELECT COUNT(*) FROM dbo.Usuarios AS u
+         WHERE NOT EXISTS (SELECT 1 FROM dbo.RolesXUsuarios AS rxu WHERE rxu.UsuarioID = u.UsuarioID))
+                                                                             AS UsuariosSinRol;
+
+    SELECT u.UsuarioID, u.NombreUsuario, u.Estado
+    FROM dbo.Usuarios AS u
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.RolesXUsuarios AS rxu WHERE rxu.UsuarioID = u.UsuarioID)
+    ORDER BY u.UsuarioID;
 END;
 GO

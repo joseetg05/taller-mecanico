@@ -1,15 +1,33 @@
-import { Usuario, UsuarioNuevo } from '@/types';
+import { RolAsignado, Usuario, UsuarioNuevo } from '@/types';
 import { ErrorDeNegocio, UsuariosService } from '../contratos';
-import { UsuarioAlmacenado, demora, escribirUsuarios, leerEmpleados, leerUsuarios, siguienteId } from './almacen';
+import { UsuarioAlmacenado, demora, escribirUsuarios, leerEmpleados, leerRoles, leerUsuarios, siguienteId } from './almacen';
 
 const normalizar = (texto: string) => texto.trim().toLowerCase();
 
-/** El nombre de usuario es único: la API lo validará con un índice, acá se chequea a mano. */
+/** El nombre de usuario es único. Mismo mensaje que devuelve `sp_Usuarios_Insertar`. */
 function validarUsuarioLibre(usuarios: UsuarioAlmacenado[], nombreUsuario: string, idAExcluir?: number): void {
     const repetido = usuarios.some((usuario) => normalizar(usuario.usuario) === normalizar(nombreUsuario) && usuario.id !== idAExcluir);
 
     if (repetido) {
-        throw new ErrorDeNegocio(`Ya existe un usuario con el nombre "${nombreUsuario}".`);
+        throw new ErrorDeNegocio('Ya existe un usuario con ese nombre.');
+    }
+}
+
+/**
+ * Criterio 4 y criterio 6 de la #24: el mock valida lo mismo que
+ * `sp_RolesXUsuarios_Asignar`, con los mismos mensajes. El mock es más permisivo que la
+ * API por naturaleza, así que lo que se pueda replicar se replica.
+ */
+function validarRoles(rolesIds: number[]): void {
+    if (!rolesIds || rolesIds.length === 0) {
+        throw new ErrorDeNegocio('Debe asignar al menos un rol al usuario.');
+    }
+
+    const roles = leerRoles();
+    const invalidos = rolesIds.filter((id) => !roles.some((rol) => rol.id === id && rol.activo));
+
+    if (invalidos.length > 0) {
+        throw new ErrorDeNegocio(`Hay roles que no existen o están inactivos: ${invalidos.join(', ')}.`);
     }
 }
 
@@ -20,31 +38,46 @@ function validarEmpleado(empleadoId: number): void {
     }
 }
 
-/** El nombre no se guarda: sale de `Empleados.Nombre`, igual que en la base. */
-function conNombre(usuario: UsuarioAlmacenado): Usuario {
-    return { ...usuario, nombre: leerEmpleados().find((empleado) => empleado.id === usuario.empleadoId)?.nombre ?? '' };
+/**
+ * Forma que ven las pantallas. Ni el nombre ni los roles se guardan resueltos: el
+ * nombre sale de `Empleados.Nombre` y los roles de sus identificadores, igual que en la
+ * base los resuelven `Empleados` y `sp_RolesXUsuarios_ListarPorUsuario`.
+ */
+function resolver(usuario: UsuarioAlmacenado): Usuario {
+    const { rolesIds, ...resto } = usuario;
+    const roles: RolAsignado[] = leerRoles()
+        .filter((rol) => rolesIds.includes(rol.id))
+        .map((rol) => ({ id: rol.id, nombre: rol.nombre }))
+        .sort((a, b) => a.nombre.localeCompare(b.nombre));
+
+    return {
+        ...resto,
+        nombre: leerEmpleados().find((empleado) => empleado.id === usuario.empleadoId)?.nombre ?? '',
+        roles
+    };
 }
 
 export const usuariosLocal: UsuariosService = {
     async listar() {
-        return demora(leerUsuarios().map(conNombre));
+        return demora(leerUsuarios().map(resolver));
     },
 
     async obtener(id) {
         const usuario = leerUsuarios().find((item) => item.id === id);
 
-        return demora(usuario ? conNombre(usuario) : null);
+        return demora(usuario ? resolver(usuario) : null);
     },
 
     async crear(datos: UsuarioNuevo) {
         const usuarios = leerUsuarios();
         validarUsuarioLibre(usuarios, datos.usuario);
         validarEmpleado(datos.empleadoId);
+        validarRoles(datos.rolesIds);
 
         const nuevo: UsuarioAlmacenado = { ...datos, usuario: datos.usuario.trim(), id: siguienteId(usuarios) };
         escribirUsuarios([...usuarios, nuevo]);
 
-        return demora(conNombre(nuevo));
+        return demora(resolver(nuevo));
     },
 
     async actualizar(id, cambios) {
@@ -63,10 +96,15 @@ export const usuariosLocal: UsuariosService = {
             validarEmpleado(cambios.empleadoId);
         }
 
+        // `undefined` no toca la relación, igual que el `@Roles` en NULL del SP.
+        if (cambios.rolesIds !== undefined) {
+            validarRoles(cambios.rolesIds);
+        }
+
         const actualizado: UsuarioAlmacenado = { ...actual, ...cambios, id };
         escribirUsuarios(usuarios.map((usuario) => (usuario.id === id ? actualizado : usuario)));
 
-        return demora(conNombre(actualizado));
+        return demora(resolver(actualizado));
     },
 
     async cambiarEstado(id, activo) {

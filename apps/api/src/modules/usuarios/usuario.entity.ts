@@ -8,8 +8,13 @@ import { Rol } from '../roles/rol.entity';
  * - No hay columna de nombre: la persona vive en `Empleados.Nombre` (`EmpleadoID` es
  *   `NOT NULL`), así que todo usuario necesita un empleado asociado.
  * - La contraseña es `ContraseniaHash` + `Sal`, y `Sal` es `VARBINARY(64) NOT NULL`.
- * - El rol no es una columna: la relación está en `RolesXUsuarios` (N:M). Hoy la UI
- *   maneja un solo rol por usuario; abrirla a varios es la issue #24.
+ * - El rol no es una columna: la relación está en `RolesXUsuarios` (N:M), y desde la
+ *   #24 la UI asigna uno o varios roles (RF-009).
+ *
+ * La relación se declara para poder LEERLA (`relations: { roles: true }`). Escribirla
+ * es tarea de `sp_RolesXUsuarios_Asignar`: nunca hay que llamar a `save()` con `roles`
+ * cargado, porque TypeORM sincroniza `RolesXUsuarios` por su cuenta y la escritura
+ * dejaría de pasar por el procedimiento (criterio 6 de la #24).
  */
 @Entity({ name: 'Usuarios' })
 export class Usuario {

@@ -58,7 +58,7 @@ Esto es lo importante: **el modelo de permisos actual está mal** respecto al sc
 
 | Schema oficial | Lo implementado | Issue |
 |---|---|---|
-| `RolesXUsuarios` (N:M) — RF-009 pide uno o varios roles | la tabla ya se usa, pero la UI asigna **un solo rol** | #24 |
+| `RolesXUsuarios` (N:M) — RF-009 pide uno o varios roles | hecho: el diálogo asigna uno o varios roles y la sesión une sus permisos | ~~#24~~ |
 | Tabla `Permisos` + `PermisosXRoles` — RF-014, mínimo 30 permisos | las tablas ya se usan; falta el catálogo de 30 y su pantalla | #22, #23 |
 | `Usuarios.EmpleadoID NOT NULL` | hecho: se elige empleado al crear el usuario | ~~#147~~ |
 | `Usuarios` sin columna de nombre (vive en `Empleados.Nombre`) | hecho: la API lo resuelve desde `Empleados` | ~~#147~~ |
@@ -167,7 +167,14 @@ Errores que costaron tiempo. No repetirlos.
 6. **`NEXT_PUBLIC_*` se incrusta al compilar.** Agregar o sacar `.env.local` no cambia de modo
    solo: hay que reiniciar el dev server o se sigue probando contra el modo anterior.
 7. **Relación N:M y borrado.** Antes de borrar un usuario o un rol hay que vaciar su lado de
-   `RolesXUsuarios` / `PermisosXRoles`; si no, la llave foránea rechaza el `DELETE`.
+   `RolesXUsuarios` / `PermisosXRoles`; si no, la llave foránea rechaza el `DELETE`. Lo hacen
+   `sp_Usuarios_Eliminar` y `sp_Roles_Eliminar`, cada uno en su transacción.
+8. **`usuarios.save()` con `roles` cargado pisa `RolesXUsuarios`.** TypeORM sincroniza la
+   relación N:M por su cuenta, así que un `save()` escribe la tabla aunque exista el
+   procedimiento. Por eso desde la #24 **ninguna** escritura de `Usuarios` pasa por el ORM.
+9. **El driver tipa los parámetros por su valor.** Un `null` viaja como `nvarchar` y SQL
+   Server no lo convierte a `varbinary`: la sal de `sp_Usuarios_Actualizar` se pasa por una
+   variable `DECLARE ... CONVERT`, porque `EXEC` no acepta expresiones como argumento.
 
 ---
 
@@ -210,14 +217,18 @@ Orden acordado. Cada uno depende del anterior:
 ```
 #147  Mapear entidades al schema oficial + Empleados   ← HECHO
   ↓
-#22   Catálogo de permisos (tabla Permisos, 30 semilla)
+#22   Catálogo de permisos (tabla Permisos, 43 semilla)   ← HECHO
   ↓
-#23   Asignar permisos a rol (PermisosXRoles)   ← reescribe data/pantallas.ts
-  ↓
-#24   Roles N:M por usuario (RolesXUsuarios)
+#23   Asignar permisos a rol (PermisosXRoles)   ← HECHO
   ↓
 #25   Guard de autorización en la API   ← HECHO
+  ↓
+#24   Roles N:M por usuario (RolesXUsuarios)   ← HECHO
 ```
+
+La cadena de permisos está cerrada. El contrato de usuario expone `roles: [{ id, nombre }]`
+para leer y `rolesIds: number[]` para escribir, y la sesión (`GET /auth/sesion`) devuelve
+`roles` más la **unión** de sus permisos, resuelta por `sp_Permisos_ListarPorUsuario`.
 
 Dos advertencias:
 

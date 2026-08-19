@@ -15,8 +15,11 @@ export const CLAVE_PERMISOS = 'taller.permisos';
 /**
  * Lo que se guarda de un usuario. `nombre` queda afuera a propósito: igual que en la
  * base, vive en `Empleados.Nombre` y se resuelve al leer (ver `usuariosLocal`).
+ *
+ * Los roles se guardan como identificadores, que es el equivalente de `RolesXUsuarios`:
+ * el nombre se resuelve al leer, igual que hace la API con el procedimiento.
  */
-export type UsuarioAlmacenado = Omit<Usuario, 'nombre'>;
+export type UsuarioAlmacenado = Omit<Usuario, 'nombre' | 'roles'> & { rolesIds: number[] };
 
 /** Mismo catálogo que siembra la API en la tabla `Permisos` (RF-014). */
 const PERMISOS_SEMILLA: Permiso[] = CATALOGO_PERMISOS.map((permiso, indice) => ({
@@ -73,7 +76,7 @@ const USUARIOS_SEMILLA: UsuarioAlmacenado[] = [
         correo: 'admin@taller.local',
         contrasenia: 'admin123',
         empleadoId: 1,
-        rolId: 1,
+        rolesIds: [1],
         activo: true
     }
 ];
@@ -112,7 +115,38 @@ function escribir<T>(clave: string, datos: T[]): void {
     window.localStorage.setItem(clave, JSON.stringify(datos));
 }
 
-export const leerUsuarios = () => leer<UsuarioAlmacenado>(CLAVE_USUARIOS, USUARIOS_SEMILLA);
+/**
+ * Usuario tal como pudo quedar guardado por una versión anterior del front, cuando
+ * tenía un solo rol en la columna `rolId`.
+ */
+type UsuarioGuardado = UsuarioAlmacenado & { rolId?: number };
+
+/**
+ * Criterio 5 de la #24: cada usuario conserva su rol actual como único registro de la
+ * nueva relación. Nadie pierde accesos — el `rolId` viejo se convierte en `[rolId]`.
+ */
+function migrarUsuario(usuario: UsuarioGuardado): UsuarioAlmacenado {
+    const { rolId, ...limpio } = usuario;
+
+    if (Array.isArray(usuario.rolesIds)) {
+        return limpio;
+    }
+
+    return { ...limpio, rolesIds: rolId ? [rolId] : [] };
+}
+
+export const leerUsuarios = (): UsuarioAlmacenado[] => {
+    const guardados = leer<UsuarioGuardado>(CLAVE_USUARIOS, USUARIOS_SEMILLA);
+    const migrados = guardados.map(migrarUsuario);
+
+    // Se persiste una sola vez: la próxima lectura ya encuentra el modelo nuevo.
+    if (guardados.some((usuario) => !Array.isArray(usuario.rolesIds))) {
+        escribir(CLAVE_USUARIOS, migrados);
+    }
+
+    return migrados;
+};
+
 export const escribirUsuarios = (usuarios: UsuarioAlmacenado[]) => escribir(CLAVE_USUARIOS, usuarios);
 
 /** Sólo lectura: el alta de empleados no es parte de este módulo. */

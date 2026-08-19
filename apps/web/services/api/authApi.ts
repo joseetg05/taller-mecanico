@@ -4,8 +4,9 @@ import { pedir } from './cliente';
 /** Respuesta de `POST /auth/login` y de `GET /auth/sesion`. */
 export interface SesionApi {
     usuario: Usuario;
-    rol: Rol;
-    /** Permisos efectivos que resolvió el servidor; son los que valida el guard. */
+    /** Todos los roles activos del usuario (RF-009, issue #24), con sus permisos. */
+    roles: Rol[];
+    /** Unión de los permisos de esos roles, resuelta por el servidor; los que valida el guard. */
     permisos: string[];
 }
 

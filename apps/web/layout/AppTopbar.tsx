@@ -3,14 +3,27 @@
 import Link from 'next/link';
 import { classNames } from 'primereact/utils';
 import React, { forwardRef, useContext, useImperativeHandle, useRef } from 'react';
-import { AppTopbarRef } from '@/types';
+import { AppTopbarRef, Rol } from '@/types';
 import { LayoutContext } from './context/layoutcontext';
 import { useSesion } from './context/sesioncontext';
 import { useRouter } from 'next/navigation';
 
+/**
+ * Un usuario puede tener varios roles (RF-009, issue #24). Con uno o dos se nombran;
+ * de ahí en más la barra no da para más y se muestra la cantidad, con el detalle
+ * completo en el `title`.
+ */
+function resumenDeRoles(roles: Rol[]): string {
+    if (roles.length === 0) {
+        return 'Sin roles';
+    }
+
+    return roles.length <= 2 ? roles.map((rol) => rol.nombre).join(', ') : `${roles.length} roles`;
+}
+
 const AppTopbar = forwardRef<AppTopbarRef>((props, ref) => {
     const { layoutConfig, layoutState, onMenuToggle, showProfileSidebar } = useContext(LayoutContext);
-    const { usuario, rol, salir } = useSesion();
+    const { usuario, roles, salir } = useSesion();
     const router = useRouter();
     const menubuttonRef = useRef(null);
     const topbarmenuRef = useRef(null);
@@ -48,7 +61,9 @@ const AppTopbar = forwardRef<AppTopbarRef>((props, ref) => {
                         <i className="pi pi-user" />
                         <div className="flex flex-column">
                             <span className="font-medium">{usuario.nombre}</span>
-                            <span className="text-500 text-sm">{rol?.nombre ?? 'Sin rol'}</span>
+                            <span className="text-500 text-sm" title={roles.map((rol) => rol.nombre).join(', ')}>
+                                {resumenDeRoles(roles)}
+                            </span>
                         </div>
                     </div>
                 )}

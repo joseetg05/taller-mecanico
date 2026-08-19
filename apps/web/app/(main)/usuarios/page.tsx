@@ -8,6 +8,7 @@ import { DataTable } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
 import { InputSwitch } from 'primereact/inputswitch';
+import { MultiSelect } from 'primereact/multiselect';
 import { InputText } from 'primereact/inputtext';
 import { Password } from 'primereact/password';
 import { Tag } from 'primereact/tag';
@@ -26,11 +27,14 @@ const FORMULARIO_VACIO: Formulario = {
     correo: '',
     contrasenia: '',
     empleadoId: 0,
-    rolId: 0,
+    rolesIds: [],
     activo: true
 };
 
 const FORMATO_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Criterio 4: el mismo mensaje que devuelven la API y `sp_RolesXUsuarios_Asignar`. */
+const SIN_ROLES = 'Debe asignar al menos un rol al usuario.';
 
 const UsuariosPage = () => {
     const [usuarios, setUsuarios] = useState<Usuario[]>([]);
@@ -78,13 +82,24 @@ const UsuariosPage = () => {
         toast.current?.show({ severity: 'error', summary: 'Error', detail: detalle, life: 4000 });
     };
 
-    const nombreDelRol = (rolId: number) => roles.find((rol) => rol.id === rolId)?.nombre ?? 'Sin rol';
+    /**
+     * Sólo se ofrecen roles activos (criterio 1): uno desactivado no aporta permisos,
+     * así que asignarlo no serviría de nada. Los que el usuario ya tenía se agregan
+     * igual, para no perderlos sin querer al editar — es lo mismo que hace la grilla al
+     * mostrarlos.
+     */
+    const rolesDisponibles = (() => {
+        const activos = roles.filter((rol) => rol.activo);
+        const yaAsignados = roles.filter((rol) => !rol.activo && formulario.rolesIds.includes(rol.id));
+
+        return [...activos, ...yaAsignados].sort((a, b) => a.nombre.localeCompare(b.nombre));
+    })();
 
     /* --- diálogo --- */
 
     const abrirNuevo = () => {
         setEditando(null);
-        setFormulario({ ...FORMULARIO_VACIO, rolId: roles.find((rol) => rol.activo)?.id ?? 0 });
+        setFormulario({ ...FORMULARIO_VACIO, rolesIds: [] });
         setErrores({});
         setDialogoVisible(true);
     };
@@ -99,7 +114,7 @@ const UsuariosPage = () => {
             correo: usuario.correo,
             contrasenia: '',
             empleadoId: usuario.empleadoId,
-            rolId: usuario.rolId,
+            rolesIds: usuario.roles.map((rol) => rol.id),
             activo: usuario.activo
         });
         setErrores({});
@@ -141,8 +156,9 @@ const UsuariosPage = () => {
             nuevos.contrasenia = 'La contraseña debe tener al menos 6 caracteres.';
         }
 
-        if (!formulario.rolId) {
-            nuevos.rolId = 'Seleccioná un rol.';
+        // Criterio 4: sin roles el usuario no podría ni entrar al sistema.
+        if (formulario.rolesIds.length === 0) {
+            nuevos.rolesIds = SIN_ROLES;
         }
 
         setErrores(nuevos);
@@ -163,7 +179,7 @@ const UsuariosPage = () => {
                 correo: formulario.correo.trim(),
                 contrasenia: formulario.contrasenia,
                 empleadoId: formulario.empleadoId,
-                rolId: formulario.rolId,
+                rolesIds: formulario.rolesIds,
                 activo: formulario.activo
             };
 
@@ -177,7 +193,7 @@ const UsuariosPage = () => {
                 const actualizado = await usuariosService.actualizar(editando.id, cambios);
                 setUsuarios((previos) => previos.map((item) => (item.id === actualizado.id ? actualizado : item)));
 
-                // Si me edité a mí mismo puedo haber cambiado de rol: hay que releer la sesión.
+                // Si me edité a mí mismo puedo haber cambiado de roles: hay que releer la sesión.
                 if (esUnoMismo(actualizado)) {
                     await refrescar();
                 }
@@ -239,6 +255,21 @@ const UsuariosPage = () => {
     };
 
     /* --- render --- */
+
+    /** Varios roles por usuario (RF-009): se muestran como chips, no como un solo nombre. */
+    const columnaRoles = (usuario: Usuario) => {
+        if (usuario.roles.length === 0) {
+            return <span className="text-500">Sin roles</span>;
+        }
+
+        return (
+            <div className="flex flex-wrap gap-1">
+                {usuario.roles.map((rol) => (
+                    <Tag key={rol.id} value={rol.nombre} severity="info" />
+                ))}
+            </div>
+        );
+    };
 
     const columnaEstado = (usuario: Usuario) => <Tag value={usuario.activo ? 'Activo' : 'Inactivo'} severity={usuario.activo ? 'success' : 'danger'} />;
 
@@ -323,7 +354,7 @@ const UsuariosPage = () => {
                         {/* `Usuarios` no tiene columna de nombre: la API lo trae de `Empleados.Nombre`. */}
                         <Column field="nombre" header="Empleado" sortable />
                         <Column field="correo" header="Correo" sortable />
-                        <Column header="Rol" sortable sortField="rolId" body={(usuario: Usuario) => nombreDelRol(usuario.rolId)} />
+                        <Column header="Roles" body={columnaRoles} />
                         <Column header="Estado" sortable sortField="activo" body={columnaEstado} style={{ width: '8rem' }} />
                         <Column body={columnaAcciones} style={{ width: '10rem' }} />
                     </DataTable>
@@ -376,20 +407,24 @@ const UsuariosPage = () => {
                                 </div>
                             )}
 
-                            <div className={classNames('field col-12', { 'md:col-6': !soloLectura })}>
-                                <label htmlFor="rol">Rol{obligatorio}</label>
-                                <Dropdown
-                                    inputId="rol"
-                                    value={formulario.rolId}
-                                    options={roles}
+                            {/* Ancho completo: con varios roles los chips no entran en media fila. */}
+                            <div className="field col-12">
+                                <label htmlFor="roles">Roles{obligatorio}</label>
+                                <MultiSelect
+                                    inputId="roles"
+                                    value={formulario.rolesIds}
+                                    options={rolesDisponibles}
                                     optionLabel="nombre"
                                     optionValue="id"
-                                    onChange={(e) => cambiar('rolId', e.value)}
-                                    placeholder="Seleccioná un rol"
-                                    className={claseCampo('rolId')}
+                                    onChange={(e) => cambiar('rolesIds', e.value as number[])}
+                                    placeholder="Seleccioná uno o varios roles"
+                                    display="chip"
+                                    filter
+                                    showSelectAll={false}
+                                    className={claseCampo('rolesIds')}
                                     disabled={soloLectura}
                                 />
-                                {mensaje('rolId')}
+                                {mensaje('rolesIds')}
                             </div>
 
                             <div className="field col-12">

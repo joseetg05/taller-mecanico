@@ -71,7 +71,7 @@ export class SemillaService implements OnApplicationBootstrap {
             correo: 'admin@taller.local',
             contrasenia: 'admin123',
             empleadoId: empleado.id,
-            rolId: administrador.id,
+            rolesIds: [administrador.id],
             activo: true
         });
 

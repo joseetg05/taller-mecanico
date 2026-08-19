@@ -52,6 +52,16 @@ export interface Empleado {
     activo: boolean;
 }
 
+/**
+ * Rol tal como viene dentro de un usuario: el id para escribir y el nombre para
+ * mostrar. La API lo resuelve desde `RolesXUsuarios`, así que la grilla no tiene que
+ * cruzar la lista de roles por su cuenta.
+ */
+export interface RolAsignado {
+    id: number;
+    nombre: string;
+}
+
 export interface Usuario {
     id: number;
     usuario: string;
@@ -69,18 +79,24 @@ export interface Usuario {
     contrasenia?: string;
     /** `Usuarios.EmpleadoID` es NOT NULL: no hay usuario sin empleado. */
     empleadoId: number;
-    rolId: number;
+    /**
+     * Uno o varios roles (RF-009, issue #24). Sólo lectura: para escribir se manda
+     * `rolesIds` — ver `UsuarioNuevo`. La relación vive en `RolesXUsuarios`, no en una
+     * columna de rol único.
+     */
+    roles: RolAsignado[];
     activo: boolean;
 }
 
 /**
  * Payload de alta: el id lo asigna el almacenamiento, la contraseña es obligatoria y
  * `nombre` no viaja porque lo determina el empleado elegido.
+ *
+ * Los roles se escriben con sus identificadores (`rolesIds`) y se leen con el nombre
+ * ya resuelto (`roles`): son dos formas distintas a propósito.
  */
-export type UsuarioNuevo = Omit<Usuario, 'id' | 'contrasenia' | 'nombre'> & { contrasenia: string };
+export type UsuarioNuevo = Omit<Usuario, 'id' | 'contrasenia' | 'nombre' | 'roles'> & {
+    contrasenia: string;
+    rolesIds: number[];
+};
 export type RolNuevo = Omit<Rol, 'id'>;
-
-/** Usuario con el rol ya resuelto, para las grillas. */
-export interface UsuarioConRol extends Usuario {
-    rol?: Rol;
-}

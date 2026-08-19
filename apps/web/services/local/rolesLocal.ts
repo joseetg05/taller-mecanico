@@ -84,8 +84,9 @@ export const rolesLocal: RolesService = {
             throw new ErrorDeNegocio('El rol no existe.');
         }
 
-        // Equivale a la FK que tendrá la tabla de usuarios contra la de roles.
-        const enUso = leerUsuarios().filter((usuario) => usuario.rolId === id).length;
+        // Equivale a la FK de `RolesXUsuarios` contra `Roles`: un rol asignado a alguien
+        // no se borra, aunque ese alguien tenga además otros roles (#24).
+        const enUso = leerUsuarios().filter((usuario) => usuario.rolesIds.includes(id)).length;
 
         if (enUso > 0) {
             throw new ErrorDeNegocio(`No se puede eliminar: hay ${enUso} usuario(s) con este rol.`);
