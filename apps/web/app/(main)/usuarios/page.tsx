@@ -10,15 +10,17 @@ import { Dropdown } from 'primereact/dropdown';
 import { InputSwitch } from 'primereact/inputswitch';
 import { MultiSelect } from 'primereact/multiselect';
 import { InputText } from 'primereact/inputtext';
+import { Message } from 'primereact/message';
 import { Password } from 'primereact/password';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
 import { Empleado, Rol, Usuario, UsuarioNuevo } from '@/types';
-import { ErrorDeNegocio, empleadosService, rolesService, usuariosService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, empleadosService, rolesService, usuariosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
 import { CONFIRMAR_RESTABLECIMIENTO, LARGO_MINIMO_CONTRASENIA, MENSAJE_LARGO_MINIMO_CONTRASENIA, mensajeContraseniaTemporal } from '../../../data/contrasenia';
+import { MENSAJE_ALTA_EXITOSA, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_GUARDADO_FALLIDO } from '../../../data/usuarios';
 
 type Formulario = UsuarioNuevo;
 type Errores = Partial<Record<keyof Formulario, string>>;
@@ -37,6 +39,25 @@ const FORMATO_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** Criterio 4: el mismo mensaje que devuelven la API y `sp_RolesXUsuarios_Asignar`. */
 const SIN_ROLES = 'Debe asignar al menos un rol al usuario.';
 
+/**
+ * Qué mostrar cuando el guardado falla (criterio 5 de la #32).
+ *
+ * Sólo los mensajes que la API redacta para el usuario —los 4xx: el correo o el usuario
+ * repetidos, los obligatorios, los roles inactivos— se muestran tal cual. Cualquier otra
+ * cosa —un 5xx, una caída de red— es el literal del criterio, no el texto interno del
+ * servidor: `'Internal server error'` en un toast no le dice nada a nadie.
+ *
+ * El modo mock lanza `ErrorDeNegocio` sin código HTTP y con los mismos mensajes que la
+ * API, así que se muestran igual. Es el patrón de la #28 (`CambiarContraseniaDialog`).
+ */
+function detalleDelFallo(excepcion: unknown): string {
+    if (excepcion instanceof ErrorHttp) {
+        return excepcion.estado < 500 ? excepcion.message : MENSAJE_GUARDADO_FALLIDO;
+    }
+
+    return excepcion instanceof ErrorDeNegocio ? excepcion.message : MENSAJE_GUARDADO_FALLIDO;
+}
+
 const UsuariosPage = () => {
     const [usuarios, setUsuarios] = useState<Usuario[]>([]);
     const [roles, setRoles] = useState<Rol[]>([]);
@@ -48,6 +69,15 @@ const UsuariosPage = () => {
     const [editando, setEditando] = useState<Usuario | null>(null);
     const [formulario, setFormulario] = useState<Formulario>(FORMULARIO_VACIO);
     const [errores, setErrores] = useState<Errores>({});
+    /**
+     * Resumen del criterio 2 de la #32: el literal que pide el tiquete, arriba del
+     * diálogo, como hace el login. Los mensajes por campo se conservan —son mejor
+     * experiencia y ya funcionaban—: esto se suma, no los reemplaza (trampa 7).
+     *
+     * Sólo aparece cuando falta algo obligatorio. Un correo con formato inválido está
+     * completo, así que ahí el mensaje del campo alcanza.
+     */
+    const [faltanObligatorios, setFaltanObligatorios] = useState(false);
     const [guardando, setGuardando] = useState(false);
     /**
      * La contraseña temporal recién generada (#29, criterio 2). Vive sólo en este
@@ -142,12 +172,34 @@ const UsuariosPage = () => {
         return [...activos, ...yaAsignados].sort((a, b) => a.nombre.localeCompare(b.nombre));
     })();
 
+    /**
+     * Sólo se ofrecen empleados activos (criterio 1 de la #32): `Empleados.EstadoLaboral`
+     * —que la entidad mapea como `activo`— dice si la persona sigue en el taller.
+     *
+     * El filtro va acá y no en `GET /api/empleados` a propósito: el endpoint lo consume
+     * sólo esta pantalla, filtrarlo en la API lo dejaría inservible para cualquier otra
+     * que necesite el catálogo completo (y para la futura pantalla de empleados), y
+     * obligaría igual a exponer el inactivo de alguna forma para la edición.
+     *
+     * Y esa es la trampa: el empleado ya asignado se agrega aunque esté inactivo. Si no,
+     * al editar el usuario de alguien que dejó el taller el `Dropdown` no tendría su
+     * opción y el campo aparecería vacío — el mismo problema que ya resuelve
+     * `rolesDisponibles`, diez líneas más arriba.
+     */
+    const empleadosDisponibles = (() => {
+        const activos = empleados.filter((empleado) => empleado.activo);
+        const yaAsignado = empleados.filter((empleado) => !empleado.activo && empleado.id === formulario.empleadoId);
+
+        return [...activos, ...yaAsignado].sort((a, b) => a.nombre.localeCompare(b.nombre));
+    })();
+
     /* --- diálogo --- */
 
     const abrirNuevo = () => {
         setEditando(null);
         setFormulario({ ...FORMULARIO_VACIO, rolesIds: [] });
         setErrores({});
+        setFaltanObligatorios(false);
         setDialogoVisible(true);
     };
 
@@ -165,6 +217,7 @@ const UsuariosPage = () => {
             activo: usuario.activo
         });
         setErrores({});
+        setFaltanObligatorios(false);
         setDialogoVisible(true);
     };
 
@@ -172,26 +225,34 @@ const UsuariosPage = () => {
         setDialogoVisible(false);
         setEditando(null);
         setErrores({});
+        setFaltanObligatorios(false);
     };
 
     const cambiar = <C extends keyof Formulario>(campo: C, valor: Formulario[C]) => {
         setFormulario((previo) => ({ ...previo, [campo]: valor }));
         setErrores((previos) => ({ ...previos, [campo]: undefined }));
+        setFaltanObligatorios(false);
     };
 
     const validar = (): boolean => {
         const nuevos: Errores = {};
+        // Los campos que están vacíos, que son los que el criterio 2 resume con su
+        // literal. El formato inválido no cuenta: el campo está completo.
+        const vacios: (keyof Formulario)[] = [];
 
         if (!formulario.usuario.trim()) {
             nuevos.usuario = 'El usuario es obligatorio.';
+            vacios.push('usuario');
         }
 
         if (!formulario.empleadoId) {
             nuevos.empleadoId = 'Seleccioná un empleado.';
+            vacios.push('empleadoId');
         }
 
         if (!formulario.correo.trim()) {
             nuevos.correo = 'El correo es obligatorio.';
+            vacios.push('correo');
         } else if (!FORMATO_CORREO.test(formulario.correo.trim())) {
             nuevos.correo = 'El correo no tiene un formato válido.';
         }
@@ -199,6 +260,7 @@ const UsuariosPage = () => {
         // En edición se permite dejarla vacía para conservar la actual.
         if (!editando && !formulario.contrasenia) {
             nuevos.contrasenia = 'La contraseña es obligatoria.';
+            vacios.push('contrasenia');
         } else if (formulario.contrasenia && formulario.contrasenia.length < LARGO_MINIMO_CONTRASENIA) {
             // El mínimo subió de 6 a 8 en la #28 y vale para todo el proyecto.
             nuevos.contrasenia = MENSAJE_LARGO_MINIMO_CONTRASENIA;
@@ -207,9 +269,11 @@ const UsuariosPage = () => {
         // Criterio 4: sin roles el usuario no podría ni entrar al sistema.
         if (formulario.rolesIds.length === 0) {
             nuevos.rolesIds = SIN_ROLES;
+            vacios.push('rolesIds');
         }
 
         setErrores(nuevos);
+        setFaltanObligatorios(vacios.length > 0);
 
         return Object.keys(nuevos).length === 0;
     };
@@ -250,16 +314,23 @@ const UsuariosPage = () => {
                 setUsuarios((previos) => [...previos, creado]);
             }
 
+            // Criterio 4 de la #32: el literal es el mensaje del alta, con el nombre
+            // como detalle. La edición conserva el suyo, que este tiquete no toca.
             toast.current?.show({
                 severity: 'success',
-                summary: editando ? 'Usuario actualizado' : 'Usuario creado',
+                summary: editando ? 'Usuario actualizado' : MENSAJE_ALTA_EXITOSA,
                 detail: datos.usuario,
                 life: 3000
             });
 
             cerrarDialogo();
         } catch (error) {
-            mostrarError(error);
+            /*
+             * Criterio 5: el literal cuando el fallo no trae un mensaje redactado para el
+             * usuario, y el diálogo **sigue abierto** con lo que se escribió — no se
+             * cierra en el `catch`, que es la otra mitad del criterio.
+             */
+            toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error), life: 4000 });
         } finally {
             setGuardando(false);
         }
@@ -465,6 +536,9 @@ const UsuariosPage = () => {
                     </DataTable>
 
                     <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header={tituloDelDialogo} footer={pieDelDialogo} modal style={{ width: '32rem' }} breakpoints={{ '640px': '95vw' }} draggable={false}>
+                        {/* Criterio 2 de la #32: el literal como resumen, sin quitar los mensajes por campo. */}
+                        {faltanObligatorios && <Message severity="error" text={MENSAJE_CAMPOS_OBLIGATORIOS} className="w-full mt-2" />}
+
                         <div className="formgrid grid pt-2">
                             <div className="field col-12 md:col-6">
                                 <label htmlFor="usuario">Usuario{obligatorio}</label>
@@ -477,7 +551,7 @@ const UsuariosPage = () => {
                                 <Dropdown
                                     inputId="empleado"
                                     value={formulario.empleadoId}
-                                    options={empleados}
+                                    options={empleadosDisponibles}
                                     optionLabel="nombre"
                                     optionValue="id"
                                     onChange={(e) => cambiar('empleadoId', e.value)}

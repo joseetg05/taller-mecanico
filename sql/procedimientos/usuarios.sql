@@ -20,11 +20,18 @@
    Códigos de error de negocio que devuelve este archivo:
      50201  el usuario de la bitácora no existe
      50202  el usuario no existe
-     50203  ya existe un usuario con ese nombre
+     50203  el usuario o el correo ya están registrados
      50204  faltan campos obligatorios
      50205  el empleado no existe
      50206  el usuario quedaría sin ningún rol
      50207  la lista trae roles inexistentes o inactivos
+
+   Sobre el 50203 (#32, criterio 3): el mensaje que pide el tiquete
+   —'El usuario o correo ya está registrado.'— habla de los dos
+   campos a la vez, así que el nombre repetido y el correo repetido
+   comparten código y texto en vez de estrenar un 50208 que la API
+   traduciría al mismo string. Quien necesite distinguirlos tiene la
+   lista de arriba y el propio chequeo del procedimiento.
    ============================================================ */
 
 /* ------------------------------------------------------------
@@ -328,7 +335,20 @@ BEGIN
 
     IF EXISTS (SELECT 1 FROM dbo.Usuarios WHERE LOWER(NombreUsuario) = LOWER(@NombreUsuario))
     BEGIN
-        THROW 50203, 'Ya existe un usuario con ese nombre.', 1;
+        THROW 50203, 'El usuario o correo ya está registrado.', 1;
+    END
+
+    /* El correo también es único (#32, criterio 3), aunque el DDL
+       todavía no tenga la restricción (#17). `@Correo` ya viene
+       normalizado a NULL cuando llega vacío, y los NULL NO son
+       duplicados entre sí: `Correo` admite nulos, así que dos cuentas
+       sin correo tienen que poder existir. */
+    IF @Correo IS NOT NULL AND EXISTS (
+        SELECT 1 FROM dbo.Usuarios
+        WHERE Correo IS NOT NULL AND LOWER(Correo) = LOWER(@Correo)
+    )
+    BEGIN
+        THROW 50203, 'El usuario o correo ya está registrado.', 1;
     END
 
     IF NOT EXISTS (SELECT 1 FROM dbo.Empleados WHERE EmpleadoID = @EmpleadoID)
@@ -403,7 +423,24 @@ BEGIN
         WHERE LOWER(NombreUsuario) = LOWER(@NombreUsuario) AND UsuarioID <> @UsuarioID
     )
     BEGIN
-        THROW 50203, 'Ya existe un usuario con ese nombre.', 1;
+        THROW 50203, 'El usuario o correo ya está registrado.', 1;
+    END
+
+    /* El correo repetido también se rechaza en la edición (#32).
+       Validarlo sólo en el alta dejaba el agujero abierto por este
+       lado: se podía crear el duplicado editando, y con él la
+       ambigüedad de login que la #26 tuvo que resolver rechazando el
+       ingreso. Excluye al propio usuario, igual que el nombre, y
+       ignora los nulos. Un `@Correo` vacío limpia la columna y no
+       choca con nadie. */
+    IF NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), '') IS NOT NULL AND EXISTS (
+        SELECT 1 FROM dbo.Usuarios
+        WHERE Correo IS NOT NULL
+          AND LOWER(Correo) = LOWER(LTRIM(RTRIM(@Correo)))
+          AND UsuarioID <> @UsuarioID
+    )
+    BEGIN
+        THROW 50203, 'El usuario o correo ya está registrado.', 1;
     END
 
     IF @EmpleadoID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM dbo.Empleados WHERE EmpleadoID = @EmpleadoID)

@@ -1,5 +1,6 @@
 import { RolAsignado, Usuario, UsuarioNuevo } from '@/types';
 import { LARGO_MINIMO_CONTRASENIA, MENSAJE_ACTUAL_INCORRECTA, MENSAJE_LARGO_MINIMO_CONTRASENIA, generarContraseniaTemporal } from '../../data/contrasenia';
+import { MENSAJE_USUARIO_O_CORREO_REPETIDO } from '../../data/usuarios';
 import { ErrorDeNegocio, UsuariosService } from '../contratos';
 import { UsuarioAlmacenado, demora, escribirUsuarios, leerEmpleados, leerRoles, leerUsuarios, siguienteId } from './almacen';
 
@@ -10,7 +11,30 @@ function validarUsuarioLibre(usuarios: UsuarioAlmacenado[], nombreUsuario: strin
     const repetido = usuarios.some((usuario) => normalizar(usuario.usuario) === normalizar(nombreUsuario) && usuario.id !== idAExcluir);
 
     if (repetido) {
-        throw new ErrorDeNegocio('Ya existe un usuario con ese nombre.');
+        throw new ErrorDeNegocio(MENSAJE_USUARIO_O_CORREO_REPETIDO);
+    }
+}
+
+/**
+ * El correo también es único (#32, criterio 3), en el alta y en la edición, igual que en
+ * los procedimientos. Sin esto el mock era más permisivo que la API justo en el caso que
+ * trae el tiquete, y el flujo se probaba distinto en el modo en el que se desarrolla la
+ * pantalla (trampa 4 del contexto).
+ *
+ * Los correos vacíos no son duplicados: `Usuarios.Correo` admite nulos y dos cuentas sin
+ * correo tienen que poder existir.
+ */
+function validarCorreoLibre(usuarios: UsuarioAlmacenado[], correo: string, idAExcluir?: number): void {
+    const buscado = normalizar(correo ?? '');
+
+    if (!buscado) {
+        return;
+    }
+
+    const repetido = usuarios.some((usuario) => normalizar(usuario.correo ?? '') === buscado && usuario.id !== idAExcluir);
+
+    if (repetido) {
+        throw new ErrorDeNegocio(MENSAJE_USUARIO_O_CORREO_REPETIDO);
     }
 }
 
@@ -72,6 +96,7 @@ export const usuariosLocal: UsuariosService = {
     async crear(datos: UsuarioNuevo) {
         const usuarios = leerUsuarios();
         validarUsuarioLibre(usuarios, datos.usuario);
+        validarCorreoLibre(usuarios, datos.correo);
         validarEmpleado(datos.empleadoId);
         validarRoles(datos.rolesIds);
 
@@ -91,6 +116,10 @@ export const usuariosLocal: UsuariosService = {
 
         if (cambios.usuario) {
             validarUsuarioLibre(usuarios, cambios.usuario, id);
+        }
+
+        if (cambios.correo !== undefined) {
+            validarCorreoLibre(usuarios, cambios.correo, id);
         }
 
         if (cambios.empleadoId !== undefined) {
