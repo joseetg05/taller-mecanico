@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
@@ -44,6 +44,37 @@ interface FilaUsuario {
     Estado: boolean;
 }
 
+/**
+ * Fila de `sp_Usuarios_ObtenerPorNombreOCorreo`. Es la única lectura que trae el hash
+ * y la sal, y la única que no filtra por `Estado`.
+ */
+interface FilaCredencial {
+    UsuarioID: number;
+    NombreUsuario: string;
+    Correo: string | null;
+    ContraseniaHash: string;
+    Sal: Buffer;
+    EmpleadoID: number;
+    Estado: boolean;
+    CoincidePorNombre: boolean;
+}
+
+/**
+ * Lo que el módulo de autenticación necesita para validar un ingreso: la contraseña
+ * hasheada, el estado y los roles asignados. No es la respuesta pública — el hash no
+ * sale nunca del servidor.
+ */
+export interface CredencialDeUsuario {
+    id: number;
+    usuario: string;
+    correo: string | null;
+    empleadoId: number;
+    activo: boolean;
+    /** Hash bcrypt. Sólo lo usa `AuthService` para comparar. */
+    contrasenia: string;
+    rolesIds: number[];
+}
+
 /** Fila de `sp_RolesXUsuarios_ListarPorUsuario`. */
 interface FilaRol {
     RolID: number;
@@ -68,6 +99,8 @@ const aCsv = (rolesIds: number[]): string => Array.from(new Set(rolesIds)).join(
  */
 @Injectable()
 export class UsuariosService {
+    private readonly logger = new Logger(UsuariosService.name);
+
     constructor(
         @InjectRepository(Usuario) private readonly usuarios: Repository<Usuario>,
         @InjectRepository(Rol) private readonly roles: Repository<Rol>,
@@ -173,28 +206,65 @@ export class UsuariosService {
         await this.ejecutar('EXEC sp_Usuarios_Eliminar @0', [id]);
     }
 
-    /** Devuelve el usuario CON el hash y sus roles. Sólo para el módulo de autenticación. */
-    buscarPorNombreConContrasenia(nombreUsuario: string): Promise<Usuario | null> {
-        return this.usuarios
-            .createQueryBuilder('usuario')
-            .addSelect('usuario.contrasenia')
-            .leftJoinAndSelect('usuario.empleado', 'empleado')
-            .leftJoinAndSelect('usuario.roles', 'rol')
-            .where('LOWER(usuario.usuario) = LOWER(:nombre)', { nombre: nombreUsuario.trim() })
-            .getOne();
+    /**
+     * La credencial de quien intenta entrar, buscada por nombre de usuario **o** por
+     * correo, sin distinguir mayúsculas (criterio 1 de la #26). Sólo para el módulo de
+     * autenticación: es la única lectura que devuelve el hash.
+     *
+     * La consulta la hace `sp_Usuarios_ObtenerPorNombreOCorreo` (criterio 6), que no
+     * filtra por `Estado`: el usuario desactivado tiene que encontrarse para que el
+     * login pueda responder el mensaje del criterio 4 en vez del genérico.
+     *
+     * `Correo` todavía no es único (#17), así que la búsqueda puede traer varias filas:
+     *
+     * - Si el identificador coincide con un `NombreUsuario` —que sí es único— gana esa
+     *   fila. Rechazar por ambigüedad acá dejaría sin login a cualquier cuenta cuyo
+     *   nombre otra persona se ponga como correo.
+     * - Si sólo coincide por correo y hay más de una cuenta, el ingreso se rechaza con
+     *   el mensaje genérico: elegir una al azar sería dejar entrar a la cuenta
+     *   equivocada con la contraseña que corresponda.
+     */
+    async buscarPorNombreOCorreoConContrasenia(identificador: string): Promise<CredencialDeUsuario | null> {
+        const filas: FilaCredencial[] = await this.ejecutar('EXEC sp_Usuarios_ObtenerPorNombreOCorreo @0', [identificador.trim()]);
+
+        if (filas.length === 0) {
+            return null;
+        }
+
+        // El SP ya ordena la coincidencia por nombre primero.
+        const porNombre = filas.filter((fila) => fila.CoincidePorNombre);
+        const elegida = porNombre[0];
+
+        if (!elegida) {
+            if (filas.length > 1) {
+                this.logger.warn(`El identificador de ingreso corresponde a ${filas.length} cuentas por correo: se rechaza por ambigüedad.`);
+
+                throw new UnauthorizedException('Usuario o contraseña incorrectos.');
+            }
+
+            return this.aCredencial(filas[0]);
+        }
+
+        return this.aCredencial(elegida);
+    }
+
+    private async aCredencial(fila: FilaCredencial): Promise<CredencialDeUsuario> {
+        const roles = await this.rolesDelUsuario(fila.UsuarioID);
+
+        return {
+            id: fila.UsuarioID,
+            usuario: fila.NombreUsuario,
+            correo: fila.Correo,
+            empleadoId: fila.EmpleadoID,
+            activo: Boolean(fila.Estado),
+            contrasenia: fila.ContraseniaHash,
+            rolesIds: roles.map((rol) => rol.id)
+        };
     }
 
     /** Deja constancia del ingreso y reinicia el contador de intentos fallidos. */
     async registrarAcceso(id: number): Promise<void> {
         await this.ejecutar('EXEC sp_Usuarios_RegistrarAcceso @0', [id]);
-    }
-
-    /**
-     * Respuesta pública a partir de la entidad ya cargada, sin volver a la base. La usa
-     * el login, que necesita el hash y por eso trae la entidad completa.
-     */
-    aRespuestaPublica(usuario: Usuario): UsuarioRespuesta {
-        return this.aRespuesta(usuario, this.aRolesAsignados(usuario));
     }
 
     /** Los roles de una entidad ya cargada, en el mismo orden que devuelve el SP. */

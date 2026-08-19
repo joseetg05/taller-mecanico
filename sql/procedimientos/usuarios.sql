@@ -1,6 +1,6 @@
 /* ============================================================
    Procedimientos almacenados de `Usuarios` y de la relación
-   `RolesXUsuarios` (#25 y #24)
+   `RolesXUsuarios` (#25, #24 y #26)
 
    El guard global de la API resuelve los permisos del usuario en
    CADA petición con `sp_Permisos_ListarPorUsuario`, y registra en
@@ -591,5 +591,70 @@ BEGIN
     FROM dbo.Usuarios AS u
     WHERE NOT EXISTS (SELECT 1 FROM dbo.RolesXUsuarios AS rxu WHERE rxu.UsuarioID = u.UsuarioID)
     ORDER BY u.UsuarioID;
+END;
+GO
+
+/* ============================================================
+   Inicio de sesión (#26)
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Usuarios_ObtenerPorNombreOCorreo
+   La lectura que hace el login: busca la cuenta por
+   `NombreUsuario` **o** por `Correo`, sin distinguir mayúsculas
+   (SEG-01, criterio 1 de la #26).
+
+   Devuelve el hash y la sal porque es el único punto del sistema
+   que los necesita; ningún otro procedimiento de este archivo los
+   expone.
+
+   NO filtra por `Estado`: el usuario desactivado tiene que
+   encontrarse para poder responder 'El usuario está inactivo...'
+   (criterio 4). Si el procedimiento lo escondiera, el login diría
+   'Usuario o contraseña incorrectos.' y se perdería ese criterio.
+
+   `Correo` admite nulos y todavía no tiene restricción de
+   unicidad (eso es la #17), así que la búsqueda por correo puede
+   traer más de una fila. Por eso se devuelven todas, ordenadas, y
+   con `CoincidePorNombre` para que la API resuelva:
+     - `NombreUsuario` sí es único: si el identificador coincide con
+       un nombre de usuario, esa fila es la buena aunque otra cuenta
+       lleve esa cadena como correo. Si no fuera así, cualquiera
+       podría dejar sin login a otra cuenta poniéndose su nombre de
+       usuario como correo.
+     - Si el identificador sólo coincide por correo y hay varias
+       filas, la API rechaza el ingreso por ambigüedad en vez de
+       elegir una al azar.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Usuarios_ObtenerPorNombreOCorreo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Usuarios_ObtenerPorNombreOCorreo;
+GO
+
+CREATE PROCEDURE dbo.sp_Usuarios_ObtenerPorNombreOCorreo
+    @Identificador VARCHAR(100)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SET @Identificador = NULLIF(LTRIM(RTRIM(ISNULL(@Identificador, ''))), '');
+
+    -- Sin identificador no hay nada que buscar: cero filas, y la API responde el
+    -- mensaje genérico. No es un error de negocio.
+    IF @Identificador IS NULL
+        RETURN;
+
+    SELECT
+        u.UsuarioID,
+        u.NombreUsuario,
+        u.Correo,
+        u.ContraseniaHash,
+        u.Sal,
+        u.EmpleadoID,
+        u.Estado,
+        CAST(CASE WHEN LOWER(u.NombreUsuario) = LOWER(@Identificador) THEN 1 ELSE 0 END AS BIT) AS CoincidePorNombre
+    FROM dbo.Usuarios AS u
+    WHERE LOWER(u.NombreUsuario) = LOWER(@Identificador)
+       OR LOWER(ISNULL(u.Correo, '')) = LOWER(@Identificador)
+    ORDER BY CoincidePorNombre DESC, u.UsuarioID ASC;
 END;
 GO

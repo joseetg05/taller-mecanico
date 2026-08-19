@@ -57,14 +57,20 @@ const UsuariosPage = () => {
     /** Nadie puede desactivarse ni borrarse a sí mismo: se quedaría afuera del sistema. */
     const esUnoMismo = (usuario: Usuario) => usuario.id === usuarioLogueado?.id;
 
-    const cargar = async () => {
+    /**
+     * La grilla sólo necesita los usuarios: los roles de cada uno vienen dentro de la
+     * fila (`usuario.roles`).
+     *
+     * Va sola y no junto a los catálogos a propósito. Antes las tres listas se pedían
+     * en un mismo `Promise.all`, así que a quien tenía `usuarios/consultar` pero no
+     * `roles/consultar` el 403 de los catálogos le tumbaba la carga entera y veía la
+     * grilla vacía: la pantalla que sí podía ver no le mostraba nada.
+     */
+    const cargarUsuarios = async () => {
         setCargando(true);
 
         try {
-            const [listaUsuarios, listaRoles, listaEmpleados] = await Promise.all([usuariosService.listar(), rolesService.listar(), empleadosService.listar()]);
-            setUsuarios(listaUsuarios);
-            setRoles(listaRoles);
-            setEmpleados(listaEmpleados);
+            setUsuarios(await usuariosService.listar());
         } catch (error) {
             mostrarError(error);
         } finally {
@@ -72,10 +78,43 @@ const UsuariosPage = () => {
         }
     };
 
+    /**
+     * Catálogos del diálogo de alta y edición. Sólo se piden si el usuario puede
+     * editar: en modo lectura el diálogo no se abre nunca, y pedirlos igual sería un
+     * 403 seguro — que además queda auditado en `Bitacoras` por el guard de la API.
+     *
+     * Cada uno se resuelve por separado y tolera su propio fallo: quedarse sin la lista
+     * de empleados no tiene por qué esconder la de roles ni, sobre todo, la grilla.
+     */
+    const cargarCatalogos = async () => {
+        const [listaRoles, listaEmpleados] = await Promise.all([rolesService.listar().catch(() => null), empleadosService.listar().catch(() => null)]);
+
+        setRoles(listaRoles ?? []);
+        setEmpleados(listaEmpleados ?? []);
+
+        if (!listaRoles || !listaEmpleados) {
+            toast.current?.show({
+                severity: 'warn',
+                summary: 'Alta y edición no disponibles',
+                detail: 'No se pudieron cargar los roles o los empleados. Falta permiso de consulta sobre esos módulos.',
+                life: 6000
+            });
+        }
+    };
+
     useEffect(() => {
-        cargar();
+        cargarUsuarios();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    // Espera a que la sesión resuelva los permisos: hasta entonces no se sabe si el
+    // diálogo va a hacer falta.
+    useEffect(() => {
+        if (!permisos.cargando && permisos.puedeEditar) {
+            cargarCatalogos();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [permisos.cargando, permisos.puedeEditar]);
 
     const mostrarError = (error: unknown) => {
         const detalle = error instanceof ErrorDeNegocio ? error.message : 'Ocurrió un error inesperado.';

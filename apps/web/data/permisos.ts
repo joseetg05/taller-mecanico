@@ -86,6 +86,22 @@ export function moduloDeRuta(ruta: string): Modulo | undefined {
     return MODULOS.filter((item) => item.ruta !== '/' && ruta.startsWith(`${item.ruta}/`)).sort((a, b) => b.ruta.length - a.ruta.length)[0];
 }
 
+/**
+ * Primera pantalla que el usuario puede ver, en el orden del menú (criterio 5 de la
+ * #26: "el panel principal correspondiente al rol").
+ *
+ * Con permisos por módulo no hay un panel por rol, así que el panel que corresponde es
+ * el primero al que el rol da acceso: `/` si tiene `inicio/consultar`, y si no la
+ * primera de `/usuarios`, `/roles`, `/permisos` que le toque.
+ *
+ * `null` significa que no puede ver ninguna pantalla del layout principal: mandarlo a
+ * `/` sería un rebote seguro contra `GuardaDeAcceso`, así que quien llama lo lleva a
+ * `/auth/access`.
+ */
+export function rutaInicial(permisos: string[] | null | undefined): string | null {
+    return MODULOS.find((modulo) => puedeVer(permisos, modulo.modulo))?.ruta ?? null;
+}
+
 /** Claves de un rol, tolerando el nulo mientras se resuelve la sesión. */
 export const clavesDelRol = (permisos?: string[] | null): string[] => permisos ?? [];
 

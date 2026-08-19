@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { ChildContainerProps, Rol, Usuario } from '@/types';
-import { cerrarSesion, iniciarSesion, sesionActual } from '../../services/sesion';
+import { cerrarSesion, iniciarSesion, sesionActual, SesionResuelta } from '../../services/sesion';
 
 export interface SesionContextProps {
     usuario: Usuario | null;
@@ -20,7 +20,12 @@ export interface SesionContextProps {
     permisos: string[];
     /** `true` mientras se resuelve la sesión guardada: nada debe decidir antes de que termine. */
     cargando: boolean;
-    entrar: (usuario: string, contrasenia: string) => Promise<void>;
+    /**
+     * Abre la sesión y devuelve lo que resolvió el servidor. El login la necesita para
+     * elegir a qué panel mandar al usuario según sus permisos (criterio 5 de la #26):
+     * el estado del contexto todavía no está aplicado cuando `entrar` retorna.
+     */
+    entrar: (usuario: string, contrasenia: string) => Promise<SesionResuelta>;
     /** Cierra la sesión: contra la API la invalida también del lado del servidor. */
     salir: () => Promise<void>;
     /** Vuelve a leer usuario, roles y permisos. Se llama al editar los accesos propios. */
@@ -53,6 +58,8 @@ export const SesionProvider = ({ children }: ChildContainerProps) => {
         setUsuario(sesion.usuario);
         setRoles(sesion.roles);
         setPermisos(sesion.permisos);
+
+        return sesion;
     }, []);
 
     const salir = useCallback(async () => {
