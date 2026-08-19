@@ -4,7 +4,7 @@ import { ErrorDeNegocio } from './contratos';
 import { rolesService, usaApi, usuariosService } from './index';
 import { authApi } from './api/authApi';
 import { ErrorHttp } from './api/cliente';
-import { debeCambiarContraseniaLocal } from './local/usuariosLocal';
+import { debeCambiarContraseniaLocal, registrarAccesoLocal } from './local/usuariosLocal';
 
 /**
  * Sesión del usuario logueado. Dos modos bien separados:
@@ -190,6 +190,16 @@ export async function iniciarSesion(identificador: string, contrasenia: string):
     }
 
     guardarSesion(usuario.id);
+
+    // Lo que en la API hace `sp_Usuarios_RegistrarAcceso` (#31): sellar la fecha del
+    // ingreso. Va después de validar todo — un login rechazado no toca el último acceso
+    // (criterio 4) — y no puede impedir la entrada, así que su error se descarta
+    // (criterio 5).
+    try {
+        registrarAccesoLocal(usuario.id);
+    } catch {
+        // Información de seguimiento: nadie se queda afuera porque no se pudo guardar.
+    }
 
     return { usuario, roles, permisos: unirPermisos(roles), debeCambiarContrasenia: debeCambiarContraseniaLocal(usuario.id) };
 }

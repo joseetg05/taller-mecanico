@@ -183,3 +183,21 @@ export const usuariosLocal: UsuariosService = {
 export function debeCambiarContraseniaLocal(id: number): boolean {
     return Boolean(leerUsuarios().find((usuario) => usuario.id === id)?.debeCambiarContrasenia);
 }
+
+/**
+ * Sella el ingreso en el usuario guardado (#31, criterio 1). Es el equivalente de lo que
+ * hace `sp_Usuarios_RegistrarAcceso` contra la API: sin esto la columna 'Último acceso'
+ * diría 'Nunca' para todos en el modo mock, que es el modo en el que se desarrolla la
+ * pantalla.
+ *
+ * Fuera del contrato `UsuariosService`, igual que [[debeCambiarContraseniaLocal]]: contra
+ * la API no es una operación del servicio de usuarios, la hace el login del servidor.
+ *
+ * Se guarda en ISO con `Z` —`toISOString()`— para que la vista formatee igual en los dos
+ * modos. Y como en la API: si esto falla, el ingreso se completa igual (criterio 5).
+ */
+export function registrarAccesoLocal(id: number): void {
+    const usuarios = leerUsuarios();
+
+    escribirUsuarios(usuarios.map((usuario) => (usuario.id === id ? { ...usuario, ultimoAcceso: new Date().toISOString() } : usuario)));
+}

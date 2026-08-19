@@ -26,7 +26,19 @@ import { ConfiguracionBaseDeDatos } from './configuracion';
                     synchronize: baseDeDatos.sincronizar,
                     options: {
                         encrypt: baseDeDatos.cifrado,
-                        trustServerCertificate: baseDeDatos.confiarEnCertificado
+                        trustServerCertificate: baseDeDatos.confiarEnCertificado,
+                        /*
+                         * Las columnas `datetime2` no llevan zona y la base guarda en UTC
+                         * (`SYSDATETIME()` == `GETUTCDATE()` en este entorno). Sin esto el
+                         * driver arma el `Date` interpretando esa hora de pared con el huso
+                         * del PROCESO, así que un valor de las 05:14 UTC salía como
+                         * 11:14Z: seis horas en el futuro (issue #31).
+                         *
+                         * Es el único punto de conversión del sistema: con el instante bien
+                         * armado acá, la respuesta JSON lleva un ISO con `Z` y el navegador
+                         * muestra la hora local con `toLocaleString()`.
+                         */
+                        useUTC: true
                     }
                 };
             }

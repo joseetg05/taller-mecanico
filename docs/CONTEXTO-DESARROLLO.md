@@ -50,6 +50,10 @@ docs/    requerimientos, enunciado, plantilla de tiquetes
   deja el ingreso registrado en `Bitacoras` y en `Usuarios.UltimoAcceso`. Las entidades mapean al schema oficial (#147).
   Desde #25 **la API está cerrada**: guard global, sesión en cookie `httpOnly` y
   permisos resueltos por SP en cada petición.
+- **Ciclo de sesión completo (Fase 1, #26 a #31)**: login con usuario o correo, cierre de
+  sesión auditado, cambio de la contraseña propia, restablecimiento administrativo con
+  contraseña temporal y cambio obligatorio en el próximo ingreso, bloqueo temporal por cinco
+  intentos fallidos y último acceso visible en la lista de usuarios.
 - **Doble modo de datos**: el front funciona contra la API **o** contra un mock en
   `localStorage`, según `NEXT_PUBLIC_API_URL`.
 
@@ -173,7 +177,15 @@ Errores que costaron tiempo. No repetirlos.
 8. **`usuarios.save()` con `roles` cargado pisa `RolesXUsuarios`.** TypeORM sincroniza la
    relación N:M por su cuenta, así que un `save()` escribe la tabla aunque exista el
    procedimiento. Por eso desde la #24 **ninguna** escritura de `Usuarios` pasa por el ORM.
-9. **El driver tipa los parámetros por su valor.** Un `null` viaja como `nvarchar` y SQL
+9. **La base guarda en UTC y `datetime2` no lleva zona.** El driver arma el `Date`
+   interpretando esa hora de pared con el huso del **proceso**, así que un valor de las 05:14
+   UTC salía como 11:14Z: seis horas en el futuro. Costó dos veces —un bloqueo vencido que se
+   veía vigente (#30) y el último acceso (#31)—. Resuelto con `options.useUTC: true` en la
+   conexión, que es el único punto de conversión: de ahí en adelante el instante es correcto,
+   la respuesta JSON lleva un ISO con `Z` y el navegador formatea con `toLocaleString()`. Lo
+   que dependa del reloj para **decidir** algo se compara en la base (`SYSDATETIME()`), no en
+   la API.
+10. **El driver tipa los parámetros por su valor.** Un `null` viaja como `nvarchar` y SQL
    Server no lo convierte a `varbinary`: la sal de `sp_Usuarios_Actualizar` se pasa por una
    variable `DECLARE ... CONVERT`, porque `EXEC` no acepta expresiones como argumento.
 
@@ -226,7 +238,17 @@ Orden acordado. Cada uno depende del anterior:
   ↓
 #24   Roles N:M por usuario (RolesXUsuarios)   ← HECHO
   ↓
-#26   Iniciar sesión con usuario o correo (+ #31 último acceso)   ← HECHO
+#26   Iniciar sesión con usuario o correo   ← HECHO
+  ↓
+#27   Cerrar sesión   ← HECHO
+  ↓
+#28   Cambiar la contraseña propia   ← HECHO
+  ↓
+#29   Restablecer la contraseña de un usuario   ← HECHO
+  ↓
+#30   Bloqueo temporal por intentos fallidos   ← HECHO
+  ↓
+#31   Registrar y mostrar el último acceso   ← HECHO (cierra la Fase 1)
 ```
 
 Desde la #26 el login busca la cuenta con `sp_Usuarios_ObtenerPorNombreOCorreo` (no filtra
@@ -234,6 +256,28 @@ por `Estado`, para poder responder el mensaje del usuario inactivo), audita el i
 `Bitacoras` con la IP, sella `Usuarios.UltimoAcceso` y redirige al **primer módulo que los
 permisos del usuario habilitan** (`data/permisos.ts` → `rutaInicial`); sin ninguno, a
 `/auth/access`.
+
+Cómo quedó el resto del ciclo de sesión:
+
+- **#27**: `POST /auth/logout` invalida la sesión del servidor, borra la cookie y audita la
+  salida. La sesión local se cierra siempre, notificado o no.
+- **#28**: `POST /auth/contrasenia` (sólo pide sesión, ningún permiso del catálogo) compara la
+  actual con bcrypt y escribe por `sp_Usuarios_ActualizarContrasenia`. El mínimo de la
+  contraseña es **8** en todo el proyecto (`apps/api/src/common/contrasenia.ts` y
+  `apps/web/data/contrasenia.ts`).
+- **#29**: `POST /usuarios/:id/contrasenia` (permiso `usuarios/modificar`) genera una temporal
+  que se muestra **una sola vez**. Que la contraseña vigente sea temporal **no tiene columna**
+  en `Usuarios`: se deriva de `Bitacoras`, comparando el último `'Restablecimiento de
+  contraseña'` contra el último `'Cambio de contraseña'`. Por eso esos dos eventos son los
+  únicos que **no** son best-effort: van en la misma transacción que el cambio. Mientras la
+  contraseña sea temporal el guard responde 409 a todo salvo ver la sesión, cambiar la
+  contraseña y cerrar sesión.
+- **#30**: cinco intentos fallidos bloquean quince minutos. `sp_Usuarios_RegistrarIntentoFallido`
+  y `sp_Usuarios_ReiniciarIntentos` son los **únicos** que escriben `IntentosFallidos` y
+  `BloqueadoHasta`; el login corta antes de comparar la contraseña, así que la cuenta bloqueada
+  responde lo mismo con la contraseña correcta que con la incorrecta.
+- **#31**: `UltimoAcceso` viaja al front como ISO con `Z` y `null` cuando nunca ingresó — el
+  texto `'Nunca'` es de la vista, y el `null` es lo que manda esas filas al final del orden.
 
 La cadena de permisos está cerrada. El contrato de usuario expone `roles: [{ id, nombre }]`
 para leer y `rolesIds: number[]` para escribir, y la sesión (`GET /auth/sesion`) devuelve

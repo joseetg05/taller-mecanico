@@ -86,6 +86,14 @@ export interface Usuario {
      */
     roles: RolAsignado[];
     activo: boolean;
+    /**
+     * Último ingreso exitoso en ISO 8601 con `Z`, o `null` si nunca ingresó (issue #31).
+     *
+     * Sólo lectura, como `nombre`: lo sella `sp_Usuarios_RegistrarAcceso` en cada login
+     * y no se escribe desde la UI — por eso queda fuera de `UsuarioNuevo`, o el
+     * `whitelist` del ValidationPipe rechazaría el payload.
+     */
+    ultimoAcceso?: string | null;
 }
 
 /**
@@ -95,7 +103,7 @@ export interface Usuario {
  * Los roles se escriben con sus identificadores (`rolesIds`) y se leen con el nombre
  * ya resuelto (`roles`): son dos formas distintas a propósito.
  */
-export type UsuarioNuevo = Omit<Usuario, 'id' | 'contrasenia' | 'nombre' | 'roles'> & {
+export type UsuarioNuevo = Omit<Usuario, 'id' | 'contrasenia' | 'nombre' | 'roles' | 'ultimoAcceso'> & {
     contrasenia: string;
     rolesIds: number[];
 };

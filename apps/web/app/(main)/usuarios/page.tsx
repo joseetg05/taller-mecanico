@@ -342,6 +342,22 @@ const UsuariosPage = () => {
         );
     };
 
+    /**
+     * Último acceso en hora local (criterio 2 de la #31). El valor llega en ISO con `Z`,
+     * así que `toLocaleString` hace la conversión al huso del navegador: mostrarlo sin
+     * convertir daría la hora de la base, que guarda en UTC.
+     *
+     * `'Nunca'` cuando nunca ingresó. El texto es de la vista: el campo sigue siendo
+     * `null`, que es lo que ordena bien (criterio 3).
+     */
+    const columnaUltimoAcceso = (usuario: Usuario) => {
+        if (!usuario.ultimoAcceso) {
+            return <span className="text-500">Nunca</span>;
+        }
+
+        return <span>{new Date(usuario.ultimoAcceso).toLocaleString()}</span>;
+    };
+
     const columnaEstado = (usuario: Usuario) => <Tag value={usuario.activo ? 'Activo' : 'Inactivo'} severity={usuario.activo ? 'success' : 'danger'} />;
 
     const columnaAcciones = (usuario: Usuario) => (
@@ -437,6 +453,13 @@ const UsuariosPage = () => {
                         <Column field="nombre" header="Empleado" sortable />
                         <Column field="correo" header="Correo" sortable />
                         <Column header="Roles" body={columnaRoles} />
+                        {/*
+                          * Ordena por `ultimoAcceso` —el ISO real— y no por el texto que
+                          * muestra `body`. Con el campo en `null`, el `nullSortOrder = 1`
+                          * de PrimeReact deja a los que nunca ingresaron al final en los
+                          * dos sentidos, que es el criterio 3.
+                          */}
+                        <Column field="ultimoAcceso" header="Último acceso" sortable body={columnaUltimoAcceso} style={{ minWidth: '11rem' }} />
                         <Column header="Estado" sortable sortField="activo" body={columnaEstado} style={{ width: '8rem' }} />
                         <Column body={columnaAcciones} style={{ width: '10rem' }} />
                     </DataTable>
