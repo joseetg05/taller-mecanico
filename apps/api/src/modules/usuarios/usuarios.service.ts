@@ -36,6 +36,16 @@ export interface UsuarioRespuesta {
     empleadoId: number;
     roles: RolAsignado[];
     activo: boolean;
+    /**
+     * Último ingreso exitoso, en ISO 8601 con `Z`, o `null` si el usuario nunca entró
+     * (issue #31, criterio 2).
+     *
+     * Se serializa explícitamente y no se deja al serializador de Nest para que el
+     * contrato diga la zona: el front convierte a hora local, y sin la `Z` tendría que
+     * adivinar. `null` viaja como `null` — el texto 'Nunca' es cosa de la vista, y es el
+     * `null` lo que manda los usuarios sin ingresar al final del orden (criterio 3).
+     */
+    ultimoAcceso: string | null;
 }
 
 /** Fila de `Usuarios` tal cual la devuelven los procedimientos. */
@@ -151,7 +161,8 @@ export class UsuariosService {
             correo: usuario.correo ?? '',
             empleadoId: usuario.empleadoId,
             roles,
-            activo: usuario.activo
+            activo: usuario.activo,
+            ultimoAcceso: usuario.ultimoAcceso?.toISOString() ?? null
         };
     }
 
