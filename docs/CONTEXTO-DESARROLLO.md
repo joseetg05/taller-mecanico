@@ -146,7 +146,16 @@ cliente. La autorización real la impone la API desde #25.
   6 criterios de aceptación con los mensajes literales entre comillas, y Estimación.
   El título lleva el código de trazabilidad: `[USR-04] ...`.
 - **Flujo de trabajo**: un branch por tiquete → revisión → PR → la persona dueña mergea.
-  Nada se commitea directo a `main`.
+  Nada se commitea directo a `main`. Hay un hook que lo impone; se instala **una vez por
+  clon** (git no versiona esa configuración):
+
+  ```bash
+  git config core.hooksPath .githooks
+  ```
+
+  Rechaza los commits en `main` y en `master`, no molesta a los merges ni a los rebases que
+  git genera solos, y se puede saltear a propósito con `PERMITIR_COMMIT_EN_MAIN=1` o con
+  `--no-verify`.
 - **En git no se sube nada relacionado con la herramienta de IA** (ni en commits ni en PRs).
 
 ---
@@ -195,6 +204,7 @@ Errores que costaron tiempo. No repetirlos.
 
 ```bash
 npm install            # desde la raíz (workspaces)
+git config core.hooksPath .githooks   # una vez por clon: bloquea los commits en `main`
 
 npm run dev            # frontend  -> http://localhost:3000
 npm run db:up          # SQL Server en Docker

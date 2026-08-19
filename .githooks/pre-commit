@@ -1,0 +1,52 @@
+#!/bin/sh
+#
+# Rechaza los commits directos a `main`.
+#
+# La convención del proyecto es un branch por tiquete → revisión → PR → la persona dueña
+# del repo mergea (`docs/CONTEXTO-DESARROLLO.md`, sección 4). Este hook la vuelve difícil
+# de romper por descuido: es fácil empezar a trabajar sin crear el branch y darse cuenta
+# recién al commitear.
+#
+# Se instala una sola vez por clon:
+#     git config core.hooksPath .githooks
+#
+# NO bloquea los commits que git genera solo — merges, rebases, cherry-picks, reverts —,
+# porque un `git pull` sobre `main` puede crear un merge legítimo.
+#
+# Para saltearlo a propósito, cualquiera de las dos:
+#     PERMITIR_COMMIT_EN_MAIN=1 git commit ...
+#     git commit --no-verify ...
+
+RAMA=$(git symbolic-ref --short -q HEAD)
+
+# HEAD desprendido (bisect, checkout de un commit): no hay rama que proteger.
+[ -n "$RAMA" ] || exit 0
+
+case "$RAMA" in
+    main|master) ;;
+    *) exit 0 ;;
+esac
+
+if [ -n "$PERMITIR_COMMIT_EN_MAIN" ]; then
+    exit 0
+fi
+
+DIR_GIT=$(git rev-parse --git-dir)
+
+# Operaciones que git resuelve con commits propios sobre la rama actual.
+for EN_CURSO in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+    if [ -e "$DIR_GIT/$EN_CURSO" ]; then
+        exit 0
+    fi
+done
+
+printf '\n  ✗ No se commitea directo a %s.\n\n' "$RAMA" >&2
+printf '    La convención del proyecto es un branch por tiquete → revisión → PR.\n' >&2
+printf '    Ver docs/CONTEXTO-DESARROLLO.md, sección 4.\n\n' >&2
+printf '    Lo que ya está en el working tree se mueve sin perder nada:\n\n' >&2
+printf '        git checkout -b feat/<numero>-<descripcion>\n' >&2
+printf '        git add -A && git commit -m "..."\n\n' >&2
+printf '    Si el commit en %s es a propósito:\n\n' "$RAMA" >&2
+printf '        PERMITIR_COMMIT_EN_MAIN=1 git commit ...\n\n' >&2
+
+exit 1
