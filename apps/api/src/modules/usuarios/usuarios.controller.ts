@@ -40,11 +40,21 @@ export class UsuariosController {
      * Baja lógica. Endpoint aparte del PATCH general porque va por
      * `sp_Usuarios_CambiarEstado`, que sólo puede tocar `Estado`: activar o desactivar
      * no puede cambiar de paso el rol ni la contraseña.
+     *
+     * El criterio 2 de la #33 nombra `PATCH /api/usuarios/:id`, pero el criterio 6 del
+     * mismo tiquete nombra `sp_Usuarios_CambiarEstado`, y ese procedimiento es el que
+     * decide la ruta: pasar el estado al PATCH general dejaría que el permiso de
+     * desactivar cambie también roles y contraseña, y obligaría a pedir
+     * `usuarios/modificar` donde alcanza `usuarios/desactivar`. Se mantiene el endpoint
+     * propio (decisión registrada en el PR).
+     *
+     * `@UsuarioActual()` está por el criterio 4: sin saber quién pide, la API dejaba que
+     * un administrador se desactivara a sí mismo y se quedara afuera del sistema.
      */
     @RequierePermiso('usuarios/desactivar')
     @Patch(':id/estado')
-    cambiarEstado(@Param('id', ParseIntPipe) id: number, @Body() datos: CambiarEstadoUsuarioDto) {
-        return this.usuariosService.cambiarEstado(id, datos.activo);
+    cambiarEstado(@Param('id', ParseIntPipe) id: number, @Body() datos: CambiarEstadoUsuarioDto, @UsuarioActual() actual: UsuarioDeLaPeticion) {
+        return this.usuariosService.cambiarEstado(id, datos.activo, actual.usuarioId);
     }
 
     /**
@@ -64,10 +74,11 @@ export class UsuariosController {
         return this.usuariosService.restablecerContrasenia(id, actual.usuarioId, direccionIpDe(peticion));
     }
 
+    /** `@UsuarioActual()` por el criterio 4 de la #33, igual que el cambio de estado. */
     @RequierePermiso('usuarios/desactivar')
     @Delete(':id')
     @HttpCode(HttpStatus.NO_CONTENT)
-    eliminar(@Param('id', ParseIntPipe) id: number) {
-        return this.usuariosService.eliminar(id);
+    eliminar(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion) {
+        return this.usuariosService.eliminar(id, actual.usuarioId);
     }
 }

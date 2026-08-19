@@ -1,8 +1,9 @@
 import { RolAsignado, Usuario, UsuarioNuevo } from '@/types';
 import { LARGO_MINIMO_CONTRASENIA, MENSAJE_ACTUAL_INCORRECTA, MENSAJE_LARGO_MINIMO_CONTRASENIA, generarContraseniaTemporal } from '../../data/contrasenia';
-import { MENSAJE_USUARIO_O_CORREO_REPETIDO } from '../../data/usuarios';
+import { MENSAJE_NO_SOBRE_UNO_MISMO, MENSAJE_USUARIO_O_CORREO_REPETIDO } from '../../data/usuarios';
 import { ErrorDeNegocio, UsuariosService } from '../contratos';
 import { UsuarioAlmacenado, demora, escribirUsuarios, leerEmpleados, leerRoles, leerUsuarios, siguienteId } from './almacen';
+import { sesionGuardada } from './sesionGuardada';
 
 const normalizar = (texto: string) => texto.trim().toLowerCase();
 
@@ -53,6 +54,20 @@ function validarRoles(rolesIds: number[]): void {
 
     if (invalidos.length > 0) {
         throw new ErrorDeNegocio(`Hay roles que no existen o están inactivos: ${invalidos.join(', ')}.`);
+    }
+}
+
+/**
+ * Criterio 4 de la #33: nadie puede desactivarse ni borrarse a sí mismo.
+ *
+ * El mock no tiene sesión de servidor, pero sí sabe quién está logueado —`taller.sesion`,
+ * lo mismo que lee `services/sesion.ts`—, así que puede imponer la misma regla que la
+ * API. Sin esto el flujo se probaría distinto justo en el modo en el que se desarrolla
+ * la pantalla (trampa 4 del contexto).
+ */
+function rechazarSobreUnoMismo(id: number): void {
+    if (sesionGuardada()?.usuarioId === id) {
+        throw new ErrorDeNegocio(MENSAJE_NO_SOBRE_UNO_MISMO);
     }
 }
 
@@ -138,6 +153,8 @@ export const usuariosLocal: UsuariosService = {
     },
 
     async cambiarEstado(id, activo) {
+        rechazarSobreUnoMismo(id);
+
         return this.actualizar(id, { activo });
     },
 
@@ -195,6 +212,8 @@ export const usuariosLocal: UsuariosService = {
         if (!usuarios.some((usuario) => usuario.id === id)) {
             throw new ErrorDeNegocio('El usuario no existe.');
         }
+
+        rechazarSobreUnoMismo(id);
 
         escribirUsuarios(usuarios.filter((usuario) => usuario.id !== id));
         await demora(null);
