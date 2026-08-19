@@ -1,5 +1,6 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
+import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { UsuariosService, UsuarioRespuesta } from '../usuarios/usuarios.service';
 import { RolesService, RolRespuesta } from '../roles/roles.service';
 import { LoginDto } from './dto/login.dto';
@@ -23,11 +24,14 @@ export interface SesionRespuesta {
 
 @Injectable()
 export class AuthService {
+    private readonly logger = new Logger(AuthService.name);
+
     constructor(
         private readonly usuariosService: UsuariosService,
         private readonly rolesService: RolesService,
         private readonly sesiones: SesionesService,
-        private readonly permisosDeUsuario: PermisosDeUsuarioService
+        private readonly permisosDeUsuario: PermisosDeUsuarioService,
+        private readonly bitacoras: BitacorasService
     ) {}
 
     /**
@@ -35,38 +39,69 @@ export class AuthService {
      * identificador junto con el usuario. El identificador viaja al navegador en una
      * cookie `httpOnly`, no en el cuerpo: ningún script del front lo ve (issue #25).
      */
-    async login({ usuario: nombreUsuario, contrasenia }: LoginDto): Promise<{ identificador: string; sesion: SesionRespuesta }> {
-        const usuario = await this.usuariosService.buscarPorNombreConContrasenia(nombreUsuario);
+    async login({ usuario: identificador, contrasenia }: LoginDto, direccionIp?: string | null): Promise<{ identificador: string; sesion: SesionRespuesta }> {
+        // Nombre de usuario o correo, indistinto (criterio 1 de la #26): lo resuelve
+        // `sp_Usuarios_ObtenerPorNombreOCorreo`.
+        const credencial = await this.usuariosService.buscarPorNombreOCorreoConContrasenia(identificador);
 
         // Mismo mensaje para usuario inexistente y contraseña incorrecta: no se
         // confirma qué usuarios existen.
-        if (!usuario || !(await bcrypt.compare(contrasenia, usuario.contrasenia))) {
+        if (!credencial || !(await bcrypt.compare(contrasenia, credencial.contrasenia))) {
             throw new UnauthorizedException('Usuario o contraseña incorrectos.');
         }
 
-        if (!usuario.activo) {
+        if (!credencial.activo) {
             throw new UnauthorizedException('El usuario está inactivo. Contactá a un administrador.');
         }
 
-        const roles = await this.rolesDelUsuario((usuario.roles ?? []).map((rol) => rol.id));
+        const roles = await this.rolesDelUsuario(credencial.rolesIds);
 
         // Los mismos permisos que va a validar el guard, resueltos por el SP: si acá se
         // devolvieran los permisos de los roles podrían incluirse permisos desactivados
         // y el front mostraría opciones que la API rechaza. El SP ya devuelve la unión
         // de todos los roles activos (criterio 3 de la #24).
-        const permisos = await this.permisosDeUsuario.listar(usuario.id);
+        const permisos = await this.permisosDeUsuario.listar(credencial.id);
 
         if (permisos.length === 0) {
             throw new UnauthorizedException('Los roles asignados no tienen permisos habilitados. Contactá a un administrador.');
         }
 
-        await this.usuariosService.registrarAcceso(usuario.id);
+        await this.dejarConstanciaDelAcceso(credencial.id, direccionIp);
+
+        // El hash nunca sale del servidor: la respuesta pública se lee aparte, sin la
+        // contraseña (la columna es `select: false`).
+        const usuario = await this.usuariosService.obtener(credencial.id);
 
         return {
-            identificador: this.sesiones.abrir(usuario.id),
-            // El hash nunca sale del servidor: la respuesta se arma con el mapeo público.
-            sesion: { usuario: this.usuariosService.aRespuestaPublica(usuario), roles, permisos }
+            identificador: this.sesiones.abrir(credencial.id),
+            sesion: { usuario, roles, permisos }
         };
+    }
+
+    /**
+     * Bitácora del ingreso y sello de último acceso (criterio 5 de la #26; adelanta la
+     * #31). Son dos cosas distintas: `Bitacoras` guarda el evento con su IP y
+     * `sp_Usuarios_RegistrarAcceso` actualiza `Usuarios.UltimoAcceso` y reinicia los
+     * intentos fallidos.
+     *
+     * Es información de seguimiento: si falla, el login se completa igual. Nadie queda
+     * afuera del sistema porque no se pudo auditar. `BitacorasService.registrar` ya se
+     * traga sus propios errores; el `try` cubre al procedimiento del último acceso.
+     */
+    private async dejarConstanciaDelAcceso(usuarioId: number, direccionIp?: string | null): Promise<void> {
+        try {
+            await this.usuariosService.registrarAcceso(usuarioId);
+        } catch (excepcion) {
+            this.logger.error('No se pudo registrar el último acceso del usuario.', excepcion instanceof Error ? excepcion.stack : String(excepcion));
+        }
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp: direccionIp ?? null,
+            modulo: 'auth',
+            accion: 'Inicio de sesión',
+            descripcion: 'Ingreso exitoso a la aplicación.'
+        });
     }
 
     /**

@@ -9,6 +9,7 @@ import { InputText } from 'primereact/inputtext';
 import { classNames } from 'primereact/utils';
 import { LayoutContext } from '../../../../layout/context/layoutcontext';
 import { useSesion } from '../../../../layout/context/sesioncontext';
+import { rutaInicial } from '../../../../data/permisos';
 import { ErrorDeNegocio } from '../../../../services';
 
 const LoginPage = () => {
@@ -18,15 +19,16 @@ const LoginPage = () => {
     const [ingresando, setIngresando] = useState(false);
 
     const { layoutConfig } = useContext(LayoutContext);
-    const { usuario: usuarioLogueado, cargando, entrar } = useSesion();
+    const { usuario: usuarioLogueado, permisos, cargando, entrar } = useSesion();
     const router = useRouter();
 
-    // Con la sesión abierta no tiene sentido mostrar el login.
+    // Con la sesión abierta no tiene sentido mostrar el login: se va al panel que le
+    // corresponde al rol, igual que después de ingresar.
     useEffect(() => {
         if (!cargando && usuarioLogueado) {
-            router.replace('/');
+            router.replace(rutaInicial(permisos) ?? '/auth/access');
         }
-    }, [cargando, usuarioLogueado, router]);
+    }, [cargando, usuarioLogueado, permisos, router]);
 
     const containerClassName = classNames('surface-ground flex align-items-center justify-content-center min-h-screen min-w-screen overflow-hidden', { 'p-input-filled': layoutConfig.inputStyle === 'filled' });
 
@@ -41,8 +43,13 @@ const LoginPage = () => {
         setIngresando(true);
 
         try {
-            await entrar(usuario, contrasenia);
-            router.replace('/');
+            const sesion = await entrar(usuario, contrasenia);
+
+            // El panel principal que corresponde al rol: la primera pantalla que sus
+            // permisos habilitan (criterio 5 de la #26). Sin ninguna, `/` sería un
+            // rebote contra la guarda, así que va derecho a la pantalla de acceso
+            // denegado.
+            router.replace(rutaInicial(sesion.permisos) ?? '/auth/access');
         } catch (excepcion) {
             setError(excepcion instanceof ErrorDeNegocio ? excepcion.message : 'No se pudo iniciar sesión.');
         } finally {
@@ -67,9 +74,9 @@ const LoginPage = () => {
                 {error && <Message severity="error" text={error} className="w-full mb-4" />}
 
                 <label htmlFor="usuario" className="block text-900 font-medium mb-2">
-                    Usuario
+                    Usuario o correo
                 </label>
-                <InputText id="usuario" type="text" placeholder="Usuario" value={usuario} onChange={(e) => setUsuario(e.target.value)} onKeyDown={alPresionarEnter} className="w-full mb-4 p-3" autoFocus />
+                <InputText id="usuario" type="text" placeholder="Usuario o correo" value={usuario} onChange={(e) => setUsuario(e.target.value)} onKeyDown={alPresionarEnter} className="w-full mb-4 p-3" autoFocus />
 
                 <label htmlFor="contrasenia" className="block text-900 font-medium mb-2">
                     Contraseña

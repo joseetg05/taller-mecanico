@@ -46,7 +46,8 @@ docs/    requerimientos, enunciado, plantilla de tiquetes
   módulos de **Usuarios** y **Roles** completos (lista + diálogo de alta/edición/borrado).
 - **API**: scaffold NestJS con config tipada, `ValidationPipe` global, CORS, filtro de errores
   unificado, `GET /api/health`, CRUD de usuarios y roles, `GET /api/empleados` y
-  `POST /api/auth/login` con bcrypt. Las entidades mapean al schema oficial (#147).
+  `POST /api/auth/login` con bcrypt, que acepta **nombre de usuario o correo** (#26) y
+  deja el ingreso registrado en `Bitacoras` y en `Usuarios.UltimoAcceso`. Las entidades mapean al schema oficial (#147).
   Desde #25 **la API está cerrada**: guard global, sesión en cookie `httpOnly` y
   permisos resueltos por SP en cada petición.
 - **Doble modo de datos**: el front funciona contra la API **o** contra un mock en
@@ -224,7 +225,15 @@ Orden acordado. Cada uno depende del anterior:
 #25   Guard de autorización en la API   ← HECHO
   ↓
 #24   Roles N:M por usuario (RolesXUsuarios)   ← HECHO
+  ↓
+#26   Iniciar sesión con usuario o correo (+ #31 último acceso)   ← HECHO
 ```
+
+Desde la #26 el login busca la cuenta con `sp_Usuarios_ObtenerPorNombreOCorreo` (no filtra
+por `Estado`, para poder responder el mensaje del usuario inactivo), audita el ingreso en
+`Bitacoras` con la IP, sella `Usuarios.UltimoAcceso` y redirige al **primer módulo que los
+permisos del usuario habilitan** (`data/permisos.ts` → `rutaInicial`); sin ninguno, a
+`/auth/access`.
 
 La cadena de permisos está cerrada. El contrato de usuario expone `roles: [{ id, nombre }]`
 para leer y `rolesIds: number[]` para escribir, y la sesión (`GET /auth/sesion`) devuelve

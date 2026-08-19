@@ -23,8 +23,8 @@ export class AuthController {
 
     @Post('login')
     @HttpCode(HttpStatus.OK)
-    async login(@Body() datos: LoginDto, @Res({ passthrough: true }) respuesta: Response) {
-        const { identificador, sesion } = await this.authService.login(datos);
+    async login(@Body() datos: LoginDto, @Req() peticion: Request, @Res({ passthrough: true }) respuesta: Response) {
+        const { identificador, sesion } = await this.authService.login(datos, this.direccionIp(peticion));
 
         escribirCookieDeSesion(respuesta, identificador, this.cookieSegura);
 
@@ -37,6 +37,11 @@ export class AuthController {
     logout(@Req() peticion: Request, @Res({ passthrough: true }) respuesta: Response): void {
         this.authService.cerrar(leerCookieDeSesion(peticion));
         borrarCookieDeSesion(respuesta, this.cookieSegura);
+    }
+
+    /** `DireccionIP` es VARCHAR(45): entra una IPv6 completa y se recorta por las dudas. */
+    private direccionIp(peticion: Request): string | null {
+        return (peticion.ip ?? peticion.socket?.remoteAddress ?? '').slice(0, 45) || null;
     }
 
     /** Usuario y permisos vigentes. Es lo que el front consulta en vez de `localStorage`. */

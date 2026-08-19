@@ -80,21 +80,28 @@ export async function cerrarSesion(): Promise<void> {
 }
 
 /**
- * Valida las credenciales y deja la sesión abierta.
+ * Valida las credenciales y deja la sesión abierta. `identificador` es el nombre de
+ * usuario **o** el correo (criterio 1 de la #26).
+ *
  * Los mensajes de error no distinguen usuario inexistente de contraseña incorrecta,
  * para no confirmar qué usuarios existen.
  */
-export async function iniciarSesion(nombreUsuario: string, contrasenia: string): Promise<SesionResuelta> {
+export async function iniciarSesion(identificador: string, contrasenia: string): Promise<SesionResuelta> {
     // Contra la API la contraseña está hasheada: la validación es del servidor, que
     // además responde con la cookie de sesión.
     if (usaApi) {
-        const { usuario, roles, permisos } = await authApi.login(nombreUsuario.trim(), contrasenia);
+        const { usuario, roles, permisos } = await authApi.login(identificador.trim(), contrasenia);
 
         return { usuario, roles, permisos };
     }
 
+    const buscado = identificador.trim().toLowerCase();
     const usuarios = await usuariosService.listar();
-    const usuario = usuarios.find((item) => item.usuario.trim().toLowerCase() === nombreUsuario.trim().toLowerCase());
+
+    // Nombre de usuario **o** correo, igual que `sp_Usuarios_ObtenerPorNombreOCorreo`
+    // en la API (criterio 1 de la #26). El mock no puede ser más estricto que el modo
+    // real: si acá sólo se aceptara el nombre, el flujo se probaría distinto.
+    const usuario = usuarios.find((item) => item.usuario.trim().toLowerCase() === buscado) ?? usuarios.find((item) => (item.correo ?? '').trim().toLowerCase() === buscado && buscado !== '');
 
     if (!usuario || usuario.contrasenia !== contrasenia) {
         throw new ErrorDeNegocio('Usuario o contraseña incorrectos.');

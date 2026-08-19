@@ -5,10 +5,15 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button } from 'primereact/button';
 import { useSesion } from '../../../../layout/context/sesioncontext';
+import { rutaInicial } from '../../../../data/permisos';
 
 const AccessDeniedPage = () => {
-    const { salir } = useSesion();
+    const { permisos, salir } = useSesion();
     const router = useRouter();
+
+    // La primera pantalla que sus permisos habilitan. Si no hay ninguna, ofrecer
+    // "volver al inicio" sería mandarlo de nuevo acá: sólo queda cerrar sesión (#26).
+    const destino = rutaInicial(permisos);
 
     const cerrar = async () => {
         await salir();
@@ -22,9 +27,11 @@ const AccessDeniedPage = () => {
                 <h1 className="text-900 font-bold text-4xl mb-2">Acceso denegado</h1>
                 <div className="text-600 mb-5">Tu rol no tiene permiso para ver esta pantalla.</div>
                 <div className="flex justify-content-center gap-2">
-                    <Link href="/" className="p-button p-component p-button-outlined">
-                        Volver al inicio
-                    </Link>
+                    {destino && (
+                        <Link href={destino} className="p-button p-component p-button-outlined">
+                            Volver al inicio
+                        </Link>
+                    )}
                     <Button label="Cerrar sesión" icon="pi pi-sign-out" onClick={cerrar} />
                 </div>
             </div>
