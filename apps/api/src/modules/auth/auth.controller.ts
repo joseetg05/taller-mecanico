@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Request, Response } from 'express';
+import { direccionIpDe } from '../../common/direccion-ip';
 import { AuthService } from './auth.service';
 import { borrarCookieDeSesion, escribirCookieDeSesion, leerCookieDeSesion } from './cookie-de-sesion';
 import { LoginDto } from './dto/login.dto';
@@ -24,24 +25,27 @@ export class AuthController {
     @Post('login')
     @HttpCode(HttpStatus.OK)
     async login(@Body() datos: LoginDto, @Req() peticion: Request, @Res({ passthrough: true }) respuesta: Response) {
-        const { identificador, sesion } = await this.authService.login(datos, this.direccionIp(peticion));
+        const { identificador, sesion } = await this.authService.login(datos, direccionIpDe(peticion));
 
         escribirCookieDeSesion(respuesta, identificador, this.cookieSegura);
 
         return sesion;
     }
 
-    /** Invalida la sesión del servidor y borra la cookie (issue #27, SEG-02). */
+    /**
+     * Invalida la sesión del servidor, borra la cookie y audita la salida (issue #27,
+     * SEG-02, AUD-01).
+     *
+     * `logout` exige sesión válida, así que el guard ya dejó al usuario en la petición:
+     * `@UsuarioActual()` viene definido y se lee **antes** de destruir la sesión, o la
+     * bitácora se quedaría sin `UsuarioID`. Sin cookie o con la sesión ya cerrada el
+     * guard responde 401 y esto no se ejecuta — para el front eso no es un fallo.
+     */
     @Post('logout')
     @HttpCode(HttpStatus.NO_CONTENT)
-    logout(@Req() peticion: Request, @Res({ passthrough: true }) respuesta: Response): void {
-        this.authService.cerrar(leerCookieDeSesion(peticion));
+    async logout(@UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request, @Res({ passthrough: true }) respuesta: Response): Promise<void> {
+        await this.authService.cerrar(leerCookieDeSesion(peticion), actual.usuarioId, direccionIpDe(peticion));
         borrarCookieDeSesion(respuesta, this.cookieSegura);
-    }
-
-    /** `DireccionIP` es VARCHAR(45): entra una IPv6 completa y se recorta por las dudas. */
-    private direccionIp(peticion: Request): string | null {
-        return (peticion.ip ?? peticion.socket?.remoteAddress ?? '').slice(0, 45) || null;
     }
 
     /** Usuario y permisos vigentes. Es lo que el front consulta en vez de `localStorage`. */

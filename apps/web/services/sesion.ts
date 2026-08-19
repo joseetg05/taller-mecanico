@@ -3,6 +3,7 @@ import { ordenarClaves } from '../data/permisos';
 import { ErrorDeNegocio } from './contratos';
 import { rolesService, usaApi, usuariosService } from './index';
 import { authApi } from './api/authApi';
+import { ErrorHttp } from './api/cliente';
 
 /**
  * Sesión del usuario logueado. Dos modos bien separados:
@@ -70,13 +71,74 @@ export function olvidarSesionLocal(): void {
     }
 }
 
-export async function cerrarSesion(): Promise<void> {
+/** Cómo salió el cierre. Ver `cerrarSesion`. */
+export interface ResultadoDeCierre {
+    /**
+     * `false` sólo cuando no se pudo invalidar la sesión en el servidor: fallo de red o
+     * 5xx. Es lo único que amerita el mensaje del criterio 5 de la #27.
+     */
+    notificado: boolean;
+}
+
+/**
+ * Cierra la sesión. La local **siempre** se cierra, notificando al servidor o no: el
+ * resultado informa, no bloquea (criterio 5 de la #27).
+ *
+ * Un **401 no es un fallo**: significa que la sesión ya no existía del lado del
+ * servidor —venció, o la cerró otra pestaña—, así que el objetivo está cumplido y no
+ * hay nada que avisar. Tratarlo como error mostraría el mensaje justo en el caso feliz.
+ *
+ * En modo mock no hay servidor al que notificar, así que `notificado` es `true`.
+ */
+export async function cerrarSesion(): Promise<ResultadoDeCierre> {
+    let notificado = true;
+
     if (usaApi) {
-        await authApi.logout().catch(() => undefined);
-        return;
+        try {
+            await authApi.logout();
+        } catch (excepcion) {
+            notificado = excepcion instanceof ErrorHttp && excepcion.estado === 401;
+        }
     }
 
+    // En los dos modos (criterio 2): un `taller.sesion` de una corrida sin API no puede
+    // sobrevivir al logout. Sólo la clave de sesión — en modo mock el resto del
+    // `localStorage` es la base de datos del sistema.
     olvidarSesionLocal();
+
+    return { notificado };
+}
+
+/**
+ * Aviso pendiente de mostrar en el login, para el mensaje del criterio 5 de la #27.
+ *
+ * El cierre y el mensaje ocurren en pantallas distintas: `salir()` redirige a
+ * `/auth/login`, que está en otro layout, así que el topbar se desmonta y un toast
+ * suyo no llegaría a verse. El aviso se deja acá y lo levanta el login.
+ *
+ * Va en `sessionStorage` y no en `localStorage` a propósito: es de esta pestaña y de
+ * este momento, no un dato que deba sobrevivir a nada.
+ */
+const CLAVE_AVISO_DE_CIERRE = 'taller.avisoDeCierre';
+
+export const AVISO_SIN_NOTIFICAR = 'Se cerró la sesión localmente, pero no se pudo notificar al servidor.';
+
+export function dejarAvisoDeCierre(mensaje: string): void {
+    if (hayNavegador()) {
+        window.sessionStorage.setItem(CLAVE_AVISO_DE_CIERRE, mensaje);
+    }
+}
+
+/** Devuelve el aviso pendiente y lo consume: no se muestra dos veces. */
+export function tomarAvisoDeCierre(): string | null {
+    if (!hayNavegador()) {
+        return null;
+    }
+
+    const mensaje = window.sessionStorage.getItem(CLAVE_AVISO_DE_CIERRE);
+    window.sessionStorage.removeItem(CLAVE_AVISO_DE_CIERRE);
+
+    return mensaje;
 }
 
 /**

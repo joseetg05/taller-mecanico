@@ -11,16 +11,25 @@ import { LayoutContext } from '../../../../layout/context/layoutcontext';
 import { useSesion } from '../../../../layout/context/sesioncontext';
 import { rutaInicial } from '../../../../data/permisos';
 import { ErrorDeNegocio } from '../../../../services';
+import { tomarAvisoDeCierre } from '../../../../services/sesion';
 
 const LoginPage = () => {
     const [usuario, setUsuario] = useState('');
     const [contrasenia, setContrasenia] = useState('');
     const [error, setError] = useState<string | null>(null);
     const [ingresando, setIngresando] = useState(false);
+    const [aviso, setAviso] = useState<string | null>(null);
 
     const { layoutConfig } = useContext(LayoutContext);
     const { usuario: usuarioLogueado, permisos, cargando, entrar } = useSesion();
     const router = useRouter();
+
+    // Mensaje que dejó el cierre de sesión cuando no pudo notificar al servidor
+    // (criterio 5 de la #27). Se muestra acá y no en el topbar porque el topbar se
+    // desmonta al redirigir; `tomarAvisoDeCierre` lo consume, así que no reaparece.
+    useEffect(() => {
+        setAviso(tomarAvisoDeCierre());
+    }, []);
 
     // Con la sesión abierta no tiene sentido mostrar el login: se va al panel que le
     // corresponde al rol, igual que después de ingresar.
@@ -70,6 +79,8 @@ const LoginPage = () => {
                     <div className="text-900 text-3xl font-medium mb-2">Taller Mecánico</div>
                     <span className="text-600 font-medium">Ingresá para continuar</span>
                 </div>
+
+                {aviso && <Message severity="warn" text={aviso} className="w-full mb-4" />}
 
                 {error && <Message severity="error" text={error} className="w-full mb-4" />}
 

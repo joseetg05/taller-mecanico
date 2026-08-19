@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable, Unauthor
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { Response } from 'express';
+import { direccionIpDe } from '../../common/direccion-ip';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { borrarCookieDeSesion, leerCookieDeSesion } from './cookie-de-sesion';
 import { PermisosDeUsuarioService } from './permisos-de-usuario.service';
@@ -86,7 +87,7 @@ export class PermisosGuard implements CanActivate {
 
         await this.bitacoras.registrar({
             usuarioId,
-            direccionIp: this.direccionIp(peticion),
+            direccionIp: direccionIpDe(peticion),
             modulo: requerido.split('/')[0] ?? null,
             accion: 'Acceso denegado',
             descripcion: `Intento sin el permiso "${requerido}" sobre ${peticion.method} ${peticion.originalUrl}.`
@@ -101,10 +102,5 @@ export class PermisosGuard implements CanActivate {
 
         // Ignora la barra final para que `/api/health/` no esquive la lista blanca.
         return sinPrefijo.length > 1 && sinPrefijo.endsWith('/') ? sinPrefijo.slice(0, -1) : sinPrefijo;
-    }
-
-    /** `DireccionIP` es VARCHAR(45): entra una IPv6 completa y se recorta por las dudas. */
-    private direccionIp(peticion: PeticionAutenticada): string | null {
-        return (peticion.ip ?? peticion.socket?.remoteAddress ?? '').slice(0, 45) || null;
     }
 }

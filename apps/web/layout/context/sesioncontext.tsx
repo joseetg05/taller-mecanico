@@ -2,7 +2,8 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { ChildContainerProps, Rol, Usuario } from '@/types';
-import { cerrarSesion, iniciarSesion, sesionActual, SesionResuelta } from '../../services/sesion';
+import { useRouter } from 'next/navigation';
+import { AVISO_SIN_NOTIFICAR, cerrarSesion, dejarAvisoDeCierre, iniciarSesion, sesionActual, SesionResuelta } from '../../services/sesion';
 
 export interface SesionContextProps {
     usuario: Usuario | null;
@@ -26,7 +27,14 @@ export interface SesionContextProps {
      * el estado del contexto todavía no está aplicado cuando `entrar` retorna.
      */
     entrar: (usuario: string, contrasenia: string) => Promise<SesionResuelta>;
-    /** Cierra la sesión: contra la API la invalida también del lado del servidor. */
+    /**
+     * Cierra la sesión y saca al usuario al login (#27, SEG-02). Contra la API la
+     * invalida también del lado del servidor y, si eso no se pudo, deja el aviso del
+     * criterio 5 para que lo muestre el login.
+     *
+     * Vive acá y no en cada botón porque hay más de una salida — el topbar y la pantalla
+     * de acceso denegado — y las dos tienen que cerrar y redirigir igual.
+     */
     salir: () => Promise<void>;
     /** Vuelve a leer usuario, roles y permisos. Se llama al editar los accesos propios. */
     refrescar: () => Promise<void>;
@@ -41,6 +49,7 @@ export const SesionProvider = ({ children }: ChildContainerProps) => {
     const [roles, setRoles] = useState<Rol[]>([]);
     const [permisos, setPermisos] = useState<string[]>([]);
     const [cargando, setCargando] = useState(true);
+    const router = useRouter();
 
     const releer = useCallback(async () => {
         const sesion = await sesionActual();
@@ -63,11 +72,56 @@ export const SesionProvider = ({ children }: ChildContainerProps) => {
     }, []);
 
     const salir = useCallback(async () => {
-        await cerrarSesion();
+        const { notificado } = await cerrarSesion();
+
         setUsuario(null);
         setRoles([]);
         setPermisos([]);
-    }, []);
+
+        // El aviso lo muestra el login: el cierre redirige, así que un toast de la
+        // pantalla que se está dejando no llegaría a verse (criterio 5 de la #27).
+        if (!notificado) {
+            dejarAvisoDeCierre(AVISO_SIN_NOTIFICAR);
+        }
+
+        // `refresh()` es parte del criterio 3: sin él el App Router puede volver a servir
+        // la pantalla protegida desde su cache de cliente al apretar atrás.
+        router.replace('/auth/login');
+        router.refresh();
+    }, [router]);
+
+    /**
+     * Revalida la sesión cuando el usuario **vuelve** a una página ya renderizada
+     * (criterio 3 de la #27).
+     *
+     * Al apretar atrás el navegador restaura el documento del cache de navegación sin
+     * remontar React: el efecto de arriba no se vuelve a correr, `GuardaDeAcceso` no
+     * reevalúa nada y la pantalla protegida queda a la vista aunque la sesión ya esté
+     * cerrada. Releyendo acá, `usuario` pasa a `null` y la guarda saca al usuario.
+     *
+     * `pageshow` con `persisted` cubre la restauración del navegador y `popstate` la
+     * navegación hacia atrás dentro del mismo documento. Recargar nunca fue el problema:
+     * ahí React se monta de nuevo y todo esto es redundante.
+     */
+    useEffect(() => {
+        const revalidar = () => {
+            void releer();
+        };
+
+        const alVolverAMostrar = (evento: PageTransitionEvent) => {
+            if (evento.persisted) {
+                revalidar();
+            }
+        };
+
+        window.addEventListener('pageshow', alVolverAMostrar);
+        window.addEventListener('popstate', revalidar);
+
+        return () => {
+            window.removeEventListener('pageshow', alVolverAMostrar);
+            window.removeEventListener('popstate', revalidar);
+        };
+    }, [releer]);
 
     const valor = useMemo<SesionContextProps>(
         () => ({ usuario, roles, permisos, cargando, entrar, salir, refrescar: releer }),
