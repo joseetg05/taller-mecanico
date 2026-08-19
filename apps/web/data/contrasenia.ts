@@ -22,3 +22,29 @@ export const MENSAJE_CAMBIO_FALLIDO = 'No se pudo cambiar la contraseña, intent
 
 /** Criterio 4 de la #28. */
 export const MENSAJE_CAMBIO_EXITOSO = 'Contraseña actualizada correctamente.';
+
+/**
+ * Texto literal del criterio 2 de la #29. La temporal se muestra UNA sola vez.
+ */
+export const mensajeContraseniaTemporal = (valor: string) => `Contraseña temporal generada: ${valor}. Anótela, no volverá a mostrarse.`;
+
+/** Texto literal del criterio 1 de la #29. */
+export const CONFIRMAR_RESTABLECIMIENTO = '¿Desea restablecer la contraseña de este usuario?';
+
+/** Criterio 3 de la #29: lo que responde la API mientras la contraseña sea temporal. */
+export const MENSAJE_CONTRASENIA_TEMPORAL = 'Debe definir una contraseña nueva antes de continuar.';
+
+/** Mismo alfabeto sin caracteres ambiguos que usa la API. Sólo lo necesita el mock. */
+const ALFABETO_TEMPORAL = 'ABCDEFGHJKMNPQRTUVWXYZabcdefghijkmnpqrstuvwxyz2346789';
+
+/**
+ * Contraseña temporal del **modo mock** (#29). En modo API la genera el servidor con
+ * `crypto.randomBytes`; acá alcanza con `crypto.getRandomValues` del navegador, que es
+ * el equivalente disponible.
+ */
+export function generarContraseniaTemporal(largo = 10): string {
+    const bytes = new Uint8Array(largo);
+    window.crypto.getRandomValues(bytes);
+
+    return Array.from(bytes, (byte) => ALFABETO_TEMPORAL[byte % ALFABETO_TEMPORAL.length]).join('');
+}

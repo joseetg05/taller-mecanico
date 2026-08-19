@@ -19,7 +19,16 @@ export const CLAVE_PERMISOS = 'taller.permisos';
  * Los roles se guardan como identificadores, que es el equivalente de `RolesXUsuarios`:
  * el nombre se resuelve al leer, igual que hace la API con el procedimiento.
  */
-export type UsuarioAlmacenado = Omit<Usuario, 'nombre' | 'roles'> & { rolesIds: number[] };
+export type UsuarioAlmacenado = Omit<Usuario, 'nombre' | 'roles'> & {
+    rolesIds: number[];
+    /**
+     * `true` mientras la contraseña guardada sea la temporal de un restablecimiento
+     * (#29, criterio 3). Contra la API esto se deriva de `Bitacoras`, que el mock no
+     * tiene; acá es una marca en el propio usuario para poder probar el flujo completo
+     * sin `NEXT_PUBLIC_API_URL`.
+     */
+    debeCambiarContrasenia?: boolean;
+};
 
 /** Mismo catálogo que siembra la API en la tabla `Permisos` (RF-014). */
 const PERMISOS_SEMILLA: Permiso[] = CATALOGO_PERMISOS.map((permiso, indice) => ({

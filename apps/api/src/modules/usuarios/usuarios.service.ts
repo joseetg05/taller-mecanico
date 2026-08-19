@@ -1,7 +1,10 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
+import { generarContraseniaTemporal } from '../../common/contrasenia';
+import { ACCION_RESTABLECIMIENTO, BitacorasService, EventoDeBitacora } from '../bitacoras/bitacoras.service';
+import { SesionesService } from '../auth/sesiones.service';
 import { Usuario } from './usuario.entity';
 import { Rol } from '../roles/rol.entity';
 import { ActualizarUsuarioDto } from './dto/actualizar-usuario.dto';
@@ -104,7 +107,11 @@ export class UsuariosService {
     constructor(
         @InjectRepository(Usuario) private readonly usuarios: Repository<Usuario>,
         @InjectRepository(Rol) private readonly roles: Repository<Rol>,
-        private readonly dataSource: DataSource
+        private readonly dataSource: DataSource,
+        // Los dos vienen de módulos globales (`AuthModule` y `BitacorasModule`): no se
+        // importan acá, que además sería una dependencia circular con auth.
+        private readonly sesiones: SesionesService,
+        private readonly bitacoras: BitacorasService
     ) {}
 
     private aRespuesta(usuario: Usuario, roles: RolAsignado[]): UsuarioRespuesta {
@@ -287,7 +294,7 @@ export class UsuariosService {
      * Quién puede cambiarla y contra qué se valida la actual es decisión de
      * `AuthService`: acá sólo llega la contraseña nueva ya autorizada.
      */
-    async actualizarContrasenia(id: number, contrasenia: string): Promise<void> {
+    async actualizarContrasenia(id: number, contrasenia: string, ejecutor?: EntityManager): Promise<void> {
         const { hash, sal } = await this.hashear(contrasenia);
 
         // La sal viaja por una variable tipada por la misma razón que en `actualizar()`:
@@ -295,8 +302,78 @@ export class UsuariosService {
         await this.ejecutar(
             `DECLARE @sal VARBINARY(64) = CONVERT(VARBINARY(64), @2);
              EXEC sp_Usuarios_ActualizarContrasenia @0, @1, @sal;`,
-            [id, hash, sal]
+            [id, hash, sal],
+            ejecutor
         );
+    }
+
+    /**
+     * La contraseña y el evento que la explica, en **una sola transacción**.
+     *
+     * Desde la #29 esos dos eventos —restablecimiento y cambio— no son sólo auditoría:
+     * son el dato que dice si la contraseña vigente es temporal. Escribirlos por
+     * separado deja dos medias verdades posibles, y una es grave: si el UPDATE pasa y el
+     * INSERT falla, el usuario queda con una contraseña que **nadie conoce** (el
+     * administrador recibió el error y no llegó a ver la temporal) y sin obligación de
+     * cambiarla. Con la transacción, o pasan las dos cosas o no pasa ninguna, y quien
+     * llamó puede reintentar sin haber roto nada.
+     */
+    async actualizarContraseniaAuditada(id: number, contrasenia: string, evento: EventoDeBitacora): Promise<void> {
+        await this.dataSource.transaction(async (manager) => {
+            await this.actualizarContrasenia(id, contrasenia, manager);
+            await this.bitacoras.registrarObligatorio(evento, manager);
+        });
+    }
+
+    /**
+     * Restablece la contraseña de OTRO usuario (issue #29, SEG-04, USR-04, RF-004).
+     *
+     * Devuelve la contraseña temporal en claro, y esa es la **única** vez que existe:
+     * no se guarda, no se loguea y no hay forma de volver a verla. Si el administrador
+     * la pierde, se restablece de nuevo.
+     *
+     * Reusa `sp_Usuarios_ActualizarContrasenia` de la #28 (criterio 6): este tiquete no
+     * crea procedimientos.
+     *
+     * El evento de bitácora es lo que sostiene el criterio 3 —`debeCambiarContrasenia`
+     * se deriva de él—, así que se escribe en la **misma transacción** que la
+     * contraseña: si no se puede registrar, la contraseña tampoco cambia y el
+     * administrador puede reintentar. Las sesiones se cierran después, con las dos
+     * escrituras ya confirmadas.
+     */
+    async restablecerContrasenia(id: number, administradorId: number, direccionIp?: string | null): Promise<{ contraseniaTemporal: string }> {
+        const usuario = await this.buscar(id);
+
+        // El autoservicio es la #28: acá el administrador no conoce la contraseña
+        // actual, y para la propia no hace falta generarse una temporal.
+        if (id === administradorId) {
+            throw new BadRequestException('Para cambiar tu propia contraseña usá "Cambiar contraseña".');
+        }
+
+        const contraseniaTemporal = generarContraseniaTemporal();
+
+        // Criterio 5: quién restableció (`usuarioId`) y a quién (`registroAfectadoId`),
+        // sin el valor ni su hash en ninguna columna ni en la descripción.
+        //
+        // Va junto con el UPDATE en una transacción: si el evento no se puede escribir,
+        // la contraseña tampoco cambia. Sin eso, un fallo de la bitácora dejaba al
+        // usuario con una temporal que nadie conoce.
+        await this.actualizarContraseniaAuditada(id, contraseniaTemporal, {
+            usuarioId: administradorId,
+            direccionIp: direccionIp ?? null,
+            modulo: 'usuarios',
+            accion: ACCION_RESTABLECIMIENTO,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Usuarios',
+            registroAfectadoId: id,
+            descripcion: `Restablecimiento de la contraseña del usuario "${usuario.usuario}".`
+        });
+
+        // Sin `conservar` (trampa 7): el afectado no es quien pide el cambio, y no
+        // puede seguir navegando con la sesión que abrió con la contraseña vieja.
+        this.sesiones.cerrarLasDe(id);
+
+        return { contraseniaTemporal };
     }
 
     /** Deja constancia del ingreso y reinicia el contador de intentos fallidos. */
@@ -360,9 +437,9 @@ export class UsuariosService {
      * si dos altas simultáneas pasan el chequeo previo, acá se convierte en un 409 y no
      * en un 500.
      */
-    private async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
+    private async ejecutar<T>(sentencia: string, parametros: unknown[], ejecutor: Pick<DataSource, 'query'> | Pick<EntityManager, 'query'> = this.dataSource): Promise<T> {
         try {
-            return (await this.dataSource.query(sentencia, parametros)) as T;
+            return (await ejecutor.query(sentencia, parametros)) as T;
         } catch (error) {
             const { number: numero, message } = error as { number?: number; message?: string };
 

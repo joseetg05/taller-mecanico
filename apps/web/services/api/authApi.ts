@@ -8,6 +8,8 @@ export interface SesionApi {
     roles: Rol[];
     /** Unión de los permisos de esos roles, resuelta por el servidor; los que valida el guard. */
     permisos: string[];
+    /** `true` mientras la contraseña vigente sea una temporal sin cambiar (#29). */
+    debeCambiarContrasenia: boolean;
 }
 
 /**

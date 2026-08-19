@@ -13,6 +13,15 @@ import { useSesion } from './context/sesioncontext';
 interface Props {
     visible: boolean;
     onHide: () => void;
+    /**
+     * Modo del criterio 3 de la #29: el usuario entró con una contraseña temporal y
+     * tiene que definir la nueva antes de llegar a cualquier pantalla.
+     *
+     * Sin 'Cancelar' y sin cerrar con la X ni con Escape — no hay a dónde ir hasta
+     * cambiarla—, pero **siempre** con 'Cerrar sesión': dejar a alguien encerrado en un
+     * diálogo es peor que el problema que esto resuelve (trampa 5).
+     */
+    obligatorio?: boolean;
 }
 
 /**
@@ -49,8 +58,8 @@ const VACIO: Record<Campo, string> = { contraseniaActual: '', contraseniaNueva: 
  * Criterio 5: cuando falla, el diálogo **no se cierra**; sólo se limpian los tres
  * campos de contraseña, que es lo único que hay para conservar.
  */
-export function CambiarContraseniaDialog({ visible, onHide }: Props) {
-    const { usuario } = useSesion();
+export function CambiarContraseniaDialog({ visible, onHide, obligatorio = false }: Props) {
+    const { usuario, refrescar, salir } = useSesion();
     const [formulario, setFormulario] = useState(VACIO);
     const [errores, setErrores] = useState<Partial<Record<Campo, string>>>({});
     const [guardando, setGuardando] = useState(false);
@@ -64,6 +73,12 @@ export function CambiarContraseniaDialog({ visible, onHide }: Props) {
     const limpiarContrasenias = () => setFormulario(VACIO);
 
     const cerrar = () => {
+        // En modo obligatorio no hay salida por acá: la única forma de cerrar el
+        // diálogo es cambiar la contraseña, o cerrar sesión.
+        if (obligatorio) {
+            return;
+        }
+
         limpiarContrasenias();
         setErrores({});
         onHide();
@@ -99,6 +114,17 @@ export function CambiarContraseniaDialog({ visible, onHide }: Props) {
             await usuariosService.cambiarContraseniaPropia(usuario.id, formulario.contraseniaActual, formulario.contraseniaNueva);
 
             toast.current?.show({ severity: 'success', summary: 'Contraseña actualizada', detail: MENSAJE_CAMBIO_EXITOSO, life: 3000 });
+
+            if (obligatorio) {
+                // Relee la sesión: recién cuando el servidor deja de pedir el cambio se
+                // muestra la pantalla que corresponde (#29, criterio 3).
+                limpiarContrasenias();
+                setErrores({});
+                await refrescar();
+
+                return;
+            }
+
             cerrar();
         } catch (excepcion) {
             toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(excepcion), life: 4000 });
@@ -111,7 +137,12 @@ export function CambiarContraseniaDialog({ visible, onHide }: Props) {
     const claseCampo = (campo: Campo) => classNames('w-full', { 'p-invalid': errores[campo] });
     const mensaje = (campo: Campo) => errores[campo] && <small className="p-error">{errores[campo]}</small>;
 
-    const pie = (
+    const pie = obligatorio ? (
+        <>
+            <Button label="Cerrar sesión" icon="pi pi-sign-out" severity="secondary" outlined onClick={() => void salir()} disabled={guardando} />
+            <Button label="Guardar" icon="pi pi-check" onClick={() => void guardar()} loading={guardando} />
+        </>
+    ) : (
         <>
             <Button label="Cancelar" severity="secondary" outlined onClick={cerrar} disabled={guardando} />
             <Button label="Guardar" icon="pi pi-check" onClick={() => void guardar()} loading={guardando} />
@@ -121,8 +152,24 @@ export function CambiarContraseniaDialog({ visible, onHide }: Props) {
     return (
         <>
             <Toast ref={toast} />
-            <Dialog visible={visible} onHide={cerrar} header="Cambiar contraseña" footer={pie} modal style={{ width: '28rem' }} breakpoints={{ '640px': '95vw' }} draggable={false}>
+            <Dialog
+                visible={visible}
+                onHide={cerrar}
+                header={obligatorio ? 'Definí tu contraseña nueva' : 'Cambiar contraseña'}
+                footer={pie}
+                modal
+                style={{ width: '28rem' }}
+                breakpoints={{ '640px': '95vw' }}
+                draggable={false}
+                closable={!obligatorio}
+                closeOnEscape={!obligatorio}
+            >
                 <div className="p-fluid formgrid grid">
+                    {obligatorio && (
+                        <div className="col-12">
+                            <p className="mt-0 text-600">Un administrador restableció tu contraseña. Definí una nueva para poder seguir usando el sistema; la actual es la contraseña temporal que te entregaron.</p>
+                        </div>
+                    )}
                     <div className="field col-12">
                         <label htmlFor="contraseniaActual">Contraseña actual *</label>
                         <Password

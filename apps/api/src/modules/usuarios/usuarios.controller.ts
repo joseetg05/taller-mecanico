@@ -1,4 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Req } from '@nestjs/common';
+import { Request } from 'express';
+import { direccionIpDe } from '../../common/direccion-ip';
+import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { UsuariosService } from './usuarios.service';
 import { ActualizarUsuarioDto } from './dto/actualizar-usuario.dto';
 import { CambiarEstadoUsuarioDto } from './dto/cambiar-estado-usuario.dto';
@@ -42,6 +45,23 @@ export class UsuariosController {
     @Patch(':id/estado')
     cambiarEstado(@Param('id', ParseIntPipe) id: number, @Body() datos: CambiarEstadoUsuarioDto) {
         return this.usuariosService.cambiarEstado(id, datos.activo);
+    }
+
+    /**
+     * Restablecimiento administrativo de la contraseña (issue #29, SEG-04).
+     *
+     * Pide el mismo permiso que el PATCH general, así que el criterio 4 lo impone la
+     * API y no sólo el front: sin `usuarios/modificar` el guard responde 403 y lo
+     * audita solo (#25).
+     *
+     * La respuesta trae la contraseña temporal en claro. Es la única vez que se
+     * muestra: no se guarda en ningún lado y no hay endpoint para volver a leerla.
+     */
+    @RequierePermiso('usuarios/modificar')
+    @Post(':id/contrasenia')
+    @HttpCode(HttpStatus.OK)
+    restablecerContrasenia(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.usuariosService.restablecerContrasenia(id, actual.usuarioId, direccionIpDe(peticion));
     }
 
     @RequierePermiso('usuarios/desactivar')

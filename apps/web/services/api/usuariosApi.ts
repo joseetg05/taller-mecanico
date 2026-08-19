@@ -1,5 +1,5 @@
 import { Usuario } from '@/types';
-import { UsuariosService } from '../contratos';
+import { ContraseniaTemporal, UsuariosService } from '../contratos';
 import { pedir } from './cliente';
 
 export const usuariosApi: UsuariosService = {
@@ -22,5 +22,11 @@ export const usuariosApi: UsuariosService = {
         // `redirigirEn401: false`: acá un 401 sería de la sesión, no de la contraseña
         // —la actual incorrecta responde 400—, y el diálogo tiene que poder mostrar el
         // mensaje en vez de que el manejo global saque al usuario al login.
-        pedir<void>('/auth/contrasenia', { method: 'POST', body: JSON.stringify({ contraseniaActual, contraseniaNueva }) }, { redirigirEn401: false })
+        pedir<void>('/auth/contrasenia', { method: 'POST', body: JSON.stringify({ contraseniaActual, contraseniaNueva }) }, { redirigirEn401: false }),
+
+    /**
+     * Administración, así que va a `/usuarios` y no a `auth` (#29). El endpoint pide
+     * `usuarios/modificar`; sin ese permiso responde 403 y lo audita solo.
+     */
+    restablecerContrasenia: (id) => pedir<ContraseniaTemporal>(`/usuarios/${id}/contrasenia`, { method: 'POST' })
 };
