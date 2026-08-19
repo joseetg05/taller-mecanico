@@ -4,12 +4,14 @@ import { Request, Response } from 'express';
 import { direccionIpDe } from '../../common/direccion-ip';
 import { AuthService } from './auth.service';
 import { borrarCookieDeSesion, escribirCookieDeSesion, leerCookieDeSesion } from './cookie-de-sesion';
+import { CambiarContraseniaDto } from './dto/cambiar-contrasenia.dto';
 import { LoginDto } from './dto/login.dto';
 import { UsuarioActual, UsuarioDeLaPeticion } from './usuario-actual.decorator';
 
 /**
- * `POST /auth/login` está en la lista blanca del guard global; `logout` y `sesion` no:
- * las dos exigen sesión válida, sin pedir además ningún permiso del catálogo.
+ * `POST /auth/login` está en la lista blanca del guard global; `logout`, `sesion` y
+ * `contrasenia` no: las tres exigen sesión válida, sin pedir además ningún permiso del
+ * catálogo.
  */
 @Controller('auth')
 export class AuthController {
@@ -46,6 +48,20 @@ export class AuthController {
     async logout(@UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request, @Res({ passthrough: true }) respuesta: Response): Promise<void> {
         await this.authService.cerrar(leerCookieDeSesion(peticion), actual.usuarioId, direccionIpDe(peticion));
         borrarCookieDeSesion(respuesta, this.cookieSegura);
+    }
+
+    /**
+     * Cambio de la contraseña propia (issue #28, SEG-03).
+     *
+     * **Sin `@RequierePermiso`**: el guard global ya exige sesión válida y eso es
+     * exactamente lo que necesita el autoservicio. Ninguno de los permisos de
+     * `usuarios/*` debe ser requisito para cambiar la contraseña propia; cambiar la de
+     * otro es la #29 y sí va con permiso.
+     */
+    @Post('contrasenia')
+    @HttpCode(HttpStatus.NO_CONTENT)
+    async cambiarContrasenia(@Body() datos: CambiarContraseniaDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request): Promise<void> {
+        await this.authService.cambiarContrasenia(actual.usuarioId, datos, leerCookieDeSesion(peticion), direccionIpDe(peticion));
     }
 
     /** Usuario y permisos vigentes. Es lo que el front consulta en vez de `localStorage`. */

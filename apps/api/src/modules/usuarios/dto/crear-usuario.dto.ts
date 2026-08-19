@@ -1,4 +1,5 @@
 import { ArrayNotEmpty, IsArray, IsBoolean, IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { LARGO_MINIMO_CONTRASENIA, MENSAJE_LARGO_MINIMO_CONTRASENIA } from '../../../common/contrasenia';
 
 export class CrearUsuarioDto {
     @IsString()
@@ -10,8 +11,13 @@ export class CrearUsuarioDto {
     @MaxLength(100)
     correo: string;
 
+    /**
+     * El mínimo es 8 en todo el proyecto desde la #28: el criterio 3 de ese tiquete lo
+     * pide para el cambio propio, y dejar el alta en 6 permitiría que un administrador
+     * creara una contraseña que su dueño no puede volver a poner.
+     */
     @IsString()
-    @MinLength(6, { message: 'La contraseña debe tener al menos 6 caracteres.' })
+    @MinLength(LARGO_MINIMO_CONTRASENIA, { message: MENSAJE_LARGO_MINIMO_CONTRASENIA })
     contrasenia: string;
 
     /**

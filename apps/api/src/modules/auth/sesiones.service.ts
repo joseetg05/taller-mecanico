@@ -68,10 +68,16 @@ export class SesionesService {
         }
     }
 
-    /** Cierra todas las sesiones de un usuario (desactivación, cambio de contraseña). */
-    cerrarLasDe(usuarioId: number): void {
+    /**
+     * Cierra todas las sesiones de un usuario (desactivación, cambio de contraseña).
+     *
+     * `conservar` deja viva una: al cambiar la propia contraseña (#28) se cierran las
+     * demás pero se mantiene la de quien acaba de probar que la conoce, que si no
+     * quedaría expulsado por su propio cambio.
+     */
+    cerrarLasDe(usuarioId: number, conservar?: string): void {
         for (const [identificador, sesion] of this.sesiones) {
-            if (sesion.usuarioId === usuarioId) {
+            if (sesion.usuarioId === usuarioId && identificador !== conservar) {
                 this.sesiones.delete(identificador);
             }
         }

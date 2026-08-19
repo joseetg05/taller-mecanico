@@ -9,5 +9,15 @@ export const usuariosApi: UsuariosService = {
     actualizar: (id, cambios) => pedir<Usuario>(`/usuarios/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
     // Endpoint propio: va por `sp_Usuarios_CambiarEstado`, que sólo puede tocar `Estado`.
     cambiarEstado: (id, activo) => pedir<Usuario>(`/usuarios/${id}/estado`, { method: 'PATCH', body: JSON.stringify({ activo }) }),
-    eliminar: (id) => pedir<void>(`/usuarios/${id}`, { method: 'DELETE' })
+    eliminar: (id) => pedir<void>(`/usuarios/${id}`, { method: 'DELETE' }),
+
+    /**
+     * Autoservicio, así que va al módulo `auth` y no a `/usuarios`: el endpoint no pide
+     * ningún permiso del catálogo, sólo sesión válida.
+     *
+     * El `id` no se envía a propósito (trampa 4 de la #28): quién cambia la contraseña
+     * lo decide la cookie de sesión del lado del servidor.
+     */
+    cambiarContraseniaPropia: (_id, contraseniaActual, contraseniaNueva) =>
+        pedir<void>('/auth/contrasenia', { method: 'POST', body: JSON.stringify({ contraseniaActual, contraseniaNueva }) })
 };

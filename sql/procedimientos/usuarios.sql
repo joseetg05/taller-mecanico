@@ -1,6 +1,6 @@
 /* ============================================================
    Procedimientos almacenados de `Usuarios` y de la relación
-   `RolesXUsuarios` (#25, #24 y #26)
+   `RolesXUsuarios` (#25, #24, #26 y #28)
 
    El guard global de la API resuelve los permisos del usuario en
    CADA petición con `sp_Permisos_ListarPorUsuario`, y registra en
@@ -440,6 +440,57 @@ BEGIN
 
     SELECT UsuarioID, NombreUsuario, Correo, EmpleadoID, Estado
     FROM dbo.Usuarios
+    WHERE UsuarioID = @UsuarioID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Usuarios_ActualizarContrasenia
+   Cambia SÓLO la contraseña (criterio 6 de la #28). Existe aparte
+   de `sp_Usuarios_Actualizar` justamente porque aquél puede tocar
+   nombre, correo, empleado, roles y estado: el endpoint de
+   autoservicio no tiene que poder cambiar un rol por descuido.
+
+   La base NO valida la contraseña actual: bcrypt compara en la
+   aplicación, así que acá llega el hash ya calculado y la
+   contraseña en claro nunca toca la base, igual que en el alta.
+
+   Hash y sal se escriben juntos o no se escribe ninguno: una sal
+   que no corresponda al hash deja la cuenta inutilizable.
+
+   `IntentosFallidos` vuelve a 0: quien acaba de probar que conoce
+   su contraseña no arrastra intentos viejos.
+
+   Lo usa también la #29 (restablecer contraseña por un
+   administrador): recibe id, hash y sal y nada más, para no
+   condicionarla.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Usuarios_ActualizarContrasenia', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Usuarios_ActualizarContrasenia;
+GO
+
+CREATE PROCEDURE dbo.sp_Usuarios_ActualizarContrasenia
+    @UsuarioID       INT,
+    @ContraseniaHash VARCHAR(256),
+    @Sal             VARBINARY(64)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID)
+    BEGIN
+        THROW 50202, 'El usuario no existe.', 1;
+    END
+
+    IF @ContraseniaHash IS NULL OR LTRIM(RTRIM(@ContraseniaHash)) = '' OR @Sal IS NULL
+    BEGIN
+        THROW 50204, 'Debe completar los campos obligatorios.', 1;
+    END
+
+    UPDATE dbo.Usuarios
+    SET ContraseniaHash  = @ContraseniaHash,
+        Sal              = @Sal,
+        IntentosFallidos = 0
     WHERE UsuarioID = @UsuarioID;
 END;
 GO

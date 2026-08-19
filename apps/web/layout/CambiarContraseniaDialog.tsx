@@ -1,0 +1,160 @@
+'use client';
+
+import React, { useRef, useState } from 'react';
+import { Button } from 'primereact/button';
+import { Dialog } from 'primereact/dialog';
+import { Password } from 'primereact/password';
+import { Toast } from 'primereact/toast';
+import { classNames } from 'primereact/utils';
+import { LARGO_MINIMO_CONTRASENIA, MENSAJE_CAMBIO_EXITOSO, MENSAJE_CAMBIO_FALLIDO, MENSAJE_CONTRASENIAS_DISTINTAS, MENSAJE_LARGO_MINIMO_CONTRASENIA } from '../data/contrasenia';
+import { ErrorDeNegocio, usuariosService } from '../services';
+import { useSesion } from './context/sesioncontext';
+
+interface Props {
+    visible: boolean;
+    onHide: () => void;
+}
+
+type Campo = 'contraseniaActual' | 'contraseniaNueva' | 'confirmacion';
+
+const VACIO: Record<Campo, string> = { contraseniaActual: '', contraseniaNueva: '', confirmacion: '' };
+
+/**
+ * Cambio de la contraseña propia (issue #28, SEG-03, RF-003). Se abre desde el menú
+ * del usuario en la barra superior.
+ *
+ * Criterio 3: la confirmación y el largo mínimo se resuelven acá, sin llamar a la API.
+ * La contraseña actual la valida el servidor con bcrypt (criterio 2) — el front no
+ * tiene con qué compararla.
+ *
+ * Criterio 5: cuando falla, el diálogo **no se cierra**; sólo se limpian los tres
+ * campos de contraseña, que es lo único que hay para conservar.
+ */
+export function CambiarContraseniaDialog({ visible, onHide }: Props) {
+    const { usuario } = useSesion();
+    const [formulario, setFormulario] = useState(VACIO);
+    const [errores, setErrores] = useState<Partial<Record<Campo, string>>>({});
+    const [guardando, setGuardando] = useState(false);
+    const toast = useRef<Toast>(null);
+
+    const cambiar = (campo: Campo, valor: string) => {
+        setFormulario((anterior) => ({ ...anterior, [campo]: valor }));
+        setErrores((anteriores) => ({ ...anteriores, [campo]: undefined }));
+    };
+
+    const limpiarContrasenias = () => setFormulario(VACIO);
+
+    const cerrar = () => {
+        limpiarContrasenias();
+        setErrores({});
+        onHide();
+    };
+
+    /** Criterio 3, del lado del formulario. La API vuelve a validar el largo. */
+    const validar = (): boolean => {
+        const nuevos: Partial<Record<Campo, string>> = {};
+
+        if (!formulario.contraseniaActual) {
+            nuevos.contraseniaActual = 'Ingresá tu contraseña actual.';
+        }
+
+        if (formulario.contraseniaNueva.length < LARGO_MINIMO_CONTRASENIA) {
+            nuevos.contraseniaNueva = MENSAJE_LARGO_MINIMO_CONTRASENIA;
+        } else if (formulario.contraseniaNueva !== formulario.confirmacion) {
+            nuevos.confirmacion = MENSAJE_CONTRASENIAS_DISTINTAS;
+        }
+
+        setErrores(nuevos);
+
+        return Object.keys(nuevos).length === 0;
+    };
+
+    const guardar = async () => {
+        if (!usuario || !validar()) {
+            return;
+        }
+
+        setGuardando(true);
+
+        try {
+            await usuariosService.cambiarContraseniaPropia(usuario.id, formulario.contraseniaActual, formulario.contraseniaNueva);
+
+            toast.current?.show({ severity: 'success', summary: 'Contraseña actualizada', detail: MENSAJE_CAMBIO_EXITOSO, life: 3000 });
+            cerrar();
+        } catch (excepcion) {
+            // Los errores de negocio traen el mensaje que corresponde mostrar tal cual
+            // —el de la contraseña actual incorrecta, sobre todo—; cualquier otro fallo
+            // (red, 5xx) cae en el mensaje del criterio 5.
+            const detalle = excepcion instanceof ErrorDeNegocio ? excepcion.message : MENSAJE_CAMBIO_FALLIDO;
+
+            toast.current?.show({ severity: 'error', summary: 'Error', detail: detalle, life: 4000 });
+            limpiarContrasenias();
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    const claseCampo = (campo: Campo) => classNames('w-full', { 'p-invalid': errores[campo] });
+    const mensaje = (campo: Campo) => errores[campo] && <small className="p-error">{errores[campo]}</small>;
+
+    const pie = (
+        <>
+            <Button label="Cancelar" severity="secondary" outlined onClick={cerrar} disabled={guardando} />
+            <Button label="Guardar" icon="pi pi-check" onClick={() => void guardar()} loading={guardando} />
+        </>
+    );
+
+    return (
+        <>
+            <Toast ref={toast} />
+            <Dialog visible={visible} onHide={cerrar} header="Cambiar contraseña" footer={pie} modal style={{ width: '28rem' }} breakpoints={{ '640px': '95vw' }} draggable={false}>
+                <div className="p-fluid formgrid grid">
+                    <div className="field col-12">
+                        <label htmlFor="contraseniaActual">Contraseña actual *</label>
+                        <Password
+                            inputId="contraseniaActual"
+                            value={formulario.contraseniaActual}
+                            onChange={(e) => cambiar('contraseniaActual', e.target.value)}
+                            toggleMask
+                            feedback={false}
+                            className={claseCampo('contraseniaActual')}
+                            inputClassName="w-full"
+                        />
+                        {mensaje('contraseniaActual')}
+                    </div>
+
+                    <div className="field col-12">
+                        <label htmlFor="contraseniaNueva">Contraseña nueva *</label>
+                        <Password
+                            inputId="contraseniaNueva"
+                            value={formulario.contraseniaNueva}
+                            onChange={(e) => cambiar('contraseniaNueva', e.target.value)}
+                            toggleMask
+                            feedback={false}
+                            className={claseCampo('contraseniaNueva')}
+                            inputClassName="w-full"
+                            placeholder={`Al menos ${LARGO_MINIMO_CONTRASENIA} caracteres`}
+                        />
+                        {mensaje('contraseniaNueva')}
+                    </div>
+
+                    <div className="field col-12">
+                        <label htmlFor="confirmacion">Confirmar contraseña nueva *</label>
+                        <Password
+                            inputId="confirmacion"
+                            value={formulario.confirmacion}
+                            onChange={(e) => cambiar('confirmacion', e.target.value)}
+                            toggleMask
+                            feedback={false}
+                            className={claseCampo('confirmacion')}
+                            inputClassName="w-full"
+                        />
+                        {mensaje('confirmacion')}
+                    </div>
+                </div>
+            </Dialog>
+        </>
+    );
+}
+
+export default CambiarContraseniaDialog;

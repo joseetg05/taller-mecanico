@@ -12,6 +12,15 @@ export interface UsuariosService {
     actualizar(id: number, cambios: Partial<UsuarioNuevo>): Promise<Usuario>;
     cambiarEstado(id: number, activo: boolean): Promise<Usuario>;
     eliminar(id: number): Promise<void>;
+    /**
+     * Cambio de la contraseña propia (#28, SEG-03). No es administración: cambia la
+     * contraseña del usuario de la sesión y sólo si la actual coincide.
+     *
+     * Contra la API el `id` se ignora — el servidor lo toma de la cookie `httpOnly` y
+     * jamás del cuerpo, o cualquiera cambiaría la contraseña de otro. Se pide igual
+     * porque el mock no tiene servidor que recuerde quién es quién.
+     */
+    cambiarContraseniaPropia(id: number, contraseniaActual: string, contraseniaNueva: string): Promise<void>;
 }
 
 /**
