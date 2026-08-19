@@ -204,25 +204,45 @@ export class UsuariosService {
         // Omitir la contraseña deja la actual; mandarla vacía sería un error del cliente.
         const credencial = cambios.contrasenia ? await this.hashear(cambios.contrasenia) : null;
 
-        // La sal pasa por una variable tipada: el driver tipa los parámetros por su
-        // valor, así que el `null` de "no cambiar la contraseña" viaja como `nvarchar` y
-        // SQL Server no lo convierte solo al `varbinary` que declara el procedimiento.
-        // La conversión no puede ir en la propia llamada: `EXEC` no acepta expresiones.
-        await this.ejecutar(
-            `DECLARE @sal VARBINARY(64) = CONVERT(VARBINARY(64), @4);
-             EXEC sp_Usuarios_Actualizar @0, @1, @2, @3, @sal, @5, @6, @7;`,
-            [
-                id,
-                cambios.usuario?.trim() || null,
-                cambios.correo === undefined ? null : cambios.correo.trim(),
-                credencial?.hash ?? null,
-                credencial?.sal ?? null,
-                cambios.empleadoId ?? null,
-                // `null` no toca la relación: el PATCH que sólo cambia el correo no repone roles.
-                cambios.rolesIds === undefined ? null : aCsv(cambios.rolesIds),
-                cambios.activo ?? null
-            ]
-        );
+        await this.dataSource.transaction(async (manager) => {
+            // La sal pasa por una variable tipada: el driver tipa los parámetros por su
+            // valor, así que el `null` de "no cambiar la contraseña" viaja como `nvarchar` y
+            // SQL Server no lo convierte solo al `varbinary` que declara el procedimiento.
+            // La conversión no puede ir en la propia llamada: `EXEC` no acepta expresiones.
+            await this.ejecutar(
+                `DECLARE @sal VARBINARY(64) = CONVERT(VARBINARY(64), @4);
+                 EXEC sp_Usuarios_Actualizar @0, @1, @2, @3, @sal, @5, @6, @7;`,
+                [
+                    id,
+                    cambios.usuario?.trim() || null,
+                    cambios.correo === undefined ? null : cambios.correo.trim(),
+                    credencial?.hash ?? null,
+                    credencial?.sal ?? null,
+                    cambios.empleadoId ?? null,
+                    // `null` no toca la relación: el PATCH que sólo cambia el correo no repone roles.
+                    cambios.rolesIds === undefined ? null : aCsv(cambios.rolesIds),
+                    cambios.activo ?? null
+                ],
+                manager
+            );
+
+            /*
+             * Estrenar contraseña desbloquea, también por acá (#30, criterio 4).
+             *
+             * Este PATCH es el diálogo de edición de la grilla, y sin esto un
+             * administrador podía cambiarle la contraseña a una cuenta bloqueada,
+             * entregársela, y el usuario seguía sin poder entrar hasta que venciera la
+             * ventana — con el mensaje del bloqueo y sin que nadie entendiera por qué.
+             * El restablecimiento (#29) y el cambio propio (#28) ya desbloqueaban: éste
+             * era el único camino de contraseña que no.
+             *
+             * Sólo cuando la contraseña viaja: un PATCH que corrige el correo no tiene
+             * por qué levantar un bloqueo.
+             */
+            if (credencial) {
+                await this.reiniciarIntentos(id, manager);
+            }
+        });
 
         return this.obtener(id);
     }
