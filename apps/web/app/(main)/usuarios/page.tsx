@@ -18,6 +18,7 @@ import { Empleado, Rol, Usuario, UsuarioNuevo } from '@/types';
 import { ErrorDeNegocio, empleadosService, rolesService, usuariosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
+import { LARGO_MINIMO_CONTRASENIA, MENSAJE_LARGO_MINIMO_CONTRASENIA } from '../../../data/contrasenia';
 
 type Formulario = UsuarioNuevo;
 type Errores = Partial<Record<keyof Formulario, string>>;
@@ -191,8 +192,9 @@ const UsuariosPage = () => {
         // En edición se permite dejarla vacía para conservar la actual.
         if (!editando && !formulario.contrasenia) {
             nuevos.contrasenia = 'La contraseña es obligatoria.';
-        } else if (formulario.contrasenia && formulario.contrasenia.length < 6) {
-            nuevos.contrasenia = 'La contraseña debe tener al menos 6 caracteres.';
+        } else if (formulario.contrasenia && formulario.contrasenia.length < LARGO_MINIMO_CONTRASENIA) {
+            // El mínimo subió de 6 a 8 en la #28 y vale para todo el proyecto.
+            nuevos.contrasenia = MENSAJE_LARGO_MINIMO_CONTRASENIA;
         }
 
         // Criterio 4: sin roles el usuario no podría ni entrar al sistema.

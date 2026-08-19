@@ -23,4 +23,5 @@ export const empleadosService: EmpleadosService = usaApi ? empleadosApi : emplea
 export const permisosService: PermisosService = usaApi ? permisosApi : permisosLocal;
 
 export { ErrorDeNegocio } from './contratos';
+export { ErrorHttp } from './api/cliente';
 export type { EmpleadosService, PermisosService, RolesService, UsuariosService } from './contratos';

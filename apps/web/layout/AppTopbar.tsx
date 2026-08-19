@@ -1,9 +1,12 @@
 /* eslint-disable @next/next/no-img-element */
 
 import Link from 'next/link';
+import { Menu } from 'primereact/menu';
+import { MenuItem } from 'primereact/menuitem';
 import { classNames } from 'primereact/utils';
-import React, { forwardRef, useContext, useImperativeHandle, useRef } from 'react';
+import React, { forwardRef, useContext, useImperativeHandle, useRef, useState } from 'react';
 import { AppTopbarRef, Rol } from '@/types';
+import CambiarContraseniaDialog from './CambiarContraseniaDialog';
 import { LayoutContext } from './context/layoutcontext';
 import { useSesion } from './context/sesioncontext';
 
@@ -24,8 +27,14 @@ const AppTopbar = forwardRef<AppTopbarRef>((props, ref) => {
     const { layoutConfig, layoutState, onMenuToggle, showProfileSidebar } = useContext(LayoutContext);
     const { usuario, roles, salir } = useSesion();
     const menubuttonRef = useRef(null);
+    // Menú del usuario (#28): hoy cuelga sólo 'Cambiar contraseña', pero es el lugar
+    // donde van a ir el resto de las opciones de la cuenta.
+    const menuDelUsuario = useRef<Menu>(null);
+    const [dialogoDeContrasenia, setDialogoDeContrasenia] = useState(false);
     const topbarmenuRef = useRef(null);
     const topbarmenubuttonRef = useRef(null);
+
+    const opcionesDelUsuario: MenuItem[] = [{ label: 'Cambiar contraseña', icon: 'pi pi-key', command: () => setDialogoDeContrasenia(true) }];
 
     useImperativeHandle(ref, () => ({
         menubutton: menubuttonRef.current,
@@ -50,21 +59,34 @@ const AppTopbar = forwardRef<AppTopbarRef>((props, ref) => {
 
             <div ref={topbarmenuRef} className={classNames('layout-topbar-menu', { 'layout-topbar-menu-mobile-active': layoutState.profileSidebarVisible })}>
                 {usuario && (
-                    <div className="flex align-items-center gap-2 mr-2">
-                        <i className="pi pi-user" />
-                        <div className="flex flex-column">
-                            <span className="font-medium">{usuario.nombre}</span>
-                            <span className="text-500 text-sm" title={roles.map((rol) => rol.nombre).join(', ')}>
-                                {resumenDeRoles(roles)}
-                            </span>
-                        </div>
-                    </div>
+                    <>
+                        <Menu ref={menuDelUsuario} model={opcionesDelUsuario} popup id="menu-del-usuario" />
+                        <button
+                            type="button"
+                            className="p-link flex align-items-center gap-2 mr-2"
+                            onClick={(evento) => menuDelUsuario.current?.toggle(evento)}
+                            aria-controls="menu-del-usuario"
+                            aria-haspopup
+                            title="Opciones de la cuenta"
+                        >
+                            <i className="pi pi-user" />
+                            <div className="flex flex-column text-left">
+                                <span className="font-medium">{usuario.nombre}</span>
+                                <span className="text-500 text-sm" title={roles.map((rol) => rol.nombre).join(', ')}>
+                                    {resumenDeRoles(roles)}
+                                </span>
+                            </div>
+                            <i className="pi pi-angle-down text-500" />
+                        </button>
+                    </>
                 )}
                 <button type="button" className="p-link layout-topbar-button" onClick={() => void salir()} title="Cerrar sesión">
                     <i className="pi pi-sign-out"></i>
                     <span>Cerrar sesión</span>
                 </button>
             </div>
+
+            <CambiarContraseniaDialog visible={dialogoDeContrasenia} onHide={() => setDialogoDeContrasenia(false)} />
         </div>
     );
 });

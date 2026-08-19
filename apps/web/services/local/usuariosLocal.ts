@@ -1,4 +1,5 @@
 import { RolAsignado, Usuario, UsuarioNuevo } from '@/types';
+import { LARGO_MINIMO_CONTRASENIA, MENSAJE_ACTUAL_INCORRECTA, MENSAJE_LARGO_MINIMO_CONTRASENIA } from '../../data/contrasenia';
 import { ErrorDeNegocio, UsuariosService } from '../contratos';
 import { UsuarioAlmacenado, demora, escribirUsuarios, leerEmpleados, leerRoles, leerUsuarios, siguienteId } from './almacen';
 
@@ -109,6 +110,33 @@ export const usuariosLocal: UsuariosService = {
 
     async cambiarEstado(id, activo) {
         return this.actualizar(id, { activo });
+    },
+
+    /**
+     * El mock guarda la contraseña en claro (la semilla es `admin123`), así que la
+     * actual se compara así y la nueva se guarda igual. Mismos mensajes que la API:
+     * el modo sin `NEXT_PUBLIC_API_URL` tiene que probarse igual que el real.
+     *
+     * El largo mínimo lo valida la pantalla, igual que contra la API lo valida el DTO.
+     */
+    async cambiarContraseniaPropia(id, contraseniaActual, contraseniaNueva) {
+        const usuarios = leerUsuarios();
+        const actual = usuarios.find((usuario) => usuario.id === id);
+
+        if (!actual) {
+            throw new ErrorDeNegocio('El usuario no existe.');
+        }
+
+        if (actual.contrasenia !== contraseniaActual) {
+            throw new ErrorDeNegocio(MENSAJE_ACTUAL_INCORRECTA);
+        }
+
+        if (contraseniaNueva.length < LARGO_MINIMO_CONTRASENIA) {
+            throw new ErrorDeNegocio(MENSAJE_LARGO_MINIMO_CONTRASENIA);
+        }
+
+        escribirUsuarios(usuarios.map((usuario) => (usuario.id === id ? { ...usuario, contrasenia: contraseniaNueva } : usuario)));
+        await demora(null);
     },
 
     async eliminar(id) {

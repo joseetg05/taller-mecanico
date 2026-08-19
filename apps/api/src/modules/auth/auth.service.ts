@@ -1,8 +1,9 @@
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { UsuariosService, UsuarioRespuesta } from '../usuarios/usuarios.service';
 import { RolesService, RolRespuesta } from '../roles/roles.service';
+import { CambiarContraseniaDto } from './dto/cambiar-contrasenia.dto';
 import { LoginDto } from './dto/login.dto';
 import { PermisosDeUsuarioService } from './permisos-de-usuario.service';
 import { SesionesService } from './sesiones.service';
@@ -138,6 +139,53 @@ export class AuthService {
             modulo: 'auth',
             accion: 'Cierre de sesión',
             descripcion: 'Salida de la aplicación solicitada por el usuario.'
+        });
+    }
+
+    /**
+     * Cambia la contraseña del usuario de la sesión (issue #28, SEG-03, RF-003).
+     *
+     * El `usuarioId` lo pone el guard desde la cookie y nunca el cuerpo de la petición
+     * (trampa 4): este endpoint no puede tocar la contraseña de nadie más.
+     *
+     * La contraseña actual se compara con `bcrypt.compare` en la aplicación — la base
+     * no puede hacerlo, porque el hash lleva la sal adentro y la comparación es del
+     * algoritmo, no de SQL Server (trampa 2).
+     */
+    async cambiarContrasenia(usuarioId: number, { contraseniaActual, contraseniaNueva }: CambiarContraseniaDto, identificadorDeSesion?: string, direccionIp?: string | null): Promise<void> {
+        const credencial = await this.usuariosService.credencialDe(usuarioId);
+
+        /*
+         * Criterio 2: mensaje propio, distinto del genérico del login. Acá no hay nada
+         * que ocultar — el usuario ya está autenticado y es su propia cuenta.
+         *
+         * Es un 400 y NO un 401 a propósito: la sesión es válida, lo que está mal es un
+         * dato del cuerpo. Con un 401 el cliente lo leía como "se perdió la sesión" y
+         * sacaba al usuario al login en vez de mostrar el mensaje (el 401 se maneja en
+         * un solo lugar, `services/api/cliente.ts`).
+         */
+        if (!(await bcrypt.compare(contraseniaActual, credencial.contrasenia))) {
+            throw new BadRequestException('La contraseña actual es incorrecta.');
+        }
+
+        await this.usuariosService.actualizarContrasenia(usuarioId, contraseniaNueva);
+
+        // Las demás sesiones dejan de valer; la actual se conserva, que es la de quien
+        // acaba de probar que conoce su contraseña. No lo piden los criterios: se
+        // menciona en el PR.
+        this.sesiones.cerrarLasDe(usuarioId, identificadorDeSesion);
+
+        // Criterio 4: NINGÚN valor de contraseña en la bitácora — ni en claro, ni
+        // hasheado, ni en `valoresAnteriores`/`valoresNuevos`. La descripción alcanza.
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp: direccionIp ?? null,
+            modulo: 'auth',
+            accion: 'Cambio de contraseña',
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Usuarios',
+            registroAfectadoId: usuarioId,
+            descripcion: 'El usuario cambió su propia contraseña.'
         });
     }
 

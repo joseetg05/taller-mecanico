@@ -262,6 +262,43 @@ export class UsuariosService {
         };
     }
 
+    /**
+     * La credencial del usuario de la sesión, buscada por id (issue #28). No hay un SP
+     * que lea el hash por identificador: `sp_Usuarios_ObtenerPorNombreOCorreo` es el
+     * único que lo devuelve, y `NombreUsuario` es único, así que se resuelve el nombre
+     * con `obtener()` y se reusa ese procedimiento en vez de crear uno nuevo.
+     */
+    async credencialDe(id: number): Promise<CredencialDeUsuario> {
+        const usuario = await this.obtener(id);
+        const credencial = await this.buscarPorNombreOCorreoConContrasenia(usuario.usuario);
+
+        if (!credencial) {
+            throw new NotFoundException('El usuario no existe.');
+        }
+
+        return credencial;
+    }
+
+    /**
+     * Cambia **sólo** la contraseña, por su propio procedimiento (criterio 6 de la
+     * #28): `sp_Usuarios_Actualizar` también podría, pero además puede tocar roles y
+     * estado, y este camino lo usa un endpoint sin permisos de administración.
+     *
+     * Quién puede cambiarla y contra qué se valida la actual es decisión de
+     * `AuthService`: acá sólo llega la contraseña nueva ya autorizada.
+     */
+    async actualizarContrasenia(id: number, contrasenia: string): Promise<void> {
+        const { hash, sal } = await this.hashear(contrasenia);
+
+        // La sal viaja por una variable tipada por la misma razón que en `actualizar()`:
+        // el driver tipa los parámetros por su valor y `EXEC` no acepta expresiones.
+        await this.ejecutar(
+            `DECLARE @sal VARBINARY(64) = CONVERT(VARBINARY(64), @2);
+             EXEC sp_Usuarios_ActualizarContrasenia @0, @1, @sal;`,
+            [id, hash, sal]
+        );
+    }
+
     /** Deja constancia del ingreso y reinicia el contador de intentos fallidos. */
     async registrarAcceso(id: number): Promise<void> {
         await this.ejecutar('EXEC sp_Usuarios_RegistrarAcceso @0', [id]);
