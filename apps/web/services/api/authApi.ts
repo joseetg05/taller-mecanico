@@ -17,7 +17,14 @@ export interface SesionApi {
  * servidor: la cookie `httpOnly` la maneja el navegador y el front nunca la ve.
  */
 export const authApi = {
-    login: (usuario: string, contrasenia: string) => pedir<SesionApi>('/auth/login', { method: 'POST', body: JSON.stringify({ usuario, contrasenia }) }),
+    /*
+     * `redirigirEn401: false`: acá el 401 es la respuesta normal a un ingreso rechazado
+     * —credenciales incorrectas, cuenta inactiva, cuenta bloqueada (#30)— y lo que hay
+     * que hacer con él es mostrar su mensaje, no mandar al usuario al login. Hoy no
+     * redirige igual porque `alPerderLaSesion()` corta cuando ya se está en esa ruta,
+     * pero eso es una coincidencia de la ruta y no una decisión.
+     */
+    login: (usuario: string, contrasenia: string) => pedir<SesionApi>('/auth/login', { method: 'POST', body: JSON.stringify({ usuario, contrasenia }) }, { redirigirEn401: false }),
 
     logout: () => pedir<void>('/auth/logout', { method: 'POST' }, { redirigirEn401: false }),
 

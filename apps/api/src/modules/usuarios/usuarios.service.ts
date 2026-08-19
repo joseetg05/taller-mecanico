@@ -59,6 +59,9 @@ interface FilaCredencial {
     Sal: Buffer;
     EmpleadoID: number;
     Estado: boolean;
+    IntentosFallidos: number;
+    BloqueadoHasta: Date | null;
+    Bloqueada: boolean;
     CoincidePorNombre: boolean;
 }
 
@@ -76,6 +79,32 @@ export interface CredencialDeUsuario {
     /** Hash bcrypt. Sólo lo usa `AuthService` para comparar. */
     contrasenia: string;
     rolesIds: number[];
+    /** Intentos fallidos consecutivos acumulados (#30). */
+    intentosFallidos: number;
+    /**
+     * Si la cuenta está bloqueada por intentos fallidos **en este momento** (#30).
+     *
+     * Lo resuelve la base, no la API: `BloqueadoHasta` viaja como DATETIME2 sin zona y
+     * el driver lo entrega interpretado con el huso del proceso, así que compararlo en
+     * JavaScript daba por vigente un bloqueo ya vencido. La hora la pone la base y la
+     * compara la base.
+     */
+    bloqueada: boolean;
+}
+
+/** Fila de `sp_Usuarios_RegistrarIntentoFallido` (#30). */
+interface FilaBloqueo {
+    UsuarioID: number;
+    IntentosFallidos: number;
+    BloqueadoHasta: Date | null;
+    Bloqueada: boolean;
+}
+
+/** Estado del bloqueo por intentos fallidos después de escribirlo (#30). */
+export interface EstadoDeBloqueo {
+    intentosFallidos: number;
+    /** Resuelta por la base contra su propio reloj; ver `CredencialDeUsuario`. */
+    bloqueada: boolean;
 }
 
 /** Fila de `sp_RolesXUsuarios_ListarPorUsuario`. */
@@ -265,7 +294,9 @@ export class UsuariosService {
             empleadoId: fila.EmpleadoID,
             activo: Boolean(fila.Estado),
             contrasenia: fila.ContraseniaHash,
-            rolesIds: roles.map((rol) => rol.id)
+            rolesIds: roles.map((rol) => rol.id),
+            intentosFallidos: fila.IntentosFallidos,
+            bloqueada: Boolean(fila.Bloqueada)
         };
     }
 
@@ -321,8 +352,36 @@ export class UsuariosService {
     async actualizarContraseniaAuditada(id: number, contrasenia: string, evento: EventoDeBitacora): Promise<void> {
         await this.dataSource.transaction(async (manager) => {
             await this.actualizarContrasenia(id, contrasenia, manager);
+
+            // Estrenar contraseña desbloquea la cuenta (#30, criterio 4): en el
+            // restablecimiento es la herramienta que tiene el administrador para
+            // devolver el acceso sin esperar los quince minutos (RF-004), y en el
+            // cambio propio el usuario ya probó que conoce la contraseña vigente.
+            // Va acá y no dentro de `sp_Usuarios_ActualizarContrasenia` para que esas
+            // dos columnas tengan un solo procedimiento que las escriba.
+            await this.reiniciarIntentos(id, manager);
+
             await this.bitacoras.registrarObligatorio(evento, manager);
         });
+    }
+
+    /**
+     * Un intento de ingreso fallido (criterios 1 y 2 de la #30). Devuelve el estado
+     * resultante: si `bloqueada` es `true`, fue ESTE intento el que bloqueó la cuenta y
+     * el login responde el mensaje del bloqueo.
+     *
+     * La ventana la calcula el procedimiento con `SYSDATETIME()`: la API no manda
+     * fechas, porque es la base la que después las compara.
+     */
+    async registrarIntentoFallido(id: number): Promise<EstadoDeBloqueo> {
+        const filas: FilaBloqueo[] = await this.ejecutar('EXEC sp_Usuarios_RegistrarIntentoFallido @0', [id]);
+
+        return { intentosFallidos: filas[0].IntentosFallidos, bloqueada: Boolean(filas[0].Bloqueada) };
+    }
+
+    /** Contador en 0 y bloqueo limpio (criterio 4 de la #30). */
+    async reiniciarIntentos(id: number, manager?: EntityManager): Promise<void> {
+        await this.ejecutar('EXEC sp_Usuarios_ReiniciarIntentos @0', [id], manager);
     }
 
     /**

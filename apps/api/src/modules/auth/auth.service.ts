@@ -30,6 +30,12 @@ export interface SesionRespuesta {
     debeCambiarContrasenia: boolean;
 }
 
+/** Mensaje único de la #26: no se confirma qué usuarios existen. */
+const MENSAJE_CREDENCIALES = 'Usuario o contraseña incorrectos.';
+
+/** Texto literal del criterio 2 de la #30. */
+const MENSAJE_CUENTA_BLOQUEADA = 'La cuenta está bloqueada temporalmente por intentos fallidos. Intente nuevamente en unos minutos.';
+
 @Injectable()
 export class AuthService {
     private readonly logger = new Logger(AuthService.name);
@@ -52,12 +58,36 @@ export class AuthService {
         // `sp_Usuarios_ObtenerPorNombreOCorreo`.
         const credencial = await this.usuariosService.buscarPorNombreOCorreoConContrasenia(identificador);
 
-        // Mismo mensaje para usuario inexistente y contraseña incorrecta: no se
-        // confirma qué usuarios existen.
-        if (!credencial || !(await bcrypt.compare(contrasenia, credencial.contrasenia))) {
-            throw new UnauthorizedException('Usuario o contraseña incorrectos.');
+        // Usuario inexistente: el mensaje genérico y nada que escribir — sin fila no hay
+        // contador que sumar, y por eso una cuenta que no existe NUNCA puede recibir el
+        // mensaje del bloqueo (#30, criterio 3 de la #26).
+        if (!credencial) {
+            throw new UnauthorizedException(MENSAJE_CREDENCIALES);
         }
 
+        /*
+         * Cuenta bloqueada (criterios 2 y 3 de la #30): se corta ACÁ, antes de comparar
+         * la contraseña. Ese orden es lo que hace que el criterio 3 se cumpla solo — con
+         * la contraseña correcta la respuesta es exactamente la misma que con la
+         * incorrecta, así que el bloqueo no filtra si el atacante acertó.
+         *
+         * El mensaje sí revela que la cuenta existe, y eso es intencional: lo pide el
+         * criterio 2 aunque tense con el mensaje único de la #26. Lo que no puede
+         * revelar es nada más que eso.
+         */
+        if (credencial.bloqueada) {
+            throw new UnauthorizedException(MENSAJE_CUENTA_BLOQUEADA);
+        }
+
+        if (!(await bcrypt.compare(contrasenia, credencial.contrasenia))) {
+            throw new UnauthorizedException(await this.contarIntentoFallido(credencial.id, direccionIp));
+        }
+
+        /*
+         * Contraseña correcta contra una cuenta inactiva: no es un fallo de credenciales
+         * y no suma al contador (§4.c del documento del tiquete). El fallo de contraseña
+         * contra una cuenta inactiva sí cuenta, y ya lo contó la rama de arriba.
+         */
         if (!credencial.activo) {
             throw new UnauthorizedException('El usuario está inactivo. Contactá a un administrador.');
         }
@@ -99,6 +129,17 @@ export class AuthService {
     private async dejarConstanciaDelAcceso(usuarioId: number, direccionIp?: string | null): Promise<void> {
         try {
             await this.usuariosService.registrarAcceso(usuarioId);
+
+            // Criterio 4 de la #30: contador en 0 y bloqueo limpio. Es su propio
+            // procedimiento desde este tiquete — `sp_Usuarios_RegistrarAcceso` ya no
+            // reinicia el contador por su cuenta.
+            //
+            // Va dentro del mismo `try` que el sello de acceso, y por la misma razón:
+            // nadie se queda afuera del sistema porque no se pudo escribir seguimiento.
+            // Una cuenta que acaba de entrar no estaba bloqueada, así que lo único que
+            // se pierde si esto falla es el contador viejo, y el próximo ingreso lo
+            // vuelve a intentar.
+            await this.usuariosService.reiniciarIntentos(usuarioId);
         } catch (excepcion) {
             this.logger.error('No se pudo registrar el último acceso del usuario.', excepcion instanceof Error ? excepcion.stack : String(excepcion));
         }
@@ -200,6 +241,40 @@ export class AuthService {
         // actual se conserva, que es la de quien acaba de probar que conoce su
         // contraseña. No lo piden los criterios: se menciona en el PR.
         this.sesiones.cerrarLasDe(usuarioId, identificadorDeSesion);
+    }
+
+    /**
+     * Suma el intento fallido, audita y devuelve el mensaje que corresponde (criterios
+     * 1, 2 y 5 de la #30).
+     *
+     * Si este intento fue el que bloqueó la cuenta, el mensaje es el del bloqueo; si no,
+     * el genérico de la #26. La bitácora va por `registrar` y no por
+     * `registrarObligatorio`: acá es auditoría y el estado vive en las columnas de
+     * `Usuarios` —al revés de la #29, donde el evento *era* el estado—, así que un fallo
+     * al auditar no puede impedir que el intento cuente ni que la cuenta se bloquee.
+     */
+    private async contarIntentoFallido(usuarioId: number, direccionIp?: string | null): Promise<string> {
+        const { intentosFallidos, bloqueada } = await this.usuariosService.registrarIntentoFallido(usuarioId);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp: direccionIp ?? null,
+            modulo: 'auth',
+            accion: 'Intento de ingreso fallido',
+            descripcion: `Contraseña incorrecta. Intentos fallidos consecutivos: ${intentosFallidos}.`
+        });
+
+        if (bloqueada) {
+            await this.bitacoras.registrar({
+                usuarioId,
+                direccionIp: direccionIp ?? null,
+                modulo: 'auth',
+                accion: 'Cuenta bloqueada',
+                descripcion: `La cuenta quedó bloqueada por ${intentosFallidos} intentos fallidos consecutivos.`
+            });
+        }
+
+        return bloqueada ? MENSAJE_CUENTA_BLOQUEADA : MENSAJE_CREDENCIALES;
     }
 
     /**

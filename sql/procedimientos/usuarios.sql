@@ -1,6 +1,6 @@
 /* ============================================================
    Procedimientos almacenados de `Usuarios` y de la relación
-   `RolesXUsuarios` (#25, #24, #26 y #28)
+   `RolesXUsuarios` (#25, #24, #26, #28, #29 y #30)
 
    El guard global de la API resuelve los permisos del usuario en
    CADA petición con `sp_Permisos_ListarPorUsuario`, y registra en
@@ -458,8 +458,12 @@ GO
    Hash y sal se escriben juntos o no se escribe ninguno: una sal
    que no corresponda al hash deja la cuenta inutilizable.
 
-   `IntentosFallidos` vuelve a 0: quien acaba de probar que conoce
-   su contraseña no arrastra intentos viejos.
+   Desde la #30 NO toca `IntentosFallidos` ni `BloqueadoHasta`: eso
+   es `sp_Usuarios_ReiniciarIntentos`, que la API llama en la misma
+   transacción tanto en el cambio propio (#28) como en el
+   restablecimiento (#29). Así el desbloqueo es una decisión
+   explícita de quien llama y no un efecto de refilón de este
+   procedimiento.
 
    Lo usa también la #29 (restablecer contraseña por un
    administrador): recibe id, hash y sal y nada más, para no
@@ -488,9 +492,8 @@ BEGIN
     END
 
     UPDATE dbo.Usuarios
-    SET ContraseniaHash  = @ContraseniaHash,
-        Sal              = @Sal,
-        IntentosFallidos = 0
+    SET ContraseniaHash = @ContraseniaHash,
+        Sal             = @Sal
     WHERE UsuarioID = @UsuarioID;
 END;
 GO
@@ -534,11 +537,17 @@ GO
 
 /* ------------------------------------------------------------
    sp_Usuarios_RegistrarAcceso
-   Sella el ingreso y reinicia el contador de intentos fallidos. La
-   hora la pone la base (`SYSDATETIME()`), no el cliente.
+   Sella el ingreso. La hora la pone la base (`SYSDATETIME()`), no
+   el cliente.
 
    Existe por el criterio 6: era el `usuarios.update()` que le
    quedaba al servicio de autenticación.
+
+   Desde la #30 NO toca `IntentosFallidos`: de esa columna y de
+   `BloqueadoHasta` se ocupa `sp_Usuarios_ReiniciarIntentos`, que el
+   login llama en el mismo ingreso. Tener dos procedimientos
+   escribiendo lo mismo era la forma más fácil de que el criterio 4
+   se cumpliera en un camino y no en el otro.
    ------------------------------------------------------------ */
 IF OBJECT_ID('dbo.sp_Usuarios_RegistrarAcceso', 'P') IS NOT NULL
     DROP PROCEDURE dbo.sp_Usuarios_RegistrarAcceso;
@@ -556,8 +565,111 @@ BEGIN
     END
 
     UPDATE dbo.Usuarios
-    SET UltimoAcceso     = SYSDATETIME(),
-        IntentosFallidos = 0
+    SET UltimoAcceso = SYSDATETIME()
+    WHERE UsuarioID = @UsuarioID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Usuarios_RegistrarIntentoFallido
+   Suma un intento fallido y bloquea la cuenta al llegar a 5
+   (criterios 1 y 2 de la #30, SEG-05, RF-005).
+
+   La ventana la calcula la BASE (`DATEADD` sobre `SYSDATETIME()`) y
+   no la API: es la base la que después compara esa fecha, así que
+   el bloqueo no puede depender del reloj del proceso que llamó.
+
+   Un fallo con el bloqueo YA VENCIDO vuelve a contar desde 1: si se
+   siguiera sumando sobre el 5 viejo, un solo error después de
+   esperar los quince minutos encerraría a la persona otros quince.
+
+   Devuelve el estado resultante —con `Bloqueada` ya resuelta por la
+   base, por la misma razón que en `sp_Usuarios_ObtenerPorNombreOCorreo`—
+   para que la API sepa si fue ESTE intento el que bloqueó y responda
+   el mensaje del criterio 2 sin volver a leer la fila.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Usuarios_RegistrarIntentoFallido', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Usuarios_RegistrarIntentoFallido;
+GO
+
+CREATE PROCEDURE dbo.sp_Usuarios_RegistrarIntentoFallido
+    @UsuarioID INT,
+    @Maximo    INT = 5,
+    @Minutos   INT = 15
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID)
+    BEGIN
+        THROW 50202, 'El usuario no existe.', 1;
+    END
+
+    DECLARE @ahora DATETIME2 = SYSDATETIME();
+
+    UPDATE dbo.Usuarios
+    SET IntentosFallidos = CASE
+                               -- Bloqueo vigente: no se toca el contador. El login corta
+                               -- antes de comparar la contraseña, así que acá no debería
+                               -- llegar; si llegara, sumar sería alargar el encierro.
+                               WHEN BloqueadoHasta IS NOT NULL AND BloqueadoHasta > @ahora THEN IntentosFallidos
+                               -- Bloqueo vencido, o contador que quedó en el máximo sin
+                               -- bloqueo: la cuenta vuelve a contar desde 1.
+                               WHEN BloqueadoHasta IS NOT NULL THEN 1
+                               WHEN IntentosFallidos >= @Maximo THEN 1
+                               ELSE IntentosFallidos + 1
+                           END,
+        BloqueadoHasta   = CASE
+                               WHEN BloqueadoHasta IS NOT NULL AND BloqueadoHasta > @ahora THEN BloqueadoHasta
+                               WHEN BloqueadoHasta IS NOT NULL THEN NULL
+                               WHEN IntentosFallidos + 1 >= @Maximo THEN DATEADD(MINUTE, @Minutos, @ahora)
+                               ELSE NULL
+                           END
+    WHERE UsuarioID = @UsuarioID;
+
+    SELECT
+        UsuarioID,
+        IntentosFallidos,
+        BloqueadoHasta,
+        CAST(CASE WHEN BloqueadoHasta IS NOT NULL AND BloqueadoHasta > SYSDATETIME() THEN 1 ELSE 0 END AS BIT) AS Bloqueada
+    FROM dbo.Usuarios
+    WHERE UsuarioID = @UsuarioID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Usuarios_ReiniciarIntentos
+   Contador en 0 y `BloqueadoHasta` en NULL (criterio 4 de la #30).
+
+   Es el ÚNICO procedimiento que limpia el bloqueo, y desde la #30
+   el único —junto con `sp_Usuarios_RegistrarIntentoFallido`— que
+   escribe esas dos columnas. Lo llaman el ingreso exitoso, el
+   cambio de contraseña propio (#28) y el restablecimiento
+   administrativo (#29): restablecer la contraseña de una cuenta
+   bloqueada la desbloquea, que es la herramienta que tiene el
+   administrador para devolver el acceso sin esperar la ventana.
+
+   `BloqueadoHasta` se pone en NULL y no en una fecha pasada: la
+   columna admite nulos y "sin bloqueo" no es "bloqueado hasta ayer".
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Usuarios_ReiniciarIntentos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Usuarios_ReiniciarIntentos;
+GO
+
+CREATE PROCEDURE dbo.sp_Usuarios_ReiniciarIntentos
+    @UsuarioID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID)
+    BEGIN
+        THROW 50202, 'El usuario no existe.', 1;
+    END
+
+    UPDATE dbo.Usuarios
+    SET IntentosFallidos = 0,
+        BloqueadoHasta   = NULL
     WHERE UsuarioID = @UsuarioID;
 END;
 GO
@@ -702,6 +814,16 @@ BEGIN
         u.Sal,
         u.EmpleadoID,
         u.Estado,
+        -- Estado del bloqueo por intentos fallidos (#30). Se devuelve acá y no con una
+        -- segunda lectura: el login ya llama a este procedimiento una vez por intento.
+        --
+        -- `Bloqueada` la resuelve la BASE y no la API: el driver devuelve DATETIME2 sin
+        -- zona y el proceso lo interpreta con su propio huso, así que comparar la fecha
+        -- en JavaScript daba por bloqueada una cuenta cuya ventana ya había vencido.
+        -- La hora la pone la base y la compara la base.
+        u.IntentosFallidos,
+        u.BloqueadoHasta,
+        CAST(CASE WHEN u.BloqueadoHasta IS NOT NULL AND u.BloqueadoHasta > SYSDATETIME() THEN 1 ELSE 0 END AS BIT) AS Bloqueada,
         CAST(CASE WHEN LOWER(u.NombreUsuario) = LOWER(@Identificador) THEN 1 ELSE 0 END AS BIT) AS CoincidePorNombre
     FROM dbo.Usuarios AS u
     WHERE LOWER(u.NombreUsuario) = LOWER(@Identificador)
