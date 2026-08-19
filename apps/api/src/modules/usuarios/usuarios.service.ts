@@ -9,6 +9,7 @@ import { Usuario } from './usuario.entity';
 import { Rol } from '../roles/rol.entity';
 import { ActualizarUsuarioDto } from './dto/actualizar-usuario.dto';
 import { CrearUsuarioDto } from './dto/crear-usuario.dto';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_USUARIO_O_CORREO_REPETIDO } from './mensajes';
 
 const VUELTAS_DE_SAL = 10;
 
@@ -537,12 +538,17 @@ export class UsuariosService {
                 throw new NotFoundException('El usuario no existe.');
             }
 
+            /*
+             * El 50203 cubre el nombre repetido y, desde la #32, también el correo
+             * repetido: el criterio 3 pide un solo mensaje para los dos casos, así que
+             * comparten código y texto en el procedimiento y acá.
+             */
             if (numero === 50203) {
-                throw new ConflictException('Ya existe un usuario con ese nombre.');
+                throw new ConflictException(MENSAJE_USUARIO_O_CORREO_REPETIDO);
             }
 
             if (numero === 50204) {
-                throw new BadRequestException('Debe completar los campos obligatorios.');
+                throw new BadRequestException(MENSAJE_CAMPOS_OBLIGATORIOS);
             }
 
             if (numero === 50205) {
