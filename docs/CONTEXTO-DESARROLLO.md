@@ -163,6 +163,72 @@ cliente. La autorización real la impone la API desde #25.
   de prueba: bcrypt no se puede calcular en T-SQL, así que un `INSERT` de SQL no tiene forma
   de generar un hash válido. Acordado para el criterio 4 de la #38.
 
+### Estado de la seguridad al cerrar la Fase 1 (#39)
+
+Los RNF de seguridad, con lo que quedó cubierto y lo que no. Tres de los seis criterios
+técnicos de la #39 **ya se cumplían**: para esos el trabajo fue verificarlos y dejar
+constancia de cómo, no reescribirlos.
+
+| RNF | Qué pide | Estado |
+|---|---|---|
+| RNF-004 | Consultas parametrizadas, sin concatenar valores del cliente | **Cubierto** |
+| RNF-005 | Escapar el texto en pantalla; la API rechaza etiquetas | **Cubierto** |
+| RNF-006 | CORS y protección CSRF configurada | **Cubierto** |
+| RNF-007 / RNF-027 | HTTPS y marcas de la cookie de sesión | **Parcial: falta el hosting** |
+| RNF-009 | Mensaje único de error sin exponer trazas | **Cubierto** |
+
+- **SQLi (RNF-004).** Las 27 sentencias que emite la API son `EXEC sp_…` con los valores
+  como parámetros ligados (`@0`, `@1`, …). No hay una sola interpolación ni concatenación:
+  `grep -rn 'query(\`' apps/api/src | grep '\${'` devuelve vacío, y los dos únicos
+  literales de plantilla que existen (`usuarios.service.ts`, para tipar la sal como
+  `VARBINARY`) sólo contienen `@n`. Del lado de los procedimientos, ninguno usa `EXEC()`
+  ni `sp_executesql`: `grep -rn "EXEC(\|sp_executesql" sql/procedimientos/` también da
+  vacío. Los CSV de roles y permisos se abren con `STRING_SPLIT` **dentro** del SP.
+- **Orden dinámico.** El único listado que lo necesita es `sp_Permisos_Listar`, y lo
+  resuelve con `CASE WHEN @Orden = … THEN columna END` sobre columnas conocidas. Los
+  listados de roles y usuarios tienen `ORDER BY` fijo y ordenan en el front.
+- **XSS (RNF-005), las dos mitades.** En pantalla: React escapa todo lo que interpola y
+  **no hay ni un `dangerouslySetInnerHTML`** en `app/` ni en `layout/`, así que un texto
+  con etiquetas que ya estuviera guardado se muestra como texto. En la API: el decorador
+  `@SinEtiquetas()` (`common/validadores/`) **rechaza** —no sanea— el contenido con
+  etiquetas en los campos de texto libre. Sanear cambiaría lo que el usuario escribió sin
+  avisarle. Busca **etiquetas** (`<algo>`, `</algo>`, `<!-- -->`) y no caracteres: un `<`
+  suelto en una descripción no es un ataque y no se rechaza.
+- **CSRF (RNF-006).** `sameSite: 'lax'` frena el caso clásico, pero es un efecto lateral
+  del diseño de la sesión y no una protección configurada. La protección es `OrigenGuard`
+  (`common/guards/`), guard global que en `POST/PATCH/PUT/DELETE` exige que el `Origin`
+  —o el origen del `Referer`— esté en la lista de `CORS_ORIGINS`. **Sólo verifica si el
+  encabezado viene**: `curl` no lo manda y todas las pruebas del proyecto son con `curl`;
+  exigirlo siempre rompería el flujo de pruebas sin cerrar nada más, porque un atacante no
+  puede pedirle al navegador de la víctima que omita `Origin`. Se eligió esto antes que el
+  token de doble envío, que cubre lo mismo para el ataque real a cambio de tocar
+  `cliente.ts` y todas las escrituras del front.
+- **Errores (RNF-009).** `MENSAJE_ERROR_INTERNO` en `common/mensajes.ts` y
+  `MENSAJE_ERROR_INESPERADO` en `data/errores.ts`: el mismo literal en los dos lados. El
+  filtro global devuelve `{ statusCode, message, path, timestamp }` y nada más — sin
+  stack, sin nombre de tabla, sin el mensaje de SQL Server. El detalle completo de los 5xx
+  va **al log del servidor**, que es lo único que queda para diagnosticar un 500: no
+  sacárselo.
+
+**Lo que falta para cerrar RNF-007 / RNF-027, y no se resuelve en el repositorio.** El
+código ya está: con `COOKIE_SEGURA=true` la cookie sale con `HttpOnly; Secure;
+SameSite=Lax` (verificado), y por defecto vale `true` en producción. Lo que falta es
+**servir la aplicación por HTTPS**, y eso depende de dónde se publique y de quién
+administre el certificado:
+
+1. un certificado TLS válido para el dominio (Let's Encrypt o el que provea el hosting) y
+   su renovación;
+2. terminación TLS en el hosting o en un proxy delante de la API y del front;
+3. redirección de `http://` a `https://`, para que la cookie `Secure` no quede sin
+   enviarse en el primer salto;
+4. `COOKIE_SEGURA=true` y `CORS_ORIGINS` con el dominio real —no `localhost`— en el
+   entorno de producción;
+5. si hay un proxy delante, `trust proxy` en Express para que la IP que se audita en
+   `Bitacoras` sea la del cliente y no la del proxy.
+
+Hasta que exista el despliegue, **el criterio 4 de la #39 está cumplido a medias**, y así
+está declarado en su PR en vez de marcado como hecho.
+
 ---
 
 ## 4. Convenciones
@@ -292,8 +358,31 @@ Orden acordado. Cada uno depende del anterior:
   ↓
 #30   Bloqueo temporal por intentos fallidos   ← HECHO
   ↓
-#31   Registrar y mostrar el último acceso   ← HECHO (cierra la Fase 1)
+#31   Registrar y mostrar el último acceso   ← HECHO
+  ↓
+#32   Registrar usuario   ← HECHO
+  ↓
+#33   Modificar usuario y cambiar su estado   ← HECHO
+  ↓
+#34   Consultar y buscar usuarios   ← HECHO
+  ↓
+#35   Registrar rol   ← HECHO
+  ↓
+#36   Modificar rol y cambiar su estado   ← HECHO
+  ↓
+#37   Consultar roles y sus permisos   ← HECHO
+  ↓
+#38   Contraseñas con hash y sal (RNF-002)   ← HECHO
+  ↓
+#39   SQLi, XSS, CSRF y HTTPS   ← HECHO (cierra la Fase 1)
 ```
+
+Las dos últimas son **transversales**: no agregan pantallas, auditan lo que ya existe. La
+#38 dejó el rehash de la contraseña al iniciar sesión y documentó qué es `Usuarios.Sal`
+(ver *Contraseñas: hash y sal*); la #39 dejó el mensaje único de error, el rechazo de
+etiquetas, la verificación de origen y la constancia de lo que ya cumplía (ver *Estado de
+la seguridad al cerrar la Fase 1*). Lo único que queda abierto de la fase es el **HTTPS
+del hosting**, que no se resuelve desde el repositorio.
 
 Desde la #26 el login busca la cuenta con `sp_Usuarios_ObtenerPorNombreOCorreo` (no filtra
 por `Estado`, para poder responder el mensaje del usuario inactivo), audita el ingreso en

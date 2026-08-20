@@ -1,5 +1,6 @@
 import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { MENSAJE_NOMBRE_REQUERIDO, MENSAJE_SIN_PERMISOS } from '../mensajes';
+import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
 
 export class CrearRolDto {
     @IsString()
@@ -7,11 +8,13 @@ export class CrearRolDto {
     // hecho a mano recibe el texto del criterio y no una variante interna.
     @IsNotEmpty({ message: MENSAJE_NOMBRE_REQUERIDO })
     @MaxLength(60)
+    @SinEtiquetas()
     nombre: string;
 
     @IsString()
     @IsNotEmpty({ message: 'La descripción es obligatoria.' })
     @MaxLength(200)
+    @SinEtiquetas()
     descripcion: string;
 
     /**

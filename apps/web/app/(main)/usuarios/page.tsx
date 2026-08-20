@@ -21,6 +21,7 @@ import { ErrorDeNegocio, ErrorHttp, empleadosService, rolesService, usuariosServ
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
 import { CONFIRMAR_RESTABLECIMIENTO, LARGO_MINIMO_CONTRASENIA, MENSAJE_LARGO_MINIMO_CONTRASENIA, mensajeContraseniaTemporal } from '../../../data/contrasenia';
+import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     CONFIRMAR_CAMBIO_DE_ESTADO,
     MENSAJE_ACTUALIZACION_FALLIDA,
@@ -183,7 +184,7 @@ const UsuariosPage = () => {
     }, [permisos.cargando, permisos.puedeEditar]);
 
     const mostrarError = (error: unknown) => {
-        const detalle = error instanceof ErrorDeNegocio ? error.message : 'Ocurrió un error inesperado.';
+        const detalle = error instanceof ErrorDeNegocio ? error.message : MENSAJE_ERROR_INESPERADO;
         toast.current?.show({ severity: 'error', summary: 'Error', detail: detalle, life: 4000 });
     };
 

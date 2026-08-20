@@ -3,6 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { configuracion } from './config/configuracion';
+import { OrigenGuard } from './common/guards/origen.guard';
 import { BaseDeDatosModule } from './config/base-de-datos.module';
 import { SemillaService } from './config/semilla.service';
 import { HealthModule } from './health/health.module';
@@ -19,9 +20,23 @@ import { Rol } from './modules/roles/rol.entity';
 import { Usuario } from './modules/usuarios/usuario.entity';
 
 @Module({
-    // El guard es GLOBAL: un endpoint sin `@RequierePermiso` queda cerrado (exige
-    // sesión), nunca abierto. Sólo la lista blanca del guard pasa sin sesión.
-    providers: [SemillaService, { provide: APP_GUARD, useClass: PermisosGuard }],
+    /*
+     * Los dos guards son GLOBALES y el ORDEN importa: se ejecutan en el orden en que
+     * están declarados.
+     *
+     * `OrigenGuard` va primero (#39, criterio 3): una escritura desde un origen ajeno se
+     * corta antes de mirar la cookie, así que no se gasta una consulta de permisos en una
+     * petición que va a rechazarse igual. Va también antes que el login, y a propósito:
+     * es la única escritura pública, y es justo la que conviene proteger.
+     *
+     * `PermisosGuard` (#25): un endpoint sin `@RequierePermiso` queda cerrado (exige
+     * sesión), nunca abierto. Sólo la lista blanca del guard pasa sin sesión.
+     */
+    providers: [
+        SemillaService,
+        { provide: APP_GUARD, useClass: OrigenGuard },
+        { provide: APP_GUARD, useClass: PermisosGuard }
+    ],
     imports: [
         ConfigModule.forRoot({
             isGlobal: true,

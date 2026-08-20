@@ -17,6 +17,7 @@ import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
 import { Permiso, Rol, RolNuevo } from '@/types';
 import { CLAVES_DE_ADMINISTRACION, accionDeClave, claveConsultar, claveModificar, etiquetaDeModulo, moduloDeClave, ordenarClaves } from '../../../data/permisos';
+import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     CONFIRMAR_DESACTIVACION,
     MENSAJE_ALTA_EXITOSA,
@@ -70,7 +71,7 @@ function agruparPorModulo(permisos: Permiso[]): GrupoDeModulo[] {
         .sort((a, b) => a.etiqueta.localeCompare(b.etiqueta));
 }
 
-const FALLO_INESPERADO = 'Ocurrió un error inesperado.';
+const FALLO_INESPERADO = MENSAJE_ERROR_INESPERADO;
 
 /**
  * El texto que se le muestra al usuario cuando una operación falla, con el mismo
