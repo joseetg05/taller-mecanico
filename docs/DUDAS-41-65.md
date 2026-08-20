@@ -963,3 +963,119 @@ de rango, y los 403.
 
 Del navegador: el diálogo, el desplegable dependiente cliente→vehículo, el `Calendar` con hora, el
 aviso de «este cliente no tiene vehículos activos», y el modo mock.
+
+---
+
+## #50 — Estados de la cita
+
+### 50.a Una máquina de estados, no sólo la regla del criterio 4 **[decisión]**
+
+§2.a daba dos caminos y **recomendaba la tabla de transiciones**. Aplicada, y vale explicar por qué
+importa: el criterio 4 prohíbe **una** transición (reprogramar desde Atendida o Cancelada), pero deja
+sin responder las que un usuario va a intentar igual — ¿confirmar una cita cancelada? ¿atender una en
+la que el cliente no vino? ¿cancelar una ya atendida? **Con sólo la regla del criterio 4, las tres
+pasan.**
+
+La tabla, en `sp_Citas_ValidarTransicion`:
+
+| Desde | Puede pasar a |
+|---|---|
+| Programada | Confirmada, Atendida, Reprogramada, Cancelada, Cliente ausente |
+| Confirmada | Atendida, Reprogramada, Cancelada, Cliente ausente |
+| Reprogramada | Confirmada, Atendida, Reprogramada, Cancelada, Cliente ausente |
+| Cliente ausente | Reprogramada, Cancelada |
+| **Atendida** | (ninguna — terminal) |
+| **Cancelada** | (ninguna — terminal) |
+
+Dos decisiones dentro de la tabla:
+
+- **`Atendida` y `Cancelada` son terminales.** El criterio 4 lo dice para reprogramar; extenderlo a
+  todo es lo conservador — una cita atendida no vuelve atrás, y una cancelada se reemplaza por otra
+  nueva, no se resucita.
+- **`Cliente ausente` NO es terminal.** El cliente no vino, pero puede volver a agendar. Si fuera
+  terminal, la recepcionista tendría que crear una cita nueva y perdería la relación con la original.
+
+**Esto es el molde del #56, #57, #62 y #65**, que son máquinas de estados también. Está escrito como
+tal en el encabezado del archivo.
+
+Y la regla vive en el procedimiento, **no en el front**: la pantalla tiene una tabla espejo que sólo
+decide qué botones ofrecer —ofrecer una acción que va a fallar es peor que no ofrecerla— pero un `PATCH`
+a mano recibe el 409. Están duplicadas a propósito y **hay que mantenerlas alineadas**; está anotado en
+los dos lados.
+
+### 50.b El motivo de la cancelación va en dos lados **[decisión]**
+
+§2.b: **`Citas` no tiene columna de motivo** y el criterio 3 lo pide. Las tres salidas eran
+`Observaciones`, `Bitacoras`, o pedir una columna (que cambia el DDL, y no lo tocamos).
+
+→ **Las dos primeras juntas**, que es lo que el documento recomendaba:
+
+- **En `Observaciones`**, anexado como `'Cancelada: <motivo>'` — para que se **vea en el detalle**. Se
+  anexa y no reemplaza: lo que ya estaba escrito es información de alguien. Y con `LEFT(..., 300)`,
+  porque la columna es `varchar(300)` y anexar sin truncar fallaría justo en la operación que menos
+  conviene que falle.
+- **En `Bitacoras`**, con usuario, fecha, IP, estado anterior y nuevo — para que quede **auditado**
+  (AUD-01).
+
+Sí, es el mismo dato en dos lugares. Es el precio de que el esquema no tenga la columna, y me pareció
+mejor que elegir entre «se ve pero no se audita» o «se audita pero no se ve». **Si preferís una sola,
+la de `Observaciones` es la que el criterio necesita.**
+
+La auditoría se escribe **en el servicio y no en el procedimiento**: el usuario y la IP los conoce la
+petición, no la base. Y con `registrar` y no `registrarObligatorio` — que la auditoría falle no puede
+deshacer un cambio de estado que el usuario ya vio aplicado. Es la regla del proyecto desde el #29.
+
+### 50.c `sp_Citas_ValidarDisponibilidad` nace acá pero **es del #51** **[decisión]**
+
+§2.c: el criterio 2 pide «validar la disponibilidad del mecánico», y eso **es literalmente el trabajo
+del #51**. El documento decía «conviene hacer el #51 antes o los dos juntos», y el orden del tablero
+pone este primero.
+
+→ El procedimiento nace acá con **lo mínimo que el criterio 2 necesita** —el solapamiento— y el #51 es
+su dueño: es el que le va a agregar el horario del taller, los días no laborables y lo que su documento
+pida. Sin esto, el criterio 2 del #50 quedaría a medias.
+
+Tres decisiones que ya quedaron tomadas y que el #51 hereda:
+
+- **Intervalos abiertos**: dos citas pegadas no se pisan. Verificado — reprogramar a las 10:00 cuando la
+  otra termina a las 10:00 se acepta.
+- **Las citas terminales no ocupan agenda.** Una cancelada o con el cliente ausente no bloquea el
+  horario; sería absurdo que una cancelación siguiera reservando al mecánico.
+- **El fin sale de `FechaHora + DuracionEstimadaMin`**, que es exactamente la razón por la que el #49
+  hizo obligatoria la duración.
+
+Y el mensaje dice **con qué cita** choca (`'... ya tiene la cita CIT-2026-0008 de 02/11/2026 09:00 a
+10:00.'`), no sólo que está ocupado: sin eso el usuario tiene que ir a buscarla.
+
+### 50.d El permiso del cambio de estado: `citas/cancelar` **[decisión]**
+
+El catálogo ya tenía `citas/consultar`, `citas/registrar`, `citas/modificar` y **`citas/cancelar`** —por
+una vez, no hubo que agregar nada—.
+
+→ El endpoint de estado pide **`citas/cancelar`** y el PATCH general pide `citas/modificar`. La razón:
+cancelar es la operación más fuerte que ese endpoint expone, y el catálogo la tenía separada a propósito
+— un rol que puede corregir la hora de una cita no necesariamente puede cancelarla.
+
+**La consecuencia a revisar:** con esto, quien tiene `citas/cancelar` puede aplicar **los seis** estados,
+no sólo cancelar. Separar «confirmar» de «cancelar» pediría dos endpoints o un permiso por estado, y eso
+no está en ningún criterio. Si preferís que confirmar/atender vayan por `citas/modificar` y sólo cancelar
+por `citas/cancelar`, es partir el endpoint en dos — decilo y lo hago.
+
+### 50.e Un detalle del mapeo de errores que hubo que corregir
+
+El servicio mapeaba el código 50601 al literal genérico `'Debe completar los campos obligatorios.'`, y
+eso **tapaba los dos mensajes precisos** que el #50 agrega: falta el motivo, falta la fecha nueva. El
+usuario veía «complete los campos obligatorios» sin saber cuál de los dos condicionales no mandó.
+
+Corregido: se pasa el mensaje del procedimiento. El caso del #49 no cambia, porque
+`sp_Citas_Insertar` lanza el 50601 **con el literal exacto del criterio**.
+
+### 50.f Lo que quedó sin verificar **[no verificado]**
+
+La API completa: las seis transiciones válidas, los dos terminales por los dos caminos, el motivo
+obligatorio y su longitud mínima, la fecha obligatoria al reprogramar, el solapamiento y el caso pegado,
+la revalidación en el PATCH general, el rechazo de `estadoCitaId` en el PATCH general, la auditoría en
+`Bitacoras` y el 403.
+
+Del navegador: el diálogo de confirmación de cancelación, el diálogo de cambio de estado con sus dos
+variantes (fecha / motivo), los botones de transición por fila, y el modo mock.

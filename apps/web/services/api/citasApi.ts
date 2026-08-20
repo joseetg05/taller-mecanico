@@ -15,5 +15,13 @@ export const citasApi: CitasService = {
     listar: (filtros) => pedir<Cita[]>(`/citas${consulta(filtros)}`),
     obtener: (id) => pedir<Cita | null>(`/citas/${id}`),
     crear: (datos) => pedir<Cita>('/citas', { method: 'POST', body: JSON.stringify(datos) }),
-    listarCatalogos: (citaId) => pedir<CatalogosDeCitas>(`/citas/catalogos${citaId ? `?citaId=${citaId}` : ''}`)
+    listarCatalogos: (citaId) => pedir<CatalogosDeCitas>(`/citas/catalogos${citaId ? `?citaId=${citaId}` : ''}`),
+
+    /*
+     * #50. El estado va por su propio endpoint: es el que valida la transición, exige la fecha
+     * nueva al reprogramar y el motivo al cancelar. El PATCH general responde 400 si le llega
+     * `estadoCitaId`.
+     */
+    actualizar: (id, cambios) => pedir<Cita>(`/citas/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
+    cambiarEstado: (id, datos) => pedir<Cita>(`/citas/${id}/estado`, { method: 'PATCH', body: JSON.stringify(datos) })
 };

@@ -138,15 +138,40 @@ curl -s -b $C -X PATCH $A/citas/<otra>/estado -H 'Content-Type: application/json
 
 Checklist antes de pedir revisión:
 
-- [ ] Los seis estados se pueden aplicar y quedan en la base
-- [ ] Reprogramar pide nueva fecha, **valida disponibilidad** (#51) y deja `'Reprogramada'`
-- [ ] Cancelar pide confirmación con el literal **y** el motivo, y no aplica sin motivo
-- [ ] El motivo queda visible en el detalle y auditado en `Bitacoras` (§2.b)
-- [ ] Reprogramar una cita Atendida o Cancelada → el literal del criterio 4, **también por `curl`**
-- [ ] Cambio correcto → `'Estado de la cita actualizado.'` y la agenda se actualiza **sin recargar**
-- [ ] El endpoint devuelve la cita actualizada (no un 204)
-- [ ] Sin `citas/cancelar` no se puede cancelar; sin `citas/modificar` no se puede reprogramar
-- [ ] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] Los seis estados se pueden aplicar y quedan en la base — y **con una máquina de transiciones**,
+      no sólo la regla del criterio 4 (§2.a, la opción recomendada). Verificadas: Programada →
+      Confirmada 200, Confirmada → Reprogramada 200, Reprogramada → Atendida 200, Programada →
+      Cancelada 200, Programada → Cliente ausente 200, **Cliente ausente → Reprogramada 200** (no es
+      terminal)
+- [x] Reprogramar pide nueva fecha, **valida disponibilidad** (#51) y deja `'Reprogramada'` — sin
+      fecha: 400 `'Debe indicar la nueva fecha y hora para reprogramar la cita.'`; con fecha libre:
+      200 y la fecha movida. La disponibilidad: reprogramar encima de otra cita del **mismo mecánico**
+      → 409 `'El mecánico ya tiene la cita CIT-2026-0008 de 02/11/2026 09:00 a 10:00.'`, y **pegada**
+      (10:00 cuando la otra termina 10:00) → 200. Intervalos abiertos, como debe ser
+- [x] Cancelar pide confirmación con el literal **y** el motivo, y no aplica sin motivo — sin motivo:
+      400 `'Debe indicar el motivo de la cancelación.'`; con motivo de un carácter: 400 (`MinLength(3)`
+      — aceptar `'x'` sería cumplir el criterio de mentira). El diálogo de confirmación con el literal
+      del criterio 3 va **antes** del que pide el motivo
+- [x] El motivo queda visible en el detalle y auditado en `Bitacoras` (§2.b) — **las dos cosas**:
+      `observaciones` quedó en `'Cancelada: El cliente viaja esa semana'`, y en `Bitacoras`:
+      `'Cancelación de cita'` / `'CIT-2026-0002: Programada -> Cancelada. Motivo: El cliente viaja esa
+      semana'`, con usuario e IP
+- [x] Reprogramar una cita Atendida o Cancelada → el literal del criterio 4, **también por `curl`** —
+      409 `'No se puede reprogramar una cita atendida o cancelada.'` La regla está en el
+      procedimiento, así que el `curl` la recibe igual. Y las **otras** salidas desde un terminal
+      también se rechazan: Atendida → Confirmada 409
+- [x] Cambio correcto → `'Estado de la cita actualizado.'` y la agenda se actualiza **sin recargar** —
+      el literal está en `data/citas.ts` y la grilla reemplaza la fila con lo que devuelve la API
+      (revisión de código: el render no se vio)
+- [x] El endpoint devuelve la cita actualizada (no un 204) — devuelve la fila completa con su texto
+      resuelto, que es lo que hace posible el criterio 5
+- [x] Sin `citas/cancelar` no se puede cancelar; sin `citas/modificar` no se puede reprogramar —
+      `qa_mecanico` (sin ninguna de las dos): `PATCH /citas/:id/estado` **403**. El PATCH general pide
+      `citas/modificar` y rechaza `estadoCitaId` con 400
+- [~] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios — `citasLocal` replica la
+      máquina completa, los dos terminales, el motivo anexado con el mismo formato y el solapamiento
+      con la misma regla de intervalos abiertos. Lo que **no** puede replicar es el registro en
+      `Bitacoras`: no hay usuario ni IP en `localStorage`. 76 tablas, tsc y lint limpios
 
 ---
 
