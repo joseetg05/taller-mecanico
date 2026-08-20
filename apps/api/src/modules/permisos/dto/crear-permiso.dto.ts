@@ -1,4 +1,5 @@
 import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
 
 /**
  * Mensaje único para los campos obligatorios: es el que pide el criterio de aceptación.
@@ -13,16 +14,19 @@ export class CrearPermisoDto {
     @MaxLength(100)
     @IsString({ message: OBLIGATORIO })
     @IsNotEmpty({ message: OBLIGATORIO })
+    @SinEtiquetas()
     nombre: string;
 
     @IsOptional()
     @MaxLength(200)
     @IsString()
+    @SinEtiquetas()
     descripcion?: string;
 
     @MaxLength(100)
     @IsString({ message: OBLIGATORIO })
     @IsNotEmpty({ message: OBLIGATORIO })
+    @SinEtiquetas()
     modulo: string;
 
     @IsOptional()

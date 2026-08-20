@@ -1,5 +1,6 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { MENSAJE_ERROR_INTERNO } from '../mensajes';
 
 /**
  * Da una forma única a todos los errores y evita filtrar detalles internos.
@@ -19,7 +20,10 @@ export class FiltroDeExcepciones implements ExceptionFilter {
         const esHttp = excepcion instanceof HttpException;
         const estado = esHttp ? excepcion.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
 
-        let mensaje: string | string[] = 'Error interno del servidor.';
+        // Criterio 5 de la #39: el literal exacto del RNF-009, y el único texto que ve
+        // el cliente cuando el error no es una HttpException. El detalle va al log de
+        // abajo, nunca a la respuesta.
+        let mensaje: string | string[] = MENSAJE_ERROR_INTERNO;
 
         if (esHttp) {
             const cuerpo = excepcion.getResponse();
