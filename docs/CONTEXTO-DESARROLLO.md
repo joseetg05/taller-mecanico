@@ -44,6 +44,7 @@ docs/    requerimientos, enunciado, plantilla de tiquetes
 
 - **Frontend**: shell de layout, login, guardas por ruta, menú filtrado por permisos, y los
   módulos de **Usuarios** y **Roles** completos (lista + diálogo de alta/edición/borrado).
+  Desde la #40 se suma **Clientes**, que estrena la Fase 2.
 - **API**: scaffold NestJS con config tipada, `ValidationPipe` global, CORS, filtro de errores
   unificado, `GET /api/health`, CRUD de usuarios y roles, `GET /api/empleados` y
   `POST /api/auth/login` con bcrypt, que acepta **nombre de usuario o correo** (#26) y
@@ -312,7 +313,9 @@ npm run db:up          # SQL Server en Docker
 docker cp sql/01_TallerMecanico_Schema.sql taller-sqlserver:/tmp/schema.sql
 docker exec taller-sqlserver /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P 'Taller_2026!' -C -i /tmp/schema.sql
-# y los procedimientos de cada tiquete (permisos.sql, roles.sql, usuarios.sql):
+# y los procedimientos de cada tiquete (permisos.sql, roles.sql, usuarios.sql,
+# clientes.sql). El bucle recorre el directorio, así que un archivo nuevo entra solo:
+# lo único que hay que recordar es volver a correrlo al cambiar de branch.
 for archivo in sql/procedimientos/*.sql; do
   docker cp "$archivo" taller-sqlserver:/tmp/sp.sql
   docker exec taller-sqlserver /opt/mssql-tools18/bin/sqlcmd \

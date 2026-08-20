@@ -31,7 +31,9 @@ export const MODULOS: Modulo[] = [
     { modulo: 'inicio', etiqueta: 'Dashboard', ruta: '/' },
     { modulo: 'usuarios', etiqueta: 'Usuarios', ruta: '/usuarios' },
     { modulo: 'roles', etiqueta: 'Roles y permisos', ruta: '/roles' },
-    { modulo: 'permisos', etiqueta: 'Catálogo de permisos', ruta: '/permisos' }
+    { modulo: 'permisos', etiqueta: 'Catálogo de permisos', ruta: '/permisos' },
+    // El módulo lo estrena la #40. Los permisos ya existían en el catálogo desde la #22.
+    { modulo: 'clientes', etiqueta: 'Clientes', ruta: '/clientes' }
 ];
 
 /**

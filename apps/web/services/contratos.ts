@@ -1,4 +1,4 @@
-import { ConsultaPermisos, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { Cliente, ClienteNuevo, ConsultaPermisos, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -72,6 +72,17 @@ export interface PermisosService {
     crear(datos: PermisoNuevo): Promise<Permiso>;
     actualizar(id: number, cambios: Partial<PermisoNuevo>): Promise<Permiso>;
     eliminar(id: number): Promise<void>;
+}
+
+/**
+ * Clientes (#40 a #43). Mismo reparto que roles: los datos van por `actualizar` y el
+ * estado por su propio método, porque la API los separó en dos endpoints y el PATCH
+ * general responde 400 si le llega `activo`.
+ */
+export interface ClientesService {
+    listar(): Promise<Cliente[]>;
+    obtener(id: number): Promise<Cliente | null>;
+    crear(datos: ClienteNuevo): Promise<Cliente>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */

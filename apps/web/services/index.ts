@@ -1,8 +1,10 @@
-import { EmpleadosService, PermisosService, RolesService, UsuariosService } from './contratos';
+import { ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService } from './contratos';
+import { clientesApi } from './api/clientesApi';
 import { empleadosApi } from './api/empleadosApi';
 import { permisosApi } from './api/permisosApi';
 import { rolesApi } from './api/rolesApi';
 import { usuariosApi } from './api/usuariosApi';
+import { clientesLocal } from './local/clientesLocal';
 import { empleadosLocal } from './local/empleadosLocal';
 import { permisosLocal } from './local/permisosLocal';
 import { rolesLocal } from './local/rolesLocal';
@@ -21,7 +23,8 @@ export const usuariosService: UsuariosService = usaApi ? usuariosApi : usuariosL
 export const rolesService: RolesService = usaApi ? rolesApi : rolesLocal;
 export const empleadosService: EmpleadosService = usaApi ? empleadosApi : empleadosLocal;
 export const permisosService: PermisosService = usaApi ? permisosApi : permisosLocal;
+export const clientesService: ClientesService = usaApi ? clientesApi : clientesLocal;
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';
-export type { EmpleadosService, PermisosService, RolesService, UsuariosService } from './contratos';
+export type { ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService } from './contratos';

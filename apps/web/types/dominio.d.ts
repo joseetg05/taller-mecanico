@@ -116,3 +116,30 @@ export type UsuarioNuevo = Omit<Usuario, 'id' | 'contrasenia' | 'nombre' | 'role
     rolesIds: number[];
 };
 export type RolNuevo = Omit<Rol, 'id' | 'usuariosAsignados'>;
+
+/**
+ * Tabla `Clientes` (#40). `tipoCliente` viaja **sin tilde** —`'Fisico'` o `'Juridico'`—
+ * porque es lo que acepta el CHECK de la tabla; la etiqueta acentuada que ve el usuario
+ * la resuelve `data/clientes.ts`.
+ */
+export interface Cliente {
+    id: number;
+    tipoCliente: TipoCliente;
+    identificacion: string;
+    /** Nombre de la persona o razón social: es el mismo campo para los dos tipos. */
+    nombre: string;
+    telefono: string | null;
+    correo: string | null;
+    direccion: string | null;
+    activo: boolean;
+    /**
+     * ISO 8601 con `Z`, o `null` si la fila no la trae. Sólo lectura: la pone la base con
+     * su DEFAULT y no se escribe desde la UI — por eso queda fuera de `ClienteNuevo`, o el
+     * `whitelist` del ValidationPipe rechazaría el payload.
+     */
+    fechaRegistro?: string | null;
+}
+
+export type TipoCliente = 'Fisico' | 'Juridico';
+
+export type ClienteNuevo = Omit<Cliente, 'id' | 'fechaRegistro'>;

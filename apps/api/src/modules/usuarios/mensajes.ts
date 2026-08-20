@@ -10,8 +10,14 @@
 /** Criterio 3 de la #32. Un solo mensaje para el nombre y para el correo repetidos. */
 export const MENSAJE_USUARIO_O_CORREO_REPETIDO = 'El usuario o correo ya está registrado.';
 
-/** Criterio 2 de la #32. Lo lanza `sp_Usuarios_Insertar` con el código 50204. */
-export const MENSAJE_CAMPOS_OBLIGATORIOS = 'Debe completar los campos obligatorios.';
+/**
+ * Criterio 2 de la #32. Lo lanza `sp_Usuarios_Insertar` con el código 50204.
+ *
+ * Desde la #40 el texto vive en `common/mensajes.ts`: lo piden también roles, permisos y
+ * clientes, y cuatro copias del mismo literal es lo que estos tiquetes vienen
+ * corrigiendo. Se sigue exportando desde acá para que el módulo se lea completo.
+ */
+export { MENSAJE_CAMPOS_OBLIGATORIOS } from '../../common/mensajes';
 
 /**
  * Criterio 4 de la #33. Las dos operaciones que dejarían a quien las pide afuera del

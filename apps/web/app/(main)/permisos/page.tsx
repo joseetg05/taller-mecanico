@@ -12,14 +12,15 @@ import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
 import { ConsultaPermisos, Permiso, PermisoNuevo } from '@/types';
-import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import { ErrorDeNegocio, permisosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
 type Errores = Partial<Record<'nombre' | 'modulo', string>>;
 
 /** Mensaje único de campos obligatorios: es el que exige el criterio de aceptación. */
-const OBLIGATORIO = 'Debe completar los campos obligatorios.';
+// El literal compartido (#40): no se vuelve a redactar en cada pantalla.
+const OBLIGATORIO = MENSAJE_CAMPOS_OBLIGATORIOS;
 
 const TAMANIO_INICIAL = 10;
 

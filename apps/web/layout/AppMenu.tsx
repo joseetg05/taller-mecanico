@@ -24,6 +24,10 @@ const MENU: EntradaDelMenu[] = [
             { label: 'Roles y permisos', icon: 'pi pi-fw pi-shield', to: '/roles', modulo: 'roles' },
             { label: 'Catálogo de permisos', icon: 'pi pi-fw pi-key', to: '/permisos', modulo: 'permisos' }
         ]
+    },
+    {
+        label: 'Taller',
+        items: [{ label: 'Clientes', icon: 'pi pi-fw pi-id-card', to: '/clientes', modulo: 'clientes' }]
     }
 ];
 

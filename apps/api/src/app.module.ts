@@ -10,6 +10,7 @@ import { HealthModule } from './health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { PermisosGuard } from './modules/auth/permisos.guard';
 import { BitacorasModule } from './modules/bitacoras/bitacoras.module';
+import { ClientesModule } from './modules/clientes/clientes.module';
 import { EmpleadosModule } from './modules/empleados/empleados.module';
 import { PermisosModule } from './modules/permisos/permisos.module';
 import { RolesModule } from './modules/roles/roles.module';
@@ -47,6 +48,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         BitacorasModule,
         HealthModule,
         EmpleadosModule,
+        ClientesModule,
         UsuariosModule,
         RolesModule,
         PermisosModule,
