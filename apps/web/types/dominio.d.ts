@@ -11,6 +11,14 @@ export interface Rol {
      */
     permisos: string[];
     activo: boolean;
+    /**
+     * Usuarios que tienen el rol asignado (criterio 1 de la #37). Lo cuenta
+     * `sp_Roles_Listar` en `RolesXUsuarios` y viaja en la misma fila; el mock lo cuenta
+     * sobre los usuarios de `localStorage`.
+     *
+     * No es parte de `RolNuevo`: es un dato derivado, no algo que se escriba.
+     */
+    usuariosAsignados: number;
 }
 
 /** Tabla `Permisos`: el catálogo de acciones que un rol puede tener otorgadas. */
@@ -107,4 +115,4 @@ export type UsuarioNuevo = Omit<Usuario, 'id' | 'contrasenia' | 'nombre' | 'role
     contrasenia: string;
     rolesIds: number[];
 };
-export type RolNuevo = Omit<Rol, 'id'>;
+export type RolNuevo = Omit<Rol, 'id' | 'usuariosAsignados'>;

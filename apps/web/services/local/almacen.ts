@@ -51,7 +51,9 @@ const ROLES_SEMILLA: Rol[] = ROLES_DE_SEMILLA.map((rol, indice) => ({
     nombre: rol.nombre,
     descripcion: rol.descripcion,
     permisos: ordenarClaves(rol.permisos),
-    activo: true
+    activo: true,
+    // Lo real lo cuenta `rolesLocal` sobre los usuarios guardados; en la semilla es 0.
+    usuariosAsignados: 0
 }));
 
 const EMPLEADOS_SEMILLA: Empleado[] = [

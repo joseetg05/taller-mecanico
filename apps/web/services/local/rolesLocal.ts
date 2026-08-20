@@ -8,6 +8,16 @@ import { sesionGuardada } from './sesionGuardada';
 const normalizar = (texto: string) => texto.trim().toLowerCase();
 
 /**
+ * Cuenta los usuarios que tienen el rol (criterio 1 de la #37). Contra la API esto lo
+ * resuelve `sp_Roles_Listar` en la misma fila; acá se cuenta sobre `localStorage`, que
+ * es el equivalente de `RolesXUsuarios`.
+ */
+const conUsuariosAsignados = (rol: Rol): Rol => ({
+    ...rol,
+    usuariosAsignados: leerUsuarios().filter((usuario) => usuario.rolesIds.includes(rol.id)).length
+});
+
+/**
  * Mismas reglas que `sp_PermisosXRoles_Asignar`: el rol sin permisos se rechaza y las
  * claves fuera del catálogo (o inactivas) no se asignan.
  */
@@ -61,18 +71,20 @@ function rechazarDesactivarRolPropio(id: number, activo: boolean): void {
 
 export const rolesLocal: RolesService = {
     async listar() {
-        return demora(leerRoles());
+        return demora(leerRoles().map(conUsuariosAsignados));
     },
 
     async obtener(id) {
-        return demora(leerRoles().find((rol) => rol.id === id) ?? null);
+        const rol = leerRoles().find((item) => item.id === id);
+
+        return demora(rol ? conUsuariosAsignados(rol) : null);
     },
 
     async crear(datos: RolNuevo) {
         const roles = leerRoles();
         validarNombreLibre(roles, datos.nombre);
 
-        const nuevo: Rol = { ...datos, nombre: datos.nombre.trim(), permisos: validarPermisos(datos.permisos), id: siguienteId(roles) };
+        const nuevo: Rol = { ...datos, nombre: datos.nombre.trim(), permisos: validarPermisos(datos.permisos), id: siguienteId(roles), usuariosAsignados: 0 };
         escribirRoles([...roles, nuevo]);
 
         return demora(nuevo);
@@ -99,7 +111,7 @@ export const rolesLocal: RolesService = {
         };
         escribirRoles(roles.map((rol) => (rol.id === id ? actualizado : rol)));
 
-        return demora(actualizado);
+        return demora(conUsuariosAsignados(actualizado));
     },
 
     async cambiarEstado(id, activo) {
@@ -116,7 +128,7 @@ export const rolesLocal: RolesService = {
         const actualizado: Rol = { ...actual, activo };
         escribirRoles(roles.map((rol) => (rol.id === id ? actualizado : rol)));
 
-        return demora(actualizado);
+        return demora(conUsuariosAsignados(actualizado));
     },
 
     async eliminar(id) {

@@ -4,10 +4,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Accordion, AccordionTab } from 'primereact/accordion';
 import { Button } from 'primereact/button';
 import { Checkbox } from 'primereact/checkbox';
-import { Column } from 'primereact/column';
+import { Column, ColumnSortEvent } from 'primereact/column';
 import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
-import { DataTable } from 'primereact/datatable';
+import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
+import { FilterMatchMode } from 'primereact/api';
+import { Message } from 'primereact/message';
 import { InputSwitch } from 'primereact/inputswitch';
 import { InputText } from 'primereact/inputtext';
 import { Tag } from 'primereact/tag';
@@ -15,7 +17,16 @@ import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
 import { Permiso, Rol, RolNuevo } from '@/types';
 import { CLAVES_DE_ADMINISTRACION, accionDeClave, claveConsultar, claveModificar, etiquetaDeModulo, moduloDeClave, ordenarClaves } from '../../../data/permisos';
-import { CONFIRMAR_DESACTIVACION, MENSAJE_ALTA_EXITOSA, MENSAJE_BORRADO_FALLIDO, MENSAJE_DESCRIPCION_REQUERIDA, MENSAJE_ESTADO_FALLIDO, MENSAJE_NOMBRE_REQUERIDO, MENSAJE_SIN_PERMISOS } from '../../../data/roles';
+import {
+    CONFIRMAR_DESACTIVACION,
+    MENSAJE_ALTA_EXITOSA,
+    MENSAJE_BORRADO_FALLIDO,
+    MENSAJE_CARGA_FALLIDA,
+    MENSAJE_DESCRIPCION_REQUERIDA,
+    MENSAJE_ESTADO_FALLIDO,
+    MENSAJE_NOMBRE_REQUERIDO,
+    MENSAJE_SIN_PERMISOS
+} from '../../../data/roles';
 import { ErrorDeNegocio, ErrorHttp, permisosService, rolesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
@@ -83,6 +94,14 @@ const RolesPage = () => {
     const [roles, setRoles] = useState<Rol[]>([]);
     const [catalogo, setCatalogo] = useState<Permiso[]>([]);
     const [cargando, setCargando] = useState(true);
+    /**
+     * Por qué falló la lectura de la lista (criterio 5 de la #37), o `null` si no falló.
+     *
+     * Es estado y no un toast a propósito: mientras esté puesto, la grilla muestra el
+     * mensaje con un botón que reintenta. Un toast se va solo y deja la pantalla diciendo
+     * 'No hay roles cargados.', que es mentira.
+     */
+    const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
     const [filtro, setFiltro] = useState('');
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
@@ -133,6 +152,7 @@ const RolesPage = () => {
      */
     const cargar = async () => {
         setCargando(true);
+        setErrorDeCarga(null);
 
         try {
             // Sólo los permisos activos: un permiso desactivado ya no se otorga.
@@ -150,7 +170,14 @@ const RolesPage = () => {
                 });
             }
         } catch (error) {
-            mostrarError(error);
+            /*
+             * Criterio 5 de la #37: el literal —o el mensaje que la API redactó para el
+             * usuario, si es un 4xx— en la grilla, con reintento. La lista se deja vacía en
+             * vez de conservar una copia vieja: mostrar datos de hace un rato como si
+             * fueran los actuales es peor que decir que no se pudo leer.
+             */
+            setRoles([]);
+            setErrorDeCarga(detalleDelFallo(error, MENSAJE_CARGA_FALLIDA));
         } finally {
             setCargando(false);
         }
@@ -430,6 +457,35 @@ const RolesPage = () => {
 
     /* --- render --- */
 
+    /**
+     * Cantidad de permisos otorgados (criterio 1). El número solo, sobre el total del
+     * catálogo cuando se lo pudo leer: '11' dice poco, '11 de 43' dice cuánto es.
+     */
+    const columnaCantidadDePermisos = (rol: Rol) => (
+        <span>
+            {rol.permisos.length}
+            {catalogo.length > 0 && <span className="text-500"> de {catalogo.length}</span>}
+        </span>
+    );
+
+    /**
+     * El orden de la columna de permisos, por el largo del arreglo.
+     *
+     * `DataTable` identifica la columna que se ordena buscando la que tenga ese `field`,
+     * así que la `Column` necesita `field="permisos"` además de esta función.
+     */
+    const ordenarPorCantidadDePermisos = (evento: ColumnSortEvent) =>
+        [...(evento.data as Rol[])].sort((a, b) => (a.permisos.length - b.permisos.length) * (evento.order ?? 1));
+
+    /**
+     * Usuarios con el rol asignado (criterio 1). El dato viene de la API en la propia
+     * fila —lo cuenta `sp_Roles_Listar` sobre `RolesXUsuarios`—, así que la columna
+     * ordena por `field` sin función propia.
+     *
+     * El cero se atenúa: 'Sin usuarios' se lee más rápido que un 0 entre números.
+     */
+    const columnaUsuarios = (rol: Rol) => (rol.usuariosAsignados === 0 ? <span className="text-500">Sin usuarios</span> : <span>{rol.usuariosAsignados}</span>);
+
     /** Resumen por módulo: 43 claves crudas no se leen en una grilla. */
     const columnaAccesos = (rol: Rol) => {
         if (rol.permisos.length === 0) {
@@ -511,6 +567,26 @@ const RolesPage = () => {
         </div>
     );
 
+    /**
+     * El buscador (criterio 3 de la #37), como entrada `global` de `filters` y no con la
+     * prop `globalFilter`.
+     *
+     * No es cosmético: con `globalFilter` a secas y sin `filters`, `DataTable` llama a
+     * `getActiveFilters(undefined)` y la pantalla se cae con 'Cannot convert undefined or
+     * null to object' en cuanto se escribe la primera letra. O sea que el buscador de esta
+     * grilla **no funcionaba** y dejaba la pantalla en blanco. Es el mismo defecto que la
+     * #34 arregló en `/usuarios`: las dos grillas salieron del mismo molde.
+     *
+     * `CONTAINS` es el `matchMode` que quita acentos y baja a minúsculas de los dos lados
+     * (`FilterService.contains` → `ObjectUtils.removeAccents`), así que buscar 'mecanico'
+     * encuentra 'Mecánico' sin escribir una línea para eso.
+     *
+     * `useMemo` es obligatorio: `DataTable` tiene un efecto con `[props.filters]` como
+     * dependencia, así que un objeto nuevo en cada render lo haría llamar a `setState` en
+     * cada render.
+     */
+    const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
+
     const tituloDelDialogo = soloLectura ? 'Detalle del rol' : editando ? 'Editar rol' : 'Nuevo rol';
     const obligatorio = soloLectura ? '' : ' *';
 
@@ -550,24 +626,55 @@ const RolesPage = () => {
                     <Toast ref={toast} />
                     <ConfirmDialog />
 
+                    {/*
+                      * Criterio 5 de la #37: el mensaje vive en la pantalla —no en un toast
+                      * que se va— y trae con qué reintentar. Mientras esté, la grilla queda
+                      * vacía y lo dice: 'No hay roles cargados.' sería mentira.
+                      */}
+                    {errorDeCarga && (
+                        <Message
+                            severity="error"
+                            className="w-full mb-3"
+                            content={
+                                <div className="flex flex-wrap align-items-center justify-content-between gap-3 w-full">
+                                    <span>{errorDeCarga}</span>
+                                    <Button label="Reintentar" icon="pi pi-refresh" size="small" onClick={cargar} loading={cargando} />
+                                </div>
+                            }
+                        />
+                    )}
+
                     <DataTable
                         value={roles}
                         loading={cargando || permisos.cargando}
                         dataKey="id"
                         header={encabezado}
-                        globalFilter={filtro}
+                        filters={filtros}
                         globalFilterFields={['nombre', 'descripcion']}
                         paginator
                         rows={10}
                         rowsPerPageOptions={[10, 25, 50]}
-                        emptyMessage="No hay roles cargados."
+                        emptyMessage={errorDeCarga ? 'No se pudo leer la lista de roles.' : 'No hay roles cargados.'}
                         responsiveLayout="scroll"
                     >
                         <Column field="nombre" header="Rol" sortable style={{ width: '14rem' }} />
                         <Column field="descripcion" header="Descripción" sortable />
+                        {/*
+                          * Criterio 1: el total de permisos como número y ordenable. El
+                          * resumen por módulo se queda al lado —es el que se lee de un
+                          * vistazo y ya cumplía el criterio 2— pero no es lo que el criterio
+                          * nombra, así que se suma la cuenta.
+                          *
+                          * `sortField` sobre una propiedad que no existe en el objeto no
+                          * ordena, así que el orden va por el largo del arreglo con una
+                          * `sortFunction`.
+                          */}
+                        <Column field="permisos" header="Permisos" body={columnaCantidadDePermisos} sortable sortFunction={ordenarPorCantidadDePermisos} style={{ width: '9rem' }} />
                         <Column header="Accesos" body={columnaAccesos} />
+                        {/* Criterio 1: la cuenta la trae `sp_Roles_Listar` en la fila. */}
+                        <Column field="usuariosAsignados" header="Usuarios" body={columnaUsuarios} sortable style={{ width: '9rem' }} />
                         <Column header="Estado" sortable sortField="activo" body={columnaEstado} style={{ width: '8rem' }} />
-                        <Column body={columnaAcciones} style={{ width: '8rem' }} />
+                        <Column body={columnaAcciones} style={{ width: '10rem' }} />
                     </DataTable>
 
                     <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header={tituloDelDialogo} footer={pieDelDialogo} modal style={{ width: '52rem' }} breakpoints={{ '960px': '95vw' }} draggable={false}>
