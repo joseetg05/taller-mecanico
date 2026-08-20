@@ -1,4 +1,4 @@
-import { Cliente, Empleado, Permiso, Rol, Usuario } from '@/types';
+import { Cliente, Empleado, Permiso, Rol, Usuario, Vehiculo } from '@/types';
 import { CATALOGO_PERMISOS } from '../../data/catalogo-permisos';
 import { ROLES_DE_SEMILLA } from '../../data/roles-semilla';
 import { ordenarClaves } from '../../data/permisos';
@@ -13,6 +13,7 @@ export const CLAVE_ROLES = 'taller.roles';
 export const CLAVE_EMPLEADOS = 'taller.empleados';
 export const CLAVE_PERMISOS = 'taller.permisos';
 export const CLAVE_CLIENTES = 'taller.clientes';
+export const CLAVE_VEHICULOS = 'taller.vehiculos';
 
 /**
  * Lo que se guarda de un usuario. `nombre` queda afuera a propósito: igual que en la
@@ -209,6 +210,68 @@ export const leerPermisos = () => leer<Permiso>(CLAVE_PERMISOS, PERMISOS_SEMILLA
 
 export const leerClientes = () => leer<Cliente>(CLAVE_CLIENTES, CLIENTES_SEMILLA);
 export const escribirClientes = (clientes: Cliente[]) => escribir(CLAVE_CLIENTES, clientes);
+
+/**
+ * Vehículos (#44). La semilla usa los ids de `CATALOGOS_DE_VEHICULOS`, que replica la que
+ * `sp_Vehiculos_SembrarCatalogos` mete en la base: sin catálogos, el diálogo del criterio 1
+ * se desarrolla contra cinco desplegables vacíos.
+ *
+ * Uno de los dos **sin VIN**, para poder ver que dos vehículos sin VIN no son un duplicado.
+ */
+const VEHICULOS_SEMILLA: Vehiculo[] = [
+    {
+        id: 1,
+        clienteId: 1,
+        clienteNombre: 'José Pérez',
+        placa: 'BCD-123',
+        vin: '1HGCM82633A004352',
+        marcaId: 1,
+        marca: 'Toyota',
+        modeloId: 1,
+        modelo: 'Corolla',
+        anio: 2019,
+        tipoVehiculoId: 1,
+        tipoVehiculo: 'Sedán',
+        tipoCombustibleId: 1,
+        tipoCombustible: 'Gasolina',
+        categoriaVehiculoId: 1,
+        categoriaVehiculo: 'Liviano',
+        color: 'Gris',
+        cilindraje: '1.8L',
+        kilometrajeActual: 84500,
+        observaciones: null,
+        activo: true,
+        fechaIngresoRegistro: null
+    },
+    {
+        id: 2,
+        clienteId: 2,
+        clienteNombre: 'Taller Hermanos S.A.',
+        placa: 'CL-987654',
+        // Sin VIN a propósito: dos así no son un duplicado.
+        vin: null,
+        marcaId: 5,
+        marca: 'Mitsubishi',
+        modeloId: 15,
+        modelo: 'L200',
+        anio: null,
+        tipoVehiculoId: 4,
+        tipoVehiculo: 'Pick-up',
+        tipoCombustibleId: 2,
+        tipoCombustible: 'Diésel',
+        categoriaVehiculoId: 3,
+        categoriaVehiculo: 'Carga',
+        color: null,
+        cilindraje: null,
+        kilometrajeActual: null,
+        observaciones: 'Flotilla de la empresa.',
+        activo: true,
+        fechaIngresoRegistro: null
+    }
+];
+
+export const leerVehiculos = () => leer<Vehiculo>(CLAVE_VEHICULOS, VEHICULOS_SEMILLA);
+export const escribirVehiculos = (vehiculos: Vehiculo[]) => escribir(CLAVE_VEHICULOS, vehiculos);
 export const escribirPermisos = (permisos: Permiso[]) => escribir(CLAVE_PERMISOS, permisos);
 
 /**
@@ -282,4 +345,5 @@ export function reiniciarDatos(): void {
     escribir(CLAVE_EMPLEADOS, EMPLEADOS_SEMILLA);
     escribir(CLAVE_USUARIOS, USUARIOS_SEMILLA);
     escribir(CLAVE_CLIENTES, CLIENTES_SEMILLA);
+    escribir(CLAVE_VEHICULOS, VEHICULOS_SEMILLA);
 }

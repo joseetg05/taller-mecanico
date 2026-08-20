@@ -38,6 +38,14 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
     { nombre: 'vehiculos/consultar', descripcion: 'Ver la lista de vehículos', modulo: 'vehiculos' },
     { nombre: 'vehiculos/registrar', descripcion: 'Registrar vehículos', modulo: 'vehiculos' },
     { nombre: 'vehiculos/modificar', descripcion: 'Editar vehículos existentes', modulo: 'vehiculos' },
+    /*
+     * Lo agregó el #44 (§2.d de su documento): el catálogo tenía consultar, registrar y
+     * modificar, pero **no** `desactivar`, y el #45 pide cambiar estado y eliminar. Se
+     * agrega en vez de reusar `vehiculos/modificar` para que el módulo tenga las mismas
+     * cuatro claves que usuarios, roles y clientes — un rol que puede corregir una placa no
+     * necesariamente puede sacar un vehículo de circulación.
+     */
+    { nombre: 'vehiculos/desactivar', descripcion: 'Desactivar o eliminar vehículos', modulo: 'vehiculos' },
 
     // Taller
     { nombre: 'citas/consultar', descripcion: 'Ver la agenda de citas', modulo: 'citas' },

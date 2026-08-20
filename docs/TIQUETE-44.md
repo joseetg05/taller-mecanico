@@ -171,21 +171,44 @@ curl -s -b $C -X POST $A/vehiculos -H 'Content-Type: application/json' -d '{"cli
 
 Checklist antes de pedir revisión:
 
-- [ ] Los cinco desplegables tienen opciones (los catálogos, resueltos)
-- [ ] Elegir marca filtra los modelos, y cambiar de marca limpia el modelo elegido
-- [ ] Alta válida → `'Vehículo creado correctamente.'`
-- [ ] Placa repetida (con otra capitalización) y VIN repetido → `'Ya existe un vehículo con esa placa o VIN.'`
-- [ ] **Dos vehículos sin VIN se pueden crear** (los nulos no son duplicados)
-- [ ] Sin cliente, sin placa o sin marca/modelo → `'Debe completar los campos obligatorios.'`
-- [ ] El desplegable de cliente ofrece **sólo activos**
-- [ ] Una marca desactivada no se puede usar en un alta
-- [ ] `FechaIngresoRegistro` la puso la base
-- [ ] `<script>` en observaciones o color se rechaza (#39)
-- [ ] Sin `vehiculos/registrar`: sin botón y `POST` 403; sin `vehiculos/consultar`: sin menú y `GET` 403
-- [ ] El buscador de la grilla nueva funciona (probarlo escribiendo)
-- [ ] Modo mock con los mismos mensajes
-- [ ] `sys.dm_exec_procedure_stats` muestra `sp_Vehiculos_Insertar`; `sys.tables` en **76**
-- [ ] `npx tsc --noEmit` y `npm run lint` limpios
+- [x] Los cinco desplegables tienen opciones (los catálogos, resueltos) — sembrados por
+      `sp_Vehiculos_SembrarCatalogos`: 10 marcas, 26 modelos, 8 tipos, 5 combustibles, 5 categorías.
+      `GET /vehiculos/catalogos` los devuelve los cinco. La semilla es **idempotente**: correrla dos
+      veces dio los mismos números
+- [~] Elegir marca filtra los modelos, y cambiar de marca limpia el modelo elegido — los modelos
+      vienen con su `marcaId` y `modelosDeLaMarca` filtra por él; `elegirMarca` limpia el modelo. Y el
+      procedimiento **además** rechaza un modelo de otra marca (verificado: 400 `'El modelo
+      seleccionado no corresponde a la marca elegida.'`). **El desplegable no se probó en el navegador**
+- [x] Alta válida → `'Vehículo creado correctamente.'` — 201 con los cinco catálogos resueltos como
+      texto (`marca: "Toyota"`, `modelo: "Corolla"`, …)
+- [x] Placa repetida (con otra capitalización) y VIN repetido → `'Ya existe un vehículo con esa placa o
+      VIN.'` — `'abc123'` contra `'ABC123'` → 409; VIN en minúsculas con otra placa → 409
+- [x] **Dos vehículos sin VIN se pueden crear** (los nulos no son duplicados) — `AAA111` y `BBB222`,
+      los dos 201
+- [x] Sin cliente, sin placa o sin marca/modelo → `'Debe completar los campos obligatorios.'` — el
+      literal exacto en los tres casos. Hubo que poner `message:` explícito en los ids del DTO: sin eso
+      la API respondía `'clienteId must be a positive number'`, que no cumple el criterio
+- [~] El desplegable de cliente ofrece **sólo activos** — `clientesDisponibles` filtra por `activo`, y
+      la API **además** rechaza un cliente inactivo (verificado: 400 `'El cliente no existe o está
+      inactivo.'` con el cliente 1, que está desactivado). El desplegable no se vio en el navegador
+- [x] Una marca desactivada no se puede usar en un alta — desactivada a mano: 400 `'La marca
+      seleccionada no existe o está inactiva.'`
+- [x] `FechaIngresoRegistro` la puso la base — presente en las tres filas sin que la API la mande
+- [x] `<script>` en observaciones o color se rechaza (#39) — 400 `'El texto no puede contener etiquetas
+      HTML.'`, también en la placa
+- [x] Sin `vehiculos/registrar`: sin botón y `POST` 403; sin `vehiculos/consultar`: sin menú y `GET` 403
+      — `qa_mecanico` (tiene consultar, no registrar): GET 200, catálogos 200, POST **403**.
+      `qa_operador` (ninguno): GET **403**
+- [x] El buscador de la grilla nueva funciona (probarlo escribiendo) — ejecutado contra
+      `FilterService.filters[CONTAINS]` con los `globalFilterFields` reales: `abc`, `TOYOTA`,
+      `corolla`, `jose`, `PÉREZ`, `1HGCM`, `l200` encuentran lo que deben; `zzz` nada. Un VIN en `null`
+      no lo rompe. **Escribir en el navegador sigue pendiente**
+- [~] Modo mock con los mismos mensajes — `vehiculosLocal` replica las cuatro reglas (obligatorios,
+      cliente activo, placa repetida, VIN sólo si viene) y `CATALOGOS_DE_VEHICULOS` tiene los mismos
+      nombres que la semilla de la base. No ejercitado (`.env.local` apunta a la API)
+- [x] `sys.dm_exec_procedure_stats` muestra `sp_Vehiculos_Insertar`; `sys.tables` en **76** — los cinco
+      procedimientos con `execution_count > 0`, y 76 tablas
+- [x] `npx tsc --noEmit` y `npm run lint` limpios — en `apps/web` y `apps/api`
 
 ---
 

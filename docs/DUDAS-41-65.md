@@ -417,3 +417,95 @@ La API y los procedimientos se ejecutaron completos contra datos reales. Del nav
    se ejecutó.
 4. **El 403 con el diálogo abierto** (permiso revocado en caliente). El camino existe —el `catch` de
    cada pestaña distingue el 403— pero no se provocó.
+
+---
+
+## #44 — Registrar vehículo
+
+Traía **dos decisiones que el documento pedía resolver antes de escribir una línea**.
+
+### 44.a Los cinco catálogos estaban vacíos: se siembran acá **[decisión]**
+
+`Vehiculos` exige `MarcaID`, `ModeloID`, `TipoVehiculoID`, `TipoCombustibleID` y
+`CategoriaVehiculoID`, y las cinco tablas tenían **cero filas**. Sin datos, el criterio 1 pide cinco
+desplegables que no tienen nada que mostrar y el alta no se puede ni probar. Su pantalla de
+administración es el **#48**, cuatro tiquetes después.
+
+§2.a daba tres salidas y **recomendaba la segunda**: sembrar acá. Aplicada.
+
+`sp_Vehiculos_SembrarCatalogos` mete un juego mínimo y creíble —10 marcas, 26 modelos, 8 tipos, 5
+combustibles, 5 categorías— y el #48 después administra lo sembrado. Dos propiedades:
+
+- **No pisa nada**: cada INSERT va con `NOT EXISTS` por nombre. Correrlo dos veces da los mismos
+  números (verificado), y si alguien ya cargó sus marcas las respeta. Es el patrón de la semilla del
+  #35.
+- **Varios modelos por marca**, a propósito: con uno por marca el filtro del criterio 2 no se puede ver
+  funcionando.
+
+No cambié el orden del tablero (la primera salida de §2.a) porque eso es decisión tuya, no mía. Si
+preferís hacer el #48 primero, la semilla se borra y no se pierde nada más que un rato.
+
+### 44.b Faltaba `vehiculos/desactivar` en el catálogo: se agrega **[decisión]**
+
+El catálogo tenía `vehiculos/consultar`, `registrar` y `modificar`. **No `desactivar`** — y el #45 pide
+cambiar estado y eliminar, así que se topa con esto de entrada (§2.d lo anticipaba).
+
+→ **Se agrega la clave** en vez de reusar `vehiculos/modificar`, por dos razones: el módulo queda con
+las mismas cuatro que usuarios, roles y clientes; y un rol que puede corregir una placa mal escrita no
+necesariamente puede sacar un vehículo de circulación — esa separación es el criterio del #23.
+
+Está agregada en los dos lados: `data/catalogo-permisos.ts` y un `INSERT ... WHERE NOT EXISTS` al final
+de `sql/procedimientos/vehiculos.sql`. Va en ese archivo y no en `permisos.sql` porque la convención
+del proyecto es que **el tiquete que necesita algo lo trae**.
+
+Es la **misma clase de decisión que T1** (las claves `cotizaciones/*` que faltan del #60 al #64), y la
+resuelvo igual por consistencia.
+
+### 44.c El literal del criterio 3 hubo que forzarlo en el DTO
+
+Primera versión: los ids obligatorios con `@IsInt() @IsPositive()` a secas. La API respondía
+`'clienteId must be a positive number'` — **no guardaba, que es la mitad del criterio, pero no decía el
+literal**, que es la otra mitad.
+
+Corregido: los seis ids y la placa llevan `@IsDefined/@IsInt/@IsPositive` con
+`message: MENSAJE_CAMPOS_OBLIGATORIOS`. Vale como recordatorio para los módulos que vienen: **un
+criterio que pide un literal exacto también aplica al 400 de la API**, no sólo al aviso del formulario.
+
+Efecto colateral que hubo que arreglar: con seis campos faltantes el `ValidationPipe` devuelve el mismo
+texto seis veces y el toast lo mostraba media docena de veces. Se deduplica en `pedir()`
+(`services/api/cliente.ts`), así que **todas** las pantallas se benefician.
+
+### 44.d Tres campos obligatorios que el criterio 3 no nombra
+
+El criterio 3 nombra cliente, placa, marca y modelo. Pero `TipoVehiculoID`, `TipoCombustibleID` y
+`CategoriaVehiculoID` son **`NOT NULL` en la tabla**: sin ellos el alta falla igual, con un error crudo
+del motor en vez del literal del criterio.
+
+→ Se exigen los siete, con el mismo literal. Es más restrictivo que el criterio pero no lo contradice:
+el criterio dice qué **tiene** que fallar, no qué tiene permitido pasar.
+
+### 44.e Dos reglas que ninguna FK impone, y el procedimiento sí
+
+- **El modelo tiene que ser de la marca elegida.** El desplegable del criterio 2 ya lo filtra, pero un
+  `POST` directo puede mandar un modelo de otra marca y **ninguna llave foránea lo nota**: las dos
+  columnas son válidas por separado. `sp_Vehiculos_ValidarReferencias` lo rechaza (verificado).
+- **Los cinco catálogos y el cliente tienen que estar activos**, no sólo existir. Es la regla que el
+  #41 dejó escrita en `CONTEXTO-DESARROLLO.md` §4, aplicada por primera vez: un vehículo no nace con
+  una marca desactivada ni a un cliente dado de baja.
+
+Las dos validaciones viven en un procedimiento propio (`sp_Vehiculos_ValidarReferencias`) porque el #45
+las necesita iguales en la edición, y las mismas seis reglas escritas en dos lugares se desincronizan
+en el tercero.
+
+### 44.f Lo que quedó sin verificar **[no verificado]**
+
+La API se ejercitó completa (alta, los dos casos del criterio 4, el NULL-VIN, los tres del criterio 3,
+cliente inactivo, marca desactivada, modelo de otra marca, XSS, y los 403 de los dos permisos). Del
+navegador:
+
+1. **El desplegable dependiente del criterio 2** — que elegir marca filtre y cambiar de marca limpie el
+   modelo. La lógica está y el procedimiento la respalda, pero es lo que más valdría ver a mano.
+2. **Escribir en el buscador.** El filtro está verificado ejecutando `FilterService`, pero no tipeado.
+3. **El diálogo entero**: trece campos, y el aviso de 'Sin clientes disponibles' cuando falta
+   `clientes/consultar`.
+4. **El modo mock.**

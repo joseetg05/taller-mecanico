@@ -69,7 +69,15 @@ export async function pedir<T>(ruta: string, opciones: RequestInit = {}, { redir
             alPerderLaSesion();
         }
 
-        throw new ErrorHttp(Array.isArray(mensaje) ? mensaje.join(' ') : mensaje, respuesta.status);
+        /*
+         * El `ValidationPipe` devuelve **un mensaje por campo inválido**, y varios criterios
+         * usan el mismo literal en todos sus obligatorios: un alta de vehículo sin nada
+         * (#44) trae 'Debe completar los campos obligatorios.' seis veces. Se deduplica
+         * antes de unir, o el toast repite el mismo texto media docena de veces.
+         */
+        const texto = Array.isArray(mensaje) ? Array.from(new Set(mensaje)).join(' ') : mensaje;
+
+        throw new ErrorHttp(texto, respuesta.status);
     }
 
     if (respuesta.status === 204) {

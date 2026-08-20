@@ -1,14 +1,16 @@
-import { ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService } from './contratos';
+import { ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
 import { clientesApi } from './api/clientesApi';
 import { empleadosApi } from './api/empleadosApi';
 import { permisosApi } from './api/permisosApi';
 import { rolesApi } from './api/rolesApi';
 import { usuariosApi } from './api/usuariosApi';
+import { vehiculosApi } from './api/vehiculosApi';
 import { clientesLocal } from './local/clientesLocal';
 import { empleadosLocal } from './local/empleadosLocal';
 import { permisosLocal } from './local/permisosLocal';
 import { rolesLocal } from './local/rolesLocal';
 import { usuariosLocal } from './local/usuariosLocal';
+import { vehiculosLocal } from './local/vehiculosLocal';
 
 /**
  * Punto único de entrada a los datos: las pantallas importan siempre desde acá.
@@ -24,7 +26,8 @@ export const rolesService: RolesService = usaApi ? rolesApi : rolesLocal;
 export const empleadosService: EmpleadosService = usaApi ? empleadosApi : empleadosLocal;
 export const permisosService: PermisosService = usaApi ? permisosApi : permisosLocal;
 export const clientesService: ClientesService = usaApi ? clientesApi : clientesLocal;
+export const vehiculosService: VehiculosService = usaApi ? vehiculosApi : vehiculosLocal;
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';
-export type { ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService } from './contratos';
+export type { ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';

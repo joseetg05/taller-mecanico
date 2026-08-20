@@ -1,0 +1,501 @@
+/* ============================================================
+   Procedimientos almacenados de `Vehiculos` (#44 a #48)
+
+   Toda escritura sobre `Vehiculos` pasa por acá: la API no emite
+   INSERT, UPDATE ni DELETE directos (RNF-004, criterio 6 de los
+   tiquetes del módulo). Las lecturas también, desde el #46.
+
+   Los parámetros son siempre parámetros: no hay SQL dinámico por
+   concatenación en ningún procedimiento de este archivo.
+
+   Ejecutar DESPUÉS de `sql/01_TallerMecanico_Schema.sql`, sobre la
+   misma base. No lleva `USE`: el nombre de la base lo elige quien
+   lo ejecuta.
+
+   Códigos de error de negocio — el módulo estrena el rango 504xx,
+   después de permisos (500xx), roles (501xx), usuarios (502xx) y
+   clientes (503xx):
+     50401  faltan campos obligatorios
+     50402  ya existe un vehículo con esa placa o VIN
+     50403  el vehículo no existe
+     50404  el cliente no existe o está inactivo
+     50405  un catálogo referenciado no existe o está inactivo
+     50406  el vehículo tiene información asociada (#45)
+
+   Tres reglas que valen para todo el archivo:
+
+   - **Placa y VIN no son únicos en la base.** `Vehiculos` tiene un
+     solo índice, el de la clave primaria. El criterio 4 del #44 lo
+     impone acá, y por eso el chequeo está en `sp_Vehiculos_Insertar`
+     **y** en `sp_Vehiculos_Actualizar` (#45) excluyendo al propio
+     vehículo. Es la tercera vez que aparece este patrón —el correo
+     en usuarios (#32) y la identificación en clientes (#40)—.
+   - **El VIN es opcional y dos NULL no son un duplicado.** `VIN`
+     admite nulos, así que el chequeo de VIN se hace **sólo si
+     viene**: si no, el segundo vehículo sin VIN se rechazaría
+     contra el primero. Es el mismo cuidado que se tuvo con los
+     correos nulos en el #32.
+   - **Las cinco FK tienen que existir Y estar activas.** Un
+     vehículo no puede nacer con una marca desactivada. Y ojo con
+     el nombre: la PK de `CategoriasVehiculos` se llama
+     **`CatVehiculoID`**, no `CategoriaVehiculoID` como la columna
+     de `Vehiculos` que la referencia.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   Semilla de los catálogos de vehículos  (#44, §2.a)
+
+   Los cinco catálogos que `Vehiculos` exige estaban en **cero
+   filas**, así que sin esto el alta del #44 no se puede ni probar:
+   el criterio 1 pide cinco desplegables que no tendrían nada que
+   mostrar.
+
+   Su pantalla de administración es el **#48**, que el tablero pone
+   cuatro tiquetes después. Esto no la reemplaza: siembra un juego
+   mínimo y creíble para que el módulo arranque usable, y el #48
+   administra lo sembrado.
+
+   **No pisa nada.** Cada INSERT va con `NOT EXISTS` por nombre, así
+   que correrlo dos veces no duplica, y si alguien ya cargó sus
+   marcas, las respeta. Es el patrón de la semilla de roles (#35).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Vehiculos_SembrarCatalogos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Vehiculos_SembrarCatalogos;
+GO
+
+CREATE PROCEDURE dbo.sp_Vehiculos_SembrarCatalogos
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    /* Marcas. */
+    INSERT INTO dbo.MarcasVehiculos (Nombre, Estado)
+    SELECT m.Nombre, 1
+    FROM (VALUES ('Toyota'), ('Nissan'), ('Hyundai'), ('Kia'), ('Mitsubishi'),
+                 ('Honda'), ('Ford'), ('Chevrolet'), ('Suzuki'), ('Mazda')) AS m(Nombre)
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.MarcasVehiculos x WHERE LOWER(x.Nombre) = LOWER(m.Nombre));
+
+    /*
+     * Modelos, cada uno colgado de su marca por nombre. El criterio 2
+     * del #44 filtra el desplegable por `MarcaID`, así que la semilla
+     * tiene que dar **varios modelos por marca** o el filtro no se
+     * puede ver funcionando.
+     */
+    INSERT INTO dbo.ModelosVehiculos (MarcaID, Nombre, Estado)
+    SELECT ma.MarcaVehiculoID, d.Modelo, 1
+    FROM (VALUES
+            ('Toyota',     'Corolla'),  ('Toyota',     'Hilux'),    ('Toyota', 'RAV4'),
+            ('Toyota',     'Yaris'),    ('Nissan',     'Sentra'),   ('Nissan', 'Frontier'),
+            ('Nissan',     'Versa'),    ('Nissan',     'X-Trail'),  ('Hyundai', 'Elantra'),
+            ('Hyundai',    'Tucson'),   ('Hyundai',    'Accent'),   ('Kia', 'Rio'),
+            ('Kia',        'Sportage'), ('Kia',        'Picanto'),  ('Mitsubishi', 'L200'),
+            ('Mitsubishi', 'Montero'),  ('Honda',      'Civic'),    ('Honda', 'CR-V'),
+            ('Ford',       'Ranger'),   ('Ford',       'Escape'),   ('Chevrolet', 'Aveo'),
+            ('Chevrolet',  'Spark'),    ('Suzuki',     'Swift'),    ('Suzuki', 'Vitara'),
+            ('Mazda',      'Mazda 3'),  ('Mazda',      'CX-5')
+         ) AS d(Marca, Modelo)
+    INNER JOIN dbo.MarcasVehiculos ma ON LOWER(ma.Nombre) = LOWER(d.Marca)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM dbo.ModelosVehiculos x
+        WHERE x.MarcaID = ma.MarcaVehiculoID AND LOWER(x.Nombre) = LOWER(d.Modelo)
+    );
+
+    /* Tipos de vehículo. */
+    INSERT INTO dbo.TiposVehiculos (Nombre, Estado)
+    SELECT t.Nombre, 1
+    FROM (VALUES ('Sedán'), ('Hatchback'), ('SUV'), ('Pick-up'), ('Panel'),
+                 ('Microbús'), ('Camión'), ('Motocicleta')) AS t(Nombre)
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposVehiculos x WHERE LOWER(x.Nombre) = LOWER(t.Nombre));
+
+    /* Tipos de combustible. */
+    INSERT INTO dbo.TiposCombustible (Nombre, Estado)
+    SELECT c.Nombre, 1
+    FROM (VALUES ('Gasolina'), ('Diésel'), ('Híbrido'), ('Eléctrico'), ('Gas LPG')) AS c(Nombre)
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposCombustible x WHERE LOWER(x.Nombre) = LOWER(c.Nombre));
+
+    /* Categorías. */
+    INSERT INTO dbo.CategoriasVehiculos (Nombre, Estado)
+    SELECT g.Nombre, 1
+    FROM (VALUES ('Liviano'), ('Pesado'), ('Carga'), ('Transporte público'), ('Especial')) AS g(Nombre)
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.CategoriasVehiculos x WHERE LOWER(x.Nombre) = LOWER(g.Nombre));
+
+    SELECT
+        Marcas       = (SELECT COUNT(*) FROM dbo.MarcasVehiculos),
+        Modelos      = (SELECT COUNT(*) FROM dbo.ModelosVehiculos),
+        Tipos        = (SELECT COUNT(*) FROM dbo.TiposVehiculos),
+        Combustibles = (SELECT COUNT(*) FROM dbo.TiposCombustible),
+        Categorias   = (SELECT COUNT(*) FROM dbo.CategoriasVehiculos);
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Vehiculos_ListarCatalogos  (#44, criterios 1 y 2)
+   Los cinco desplegables del diálogo, en **una sola llamada**:
+   cinco recordsets no llegan a la API —`query()` entrega sólo el
+   primero, lección del #34— así que van como cinco columnas JSON
+   de una sola fila.
+
+   **Sólo los activos.** Es la regla que el #41 dejó escrita en
+   `CONTEXTO-DESARROLLO.md`: un catálogo desactivado no se ofrece
+   para operaciones nuevas. El `@IncluirID` agrega de vuelta el
+   valor **ya asignado** al editar (#45), que es la otra mitad de
+   esa regla: sin él, editar un vehículo cuya marca se desactivó
+   después abriría el formulario en blanco.
+
+   Los modelos vienen **con su `MarcaID`**, para que el criterio 2
+   filtre en el cliente sin una segunda llamada por cada marca que
+   el usuario prueba.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Vehiculos_ListarCatalogos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Vehiculos_ListarCatalogos;
+GO
+
+CREATE PROCEDURE dbo.sp_Vehiculos_ListarCatalogos
+    /** El vehículo que se está editando, para no perder sus valores desactivados. */
+    @VehiculoID INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Marca INT, @Modelo INT, @Tipo INT, @Combustible INT, @Categoria INT;
+
+    SELECT @Marca = MarcaID, @Modelo = ModeloID, @Tipo = TipoVehiculoID,
+           @Combustible = TipoCombustibleID, @Categoria = CategoriaVehiculoID
+    FROM dbo.Vehiculos
+    WHERE VehiculoID = @VehiculoID;
+
+    SELECT
+        Marcas = ISNULL((
+            SELECT ma.MarcaVehiculoID AS id, ma.Nombre AS nombre, ma.Estado AS activo
+            FROM dbo.MarcasVehiculos ma
+            WHERE ma.Estado = 1 OR ma.MarcaVehiculoID = @Marca
+            ORDER BY ma.Nombre ASC
+            FOR JSON PATH
+        ), '[]'),
+        Modelos = ISNULL((
+            SELECT mo.ModeloVehiculoID AS id, mo.Nombre AS nombre, mo.MarcaID AS marcaId, mo.Estado AS activo
+            FROM dbo.ModelosVehiculos mo
+            WHERE mo.Estado = 1 OR mo.ModeloVehiculoID = @Modelo
+            ORDER BY mo.Nombre ASC
+            FOR JSON PATH
+        ), '[]'),
+        Tipos = ISNULL((
+            SELECT tv.TipoVehiculoID AS id, tv.Nombre AS nombre, tv.Estado AS activo
+            FROM dbo.TiposVehiculos tv
+            WHERE tv.Estado = 1 OR tv.TipoVehiculoID = @Tipo
+            ORDER BY tv.Nombre ASC
+            FOR JSON PATH
+        ), '[]'),
+        Combustibles = ISNULL((
+            SELECT tc.TipoCombustibleID AS id, tc.Nombre AS nombre, tc.Estado AS activo
+            FROM dbo.TiposCombustible tc
+            WHERE tc.Estado = 1 OR tc.TipoCombustibleID = @Combustible
+            ORDER BY tc.Nombre ASC
+            FOR JSON PATH
+        ), '[]'),
+        Categorias = ISNULL((
+            SELECT cv.CatVehiculoID AS id, cv.Nombre AS nombre, cv.Estado AS activo
+            FROM dbo.CategoriasVehiculos cv
+            WHERE cv.Estado = 1 OR cv.CatVehiculoID = @Categoria
+            ORDER BY cv.Nombre ASC
+            FOR JSON PATH
+        ), '[]');
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Vehiculos_ValidarReferencias  (#44 y #45)
+   Las seis referencias del vehículo: el cliente y los cinco
+   catálogos. Existir **y estar activo** — un vehículo no puede
+   nacer con una marca desactivada, y el #41 dejó escrita la regla
+   de que un cliente inactivo no se ofrece para operaciones nuevas.
+
+   Es un procedimiento propio y no código repetido porque el #45 lo
+   necesita igual en la edición: las mismas seis reglas en dos
+   lugares se desincronizan en el tercero.
+
+   Cada parámetro se valida **sólo si viene**, para que la edición
+   parcial del #45 pueda mandar únicamente lo que cambió.
+
+   El modelo lleva una regla extra: tiene que ser **de la marca
+   elegida**. El desplegable del criterio 2 ya lo filtra, pero un
+   POST directo podría mandar un modelo de otra marca y el par
+   quedaría inconsistente sin que ninguna FK lo note.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Vehiculos_ValidarReferencias', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Vehiculos_ValidarReferencias;
+GO
+
+CREATE PROCEDURE dbo.sp_Vehiculos_ValidarReferencias
+    @ClienteID           INT = NULL,
+    @MarcaID             INT = NULL,
+    @ModeloID            INT = NULL,
+    @TipoVehiculoID      INT = NULL,
+    @TipoCombustibleID   INT = NULL,
+    @CategoriaVehiculoID INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @ClienteID IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM dbo.Clientes WHERE ClienteID = @ClienteID AND Estado = 1)
+    BEGIN
+        THROW 50404, 'El cliente no existe o está inactivo.', 1;
+    END
+
+    IF @MarcaID IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM dbo.MarcasVehiculos WHERE MarcaVehiculoID = @MarcaID AND Estado = 1)
+    BEGIN
+        THROW 50405, 'La marca seleccionada no existe o está inactiva.', 1;
+    END
+
+    IF @ModeloID IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM dbo.ModelosVehiculos WHERE ModeloVehiculoID = @ModeloID AND Estado = 1)
+    BEGIN
+        THROW 50405, 'El modelo seleccionado no existe o está inactivo.', 1;
+    END
+
+    -- El modelo tiene que ser de la marca: ninguna FK lo impone.
+    IF @ModeloID IS NOT NULL AND @MarcaID IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM dbo.ModelosVehiculos WHERE ModeloVehiculoID = @ModeloID AND MarcaID = @MarcaID)
+    BEGIN
+        THROW 50405, 'El modelo seleccionado no corresponde a la marca elegida.', 1;
+    END
+
+    IF @TipoVehiculoID IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM dbo.TiposVehiculos WHERE TipoVehiculoID = @TipoVehiculoID AND Estado = 1)
+    BEGIN
+        THROW 50405, 'El tipo de vehículo seleccionado no existe o está inactivo.', 1;
+    END
+
+    IF @TipoCombustibleID IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM dbo.TiposCombustible WHERE TipoCombustibleID = @TipoCombustibleID AND Estado = 1)
+    BEGIN
+        THROW 50405, 'El tipo de combustible seleccionado no existe o está inactivo.', 1;
+    END
+
+    -- `CatVehiculoID`, no `CategoriaVehiculoID`: la PK no se llama como la columna que la referencia.
+    IF @CategoriaVehiculoID IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM dbo.CategoriasVehiculos WHERE CatVehiculoID = @CategoriaVehiculoID AND Estado = 1)
+    BEGIN
+        THROW 50405, 'La categoría seleccionada no existe o está inactiva.', 1;
+    END
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Vehiculos_ValidarPlacaYVin  (#44 criterio 4, y #45)
+
+   `Vehiculos` tiene **un solo índice: la PK**. No hay restricción
+   única sobre `Placa` ni sobre `VIN`, así que la regla de negocio 1
+   la impone este procedimiento — en el alta y en la edición, que es
+   donde el #32 aprendió que si sólo se valida el alta el agujero
+   queda abierto por el otro lado.
+
+   **El VIN se chequea sólo si viene.** Es opcional en la tabla, y
+   dos vehículos sin VIN no son un duplicado: sin este `IS NOT NULL`
+   el segundo vehículo sin VIN se rechazaría contra el primero.
+
+   Comparación con `LOWER(...)`: 'abc123' y 'ABC123' son la misma
+   placa.
+
+   Un solo código (50402) y un solo mensaje para los dos casos,
+   porque es el literal que pide el criterio 4: 'Ya existe un
+   vehículo con esa placa o VIN.'
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Vehiculos_ValidarPlacaYVin', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Vehiculos_ValidarPlacaYVin;
+GO
+
+CREATE PROCEDURE dbo.sp_Vehiculos_ValidarPlacaYVin
+    @Placa      VARCHAR(20) = NULL,
+    @VIN        VARCHAR(50) = NULL,
+    /** El propio vehículo, para excluirlo en la edición (#45). */
+    @VehiculoID INT         = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @Placa IS NOT NULL AND EXISTS (
+        SELECT 1 FROM dbo.Vehiculos
+        WHERE LOWER(Placa) = LOWER(@Placa)
+          AND (@VehiculoID IS NULL OR VehiculoID <> @VehiculoID))
+    BEGIN
+        THROW 50402, 'Ya existe un vehículo con esa placa o VIN.', 1;
+    END
+
+    IF @VIN IS NOT NULL AND EXISTS (
+        SELECT 1 FROM dbo.Vehiculos
+        WHERE VIN IS NOT NULL AND LOWER(VIN) = LOWER(@VIN)
+          AND (@VehiculoID IS NULL OR VehiculoID <> @VehiculoID))
+    BEGIN
+        THROW 50402, 'Ya existe un vehículo con esa placa o VIN.', 1;
+    END
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Vehiculos_Listar  (#44 y #46)
+   La lectura del módulo, con el mismo criterio que
+   `sp_Clientes_Listar`: `@VehiculoID` en NULL devuelve la lista y
+   con un id devuelve esa fila, así hay **un solo mapeo** en el
+   servicio.
+
+   Devuelve el **texto** de los cinco catálogos y el nombre del
+   cliente, resueltos por sus `JOIN`: si el front tuviera que
+   buscarlos, la grilla dispararía seis consultas por fila.
+
+   No filtra ni pagina —el buscador es del cliente, por lo del
+   *collation* que explicó el #42— y **no filtra por estado**: un
+   vehículo desactivado sigue visible con su tag.
+
+   `LEFT JOIN` en los catálogos y no `INNER`: son FK NOT NULL, así
+   que un `INNER` daría lo mismo hoy, pero con `LEFT` una fila
+   inconsistente se ve con el catálogo en blanco en vez de
+   desaparecer del listado sin que nadie se entere.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Vehiculos_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Vehiculos_Listar;
+GO
+
+CREATE PROCEDURE dbo.sp_Vehiculos_Listar
+    @VehiculoID INT = NULL,
+    /** Para el historial del cliente y la pantalla filtrada por cliente (#47). */
+    @ClienteID  INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        v.VehiculoID,
+        v.ClienteID,
+        c.Nombre AS ClienteNombre,
+        v.Placa,
+        v.VIN,
+        v.MarcaID,
+        ma.Nombre AS Marca,
+        v.ModeloID,
+        mo.Nombre AS Modelo,
+        v.Anio,
+        v.TipoVehiculoID,
+        tv.Nombre AS TipoVehiculo,
+        v.TipoCombustibleID,
+        tc.Nombre AS TipoCombustible,
+        v.CategoriaVehiculoID,
+        cv.Nombre AS CategoriaVehiculo,
+        v.Color,
+        v.Cilindraje,
+        v.KilometrajeActual,
+        v.Observaciones,
+        v.FechaIngresoRegistro,
+        v.Estado
+    FROM dbo.Vehiculos v
+    INNER JOIN dbo.Clientes             c  ON c.ClienteID          = v.ClienteID
+    LEFT  JOIN dbo.MarcasVehiculos      ma ON ma.MarcaVehiculoID   = v.MarcaID
+    LEFT  JOIN dbo.ModelosVehiculos     mo ON mo.ModeloVehiculoID  = v.ModeloID
+    LEFT  JOIN dbo.TiposVehiculos       tv ON tv.TipoVehiculoID    = v.TipoVehiculoID
+    LEFT  JOIN dbo.TiposCombustible     tc ON tc.TipoCombustibleID = v.TipoCombustibleID
+    LEFT  JOIN dbo.CategoriasVehiculos  cv ON cv.CatVehiculoID     = v.CategoriaVehiculoID
+    WHERE (@VehiculoID IS NULL OR v.VehiculoID = @VehiculoID)
+      AND (@ClienteID  IS NULL OR v.ClienteID  = @ClienteID)
+    ORDER BY v.VehiculoID ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Vehiculos_Insertar  (#44, criterio 6)
+   Valida, inserta y devuelve la fila creada con el texto de sus
+   cinco catálogos ya resuelto, para que el servicio responda el
+   vehículo sin una segunda lectura.
+
+   `FechaIngresoRegistro` NO es parámetro: la pone el DEFAULT de la
+   tabla, como `Clientes.FechaRegistro`. Mandarla desde la API es
+   pedir el desfase de zona que costó el #31.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Vehiculos_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Vehiculos_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_Vehiculos_Insertar
+    @ClienteID           INT,
+    @Placa               VARCHAR(20),
+    @MarcaID             INT,
+    @ModeloID            INT,
+    @TipoVehiculoID      INT,
+    @TipoCombustibleID   INT,
+    @CategoriaVehiculoID INT,
+    @VIN                 VARCHAR(50)  = NULL,
+    @Anio                INT          = NULL,
+    @Color               VARCHAR(30)  = NULL,
+    @Cilindraje          VARCHAR(20)  = NULL,
+    @KilometrajeActual   INT          = NULL,
+    @Observaciones       VARCHAR(500) = NULL,
+    @Estado              BIT          = 1
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SET @Placa         = LTRIM(RTRIM(ISNULL(@Placa, '')));
+    SET @VIN           = NULLIF(LTRIM(RTRIM(ISNULL(@VIN, ''))), '');
+    SET @Color         = NULLIF(LTRIM(RTRIM(ISNULL(@Color, ''))), '');
+    SET @Cilindraje    = NULLIF(LTRIM(RTRIM(ISNULL(@Cilindraje, ''))), '');
+    SET @Observaciones = NULLIF(LTRIM(RTRIM(ISNULL(@Observaciones, ''))), '');
+
+    /*
+     * Criterio 3: cliente, placa, marca y modelo. Tipo, combustible y
+     * categoría son NOT NULL en la tabla, así que también se exigen
+     * —si no, el INSERT fallaría con un error crudo del motor en vez
+     * del literal del criterio—.
+     */
+    IF @ClienteID IS NULL OR @Placa = '' OR @MarcaID IS NULL OR @ModeloID IS NULL
+       OR @TipoVehiculoID IS NULL OR @TipoCombustibleID IS NULL OR @CategoriaVehiculoID IS NULL
+    BEGIN
+        THROW 50401, 'Debe completar los campos obligatorios.', 1;
+    END
+
+    EXEC dbo.sp_Vehiculos_ValidarReferencias
+        @ClienteID = @ClienteID, @MarcaID = @MarcaID, @ModeloID = @ModeloID,
+        @TipoVehiculoID = @TipoVehiculoID, @TipoCombustibleID = @TipoCombustibleID,
+        @CategoriaVehiculoID = @CategoriaVehiculoID;
+
+    EXEC dbo.sp_Vehiculos_ValidarPlacaYVin @Placa = @Placa, @VIN = @VIN, @VehiculoID = NULL;
+
+    INSERT INTO dbo.Vehiculos
+        (ClienteID, Placa, VIN, MarcaID, ModeloID, Anio, TipoVehiculoID, TipoCombustibleID,
+         CategoriaVehiculoID, Color, Cilindraje, KilometrajeActual, Observaciones, Estado)
+    VALUES
+        (@ClienteID, @Placa, @VIN, @MarcaID, @ModeloID, @Anio, @TipoVehiculoID, @TipoCombustibleID,
+         @CategoriaVehiculoID, @Color, @Cilindraje, @KilometrajeActual, @Observaciones, ISNULL(@Estado, 1));
+
+    DECLARE @VehiculoID INT = CAST(SCOPE_IDENTITY() AS INT);
+
+    EXEC dbo.sp_Vehiculos_Listar @VehiculoID = @VehiculoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   El permiso que faltaba  (#44, §2.d)
+
+   El catálogo de `Permisos` traía `vehiculos/consultar`,
+   `vehiculos/registrar` y `vehiculos/modificar`, pero **no
+   `vehiculos/desactivar`** — y el #45 pide cambiar estado y
+   eliminar.
+
+   Se agrega la clave en vez de reusar `vehiculos/modificar`, para
+   que el módulo tenga las mismas cuatro que usuarios, roles y
+   clientes: un rol que puede corregir una placa mal escrita no
+   necesariamente puede sacar un vehículo de circulación. Esa
+   separación es la que el #23 puso como criterio.
+
+   `NOT EXISTS` por nombre: correrlo dos veces no duplica, y si
+   alguien ya lo agregó a mano lo respeta.
+
+   Este INSERT toca `Permisos`, que es de otro módulo. Va acá y no
+   en `permisos.sql` porque es **el tiquete que lo necesita** el
+   que lo agrega, que es la convención del proyecto: los
+   procedimientos van con su tiquete.
+   ------------------------------------------------------------ */
+INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+SELECT 'vehiculos/desactivar', 'Desactivar o eliminar vehículos', 'vehiculos', 1
+WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos WHERE Nombre = 'vehiculos/desactivar');
+GO
