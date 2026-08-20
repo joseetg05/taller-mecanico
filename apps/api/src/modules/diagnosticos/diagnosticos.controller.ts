@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query, Req } f
 import { Request } from 'express';
 import { DiagnosticosService } from './diagnosticos.service';
 import { ActualizarDiagnosticoDto, CambiarEstadoDiagnosticoDto } from './dto/actualizar-diagnostico.dto';
+import { RechazarDiagnosticoDto } from './dto/rechazar-diagnostico.dto';
 import { CrearDiagnosticoDto } from './dto/crear-diagnostico.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
@@ -93,6 +94,29 @@ export class DiagnosticosController {
     @Post(':id/aprobar')
     aprobar(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.diagnosticosService.aprobar(id, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Rechazo del cliente (#58). **El único camino a `'Rechazado por el cliente'`**, igual que la
+     * aprobación: el `PATCH` de estado del #56 rechaza ese destino.
+     *
+     * Pide **`diagnosticos/rechazar`**, una clave **nueva** que este tiquete agrega (§2.d). No se
+     * reusó `diagnosticos/aprobar` porque **aprobar y rechazar no son la misma capacidad**: la
+     * historia de usuario pone el rechazo en el Recepcionista —quien habla con el cliente— y la
+     * aprobación en el Supervisor. Está asignada a los dos grupos.
+     *
+     * `POST` y no `PATCH`, por lo mismo que la aprobación: es una acción de negocio con su regla, su
+     * auditoría obligatoria y su permiso.
+     */
+    @RequierePermiso('diagnosticos/rechazar')
+    @Post(':id/rechazar')
+    registrarRechazo(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: RechazarDiagnosticoDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.diagnosticosService.registrarRechazo(id, datos, actual.usuarioId, direccionIpDe(peticion));
     }
 
     /**

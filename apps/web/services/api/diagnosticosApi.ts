@@ -27,5 +27,8 @@ export const diagnosticosApi: DiagnosticosService = {
      * #57. `POST` y no `PATCH`: aprobar no es editar un campo, es ejecutar una acción de negocio con
      * su propia regla, su propia auditoría obligatoria y su propio permiso.
      */
-    aprobar: (id) => pedir<Diagnostico>(`/diagnosticos/${id}/aprobar`, { method: 'POST' })
+    aprobar: (id) => pedir<Diagnostico>(`/diagnosticos/${id}/aprobar`, { method: 'POST' }),
+
+    // #58. `POST` por lo mismo que la aprobación: es una acción de negocio, no la edición de un campo.
+    registrarRechazo: (id, motivo) => pedir<Diagnostico>(`/diagnosticos/${id}/rechazar`, { method: 'POST', body: JSON.stringify({ motivo }) })
 };

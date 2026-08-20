@@ -135,17 +135,36 @@ Q "EXEC sp_rename 'dbo.sp_Bitacoras_Insertar_off','sp_Bitacoras_Insertar'"
 
 Checklist antes de pedir revisión:
 
-- [ ] El diálogo **exige el motivo**; sin motivo no se registra (también por `curl`)
-- [ ] Rechazado correctamente → estado `'Rechazado por el cliente'`, motivo y usuario auditados, y el
-      literal del criterio 4
-- [ ] La lista refleja el estado sin recargar
-- [ ] **Cotizar un rechazado** → `'No se puede cotizar un diagnóstico rechazado.'` (acá o en el #60,
-      pero verificado)
-- [ ] Un rechazado tampoco se puede modificar (#56) ni aprobar (#57)
-- [ ] Queda decidido **desde qué estados** se puede rechazar (§2.d)
-- [ ] Con la bitácora caída, el estado **no** cambia (transacción)
-- [ ] El permiso quedó decidido y documentado (§2.d)
-- [ ] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] El diálogo **exige el motivo**; sin motivo no se registra (también por `curl`) — los tres casos por
+      `curl`: cuerpo vacío, motivo en blanco y motivo de dos letras → 400 `'Debe indicar el motivo del
+      rechazo del cliente.'` Hubo que agregar `@IsDefined` con su mensaje: con `stopAtFirstError` el
+      cuerpo vacío respondía `'motivo must be shorter than or equal to 500 characters'`, cierto pero
+      incomprensible
+- [x] Rechazado correctamente → estado `'Rechazado por el cliente'`, motivo y usuario auditados, y el
+      literal del criterio 4 — 200, y en `Bitacoras`: `'Rechazo del cliente | … rechazado por el
+      cliente. Motivo: El cliente no autoriza el gasto ahora | usuario=1'`
+- [~] La lista refleja el estado sin recargar — el endpoint devuelve la fila y la pantalla la reemplaza
+      en el estado local. **No se vio en el navegador**
+- [x] **Cotizar un rechazado** → `'No se puede cotizar un diagnóstico rechazado.'` (acá o en el #60,
+      pero verificado) — **este tiquete escribe la regla como procedimiento**
+      (`sp_Diagnosticos_ValidarCotizable`) para que el #60 la llame, en vez de dejarla como una nota.
+      Verificado con los tres casos: `Rechazado` → el literal exacto; `Finalizado` → `'Solo se puede
+      cotizar un diagnóstico aprobado. Este está en 'Finalizado'.'`; `Aprobado` → pasa
+- [x] Un rechazado tampoco se puede modificar (#56) ni aprobar (#57) — 409 en los tres caminos, y
+      rechazarlo dos veces también
+- [x] Queda decidido **desde qué estados** se puede rechazar (§2.d) — **`Finalizado` y `Aprobado`**.
+      Verificado que `Pendiente` y `En revisión` se rechazan con un mensaje que dice en qué estado
+      está. El porqué de cada uno está en el procedimiento y en `DUDAS` §58.b
+- [~] Con la bitácora caída, el estado **no** cambia (transacción) — el `UPDATE` y el `INSERT` van en la
+      misma transacción con `registrarObligatorio`, igual que el #57. **No se provocó un fallo de la
+      bitácora**
+- [x] El permiso quedó decidido y documentado (§2.d) — **`diagnosticos/rechazar`**, nueva. No se reusó
+      `aprobar` porque aprobar y rechazar **no son la misma capacidad**. Asignada a `Administrador`,
+      `Supervisor` y **`Recepcionista`** —quien habla con el cliente—. `qa_mecanico` y `qa_operador` →
+      403
+- [~] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios — `diagnosticosLocal` replica el
+      motivo obligatorio, los dos estados de §2.d y el registro. **No puede replicar** la atomicidad ni
+      el usuario real. 76 tablas, tsc y lint limpios
 
 ---
 

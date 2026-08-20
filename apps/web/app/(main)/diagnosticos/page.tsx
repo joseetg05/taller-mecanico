@@ -38,6 +38,9 @@ import {
     MENSAJE_APROBACION_FALLIDA,
     MENSAJE_APROBADO,
     MENSAJE_ESTADO_ACTUALIZADO,
+    MENSAJE_MOTIVO_DE_RECHAZO_REQUERIDO,
+    MENSAJE_RECHAZO_FALLIDO,
+    MENSAJE_RECHAZO_REGISTRADO,
     MENSAJE_ESTADO_FALLIDO,
     MENSAJE_SIN_DIAGNOSTICOS,
     SIN_HISTORIAL,
@@ -45,6 +48,7 @@ import {
     SIN_SERVICIOS,
     esAprobable,
     esEditable,
+    esRechazable,
     transicionesDe,
     costoEstimadoSugerido,
     severidadDeEstado
@@ -125,6 +129,18 @@ const DiagnosticosPage = () => {
      */
     const puedeAprobar = permisos.tiene('diagnosticos/aprobar');
     const [aprobando, setAprobando] = useState(false);
+
+    /**
+     * #58. `diagnosticos/rechazar` es una clave **nueva** que ese tiquete agregó: no se reusó
+     * `aprobar` porque **aprobar y rechazar no son la misma capacidad** —la historia de usuario pone
+     * el rechazo en el Recepcionista y la aprobación en el Supervisor—.
+     */
+    const puedeRechazar = permisos.tiene('diagnosticos/rechazar');
+    const [rechazando, setRechazando] = useState(false);
+    /** El diagnóstico cuyo rechazo se está registrando, o `null`. */
+    const [rechazandoDe, setRechazandoDe] = useState<Diagnostico | null>(null);
+    const [motivoDeRechazo, setMotivoDeRechazo] = useState('');
+    const [errorMotivoDeRechazo, setErrorMotivoDeRechazo] = useState<string | null>(null);
 
     const mostrarError = (error: unknown, respaldo = MENSAJE_ERROR_INESPERADO) => {
         toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error, respaldo), life: 5000 });
@@ -451,6 +467,55 @@ const DiagnosticosPage = () => {
                 }
             }
         });
+    };
+
+    /**
+     * #58, criterios 1 a 5. **Un diálogo propio y no un `confirmDialog`**: el criterio 1 pide **el
+     * motivo** antes de continuar, y un diálogo de confirmación no tiene dónde escribirlo.
+     *
+     * Es la misma decisión que el #50 tomó con la cancelación de una cita.
+     */
+    const registrarRechazo = async () => {
+        if (!rechazandoDe) {
+            return;
+        }
+
+        const motivo = motivoDeRechazo.trim();
+
+        if (motivo.length < 5) {
+            setErrorMotivoDeRechazo(`${MENSAJE_MOTIVO_DE_RECHAZO_REQUERIDO} Debe tener al menos 5 caracteres.`);
+            return;
+        }
+
+        setErrorMotivoDeRechazo(null);
+        setRechazando(true);
+
+        try {
+            const rechazado = await diagnosticosService.registrarRechazo(rechazandoDe.id, motivo);
+
+            // Criterio 4: se refleja en la lista sin recargar.
+            setDiagnosticos((previos) => previos.map((item) => (item.id === rechazado.id ? rechazado : item)));
+            setDetalleDe((previo) => (previo && previo.id === rechazado.id ? rechazado : previo));
+
+            toast.current?.show({ severity: 'success', summary: MENSAJE_RECHAZO_REGISTRADO, detail: `Recepción ${rechazado.codigoRecepcion}`, life: 3000 });
+
+            setRechazandoDe(null);
+            await cargarHistorial(rechazado.id);
+        } catch (error) {
+            /*
+             * Criterio 5: **el estado original se mantiene**. El estado local sólo se toca con la
+             * respuesta correcta, y el diálogo sigue abierto con el motivo escrito.
+             */
+            mostrarError(error, MENSAJE_RECHAZO_FALLIDO);
+        } finally {
+            setRechazando(false);
+        }
+    };
+
+    const abrirRechazo = (diagnostico: Diagnostico) => {
+        setRechazandoDe(diagnostico);
+        setMotivoDeRechazo('');
+        setErrorMotivoDeRechazo(null);
     };
 
     /** Abre el detalle y trae su historial. */
@@ -966,6 +1031,26 @@ const DiagnosticosPage = () => {
                                                 onClick={() => confirmarAprobacion(detalleDe)}
                                             />
                                         )}
+
+                                        {/*
+                                          * #58. Desde `'Finalizado'` **y `'Aprobado'`**: el cliente
+                                          * puede cambiar de opinión después de aprobar. La API lo
+                                          * valida igual con 409.
+                                          */}
+                                        {puedeRechazar && esRechazable(detalleDe.estado) && (
+                                            <Button
+                                                label="Registrar rechazo"
+                                                icon="pi pi-times"
+                                                size="small"
+                                                severity="danger"
+                                                outlined
+                                                onClick={() => {
+                                                    const diagnostico = detalleDe;
+                                                    setDetalleDe(null);
+                                                    abrirRechazo(diagnostico);
+                                                }}
+                                            />
+                                        )}
                                     </div>
 
                                     {puedeModificar && (
@@ -1044,6 +1129,63 @@ const DiagnosticosPage = () => {
                                         />
                                     )}
                                 </div>
+                            </div>
+                        )}
+                    </Dialog>
+
+                    {/*
+                      * #58. Un diálogo propio y no un `confirmDialog`: el criterio 1 pide **el
+                      * motivo** antes de continuar, y una confirmación no tiene dónde escribirlo. Es
+                      * la misma decisión que el #50 tomó con la cancelación de una cita.
+                      */}
+                    <Dialog
+                        visible={rechazandoDe !== null}
+                        onHide={() => setRechazandoDe(null)}
+                        header="Registrar el rechazo del cliente"
+                        footer={
+                            <div className="flex justify-content-end gap-2">
+                                <Button label="Cancelar" severity="secondary" outlined onClick={() => setRechazandoDe(null)} disabled={rechazando} />
+                                <Button label="Registrar rechazo" icon="pi pi-times" severity="danger" onClick={registrarRechazo} loading={rechazando} />
+                            </div>
+                        }
+                        modal
+                        style={{ width: '34rem' }}
+                        breakpoints={{ '640px': '95vw' }}
+                        draggable={false}
+                    >
+                        {rechazandoDe && (
+                            <div className="flex flex-column gap-3 pt-2">
+                                <div className="flex align-items-center gap-2 flex-wrap">
+                                    <span className="font-medium">{rechazandoDe.codigoRecepcion}</span>
+                                    <Tag value={rechazandoDe.estado ?? '—'} severity={severidadDeEstado(rechazandoDe.estado)} />
+                                    <i className="pi pi-arrow-right text-500" />
+                                    <Tag value="Rechazado por el cliente" severity="danger" />
+                                </div>
+
+                                <div>
+                                    <label htmlFor="motivoDeRechazo" className="block mb-2">
+                                        Motivo indicado por el cliente *
+                                    </label>
+                                    <InputTextarea
+                                        id="motivoDeRechazo"
+                                        value={motivoDeRechazo}
+                                        maxLength={500}
+                                        rows={3}
+                                        onChange={(e) => setMotivoDeRechazo(e.target.value)}
+                                        className={classNames('w-full', { 'p-invalid': errorMotivoDeRechazo })}
+                                        autoResize
+                                        autoFocus
+                                    />
+                                    {errorMotivoDeRechazo && <small className="p-error block mt-1">{errorMotivoDeRechazo}</small>}
+                                    <small className="text-500 block mt-1">Queda en la bitácora con el usuario y la fecha. Es la única explicación de por qué el trabajo no se hizo.</small>
+                                </div>
+
+                                {/*
+                                  * Lo que el rechazo bloquea. Criterio 3: la regla la aplica el #60
+                                  * cuando alguien intenta cotizar, y decirlo acá es lo que hace que la
+                                  * decisión no sea a ciegas.
+                                  */}
+                                <Message severity="warn" className="w-full" text="Un diagnóstico rechazado no se puede cotizar ni volver a modificar." />
                             </div>
                         )}
                     </Dialog>

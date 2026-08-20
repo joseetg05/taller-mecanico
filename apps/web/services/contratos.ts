@@ -365,6 +365,18 @@ export interface DiagnosticosService {
      * estado.
      */
     aprobar(id: number): Promise<Diagnostico>;
+
+    /* --- #58 --- */
+
+    /**
+     * Registra el rechazo del cliente. **El motivo es obligatorio** (criterio 1): es lo único que
+     * este método agrega sobre un cambio de estado, y queda en la bitácora como la única explicación
+     * de por qué el trabajo no se hizo.
+     *
+     * Desde `'Finalizado'` o `'Aprobado'` —el cliente puede cambiar de opinión después de aprobar—.
+     * Es el único camino a `'Rechazado por el cliente'`.
+     */
+    registrarRechazo(id: number, motivo: string): Promise<Diagnostico>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */
