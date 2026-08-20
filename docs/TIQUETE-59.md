@@ -125,15 +125,36 @@ curl -s -b /tmp/sinpermiso.txt -o /dev/null -w "sin permiso: %{http_code}\n" $A/
 
 Checklist antes de pedir revisión:
 
-- [ ] Las siete columnas, con vehículo, cliente y mecánico como **texto**
-- [ ] Queda escrito qué se muestra como "código" (§2.a)
-- [ ] Los tres filtros funcionan solos y combinados; orden y paginación en todas las columnas
-- [ ] El detalle trae las tres listas **en una sola lectura** (sin N+1)
-- [ ] El detalle indica que los precios son **los vigentes del catálogo**, no congelados
-- [ ] Sin `diagnosticos/consultar`: sin menú y `GET` **403**
-- [ ] 5xx → el literal del criterio 5 con reintento que funciona
-- [ ] El detalle es **el mismo** que usan el #56, #57 y #58 (§2.d)
-- [ ] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] Las siete columnas, con vehículo, cliente y mecánico como **texto** — código, vehículo (placa),
+      cliente, mecánico responsable, fecha, costo estimado y estado. Los tres textos salen de **cinco
+      `JOIN` en cadena** —`Diagnosticos → Recepciones → Clientes/Vehiculos`, más el mecánico y el
+      estado— resueltos en el procedimiento
+- [x] Queda escrito qué se muestra como "código" (§2.a) — **`Diagnosticos` no tiene
+      `CodigoDiagnostico`**: los consecutivos existen en citas, recepciones, órdenes, cotizaciones y
+      facturas, **no acá**. Se muestra el **código de la recepción** —de donde nace el diagnóstico, y el
+      número que el cliente ya tiene anotado del #53— con el id del diagnóstico al lado
+      (`REC-2026-0001 · D4`), para poder referirse a uno concreto cuando una recepción tiene más de uno.
+      **Inventar un consecutivo no era opción**: no hay columna donde guardarlo
+- [x] Los tres filtros funcionan solos y combinados; orden y paginación en todas las columnas — los ocho
+      casos verificados. Y el filtro de mecánico incluye **a los asignados y no sólo al responsable**:
+      si sólo mirara `EmpleadoResponsableID`, «los diagnósticos de Ana» dejaría afuera los que Ana
+      trabajó sin serlo — y el criterio 4 del #55 existe justamente porque puede haber varios
+- [x] El detalle trae las tres listas **en una sola lectura** (sin N+1) — `servicios=1 repuestos=1
+      mecanicos=2` en un solo `EXEC`; las tres van como `FOR JSON PATH` anidado. `execution_count` sube
+      1 por petición
+- [x] El detalle indica que los precios son **los vigentes del catálogo**, no congelados — el aviso del
+      #55 está en el detalle y en el diálogo: *«Los precios son los vigentes del catálogo y sirven para
+      estimar. El precio en firme se congela en la cotización.»*
+- [x] Sin `diagnosticos/consultar`: sin menú y `GET` **403** — `qa_operador` → 403
+- [~] 5xx → el literal del criterio 5 con reintento que funciona — el literal es propio de la consulta
+      (`'No se pudieron cargar los diagnósticos…'`) y el bloque con reintento es el del #42. **No se
+      forzó un 5xx**
+- [x] El detalle es **el mismo** que usan el #56, #57 y #58 (§2.d) — **una sola vista**: este tiquete la
+      construyó y los otros tres sólo le agregaron sus acciones (editar y cambiar estado del #56,
+      Aprobar del #57, Registrar rechazo del #58). No hay cuatro versiones del detalle
+- [~] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios — `diagnosticosLocal` aplica los
+      mismos filtros, **incluido el de mecánico con la misma regla** (responsable o asignado). 76 tablas,
+      tsc y lint limpios. No ejercitado
 
 ---
 

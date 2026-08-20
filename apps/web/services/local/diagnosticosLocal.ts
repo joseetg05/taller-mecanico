@@ -35,6 +35,17 @@ export const diagnosticosLocal: DiagnosticosService = {
             resultado = resultado.filter((item) => (item.fechaHora ?? '') < filtros.hasta!);
         }
 
+        /*
+         * #59, criterio 2: **el responsable o cualquiera de los asignados**, igual que el
+         * procedimiento. Filtrar sólo por el responsable dejaría afuera los diagnósticos que el
+         * mecánico trabajó sin serlo.
+         */
+        if (filtros.empleadoId) {
+            resultado = resultado.filter(
+                (item) => item.empleadoResponsableId === filtros.empleadoId || item.mecanicos.some((mecanico) => mecanico.id === filtros.empleadoId)
+            );
+        }
+
         resultado.sort((a, b) => (b.fechaHora ?? '').localeCompare(a.fechaHora ?? ''));
 
         return demora(resultado);

@@ -1834,3 +1834,69 @@ rechazado ya no admite, los tres casos de `ValidarCotizable`, y los dos 403.
 
 Del navegador: el botón, **el diálogo del motivo** —que es lo propio de este tiquete—, y el modo mock.
 Tampoco se provocó un fallo de la bitácora para ver la atomicidad.
+
+---
+
+## #59 — Consultar diagnósticos
+
+Llegó casi hecho: el #55 construyó `sp_Diagnosticos_Listar` con sus cinco `JOIN` y sus tres listas, y el
+#56, el #57 y el #58 fueron agregando acciones a la misma pantalla. Lo propio fueron tres cosas.
+
+### 59.a El «código» del criterio 1 no existe **[decisión]**
+
+§2.a: **`Diagnosticos` no tiene `CodigoDiagnostico`.** Los consecutivos legibles existen en `Citas`,
+`Recepciones`, `OrdenesTrabajo`, `Cotizacion`, `Facturas` y `Ventas` — **no en diagnósticos**.
+
+Dos candidatos: el `DiagnosticoID` como identificador, o el código de la recepción.
+
+→ **El de la recepción**, con el id del diagnóstico al lado: `REC-2026-0001 · D4`.
+
+El porqué: la recepción es de donde nace el diagnóstico, y su código es **el número que el cliente ya
+tiene anotado** del #53 — si en el mostrador alguien pregunta por su diagnóstico, va a decir el de la
+recepción. El `D4` está para poder referirse a uno concreto cuando una recepción tiene más de uno, que es
+posible (un diagnóstico rechazado y otro nuevo sobre el mismo ingreso).
+
+**Inventar un consecutivo nuevo no era opción**: el patrón del #49 necesita una columna donde guardarlo,
+y no la hay. Si se quisiera uno de verdad, es una columna más para pedirle al dueño del esquema.
+
+### 59.b El filtro de mecánico incluye a los asignados, no sólo al responsable **[decisión]**
+
+El criterio 2 pide filtrar «por mecánico». La lectura fácil es `EmpleadoResponsableID = @EmpleadoID`.
+
+**Está mal**, y el propio módulo lo dice: el criterio 4 del #55 existe porque **un diagnóstico puede
+tener varios mecánicos**. Filtrar sólo por el responsable dejaría afuera los diagnósticos que un mecánico
+trabajó sin ser el responsable — y «los diagnósticos de Ana» tiene que incluirlos.
+
+→ El filtro es `responsable = @EmpleadoID OR EXISTS (… MecanicosXDiagnosticos …)`. Verificado con los dos
+casos: el mecánico responsable y el asignado devuelven los mismos dos diagnósticos.
+
+### 59.c Un solo detalle para cuatro tiquetes
+
+§2.d marcaba el riesgo: el criterio 3 describe la pantalla donde el #56 pone «editar» y «cambiar estado»,
+el #57 el botón «Aprobar» y el #58 «Registrar rechazo». **Cuatro tiquetes sobre la misma vista.**
+
+→ **Este tiquete es el dueño del detalle** —es el de consulta— y los otros tres sólo le agregaron sus
+acciones. No hay cuatro versiones.
+
+En la práctica lo hice al revés en el tiempo: el detalle nació en el #55 y los siguientes le fueron
+sumando. El resultado es el mismo —una sola vista— y es lo que el documento pedía evitar.
+
+### 59.d Los filtros van al servidor, como en el #52
+
+Segunda pantalla de la serie que filtra del lado del servidor, por la misma razón: **los diagnósticos
+crecen sin techo** y el criterio pide rango de fechas.
+
+Un detalle que cambia respecto de la agenda: **acá el rango va hacia atrás** («últimos 30 días») y no
+hacia adelante. Un diagnóstico es un hecho que ya pasó; una cita es algo que va a pasar. La convención
+cerrado-abierto es la misma.
+
+Y **el buscador de texto queda en el cliente**, igual que en el #52, para conservar el «sin acentos»
+gratis de PrimeReact que el #42 documentó.
+
+### 59.e Lo que quedó sin verificar **[no verificado]**
+
+La API: las siete columnas con su texto resuelto, los ocho casos de filtrado, el filtro de mecánico por
+las dos vías, el detalle sin N+1, el 404 y el 403.
+
+Del navegador: la barra de filtros dibujada, el orden y la paginación, el detalle completo, y el modo
+mock —que aplica los mismos filtros incluido el de mecánico con la misma regla—.

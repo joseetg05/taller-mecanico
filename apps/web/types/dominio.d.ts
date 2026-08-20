@@ -798,6 +798,12 @@ export interface FiltrosDeDiagnosticos {
     vehiculoId?: number;
     desde?: string;
     hasta?: string;
+    /**
+     * El mecánico (#59, criterio 2). Filtra por **el responsable o cualquiera de los asignados**: si
+     * sólo mirara al responsable, «los diagnósticos de Ana» dejaría afuera los que Ana trabajó sin ser
+     * la responsable — y el criterio 4 del #55 existe justamente porque puede haber varios.
+     */
+    empleadoId?: number;
 }
 
 /**

@@ -184,3 +184,35 @@ export const MENSAJE_MOTIVO_DE_RECHAZO_REQUERIDO = 'Debe indicar el motivo del r
 export const ESTADOS_RECHAZABLES = ['finalizado', 'aprobado'];
 
 export const esRechazable = (estado: string | null): boolean => ESTADOS_RECHAZABLES.includes((estado ?? '').toLowerCase());
+
+/* --- #59: consulta --- */
+
+/**
+ * El «código» del criterio 1 del #59.
+ *
+ * **`Diagnosticos` no tiene `CodigoDiagnostico`.** Los consecutivos legibles existen en citas,
+ * recepciones, órdenes, cotizaciones y facturas — **no en diagnósticos** (§2.a). Así que «código»
+ * tiene que ser otra cosa, y había dos candidatos: el `DiagnosticoID` mostrado como identificador, o
+ * **el código de la recepción**.
+ *
+ * Se eligió el de la recepción, porque es de donde nace el diagnóstico y es el número que el cliente
+ * ya tiene anotado del #53. El `DiagnosticoID` se muestra al lado, chico, para poder referirse a un
+ * diagnóstico concreto cuando una recepción tiene más de uno.
+ *
+ * **Inventar un consecutivo nuevo no era opción**: no hay columna donde guardarlo, y el patrón del
+ * #49 necesita una.
+ */
+export const codigoDeDiagnostico = (codigoRecepcion: string, id: number): string => `${codigoRecepcion} · D${id}`;
+
+/** Criterio 5 del #59. Con reintento en la pantalla, no en un toast. */
+export const MENSAJE_CONSULTA_FALLIDA = 'No se pudieron cargar los diagnósticos, intente nuevamente.';
+
+/** Los rangos que ofrece el filtro del criterio 2, con la misma convención que el #52. */
+export const RANGOS_DE_DIAGNOSTICOS = [
+    { clave: 'todo', etiqueta: 'Todas las fechas', dias: 0 },
+    { clave: 'semana', etiqueta: 'Últimos 7 días', dias: 7 },
+    { clave: 'mes', etiqueta: 'Últimos 30 días', dias: 30 },
+    { clave: 'trimestre', etiqueta: 'Últimos 90 días', dias: 90 }
+] as const;
+
+export type ClaveDeRangoDeDiagnosticos = (typeof RANGOS_DE_DIAGNOSTICOS)[number]['clave'];

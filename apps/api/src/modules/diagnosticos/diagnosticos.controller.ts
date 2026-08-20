@@ -26,14 +26,16 @@ export class DiagnosticosController {
         @Query('estadoDiagnosticoId') estadoDiagnosticoId?: string,
         @Query('vehiculoId') vehiculoId?: string,
         @Query('desde') desde?: string,
-        @Query('hasta') hasta?: string
+        @Query('hasta') hasta?: string,
+        @Query('empleadoId') empleadoId?: string
     ) {
         return this.diagnosticosService.listar({
             recepcionId: recepcionId ? Number(recepcionId) : undefined,
             estadoDiagnosticoId: estadoDiagnosticoId ? Number(estadoDiagnosticoId) : undefined,
             vehiculoId: vehiculoId ? Number(vehiculoId) : undefined,
             desde,
-            hasta
+            hasta,
+            empleadoId: empleadoId ? Number(empleadoId) : undefined
         });
     }
 

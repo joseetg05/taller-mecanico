@@ -15,6 +15,7 @@ import { InputText } from 'primereact/inputtext';
 import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
 import { MultiSelect } from 'primereact/multiselect';
+import { SelectButton } from 'primereact/selectbutton';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
@@ -23,6 +24,10 @@ import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_EXISTENCIA_INSUFICIENTE,
+    ClaveDeRangoDeDiagnosticos,
+    MENSAJE_CONSULTA_FALLIDA,
+    RANGOS_DE_DIAGNOSTICOS,
+    codigoDeDiagnostico,
     AVISO_PRECIOS_CORTO,
     AVISO_PRECIOS_VIGENTES,
     ESTADO_INICIAL,
@@ -80,6 +85,17 @@ const DiagnosticosPage = () => {
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
+
+    /* --- #59: los filtros del criterio 2, que van al servidor --- */
+
+    /**
+     * Como las citas (#52) y a diferencia de usuarios/roles/clientes/vehículos: los diagnósticos
+     * crecen sin techo y el criterio pide **rango de fechas**, que es justo el filtro que evita
+     * traerlos todos.
+     */
+    const [rango, setRango] = useState<ClaveDeRangoDeDiagnosticos>('todo');
+    const [estadoFiltrado, setEstadoFiltrado] = useState<number | null>(null);
+    const [empleadoFiltrado, setEmpleadoFiltrado] = useState<number | null>(null);
 
     const [recepciones, setRecepciones] = useState<Recepcion[]>([]);
     const [mecanicos, setMecanicos] = useState<OpcionDeCita[]>([]);
@@ -146,24 +162,56 @@ const DiagnosticosPage = () => {
         toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error, respaldo), life: 5000 });
     };
 
+    /**
+     * El rango elegido, como el par cerrado-abierto que el procedimiento espera. Misma convención que
+     * el #52: `>= desde`, `< hasta`.
+     *
+     * Acá el rango va **hacia atrás** —«últimos 30 días»— y no hacia adelante como en la agenda: un
+     * diagnóstico es un hecho que ya pasó, una cita es algo que va a pasar.
+     */
+    const rangoDeFechas = useMemo((): { desde?: string; hasta?: string } => {
+        const dias = RANGOS_DE_DIAGNOSTICOS.find((item) => item.clave === rango)?.dias ?? 0;
+
+        if (dias === 0) {
+            return {};
+        }
+
+        const hasta = new Date();
+        hasta.setHours(0, 0, 0, 0);
+        hasta.setDate(hasta.getDate() + 1);
+
+        const desde = new Date(hasta);
+        desde.setDate(desde.getDate() - dias);
+
+        return { desde: desde.toISOString(), hasta: hasta.toISOString() };
+    }, [rango]);
+
     const cargar = async () => {
         setCargando(true);
         setErrorDeCarga(null);
 
         try {
-            setDiagnosticos(await diagnosticosService.listar());
+            setDiagnosticos(
+                await diagnosticosService.listar({
+                    ...rangoDeFechas,
+                    estadoDiagnosticoId: estadoFiltrado ?? undefined,
+                    empleadoId: empleadoFiltrado ?? undefined
+                })
+            );
         } catch (error) {
             setDiagnosticos([]);
-            setErrorDeCarga(detalleDelFallo(error, MENSAJE_CARGA_FALLIDA));
+            // Criterio 5 del #59: el literal de la consulta.
+            setErrorDeCarga(detalleDelFallo(error, MENSAJE_CONSULTA_FALLIDA));
         } finally {
             setCargando(false);
         }
     };
 
+    /** Criterio 2: al cambiar cualquier filtro se recarga desde el servidor. */
     useEffect(() => {
         cargar();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [rango, estadoFiltrado, empleadoFiltrado]);
 
     /**
      * Las recepciones y los mecánicos, **en peticiones separadas**: piden permisos de módulos
@@ -173,19 +221,27 @@ const DiagnosticosPage = () => {
      * activos con especialidad, y duplicarla sería tener dos que se desincronizan.
      */
     useEffect(() => {
-        if (permisos.cargando || soloLectura) {
+        if (permisos.cargando) {
             return;
         }
 
-        recepcionesService
-            .listar()
-            .then(setRecepciones)
-            .catch(() => setRecepciones([]));
-
+        /*
+         * Los mecánicos se piden **siempre**, también en modo lectura: desde el #59 alimentan el
+         * filtro del criterio 2, que un usuario de sólo lectura tiene todo el derecho de usar. Es el
+         * mismo ajuste que el #46 hizo con los clientes y el #52 con los catálogos de citas.
+         */
         citasService
             .listarCatalogos()
             .then((catalogos) => setMecanicos(catalogos.mecanicos))
             .catch(() => setMecanicos([]));
+
+        // Las recepciones son sólo para el diálogo de alta.
+        if (!soloLectura) {
+            recepcionesService
+                .listar()
+                .then(setRecepciones)
+                .catch(() => setRecepciones([]));
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [permisos.cargando, soloLectura]);
 
@@ -549,18 +605,60 @@ const DiagnosticosPage = () => {
 
     const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_DIAGNOSTICOS;
 
+    /**
+     * Criterio 2 del #59: los tres filtros. Van **al servidor**; el buscador de texto queda en el
+     * cliente para conservar el «sin acentos» gratis de PrimeReact (#42).
+     */
     const encabezado = (
-        <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
-            <div className="flex align-items-center gap-2">
-                <h5 className="m-0">Diagnósticos</h5>
-                {soloLectura && !permisos.cargando && <Tag value="Solo lectura" severity="info" icon="pi pi-eye" />}
+        <div className="flex flex-column gap-3">
+            <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
+                <div className="flex align-items-center gap-2">
+                    <h5 className="m-0">Diagnósticos</h5>
+                    {soloLectura && !permisos.cargando && <Tag value="Solo lectura" severity="info" icon="pi pi-eye" />}
+                </div>
+                {!soloLectura && <Button label="Nuevo diagnóstico" icon="pi pi-plus" onClick={abrirNuevo} />}
             </div>
-            <div className="flex gap-2">
+
+            <div className="flex flex-wrap gap-2 align-items-center">
+                <SelectButton
+                    value={rango}
+                    options={RANGOS_DE_DIAGNOSTICOS.map((item) => ({ label: item.etiqueta, value: item.clave }))}
+                    onChange={(e) => e.value && setRango(e.value as ClaveDeRangoDeDiagnosticos)}
+                    allowEmpty={false}
+                />
+
+                {/* `showClear` es la única forma de volver a «todos» sin recargar la página. */}
+                <Dropdown
+                    value={estadoFiltrado}
+                    options={CATALOGOS_DE_DIAGNOSTICOS.estados}
+                    optionLabel="nombre"
+                    optionValue="id"
+                    showClear
+                    placeholder="Todos los estados"
+                    onChange={(e) => setEstadoFiltrado((e.value as number) ?? null)}
+                    className="w-full sm:w-14rem"
+                />
+
+                <Dropdown
+                    value={empleadoFiltrado}
+                    options={mecanicos}
+                    optionLabel="nombre"
+                    optionValue="id"
+                    filter
+                    showClear
+                    placeholder="Todos los mecánicos"
+                    onChange={(e) => setEmpleadoFiltrado((e.value as number) ?? null)}
+                    className="w-full sm:w-14rem"
+                />
+
                 <span className="p-input-icon-left">
                     <i className="pi pi-search" />
                     <InputText value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder="Buscar..." />
                 </span>
-                {!soloLectura && <Button label="Nuevo diagnóstico" icon="pi pi-plus" onClick={abrirNuevo} />}
+
+                <span className="text-500 text-sm ml-auto">
+                    {diagnosticos.length} {diagnosticos.length === 1 ? 'diagnóstico' : 'diagnósticos'}
+                </span>
             </div>
         </div>
     );
@@ -603,7 +701,21 @@ const DiagnosticosPage = () => {
                         onSelectionChange={(e) => abrirDetalle(e.value as Diagnostico)}
                     >
                         <Column field="fechaHora" header="Fecha" sortable style={{ width: '13rem' }} body={(d: Diagnostico) => enFechaHora(d.fechaHora)} />
-                        <Column field="codigoRecepcion" header="Recepción" sortable style={{ width: '11rem' }} />
+                        {/*
+                          * Criterio 1: «código». **`Diagnosticos` no tiene `CodigoDiagnostico`** — los
+                          * consecutivos existen en citas, recepciones, órdenes, cotizaciones y
+                          * facturas, no acá. Así que el código visible es el de la **recepción** —de
+                          * donde nace el diagnóstico y el número que el cliente ya tiene anotado— con
+                          * el id del diagnóstico al lado, para poder referirse a uno concreto cuando
+                          * una recepción tiene más de uno.
+                          */}
+                        <Column
+                            field="codigoRecepcion"
+                            header="Código"
+                            sortable
+                            style={{ width: '13rem' }}
+                            body={(d: Diagnostico) => codigoDeDiagnostico(d.codigoRecepcion, d.id)}
+                        />
                         <Column field="clienteNombre" header="Cliente" sortable />
                         <Column header="Vehículo" sortable sortField="placa" body={(d: Diagnostico) => `${d.placa}${d.marca ? ` — ${d.marca} ${d.modelo ?? ''}`.trimEnd() : ''}`} />
                         <Column field="problemasEncontrados" header="Problema encontrado" body={(d: Diagnostico) => <span className="text-overflow-ellipsis">{d.problemasEncontrados ?? '—'}</span>} />

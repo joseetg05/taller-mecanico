@@ -112,6 +112,12 @@ export interface FiltrosDeDiagnosticos {
     vehiculoId?: number;
     desde?: string;
     hasta?: string;
+    /**
+     * El mecánico (#59, criterio 2). Filtra por **el responsable o cualquiera de los asignados**: si
+     * sólo mirara al responsable, «los diagnósticos de Ana» dejaría afuera los que Ana trabajó sin
+     * ser la responsable.
+     */
+    empleadoId?: number;
 }
 
 interface FilaDiagnostico {
@@ -213,20 +219,25 @@ export class DiagnosticosService {
 
     /** La lista, con los filtros que el #59 necesita. Las tres listas vienen anidadas. */
     async listar(filtros: FiltrosDeDiagnosticos = {}): Promise<DiagnosticoRespuesta[]> {
-        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_Listar @0, @1, @2, @3, @4, @5', [
+        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_Listar @0, @1, @2, @3, @4, @5, @6', [
             null,
             filtros.recepcionId ?? null,
             filtros.estadoDiagnosticoId ?? null,
             filtros.vehiculoId ?? null,
             filtros.desde ?? null,
-            filtros.hasta ?? null
+            filtros.hasta ?? null,
+            filtros.empleadoId ?? null
         ]);
 
         return filas.map((fila) => this.deFila(fila));
     }
 
+    /**
+     * El detalle (#59, criterios 3 y 6), por `sp_Diagnosticos_Obtener` — que **delega** en
+     * `sp_Diagnosticos_Listar`: una sola consulta con sus cinco `JOIN` y sus tres listas.
+     */
     async obtener(id: number): Promise<DiagnosticoRespuesta> {
-        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_Listar @0', [id]);
+        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_Obtener @0', [id]);
 
         if (filas.length === 0) {
             throw new NotFoundException(MENSAJE_DIAGNOSTICO_INEXISTENTE);
