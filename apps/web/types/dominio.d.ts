@@ -444,3 +444,88 @@ export interface CambiosDeElemento {
     /** Mover un modelo a otra marca. La unicidad se revalida en la de destino. */
     marcaId?: number;
 }
+
+/* ------------------------------------------------------------------
+   Citas (#49 a #52). Tabla `Citas`.
+
+   Cada referencia viaja **dos veces**: el `...Id` para el desplegable
+   al editar y el texto para la grilla y la agenda. Sin los textos, la
+   agenda resolvería seis nombres por cita.
+   ------------------------------------------------------------------ */
+
+export interface Cita {
+    id: number;
+    /**
+     * El consecutivo legible (RF-074), tipo `CIT-2026-0001`. **Lo genera el procedimiento**
+     * dentro de su transacción: calcularlo en el front o en la API haría que dos altas
+     * simultáneas sacaran el mismo número.
+     */
+    codigo: string;
+    clienteId: number;
+    clienteNombre: string;
+    vehiculoId: number;
+    placa: string;
+    marca: string | null;
+    modelo: string | null;
+    servicioId: number;
+    servicio: string | null;
+    /** «Mecánico o área asignada» del criterio 1. */
+    empleadoAsignadoId: number;
+    empleadoNombre: string | null;
+    especialidad: string | null;
+    /** ISO 8601 con `Z`. */
+    fechaHora: string | null;
+    /**
+     * Admite NULL en la tabla pero **la API la exige** (§2.d del #49): el #51 la necesita para
+     * calcular solapamientos, y con `NULL` no puede validar nada.
+     */
+    duracionEstimadaMin: number | null;
+    estadoCitaId: number;
+    estado: string | null;
+    observaciones: string | null;
+}
+
+/**
+ * Lo que viaja al crear. **Sin `codigo` ni `estadoCitaId`**: el criterio 4 dice que la cita
+ * nace en `'Programada'` con su consecutivo, y los dos los pone el procedimiento. Mandarlos
+ * responde 400.
+ */
+export interface CitaNueva {
+    clienteId: number;
+    vehiculoId: number;
+    servicioId: number;
+    empleadoAsignadoId: number;
+    fechaHora: string;
+    duracionEstimadaMin: number;
+    observaciones?: string | null;
+}
+
+/** Una opción de desplegable del diálogo de citas. */
+export interface OpcionDeCita {
+    id: number;
+    nombre: string;
+    activo: boolean;
+    /** Sólo servicios. */
+    precioBase?: number;
+    /** Sólo mecánicos. */
+    especialidad?: string | null;
+}
+
+/**
+ * Los tres desplegables **propios** del módulo. Clientes y vehículos no están acá: los sirven
+ * sus módulos, y el criterio 2 pide los vehículos *después* de elegir el cliente.
+ */
+export interface CatalogosDeCitas {
+    servicios: OpcionDeCita[];
+    mecanicos: OpcionDeCita[];
+    estados: OpcionDeCita[];
+}
+
+/** Los filtros de la agenda (#52). Todos opcionales; el rango es cerrado-abierto. */
+export interface FiltrosDeCitas {
+    desde?: string;
+    hasta?: string;
+    empleadoId?: number;
+    estadoCitaId?: number;
+    clienteId?: number;
+}

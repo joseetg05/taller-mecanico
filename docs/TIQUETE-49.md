@@ -151,15 +151,34 @@ curl -s -b $C -X POST $A/citas -H 'Content-Type: application/json' \
 
 Checklist antes de pedir revisión:
 
-- [ ] Los estados de cita, los servicios y los mecánicos existen (§2.b)
-- [ ] Alta válida → `'Cita registrada correctamente.'`, estado **Programada** y **código único**
-- [ ] Dos altas seguidas no repiten el código (probar dos peticiones casi simultáneas)
-- [ ] El desplegable de vehículos muestra **sólo los del cliente elegido**, y sólo activos
-- [ ] La API rechaza un vehículo que no pertenece al cliente, aunque venga por `curl`
-- [ ] Sin cliente, vehículo, fecha u hora, o servicio → `'Debe completar los campos obligatorios.'`
-- [ ] 5xx → `'No se pudo registrar la cita, intente nuevamente.'` con el diálogo abierto
-- [ ] Sin `citas/registrar`: sin botón y `POST` 403
-- [ ] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] Los estados de cita, los servicios y los mecánicos existen (§2.b) — sembrados por
+      `sp_Citas_SembrarEstados` (los **seis** del #50, no sólo el que este tiquete necesita) y
+      `sp_Citas_SembrarServiciosYMecanicos` (6 servicios, 3 mecánicos **con especialidad**, más el
+      impuesto y las categorías que `Servicios` arrastra). Las dos son idempotentes: correrlas dos
+      veces dio los mismos números
+- [x] Alta válida → `'Cita registrada correctamente.'`, estado **Programada** y **código único** —
+      201 con `codigo: 'CIT-2026-0005'`, `estado: 'Programada'`. Ni el código ni el estado viajan en
+      el DTO: mandarlos responde 400 `'property estadoCitaId should not exist'`
+- [x] Dos altas seguidas no repiten el código (probar dos peticiones casi simultáneas) — **seis
+      peticiones en paralelo** dieron `0006` a `0011`, seis códigos distintos y sin huecos. En la
+      base: `total=12 distintos=12`. Es el `WITH (UPDLOCK, HOLDLOCK)` dentro de la transacción; sin
+      el candado las seis habrían leído el mismo máximo
+- [~] El desplegable de vehículos muestra **sólo los del cliente elegido**, y sólo activos — se pide
+      con `GET /vehiculos?clienteId=` (el filtro que el #46 dejó servido) y se filtra por `activo`;
+      cambiar de cliente limpia el vehículo elegido. **El desplegable no se probó en el navegador**
+- [x] La API rechaza un vehículo que no pertenece al cliente, aunque venga por `curl` — 400 `'El
+      vehículo seleccionado no pertenece al cliente elegido.'` **Ninguna llave foránea lo impone**:
+      las dos columnas son válidas por separado, igual que el par marca/modelo del #44
+- [x] Sin cliente, vehículo, fecha u hora, o servicio → `'Debe completar los campos obligatorios.'` —
+      el literal exacto, con `message:` explícito en el DTO (la lección del #44). Con el cuerpo vacío
+      son seis avisos y `pedir()` los deduplica
+- [~] 5xx → `'No se pudo registrar la cita, intente nuevamente.'` con el diálogo abierto — el literal
+      está separado del de la carga y el diálogo no se cierra en el `catch`; **no se forzó un 5xx**
+- [x] Sin `citas/registrar`: sin botón y `POST` 403 — `qa_operador`: POST **403**, GET **403** (no
+      tiene ninguna clave de `citas`). Las cuatro claves `citas/*` **ya existían** en el catálogo
+- [~] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios — `citasLocal` replica los
+      cinco obligatorios, el cliente y el vehículo activos, la regla de negocio 2, **y el consecutivo
+      con la misma regla** (contador por año). 76 tablas, tsc y lint limpios. No ejercitado
 
 ---
 
