@@ -1,6 +1,6 @@
 /* ============================================================
    Procedimientos almacenados de `Usuarios` y de la relación
-   `RolesXUsuarios` (#25, #24, #26, #28, #29 y #30)
+   `RolesXUsuarios` (#25, #24, #26, #28, #29, #30 y #34)
 
    El guard global de la API resuelve los permisos del usuario en
    CADA petición con `sp_Permisos_ListarPorUsuario`, y registra en
@@ -866,5 +866,142 @@ BEGIN
     WHERE LOWER(u.NombreUsuario) = LOWER(@Identificador)
        OR LOWER(ISNULL(u.Correo, '')) = LOWER(@Identificador)
     ORDER BY CoincidePorNombre DESC, u.UsuarioID ASC;
+END;
+GO
+
+/* ============================================================
+   Lecturas públicas de usuarios (#34)
+
+   Hasta la #33 estas dos lecturas las hacía el repositorio de
+   TypeORM: la regla del proyecto prohíbe que el ORM emita INSERT,
+   UPDATE y DELETE, no que lea. El criterio 6 de la #34 va más allá
+   y pide que también estas dos pasen por procedimiento, así que
+   `Usuarios` queda parejo: todo lo que toca la tabla está acá.
+
+   Las dos devuelven la MISMA forma —una fila por usuario, con el
+   nombre del empleado, el último acceso y los roles— porque la API
+   las mapea con una sola función (`aRespuesta`). Si una cambia,
+   cambian las dos.
+
+   Los roles viajan como JSON en la columna `RolesJson`, no como
+   CSV ni como segundo recordset:
+
+     - Un CSV se rompe si el nombre de un rol trae una coma, y hay
+       que inventar un separador que «seguro» no aparezca.
+     - Un segundo recordset no sirve: el driver entrega sólo el
+       primero a `query()`, así que la API no lo vería.
+     - `FOR JSON PATH` escapa lo que haga falta y llega listo para
+       `JSON.parse`. Va como subconsulta correlacionada, que el
+       motor resuelve en la MISMA consulta: `sp_Usuarios_Listar` es
+       una sola lectura para N usuarios, no una por usuario (trampa
+       2 del tiquete).
+
+   Ninguna de las dos devuelve `ContraseniaHash`, `Sal`,
+   `IntentosFallidos` ni `BloqueadoHasta`. Esas columnas son de
+   `sp_Usuarios_ObtenerPorNombreOCorreo` (#26/#30), que es el único
+   punto del sistema que las necesita: acá se enumeran las columnas
+   una por una en vez de un `SELECT *` justamente para que agregar
+   una columna sensible a la tabla no la publique sin que nadie lo
+   decida (trampa 3).
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Usuarios_Listar
+   Todos los usuarios, en el orden en que los muestra la grilla al
+   abrirse.
+
+   `ORDER BY UsuarioID ASC` es el mismo orden que traía el
+   repositorio: la grilla ordena y pagina en el cliente, así que
+   cambiar el orden base cambiaría lo que se ve al entrar sin que
+   nadie lo haya pedido.
+
+   No recibe filtros. El buscador es del cliente (criterio 2, que
+   se cumple con el filtro global de PrimeReact) y moverlo acá
+   haría que «sin acentos» dependiera del collation de la base.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Usuarios_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Usuarios_Listar;
+GO
+
+CREATE PROCEDURE dbo.sp_Usuarios_Listar
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        u.UsuarioID,
+        u.NombreUsuario,
+        u.Correo,
+        u.EmpleadoID,
+        -- `Usuarios` no tiene columna de nombre desde la #147: sale de `Empleados`.
+        -- INNER y no LEFT porque `EmpleadoID` es NOT NULL con llave foránea.
+        e.Nombre AS NombreEmpleado,
+        u.Estado,
+        -- Sin formatear: el contrato con el front es ISO con `Z`, y de la zona se
+        -- encarga el `useUTC: true` de la conexión (#31).
+        u.UltimoAcceso,
+        (
+            SELECT
+                r.RolID AS id,
+                r.Nombre AS nombre
+            FROM dbo.RolesXUsuarios AS rxu
+                INNER JOIN dbo.Roles AS r ON r.RolID = rxu.RolID
+            WHERE rxu.UsuarioID = u.UsuarioID
+            ORDER BY r.Nombre ASC
+            FOR JSON PATH
+        ) AS RolesJson
+    FROM dbo.Usuarios AS u
+        INNER JOIN dbo.Empleados AS e ON e.EmpleadoID = u.EmpleadoID
+    ORDER BY u.UsuarioID ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Usuarios_Obtener
+   Un usuario por identificador, con la misma forma que
+   `sp_Usuarios_Listar`.
+
+   El `THROW 50202` no es un detalle: la API lo traduce al 404
+   'El usuario no existe.', y de ese 404 dependen el alta, la
+   edición, el cambio de estado, el restablecimiento y la lectura
+   de la credencial. Devolver cero filas en vez de lanzar
+   convertiría ese 404 en un 500 (trampa 4).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Usuarios_Obtener', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Usuarios_Obtener;
+GO
+
+CREATE PROCEDURE dbo.sp_Usuarios_Obtener
+    @UsuarioID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID)
+    BEGIN
+        THROW 50202, 'El usuario no existe.', 1;
+    END
+
+    SELECT
+        u.UsuarioID,
+        u.NombreUsuario,
+        u.Correo,
+        u.EmpleadoID,
+        e.Nombre AS NombreEmpleado,
+        u.Estado,
+        u.UltimoAcceso,
+        (
+            SELECT
+                r.RolID AS id,
+                r.Nombre AS nombre
+            FROM dbo.RolesXUsuarios AS rxu
+                INNER JOIN dbo.Roles AS r ON r.RolID = rxu.RolID
+            WHERE rxu.UsuarioID = u.UsuarioID
+            ORDER BY r.Nombre ASC
+            FOR JSON PATH
+        ) AS RolesJson
+    FROM dbo.Usuarios AS u
+        INNER JOIN dbo.Empleados AS e ON e.EmpleadoID = u.EmpleadoID
+    WHERE u.UsuarioID = @UsuarioID;
 END;
 GO

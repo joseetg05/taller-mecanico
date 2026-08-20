@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
-import { Column } from 'primereact/column';
+import { Column, ColumnSortEvent } from 'primereact/column';
+import { FilterMatchMode } from 'primereact/api';
 import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
-import { DataTable } from 'primereact/datatable';
+import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
 import { InputSwitch } from 'primereact/inputswitch';
@@ -20,7 +21,7 @@ import { ErrorDeNegocio, ErrorHttp, empleadosService, rolesService, usuariosServ
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
 import { CONFIRMAR_RESTABLECIMIENTO, LARGO_MINIMO_CONTRASENIA, MENSAJE_LARGO_MINIMO_CONTRASENIA, mensajeContraseniaTemporal } from '../../../data/contrasenia';
-import { MENSAJE_ALTA_EXITOSA, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_GUARDADO_FALLIDO } from '../../../data/usuarios';
+import { MENSAJE_ALTA_EXITOSA, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CARGA_FALLIDA, MENSAJE_GUARDADO_FALLIDO } from '../../../data/usuarios';
 
 type Formulario = UsuarioNuevo;
 type Errores = Partial<Record<keyof Formulario, string>>;
@@ -50,12 +51,12 @@ const SIN_ROLES = 'Debe asignar al menos un rol al usuario.';
  * El modo mock lanza `ErrorDeNegocio` sin código HTTP y con los mismos mensajes que la
  * API, así que se muestran igual. Es el patrón de la #28 (`CambiarContraseniaDialog`).
  */
-function detalleDelFallo(excepcion: unknown): string {
+function detalleDelFallo(excepcion: unknown, respaldo: string = MENSAJE_GUARDADO_FALLIDO): string {
     if (excepcion instanceof ErrorHttp) {
-        return excepcion.estado < 500 ? excepcion.message : MENSAJE_GUARDADO_FALLIDO;
+        return excepcion.estado < 500 ? excepcion.message : respaldo;
     }
 
-    return excepcion instanceof ErrorDeNegocio ? excepcion.message : MENSAJE_GUARDADO_FALLIDO;
+    return excepcion instanceof ErrorDeNegocio ? excepcion.message : respaldo;
 }
 
 const UsuariosPage = () => {
@@ -63,6 +64,14 @@ const UsuariosPage = () => {
     const [roles, setRoles] = useState<Rol[]>([]);
     const [empleados, setEmpleados] = useState<Empleado[]>([]);
     const [cargando, setCargando] = useState(true);
+    /**
+     * Por qué falló la lectura de la lista (criterio 5 de la #34), o `null` si no falló.
+     *
+     * Es estado y no un toast a propósito: mientras esté puesto, la grilla muestra el
+     * mensaje con un botón que reintenta. Un toast se va solo y deja la pantalla vacía
+     * diciendo 'No hay usuarios cargados.' — que es mentira, y es la trampa 5.
+     */
+    const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
     const [filtro, setFiltro] = useState('');
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
@@ -106,11 +115,18 @@ const UsuariosPage = () => {
      */
     const cargarUsuarios = async () => {
         setCargando(true);
+        setErrorDeCarga(null);
 
         try {
             setUsuarios(await usuariosService.listar());
         } catch (error) {
-            mostrarError(error);
+            // Criterio 5 de la #34: el literal —o el mensaje que la API redactó para el
+            // usuario, si es un 4xx— en la grilla, con reintento. Un 5xx no muestra el
+            // texto interno del servidor. La lista se deja vacía en vez de conservar una
+            // copia vieja: mostrar datos de hace un rato como si fueran los actuales es
+            // peor que decir que no se pudo leer.
+            setUsuarios([]);
+            setErrorDeCarga(detalleDelFallo(error, MENSAJE_CARGA_FALLIDA));
         } finally {
             setCargando(false);
         }
@@ -399,6 +415,33 @@ const UsuariosPage = () => {
     /* --- render --- */
 
     /** Varios roles por usuario (RF-009): se muestran como chips, no como un solo nombre. */
+    /**
+     * El texto que se ve en la celda de Roles, y por el que se ordena (criterio 3 de la
+     * #34).
+     *
+     * `roles` es un arreglo, así que ordenar por él exige elegir un criterio. Se eligió
+     * **el texto que se muestra**, y no la cantidad de roles ni el primero alfabético,
+     * porque es lo único que la persona que hace clic en el encabezado puede ver: con
+     * cualquiera de los otros dos, dos filas idénticas en pantalla aparecerían separadas
+     * sin explicación. Como los nombres ya vienen ordenados de la API, esto agrupa además
+     * a los usuarios que tienen el mismo conjunto de roles.
+     *
+     * Los que no tienen ninguno quedan primeros al ordenar ascendente: su texto es vacío.
+     */
+    const textoDeRoles = (usuario: Usuario) => usuario.roles.map((rol) => rol.nombre).join(', ');
+
+    /**
+     * `sortFunction` y no `sortField`: no hay un campo plano por el que ordenar, y
+     * agregarle uno derivado a la entidad sólo para la grilla ensuciaría el contrato con
+     * la API. `localeCompare` para que los acentos ordenen como espera un lector en
+     * español.
+     */
+    const ordenarPorRoles = (evento: ColumnSortEvent) => {
+        const orden = evento.order ?? 1;
+
+        return [...((evento.data as Usuario[]) ?? [])].sort((a, b) => orden * textoDeRoles(a).localeCompare(textoDeRoles(b)));
+    };
+
     const columnaRoles = (usuario: Usuario) => {
         if (usuario.roles.length === 0) {
             return <span className="text-500">Sin roles</span>;
@@ -485,6 +528,25 @@ const UsuariosPage = () => {
         </div>
     );
 
+    /**
+     * El buscador (criterio 2 de la #34), como entrada `global` de `filters` y no con la
+     * prop `globalFilter`.
+     *
+     * No es cosmético: con `globalFilter` a secas y sin `filters`, `DataTable` llama a
+     * `getActiveFilters(undefined)` y la pantalla se cae con 'Cannot convert undefined or
+     * null to object' en cuanto se escribe la primera letra. Así que el buscador de esta
+     * grilla **no funcionaba**; pasar el filtro por `filters` es lo que lo arregla.
+     *
+     * `CONTAINS` es el `matchMode` que quita acentos y baja a minúsculas de los dos lados
+     * (`FilterService.contains` → `ObjectUtils.removeAccents`), que es la mitad del
+     * criterio que no hay que escribir: buscar 'mecanico' encuentra 'Mecánico'.
+     *
+     * `useMemo` es obligatorio: `DataTable` tiene un efecto con `[props.filters]` como
+     * dependencia, así que un objeto nuevo en cada render lo haría llamar a `setState` en
+     * cada render.
+     */
+    const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
+
     const claseCampo = (campo: keyof Formulario) => classNames('w-full', { 'p-invalid': errores[campo] });
     /** En modo lectura no hay nada obligatorio, así que el asterisco sobra. */
     const obligatorio = soloLectura ? '' : ' *';
@@ -506,24 +568,50 @@ const UsuariosPage = () => {
                     <Toast ref={toast} />
                     <ConfirmDialog />
 
+                    {/*
+                      * Criterio 5 de la #34: el mensaje vive en la pantalla —no en un toast
+                      * que se va— y trae con qué reintentar. Mientras esté, la grilla queda
+                      * vacía y lo dice: 'No hay usuarios cargados.' sería mentira.
+                      */}
+                    {errorDeCarga && (
+                        <Message
+                            severity="error"
+                            className="w-full mb-3"
+                            content={
+                                <div className="flex flex-wrap align-items-center justify-content-between gap-3 w-full">
+                                    <span>{errorDeCarga}</span>
+                                    <Button label="Reintentar" icon="pi pi-refresh" size="small" onClick={cargarUsuarios} loading={cargando} />
+                                </div>
+                            }
+                        />
+                    )}
+
                     <DataTable
                         value={usuarios}
                         loading={cargando || permisos.cargando}
                         dataKey="id"
                         header={encabezado}
-                        globalFilter={filtro}
+                        filters={filtros}
                         globalFilterFields={['usuario', 'nombre', 'correo']}
                         paginator
                         rows={10}
                         rowsPerPageOptions={[10, 25, 50]}
-                        emptyMessage="No hay usuarios cargados."
+                        emptyMessage={errorDeCarga ? 'No se pudo leer la lista de usuarios.' : 'No hay usuarios cargados.'}
                         responsiveLayout="scroll"
                     >
                         <Column field="usuario" header="Usuario" sortable />
                         {/* `Usuarios` no tiene columna de nombre: la API lo trae de `Empleados.Nombre`. */}
                         <Column field="nombre" header="Empleado" sortable />
                         <Column field="correo" header="Correo" sortable />
-                        <Column header="Roles" body={columnaRoles} />
+                        {/*
+                          * Ordenable por el texto de la celda; ver `textoDeRoles`.
+                          *
+                          * `field="roles"` hace falta aunque el orden lo resuelva
+                          * `sortFunction`: `DataTable` identifica la columna que se está
+                          * ordenando buscando la que tenga ese `field`, y sin él no encuentra
+                          * la `sortFunction` — el clic en el encabezado no haría nada.
+                          */}
+                        <Column field="roles" header="Roles" body={columnaRoles} sortable sortFunction={ordenarPorRoles} />
                         {/*
                           * Ordena por `ultimoAcceso` —el ISO real— y no por el texto que
                           * muestra `body`. Con el campo en `null`, el `nullSortOrder = 1`
