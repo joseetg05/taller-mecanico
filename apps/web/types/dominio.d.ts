@@ -558,3 +558,31 @@ export interface CambioDeEstadoDeCita {
     fechaHora?: string;
     motivo?: string;
 }
+
+/**
+ * Una cita que se solapa con el rango consultado (#51, criterio 2).
+ *
+ * El endpoint devuelve **filas y no un sí/no** porque el criterio pide indicar **con cuál**
+ * choca: un `boolean` no alcanza para eso.
+ */
+export interface ConflictoDeAgenda {
+    id: number;
+    codigo: string;
+    fechaHora: string | null;
+    duracionEstimadaMin: number;
+    estado: string;
+    clienteNombre: string;
+    placa: string;
+}
+
+/**
+ * La respuesta de la consulta de disponibilidad (#51).
+ *
+ * Es **comodidad, no la regla**: sirve para avisar antes de guardar. La regla la imponen los
+ * procedimientos de alta y de cambio de estado, que rechazan con 409 aunque nadie haya
+ * consultado esto — es el criterio 4, y no llamar a este endpoint no evade nada.
+ */
+export interface DisponibilidadDelMecanico {
+    disponible: boolean;
+    conflictos: ConflictoDeAgenda[];
+}

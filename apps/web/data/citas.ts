@@ -108,3 +108,22 @@ export const TRANSICIONES_PERMITIDAS: Record<string, string[]> = {
 };
 
 export const transicionesDe = (estado: string | null): string[] => TRANSICIONES_PERMITIDAS[(estado ?? '').toLowerCase()] ?? [];
+
+/* --- #51: disponibilidad del mecánico --- */
+
+/**
+ * Criterio 2 del #51, **literal exacto**. Lo redacta también `sp_Citas_ValidarDisponibilidad`,
+ * que lo manda seguido del detalle de con cuál cita choca — el criterio pide este texto, así que
+ * el detalle va **además** y no en lugar de.
+ */
+export const MENSAJE_MECANICO_OCUPADO = 'El mecánico ya tiene una cita asignada en ese horario.';
+
+/** Cuando la consulta de disponibilidad dice que el horario está libre. */
+export const MENSAJE_HORARIO_LIBRE = 'El mecánico está libre en ese horario.';
+
+/**
+ * Lo que el criterio 5 reconoce y hay que decir en la pantalla: **el esquema no tiene tabla de
+ * espacios ni áreas de trabajo**, así que la validación cubre sólo al mecánico. Sin este aviso,
+ * alguien puede creer que el sistema garantiza que hay una bahía libre.
+ */
+export const AVISO_SIN_ESPACIOS = 'Se valida solo la agenda del mecánico. El sistema no controla la disponibilidad de espacios o bahías.';

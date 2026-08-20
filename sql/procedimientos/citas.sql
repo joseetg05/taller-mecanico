@@ -282,6 +282,16 @@ BEGIN
         @ClienteID = @ClienteID, @VehiculoID = @VehiculoID, @ServicioID = @ServicioID,
         @EmpleadoAsignadoID = @EmpleadoAsignadoID, @EstadoCitaID = @EstadoProgramada;
 
+    /*
+     * Criterio 1 del #51: «cuando se **guarda** o reprograma». El #49 dejó el alta sin esta
+     * validación —era del #51— y acá se agrega: sin esto se puede crear una cita encima de
+     * otra del mismo mecánico y el criterio 4 (la regla en el servidor) quedaría a medias
+     * justo en la operación más común.
+     */
+    EXEC dbo.sp_Citas_ValidarDisponibilidad
+        @EmpleadoAsignadoID = @EmpleadoAsignadoID, @FechaHora = @FechaHora,
+        @DuracionEstimadaMin = @DuracionEstimadaMin, @CitaID = NULL;
+
     BEGIN TRANSACTION;
 
     /*
@@ -572,28 +582,131 @@ BEGIN
 END;
 GO
 
+/* ============================================================
+   DISPONIBILIDAD DEL MECÁNICO (#51)
+   ============================================================
+
+   El #50 necesitaba esto para su criterio 2 y lo dejó en su versión
+   mínima. **Este tiquete es el dueño** y lo reescribe con la forma
+   que su §2.b pide, que no es la obvia.
+
+   **No devuelve un sí/no: devuelve las citas que se solapan.** El
+   criterio 2 no pide sólo rechazar, pide **indicar con cuál choca**,
+   así que un `BIT` no alcanza. Por eso hay dos procedimientos:
+
+     sp_Citas_ListarConflictos      — las filas en conflicto (0..n)
+     sp_Citas_ValidarDisponibilidad — las consulta y lanza el 50608
+
+   El primero sirve además para que la pantalla pueda **avisar antes
+   de guardar**, que es comodidad; el segundo es la regla, y el
+   criterio 4 es explícito: la validación va **en el servidor**, no
+   sólo en el navegador. La prueba de aceptación de este tiquete es
+   un `curl`, no un clic.
+
+   Cinco decisiones, todas medidas:
+
+   1. **Solapamiento con intervalos abiertos.** Dos citas se pisan si
+      `inicioA < finB AND inicioB < finA`. Una que termina 10:00 y
+      otra que empieza 10:00 **no** se solapan — el borde importa y
+      es el error clásico de esta comparación.
+   2. **`ISNULL(DuracionEstimadaMin, 60)`.** El #49 hizo la duración
+      obligatoria en el DTO, pero **las filas viejas o cargadas a
+      mano pueden tener nulos** y sin esto no habría rango que
+      comparar. §2.a recomendaba las dos cosas juntas, y así está.
+   3. **Los estados que no ocupan se comparan por NOMBRE, no por id.**
+      Los ids salen del catálogo que siembra el #49 y dependen de en
+      qué orden se sembró.
+   4. **`'Reprogramada' SÍ ocupa.`** §2.c dejaba la pregunta abierta y
+      la respuesta depende de cómo el #50 la implementó: **el #50
+      actualiza `FechaHora` en la misma fila**, así que una cita
+      reprogramada está en su horario **nuevo** y ese horario está
+      ocupado de verdad. Si el #50 hubiera creado una cita nueva, la
+      vieja no debería ocupar.
+   5. **`@CitaID` excluye a la propia cita.** Al reprogramar, la cita
+      ya está en la base y se solaparía consigo misma. Es el mismo
+      patrón de «excluir al propio registro» de las unicidades del
+      #32, #40 y #44.
+
+   Lo que **no** valida, y el criterio 5 lo reconoce: **no hay tabla
+   de espacios ni áreas de trabajo en el esquema** —verificado—, así
+   que la disponibilidad cubre sólo al mecánico. Queda pendiente hasta
+   que esa tabla exista.
+   ============================================================ */
+
 /* ------------------------------------------------------------
-   sp_Citas_ValidarDisponibilidad  (#50 criterio 2, y **del #51**)
+   sp_Citas_ListarConflictos  (#51, criterios 1 a 3)
 
-   El criterio 2 del #50 pide «validar la disponibilidad del
-   mecánico» al reprogramar, y eso es literalmente el trabajo del
-   **#51**. Así que este procedimiento nace acá —sin él el criterio 2
-   del #50 quedaría a medias— con lo mínimo que ese criterio
-   necesita, y **el #51 es su dueño**: es el que le agrega el horario
-   del taller, los días no laborables y lo que su documento pida.
+   Las citas del mecánico que se solapan con el rango dado. Devuelve
+   filas, no un bit: el criterio 2 pide saber **con cuál** choca.
 
-   Lo mínimo es el solapamiento: dos citas del mismo mecánico se
-   pisan si `inicioA < finB` y `inicioB < finA`. El fin sale de
-   `FechaHora + DuracionEstimadaMin`, que es la razón por la que el
-   #49 hizo obligatoria la duración: con `NULL` no hay intervalo que
-   comparar.
+   Cero filas significa que el horario está libre.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Citas_ListarConflictos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Citas_ListarConflictos;
+GO
 
-   **Las citas terminales no ocupan agenda.** Una cita cancelada o
-   con el cliente ausente no bloquea el horario — sería absurdo que
-   una cancelación siguiera reservando al mecánico.
+CREATE PROCEDURE dbo.sp_Citas_ListarConflictos
+    @EmpleadoAsignadoID  INT,
+    @FechaHora           DATETIME2,
+    @DuracionEstimadaMin INT = NULL,
+    /** La cita que se está reprogramando, para que no choque consigo misma. */
+    @CitaID              INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
 
-   `@CitaID` excluye a la propia cita: al reprogramar, la cita no se
-   solapa consigo misma.
+    IF @EmpleadoAsignadoID IS NULL OR @FechaHora IS NULL
+    BEGIN
+        /* Sin mecánico o sin fecha no hay nada que validar: se devuelve vacío. */
+        SELECT TOP 0 CitaID = 0, CodigoCita = CAST('' AS VARCHAR(20)), FechaHora = @FechaHora,
+                     DuracionEstimadaMin = 0, Estado = CAST('' AS VARCHAR(50)),
+                     ClienteNombre = CAST('' AS VARCHAR(150)), Placa = CAST('' AS VARCHAR(20));
+        RETURN;
+    END
+
+    DECLARE @Duracion INT = ISNULL(NULLIF(@DuracionEstimadaMin, 0), 60);
+    DECLARE @Fin DATETIME2 = DATEADD(MINUTE, @Duracion, @FechaHora);
+
+    SELECT
+        ci.CitaID,
+        ci.CodigoCita,
+        ci.FechaHora,
+        DuracionEstimadaMin = ISNULL(ci.DuracionEstimadaMin, 60),
+        Estado = ec.Nombre,
+        ClienteNombre = cl.Nombre,
+        v.Placa
+    FROM dbo.Citas ci
+    INNER JOIN dbo.EstadosCitas ec ON ec.EstadoCitaID = ci.EstadoCitaID
+    INNER JOIN dbo.Clientes     cl ON cl.ClienteID    = ci.ClienteID
+    INNER JOIN dbo.Vehiculos    v  ON v.VehiculoID    = ci.VehiculoID
+    WHERE ci.EmpleadoAsignadoID = @EmpleadoAsignadoID
+      AND (@CitaID IS NULL OR ci.CitaID <> @CitaID)
+      /*
+       * Criterio 3: 'Cancelada' y 'Cliente ausente' no ocupan. Por **nombre**, porque los ids
+       * dependen de en qué orden se sembró el catálogo.
+       *
+       * 'Reprogramada' sí ocupa: el #50 mueve `FechaHora` en la misma fila, así que su horario
+       * es el nuevo y está ocupado de verdad.
+       */
+      AND LOWER(ec.Nombre) NOT IN ('cancelada', 'cliente ausente')
+      /* Intervalos abiertos: dos citas pegadas no se pisan. */
+      AND ci.FechaHora < @Fin
+      AND DATEADD(MINUTE, ISNULL(ci.DuracionEstimadaMin, 60), ci.FechaHora) > @FechaHora
+    ORDER BY ci.FechaHora ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Citas_ValidarDisponibilidad  (#51, criterio 6)
+
+   La regla. Consulta los conflictos y lanza el 50608 si hay alguno.
+
+   El mensaje lleva **el literal exacto del criterio 2 primero y
+   completo** —`'El mecánico ya tiene una cita asignada en ese
+   horario.'`— y el detalle de con cuál choca después. El criterio
+   pide ese texto, así que el detalle va **además**, no en lugar de:
+   quien busque el literal lo encuentra, y quien lea el mensaje sabe
+   qué cita mirar.
    ------------------------------------------------------------ */
 IF OBJECT_ID('dbo.sp_Citas_ValidarDisponibilidad', 'P') IS NOT NULL
     DROP PROCEDURE dbo.sp_Citas_ValidarDisponibilidad;
@@ -602,7 +715,7 @@ GO
 CREATE PROCEDURE dbo.sp_Citas_ValidarDisponibilidad
     @EmpleadoAsignadoID  INT,
     @FechaHora           DATETIME2,
-    @DuracionEstimadaMin INT,
+    @DuracionEstimadaMin INT = NULL,
     @CitaID              INT = NULL
 AS
 BEGIN
@@ -613,28 +726,41 @@ BEGIN
         RETURN;
     END
 
-    /* Sin duración no hay intervalo. Se toma una hora para no dejar el hueco sin validar. */
     DECLARE @Duracion INT = ISNULL(NULLIF(@DuracionEstimadaMin, 0), 60);
     DECLARE @Fin DATETIME2 = DATEADD(MINUTE, @Duracion, @FechaHora);
 
+    /*
+     * La misma consulta que `sp_Citas_ListarConflictos`, resumida al primer conflicto. No se
+     * llama al otro procedimiento porque `EXEC` devolvería su recordset al cliente en vez de
+     * dejarlo en una variable — y esta validación se llama **desde dentro** de
+     * `sp_Citas_Insertar` y `sp_Citas_Actualizar`, cuyo recordset es la fila creada.
+     *
+     * Es la única duplicación del archivo y está acá a propósito: la alternativa era una tabla
+     * temporal por cada alta.
+     */
     DECLARE @Choque VARCHAR(300) =
-        (SELECT TOP 1 CONCAT('El mecánico ya tiene la cita ', ci.CodigoCita, ' de ',
-                             FORMAT(ci.FechaHora, 'dd/MM/yyyy HH:mm'), ' a ',
+        (SELECT TOP 1 CONCAT('Choca con ', ci.CodigoCita, ' (', cl.Nombre, ', ', v.Placa, ') del ',
+                             FORMAT(ci.FechaHora, 'dd/MM/yyyy'), ' de ',
+                             FORMAT(ci.FechaHora, 'HH:mm'), ' a ',
                              FORMAT(DATEADD(MINUTE, ISNULL(ci.DuracionEstimadaMin, 60), ci.FechaHora), 'HH:mm'), '.')
          FROM dbo.Citas ci
          INNER JOIN dbo.EstadosCitas ec ON ec.EstadoCitaID = ci.EstadoCitaID
+         INNER JOIN dbo.Clientes     cl ON cl.ClienteID    = ci.ClienteID
+         INNER JOIN dbo.Vehiculos    v  ON v.VehiculoID    = ci.VehiculoID
          WHERE ci.EmpleadoAsignadoID = @EmpleadoAsignadoID
            AND (@CitaID IS NULL OR ci.CitaID <> @CitaID)
-           -- Las terminales no ocupan agenda.
            AND LOWER(ec.Nombre) NOT IN ('cancelada', 'cliente ausente')
-           -- Solapamiento de intervalos abiertos: pegadas no se pisan.
            AND ci.FechaHora < @Fin
            AND DATEADD(MINUTE, ISNULL(ci.DuracionEstimadaMin, 60), ci.FechaHora) > @FechaHora
          ORDER BY ci.FechaHora ASC);
 
     IF @Choque IS NOT NULL
     BEGIN
-        THROW 50608, @Choque, 1;
+        /* El literal del criterio 2 primero y completo; el detalle después. */
+        DECLARE @Mensaje VARCHAR(400) =
+            CONCAT('El mecánico ya tiene una cita asignada en ese horario. ', @Choque);
+
+        THROW 50608, @Mensaje, 1;
     END
 END;
 GO

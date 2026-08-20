@@ -16,9 +16,10 @@ import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
-import { CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, Cliente, Vehiculo } from '@/types';
+import { CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, Cliente, DisponibilidadDelMecanico, Vehiculo } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
+    AVISO_SIN_ESPACIOS,
     CONFIRMAR_CANCELACION,
     DURACION_MAXIMA,
     DURACION_POR_OMISION,
@@ -30,7 +31,9 @@ import {
     MENSAJE_CATALOGOS_FALLIDOS,
     MENSAJE_ESTADO_ACTUALIZADO,
     MENSAJE_ESTADO_FALLIDO,
+    MENSAJE_MECANICO_OCUPADO,
     MENSAJE_FECHA_REQUERIDA,
+    MENSAJE_HORARIO_LIBRE,
     MENSAJE_MOTIVO_REQUERIDO,
     MENSAJE_NO_SE_PUDO_LEER,
     MENSAJE_SIN_CITAS,
@@ -83,6 +86,18 @@ const CitasPage = () => {
     const [observaciones, setObservaciones] = useState('');
     const [errores, setErrores] = useState<Errores>({});
     const [guardando, setGuardando] = useState(false);
+
+    /**
+     * #51. El resultado de consultar la disponibilidad del mecánico, para **avisar antes de
+     * guardar**.
+     *
+     * Es comodidad, no la regla: la API rechaza el alta con 409 aunque esto no se haya
+     * consultado (criterio 4). Por eso el botón de guardar **no** se deshabilita cuando hay
+     * conflicto — el usuario puede intentarlo y recibir el rechazo real, y así la pantalla no
+     * puede quedar más restrictiva que el servidor por un aviso desactualizado.
+     */
+    const [disponibilidad, setDisponibilidad] = useState<DisponibilidadDelMecanico | null>(null);
+    const [consultandoDisponibilidad, setConsultandoDisponibilidad] = useState(false);
 
     /* --- #50: el cambio de estado --- */
 
@@ -177,6 +192,34 @@ const CitasPage = () => {
             .finally(() => setCargandoVehiculos(false));
     }, [clienteId]);
 
+    /**
+     * #51: consulta la disponibilidad cuando ya hay mecánico, fecha y duración.
+     *
+     * Se dispara al cambiar cualquiera de los tres, y **no bloquea el guardado**: sólo informa.
+     * Si la consulta falla, no se dice nada —el aviso es un extra— y el alta recibirá el 409 del
+     * servidor si corresponde.
+     */
+    useEffect(() => {
+        if (!empleadoAsignadoId || !fechaHora || !duracionEstimadaMin) {
+            setDisponibilidad(null);
+            return;
+        }
+
+        let vigente = true;
+        setConsultandoDisponibilidad(true);
+
+        citasService
+            .consultarDisponibilidad(empleadoAsignadoId, fechaHora.toISOString(), duracionEstimadaMin)
+            .then((leida) => vigente && setDisponibilidad(leida))
+            .catch(() => vigente && setDisponibilidad(null))
+            .finally(() => vigente && setConsultandoDisponibilidad(false));
+
+        // La bandera evita que una consulta lenta sobrescriba el resultado de una posterior.
+        return () => {
+            vigente = false;
+        };
+    }, [empleadoAsignadoId, fechaHora, duracionEstimadaMin]);
+
     /** Sólo clientes activos: la regla del #41. */
     const clientesDisponibles = useMemo(() => clientes.filter((cliente) => cliente.activo), [clientes]);
 
@@ -189,6 +232,7 @@ const CitasPage = () => {
         setDuracionEstimadaMin(DURACION_POR_OMISION);
         setObservaciones('');
         setErrores({});
+        setDisponibilidad(null);
         setDialogoVisible(true);
     };
 
@@ -618,6 +662,47 @@ const CitasPage = () => {
                                 />
                                 {error('empleadoAsignadoId')}
                             </div>
+
+                            {/*
+                              * #51. El aviso de disponibilidad: informa, **no bloquea**. La regla
+                              * la impone el servidor y el guardado recibe un 409 si hay conflicto
+                              * — deshabilitar el botón acá dejaría la pantalla más restrictiva
+                              * que la API por un aviso que puede estar desactualizado.
+                              *
+                              * Y dice lo que el criterio 5 reconoce: **no hay tabla de espacios**,
+                              * así que esto valida sólo la agenda del mecánico.
+                              */}
+                            {(consultandoDisponibilidad || disponibilidad) && (
+                                <div className="field col-12">
+                                    {consultandoDisponibilidad && (
+                                        <small className="text-500">
+                                            <i className="pi pi-spin pi-spinner mr-1" />
+                                            Verificando la agenda del mecánico...
+                                        </small>
+                                    )}
+
+                                    {!consultandoDisponibilidad && disponibilidad?.disponible && (
+                                        <Message severity="success" className="w-full" text={`${MENSAJE_HORARIO_LIBRE} ${AVISO_SIN_ESPACIOS}`} />
+                                    )}
+
+                                    {!consultandoDisponibilidad && disponibilidad && !disponibilidad.disponible && (
+                                        <Message
+                                            severity="warn"
+                                            className="w-full"
+                                            content={
+                                                <div className="flex flex-column gap-1">
+                                                    <span>{MENSAJE_MECANICO_OCUPADO}</span>
+                                                    {disponibilidad.conflictos.map((conflicto) => (
+                                                        <small key={conflicto.id}>
+                                                            {conflicto.codigo} — {conflicto.clienteNombre} ({conflicto.placa}), {enFechaHora(conflicto.fechaHora)}, {conflicto.duracionEstimadaMin} min ({conflicto.estado})
+                                                        </small>
+                                                    ))}
+                                                </div>
+                                            }
+                                        />
+                                    )}
+                                </div>
+                            )}
 
                             <div className="field col-12">
                                 <label htmlFor="observaciones">Observaciones</label>

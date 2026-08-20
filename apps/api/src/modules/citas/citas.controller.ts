@@ -35,6 +35,32 @@ export class CitasController {
         });
     }
 
+    /**
+     * Disponibilidad del mecánico (#51). Es una **consulta**, no la validación: sirve para que
+     * la pantalla avise antes de guardar.
+     *
+     * La regla la imponen `sp_Citas_Insertar` y `sp_Citas_CambiarEstado`, que rechazan con 409
+     * aunque nadie haya llamado a esto. Es el criterio 4: **la validación va en el servidor y no
+     * sólo en el navegador**, y no llamar a este endpoint no evade nada.
+     *
+     * `GET` y no `POST` porque no cambia nada: los parámetros van en la querystring.
+     */
+    @RequierePermiso('citas/consultar')
+    @Get('disponibilidad')
+    consultarDisponibilidad(
+        @Query('empleadoId') empleadoId: string,
+        @Query('fechaHora') fechaHora: string,
+        @Query('duracionEstimadaMin') duracionEstimadaMin?: string,
+        @Query('citaId') citaId?: string
+    ) {
+        return this.citasService.consultarDisponibilidad(
+            Number(empleadoId),
+            fechaHora,
+            duracionEstimadaMin ? Number(duracionEstimadaMin) : undefined,
+            citaId ? Number(citaId) : undefined
+        );
+    }
+
     /** Va antes de `:id` para que `'catalogos'` no lo tome como identificador. */
     @RequierePermiso('citas/consultar')
     @Get('catalogos')

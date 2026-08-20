@@ -159,19 +159,38 @@ curl -s -b $C -X POST $A/citas -H 'Content-Type: application/json' \
 
 Checklist antes de pedir revisión:
 
-- [ ] Dos citas del mismo mecánico que se solapan → `'El mecánico ya tiene una cita asignada en ese
-      horario.'` **y el detalle de con cuál choca**, sin guardar
-- [ ] Solapamiento parcial (empieza dentro de la otra) también se rechaza
-- [ ] **Bordes exactos no se solapan**: una termina 10:00 y otra empieza 10:00 se permite
-- [ ] Otro mecánico en el mismo horario se permite
-- [ ] Una cita **Cancelada** o **Cliente ausente** no bloquea el horario
-- [ ] Queda decidido y escrito si **Reprogramada** ocupa (§2.c)
-- [ ] **Reprogramar una cita no choca consigo misma** (`@CitaID` excluida)
-- [ ] La validación se dispara en el alta **y** en la reprogramación
-- [ ] Todo se verificó por `curl` (criterio 4)
-- [ ] Una cita con duración nula no rompe la validación (§2.a)
-- [ ] Queda escrito lo del criterio 5 (sin tabla de espacios)
-- [ ] `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] Dos citas del mismo mecánico que se solapan → `'El mecánico ya tiene una cita asignada en ese
+      horario.'` **y el detalle de con cuál choca**, sin guardar — 409 con el literal exacto primero y
+      completo, y después `'Choca con CIT-2026-0008 (Taller Hermanos S.A., ABC123) del 02/11/2026 de
+      09:00 a 10:00.'`
+- [x] Solapamiento parcial (empieza dentro de la otra) también se rechaza — los cuatro casos: 09:30
+      dentro de 09:00–10:00, 08:30–09:30 por delante, 09:00 exactamente encima, y 08:00 con 120 min
+      que **envuelve** a la otra
+- [x] **Bordes exactos no se solapan**: una termina 10:00 y otra empieza 10:00 se permite — verificado
+      en los dos sentidos: 08:00–09:00 pegada al inicio → **disponible** y el alta devolvió 201
+- [x] Otro mecánico en el mismo horario se permite — mecánico 2005 a las 09:30 del 02/11 → 201
+- [x] Una cita **Cancelada** o **Cliente ausente** no bloquea el horario — puse `CIT-2026-0008` en cada
+      uno de los dos estados y desapareció de la lista de conflictos las dos veces. La comparación es
+      **por nombre**, no por id: los ids dependen de en qué orden se sembró el catálogo
+- [x] Queda decidido y escrito si **Reprogramada** ocupa (§2.c) — **sí ocupa**, y la razón está medida:
+      el #50 mueve `FechaHora` en la misma fila, así que una cita reprogramada está en su horario
+      **nuevo** y ese horario está ocupado de verdad. Verificado. Escrito en el procedimiento y en
+      `DUDAS` §51.b
+- [x] **Reprogramar una cita no choca consigo misma** (`@CitaID` excluida) — reprogramar
+      `CIT-2026-0009` a su propia hora: 200
+- [x] La validación se dispara en el alta **y** en la reprogramación — el #49 había dejado el alta sin
+      ella (era de este tiquete); se agregó a `sp_Citas_Insertar`. Las dos verificadas por `curl`: 409
+- [x] Todo se verificó por `curl` (criterio 4) — **todo**: la consulta, el alta y la reprogramación. La
+      regla vive en el procedimiento, así que no llamar al endpoint de disponibilidad no evade nada
+- [x] Una cita con duración nula no rompe la validación (§2.a) — puse `DuracionEstimadaMin = NULL` en
+      una cita a mano y la validación siguió funcionando: el `ISNULL(..., 60)` le asigna una hora y el
+      conflicto se detectó. Las dos salidas que §2.a recomendaba juntas están: obligatoria en el DTO
+      (#49) **y** `ISNULL` en el procedimiento, para las filas viejas
+- [x] Queda escrito lo del criterio 5 (sin tabla de espacios) — verificado que no existe, escrito en el
+      encabezado del procedimiento, y **dicho en la pantalla**: el aviso de disponibilidad aclara que
+      se valida sólo la agenda del mecánico
+- [x] `sys.tables` en **76**; `tsc` y `lint` limpios — y los siete `sp_Citas_*` con
+      `execution_count > 0`
 
 ---
 

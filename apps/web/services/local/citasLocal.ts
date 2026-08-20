@@ -2,7 +2,7 @@ import { CatalogosDeCitas, Cita, CitaNueva } from '@/types';
 import { CitasService, ErrorDeNegocio } from '../contratos';
 import { demora, leerClientes, leerVehiculos } from './almacen';
 import { CATALOGOS_DE_CITAS, CITAS_SEMILLA } from '../../data/citas-semilla';
-import { ESTADO_INICIAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CITA_INEXISTENTE, MENSAJE_FECHA_REQUERIDA, MENSAJE_MOTIVO_REQUERIDO, MENSAJE_NO_REPROGRAMABLE, esTerminal, transicionesDe } from '../../data/citas';
+import { ESTADO_INICIAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_MECANICO_OCUPADO, MENSAJE_CITA_INEXISTENTE, MENSAJE_FECHA_REQUERIDA, MENSAJE_MOTIVO_REQUERIDO, MENSAJE_NO_REPROGRAMABLE, esTerminal, transicionesDe } from '../../data/citas';
 
 /**
  * Citas en memoria del módulo. La semilla sale de `data/citas-semilla.ts`, armada con la misma
@@ -98,6 +98,12 @@ export const citasLocal: CitasService = {
         if (vehiculo.clienteId !== datos.clienteId) {
             throw new ErrorDeNegocio('El vehículo seleccionado no pertenece al cliente elegido.');
         }
+
+        /*
+         * Criterio 1 del #51: «cuando se **guarda** o reprograma». El #49 dejó el alta sin esta
+         * validación porque era del #51; acá se agrega, igual que en el procedimiento.
+         */
+        exigirDisponibilidad(datos.empleadoAsignadoId, datos.fechaHora, datos.duracionEstimadaMin);
 
         const servicio = CATALOGOS_DE_CITAS.servicios.find((item) => item.id === datos.servicioId);
         const mecanico = CATALOGOS_DE_CITAS.mecanicos.find((item) => item.id === datos.empleadoAsignadoId);
@@ -255,7 +261,49 @@ export const citasLocal: CitasService = {
         citas = citas.map((cita) => (cita.id === id ? cambiada : cita));
 
         return demora(cambiada);
+    },
+
+    async consultarDisponibilidad(empleadoId, fechaHora, duracionEstimadaMin, citaId) {
+        return demora(consultarDisponibilidadLocal(empleadoId, fechaHora, duracionEstimadaMin, citaId));
     }
+};
+
+/**
+ * Consulta de disponibilidad (#51). Devuelve **los conflictos**, no un sí/no, porque el criterio
+ * 2 pide indicar con cuál choca.
+ */
+export const consultarDisponibilidadLocal = (empleadoId: number, fechaHora: string, duracionEstimadaMin?: number, citaId?: number) => {
+    const inicio = new Date(fechaHora).getTime();
+    const fin = inicio + (duracionEstimadaMin ?? 60) * 60000;
+
+    const conflictos = citas
+        .filter((cita) => {
+            if (cita.id === citaId || cita.empleadoAsignadoId !== empleadoId || !cita.fechaHora) {
+                return false;
+            }
+
+            // Criterio 3: las terminales no ocupan.
+            if (esTerminal(cita.estado)) {
+                return false;
+            }
+
+            const otroInicio = new Date(cita.fechaHora).getTime();
+            const otroFin = otroInicio + (cita.duracionEstimadaMin ?? 60) * 60000;
+
+            // Intervalos abiertos: dos citas pegadas no se pisan.
+            return otroInicio < fin && otroFin > inicio;
+        })
+        .map((cita) => ({
+            id: cita.id,
+            codigo: cita.codigo,
+            fechaHora: cita.fechaHora,
+            duracionEstimadaMin: cita.duracionEstimadaMin ?? 60,
+            estado: cita.estado ?? '',
+            clienteNombre: cita.clienteNombre,
+            placa: cita.placa
+        }));
+
+    return { disponible: conflictos.length === 0, conflictos };
 };
 
 /**
@@ -287,7 +335,8 @@ function exigirDisponibilidad(empleadoId: number, fechaHora: string | null, dura
     if (choque) {
         const desde = new Date(choque.fechaHora!).toLocaleString('es-CR');
 
-        throw new ErrorDeNegocio(`El mecánico ya tiene la cita ${choque.codigo} de ${desde}.`);
+        /* El literal del criterio 2 del #51 primero y completo; el detalle después. */
+        throw new ErrorDeNegocio(`${MENSAJE_MECANICO_OCUPADO} Choca con ${choque.codigo} (${choque.clienteNombre}, ${choque.placa}) del ${desde}.`);
     }
 }
 
