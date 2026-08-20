@@ -586,3 +586,89 @@ export interface DisponibilidadDelMecanico {
     disponible: boolean;
     conflictos: ConflictoDeAgenda[];
 }
+
+/* ------------------------------------------------------------------
+   Recepciones (#53 y #54). Tabla `Recepciones` más sus dos listas.
+   ------------------------------------------------------------------ */
+
+/** Un accesorio entregado. **Texto libre**: no hay catálogo en el esquema. */
+export interface AccesorioDeRecepcion {
+    id: number;
+    descripcion: string;
+}
+
+/** Un daño visible. `zona` también es texto: no hay tabla de zonas. */
+export interface DanioDeRecepcion {
+    id: number;
+    descripcion: string;
+    zona: string | null;
+}
+
+/** Los doce campos del criterio 1, con el texto ya resuelto y las dos listas anidadas. */
+export interface Recepcion {
+    id: number;
+    /**
+     * El consecutivo legible (RF-074), tipo `REC-2026-0001`. **Lo genera el procedimiento** con
+     * el mismo patrón que el #49 dejó escrito: dentro de la transacción, con candado.
+     */
+    codigo: string;
+    clienteId: number;
+    clienteNombre: string;
+    vehiculoId: number;
+    placa: string;
+    marca: string | null;
+    modelo: string | null;
+    /** ISO 8601 con `Z`. */
+    fechaHoraIngreso: string | null;
+    /**
+     * **Esta columna es la serie histórica de kilometraje** que el #47 buscó: la ficha del
+     * vehículo se sobrescribe en cada recepción, y esto no.
+     */
+    kilometrajeActual: number | null;
+    /** «Nivel aproximado»: texto, no número. `'1/2'`, `'Reserva'`. */
+    nivelCombustible: string | null;
+    motivoVisita: string | null;
+    descripcionProblema: string | null;
+    empleadoRecibeId: number;
+    empleadoRecibeNombre: string | null;
+    fechaEstimadaEntrega: string | null;
+    observaciones: string | null;
+    accesorios: AccesorioDeRecepcion[];
+    danios: DanioDeRecepcion[];
+}
+
+/**
+ * Lo que viaja al crear. **Sin `codigo`**: lo genera el procedimiento (criterio 2).
+ *
+ * `kilometrajeConfirmado` es la marca del criterio 4: `true` significa «vi la advertencia y
+ * confirmo». Sin ella el criterio se cumpliría sólo si nadie llama a la API directo.
+ */
+export interface RecepcionNueva {
+    clienteId: number;
+    vehiculoId: number;
+    empleadoRecibeId: number;
+    kilometrajeActual: number;
+    fechaHoraIngreso?: string;
+    nivelCombustible?: string | null;
+    motivoVisita?: string | null;
+    descripcionProblema?: string | null;
+    fechaEstimadaEntrega?: string | null;
+    observaciones?: string | null;
+    accesorios?: { descripcion: string }[];
+    danios?: { descripcion: string; zona?: string }[];
+    kilometrajeConfirmado?: boolean;
+}
+
+/** El último kilometraje conocido, para poder advertir antes de guardar (criterio 4). */
+export interface UltimoKilometraje {
+    vehiculoId: number;
+    /** `null` si el vehículo nunca tuvo kilometraje: ahí no hay nada con qué comparar. */
+    ultimoKilometraje: number | null;
+}
+
+export interface FiltrosDeRecepciones {
+    clienteId?: number;
+    vehiculoId?: number;
+    desde?: string;
+    hasta?: string;
+}

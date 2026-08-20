@@ -1,4 +1,4 @@
-import { DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -267,6 +267,33 @@ export interface CitasService {
      * `citaId` excluye a la propia cita al reprogramar, o se solaparía consigo misma.
      */
     consultarDisponibilidad(empleadoId: number, fechaHora: string, duracionEstimadaMin?: number, citaId?: number): Promise<DisponibilidadDelMecanico>;
+}
+
+/**
+ * Recepciones (#53 y #54).
+ *
+ * **No hay `actualizar` ni `eliminar`**: una recepción es un hecho que ocurrió —el vehículo entró
+ * al taller— y ninguno de los dos tiquetes del módulo pide modificarla ni anularla. El #54 agrega
+ * las fotografías y la consulta.
+ */
+export interface RecepcionesService {
+    listar(filtros?: FiltrosDeRecepciones): Promise<Recepcion[]>;
+    obtener(id: number): Promise<Recepcion | null>;
+    /**
+     * Crea la recepción, sus accesorios, sus daños **y actualiza el kilometraje del vehículo**
+     * (criterio 5), todo en la misma transacción del procedimiento.
+     *
+     * Sin `codigo`: lo genera el procedimiento (criterio 2).
+     */
+    crear(datos: RecepcionNueva): Promise<Recepcion>;
+    /**
+     * El último kilometraje conocido del vehículo, para **advertir antes de guardar** (criterio 4).
+     *
+     * Es comodidad: la regla la impone el alta, que rechaza un kilometraje menor sin
+     * `kilometrajeConfirmado` aunque nadie consulte esto. Misma separación que el #51 con la
+     * disponibilidad.
+     */
+    ultimoKilometraje(vehiculoId: number): Promise<UltimoKilometraje>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */

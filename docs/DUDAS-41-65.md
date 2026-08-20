@@ -1251,3 +1251,102 @@ detalle, y el modo mock.
 
 Es el tiquete de la serie donde más pesa no haber abierto el navegador. Si vas a probar algo a mano,
 empezaría por acá.
+
+---
+
+## #53 — Registrar recepción
+
+### 53.a El criterio 4 es una advertencia, y eso necesita una marca explícita **[decisión]**
+
+§2.c: *«debe advertir … y permitir confirmar»*. **No es una validación que rechaza.** Y eso rompe el
+patrón de todo el resto del proyecto, donde el servidor rechaza y punto.
+
+La salida: `@KilometrajeConfirmado` / `kilometrajeConfirmado`. El procedimiento rechaza un kilometraje
+menor **sólo si viene sin confirmar**; con la marca sigue de largo.
+
+Por qué importa: sin la marca, el criterio se cumpliría sólo si nadie llama a la API directo, y este
+proyecto ya aprendió tres veces que eso no alcanza (#33, #36, #51). Con la marca, **la diferencia entre
+«el usuario aceptó el aviso» y «el aviso no se mostró» queda en la petición**.
+
+Detalle de HTTP: el rechazo es **409 y no 400**. Un 400 diría «arreglá el dato», y el dato puede estar
+perfecto — si el odómetro se cambió o se reinició, el valor menor es el correcto. Es un conflicto con el
+estado que el usuario puede aceptar.
+
+### 53.b El kilometraje del vehículo se actualiza **siempre con lo recibido** **[decisión]**
+
+§2.d dejaba la pregunta abierta: si el criterio 4 permite registrar uno menor, ¿el vehículo se actualiza
+igual o se conserva el mayor?
+
+→ **Se actualiza con lo recibido**, incluso si es menor. Es el dato de **este** ingreso, y si el
+odómetro se cambió o se reinició, el valor menor es el correcto. La serie histórica no se pierde:
+`Recepciones.KilometrajeActual` la conserva.
+
+Si preferís conservar el mayor, es un `CASE` en el `UPDATE` — pero entonces la ficha del vehículo diría
+un kilometraje que el vehículo no tiene.
+
+### 53.c El dato que el #47 buscaba estaba acá
+
+El #47 buscó una serie histórica de kilometraje y no encontró tabla dedicada.
+**`Recepciones.KilometrajeActual` es esa serie** — y el #47 ya la usa así, porque la encontré al
+implementarlo. Este tiquete es el que la llena.
+
+Está anotado en el encabezado del procedimiento y en la entidad, para que nadie «optimice» esa columna
+pensando que duplica la ficha del vehículo. **No la duplica: la ficha se sobrescribe y esto no.**
+
+### 53.d El consecutivo se reusó, no se reinventó
+
+Segundo de cinco. El #49 dejó el patrón escrito en `CONTEXTO-DESARROLLO.md` §4 y acá se aplicó igual con
+el prefijo `REC-`: dentro de la transacción, `WITH (UPDLOCK, HOLDLOCK)`, contador por año derivado de los
+códigos existentes.
+
+Verificado con cinco peticiones en paralelo: cinco códigos distintos, sin huecos. **La decisión del #49
+funciona en el segundo módulo sin cambios**, que era el punto de escribirla.
+
+### 53.e Los accesorios y los daños viajan como JSON, no una llamada por renglón **[decisión]**
+
+El criterio 6 pide **una transacción con `ROLLBACK` completo** sobre cuatro tablas. Si la API insertara
+los accesorios uno por uno llamando a `sp_RecepcionesAccesorios_Insertar`, un fallo en el tercero
+dejaría los dos primeros guardados — y no hay forma de que la API abra una transacción que abarque las
+cuatro llamadas sin manejarla ella, que es justo lo que el criterio pone en el procedimiento.
+
+→ Van como **JSON en un parámetro**, y el procedimiento los inserta con `OPENJSON` dentro de su
+transacción. Los dos procedimientos que el criterio 6 nombra **existen igual** —el #54 puede necesitar
+agregar un accesorio a una recepción ya creada— pero el alta no los usa.
+
+Lo verifiqué de la única forma que sirve: le pasé un JSON inválido, que revienta **después** del
+`INSERT` de la cabecera. Resultado: nada guardado, kilometraje sin mover, `@@TRANCOUNT` en 0.
+
+### 53.f Dos juegos de valores que son de la UI, no del esquema
+
+- **`NivelCombustible` es `varchar(20)`**, no un número ni una FK. El criterio 1 pide el «nivel
+  aproximado», así que las opciones (`Reserva`, `1/4`, `1/2`, `3/4`, `Lleno`) las define la pantalla. Se
+  ofrecen como desplegable y no como texto libre para que **la lista del #54 sea comparable**: con texto
+  libre, «1/2», «medio» y «Medio tanque» serían tres valores distintos para lo mismo.
+- **`ZonaVehiculo` también es texto.** Hay dieciséis zonas sugeridas, pero el desplegable queda
+  **`editable`**: encerrar a quien recibe el vehículo en una lista fija sería peor que dejarlo escribir,
+  y la tabla no lo impide.
+
+Si querés que alguno de los dos sea un catálogo de verdad, necesita tabla — y eso cambia el DDL.
+
+### 53.g Los permisos: dos claves, y ninguna de borrado **[decisión]**
+
+§2.e: el catálogo **no tenía ninguna clave de recepciones**. Cuarta vez en estas fases (#45, #47, #48).
+
+→ `recepciones/consultar` y `recepciones/registrar`, asignadas a los roles que ya tienen
+`citas/registrar` —los que atienden el mostrador—. Medido, no supuesto.
+
+**No hay `desactivar` ni `eliminar`, a propósito**: una recepción es un hecho que ocurrió —el vehículo
+entró al taller— y ninguno de los dos tiquetes del módulo pide anularla. Si algún día hace falta, será
+una **anulación con motivo** y no un borrado, y tendrá su propia clave. Por eso el contrato del servicio
+tampoco tiene `actualizar` ni `eliminar`.
+
+### 53.h Lo que quedó sin verificar **[no verificado]**
+
+La API completa: el alta con las tres tablas, el descarte de renglones vacíos, el consecutivo bajo
+concurrencia, **el `ROLLBACK` forzado**, la actualización del kilometraje en los dos sentidos, el
+criterio 4 sin y con confirmación, los cuatro obligatorios, el `0` km, el vehículo de otro cliente y el
+rechazo de `codigo`.
+
+Del navegador: el diálogo con sus doce campos, **los dos sub-formularios de accesorios y daños** —que es
+un patrón nuevo en el proyecto—, el aviso de kilometraje en el campo, el diálogo de confirmación, el
+detalle que se abre al registrar, y el modo mock.

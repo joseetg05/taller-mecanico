@@ -55,6 +55,13 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
     { nombre: 'catalogos/consultar', descripcion: 'Ver los catálogos de vehículos', modulo: 'catalogos' },
     { nombre: 'catalogos/registrar', descripcion: 'Registrar y editar elementos de catálogo', modulo: 'catalogos' },
     { nombre: 'catalogos/desactivar', descripcion: 'Desactivar o eliminar elementos de catálogo', modulo: 'catalogos' },
+    /*
+     * Las dos de recepciones las estrena el #53 (§2.e): el catálogo no tenía ninguna. **No hay
+     * `desactivar`**: una recepción es un hecho que ocurrió —el vehículo entró al taller— y
+     * ninguno de los dos tiquetes del módulo pide anularla.
+     */
+    { nombre: 'recepciones/consultar', descripcion: 'Ver las recepciones de vehículos', modulo: 'recepciones' },
+    { nombre: 'recepciones/registrar', descripcion: 'Registrar la recepción de un vehículo', modulo: 'recepciones' },
 
     // Taller
     { nombre: 'citas/consultar', descripcion: 'Ver la agenda de citas', modulo: 'citas' },

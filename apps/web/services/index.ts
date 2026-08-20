@@ -1,6 +1,7 @@
-import { CatalogosVehiculosService, CitasService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
+import { CatalogosVehiculosService, CitasService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
 import { catalogosVehiculosApi } from './api/catalogosVehiculosApi';
 import { citasApi } from './api/citasApi';
+import { recepcionesApi } from './api/recepcionesApi';
 import { clientesApi } from './api/clientesApi';
 import { empleadosApi } from './api/empleadosApi';
 import { permisosApi } from './api/permisosApi';
@@ -9,6 +10,7 @@ import { usuariosApi } from './api/usuariosApi';
 import { vehiculosApi } from './api/vehiculosApi';
 import { catalogosVehiculosLocal } from './local/catalogosVehiculosLocal';
 import { citasLocal } from './local/citasLocal';
+import { recepcionesLocal } from './local/recepcionesLocal';
 import { clientesLocal } from './local/clientesLocal';
 import { empleadosLocal } from './local/empleadosLocal';
 import { permisosLocal } from './local/permisosLocal';
@@ -33,7 +35,8 @@ export const clientesService: ClientesService = usaApi ? clientesApi : clientesL
 export const vehiculosService: VehiculosService = usaApi ? vehiculosApi : vehiculosLocal;
 export const catalogosVehiculosService: CatalogosVehiculosService = usaApi ? catalogosVehiculosApi : catalogosVehiculosLocal;
 export const citasService: CitasService = usaApi ? citasApi : citasLocal;
+export const recepcionesService: RecepcionesService = usaApi ? recepcionesApi : recepcionesLocal;
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';
-export type { CambiosDeVehiculo, CatalogosVehiculosService, CitasService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
+export type { CambiosDeVehiculo, CatalogosVehiculosService, CitasService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';

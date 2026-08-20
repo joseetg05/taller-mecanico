@@ -164,19 +164,42 @@ curl -s -b $C -X POST $A/recepciones -H 'Content-Type: application/json' \
 
 Checklist antes de pedir revisión:
 
-- [ ] Alta con accesorios y daños guarda **las tres tablas**
-- [ ] El código consecutivo es único y **se muestra en pantalla**
-- [ ] Dos altas simultáneas no repiten el código
-- [ ] **`ROLLBACK` verificado**: un renglón inválido no deja cabecera ni renglones a medias
-- [ ] `Vehiculos.KilometrajeActual` queda actualizado, **dentro de la misma transacción**
-- [ ] Kilometraje menor al último → la advertencia con su literal, y **se puede confirmar**
-- [ ] La confirmación es explícita hacia la API (§2.c), no sólo un `confirm` del navegador
-- [ ] Sin cliente, vehículo, kilometraje o persona que recibe → `'Debe completar los campos
-      obligatorios.'`
-- [ ] El vehículo tiene que ser del cliente, validado en el servidor
-- [ ] 5xx → `'No se pudo registrar la recepción, intente nuevamente.'` conservando lo escrito
-- [ ] El permiso quedó decidido (§2.e)
-- [ ] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] Alta con accesorios y daños guarda **las tres tablas** — 201 con `REC-2026-0001`, 2 accesorios y
+      2 daños. Y el tercer accesorio, que venía con `"  "`, **se descartó**: un renglón en blanco en un
+      formulario es lo normal, no un error
+- [x] El código consecutivo es único y **se muestra en pantalla** — `REC-2026-0001`, con el patrón del
+      #49. Y se muestra en dos lugares: el toast y **el detalle que se abre solo al registrar**, porque
+      es el número que el cliente se lleva anotado y un toast de tres segundos lo perdería
+- [x] Dos altas simultáneas no repiten el código — **cinco peticiones en paralelo** dieron `0004` a
+      `0008`, cinco códigos distintos; en la base `total=8 distintos=8`
+- [x] **`ROLLBACK` verificado**: un renglón inválido no deja cabecera ni renglones a medias — forcé un
+      fallo **dentro** de la transacción (JSON de accesorios inválido, que revienta en el `OPENJSON`
+      después del `INSERT` de la cabecera): `recepciones` quedó en 3, el kilometraje del vehículo en 0,
+      y `@@TRANCOUNT` en 0. Nada parcial y ninguna transacción abierta
+- [x] `Vehiculos.KilometrajeActual` queda actualizado, **dentro de la misma transacción** — pasó de
+      `NULL` a 90000 con el alta, y a 50000 con la siguiente. El `ROLLBACK` de arriba lo prueba del
+      otro lado: cuando el alta falla, **el kilometraje tampoco se mueve**
+- [x] Kilometraje menor al último → la advertencia con su literal, y **se puede confirmar** — 50000
+      sobre 90000 sin confirmar: 409 `'El kilometraje es menor al último registrado (90000 km). ¿Desea
+      continuar?'`; el mismo alta con `kilometrajeConfirmado: true`: **201**
+- [x] La confirmación es explícita hacia la API (§2.c), no sólo un `confirm` del navegador — es
+      `@KilometrajeConfirmado` en el procedimiento y `kilometrajeConfirmado` en el DTO. Sin la marca, el
+      alta se rechaza aunque venga por `curl`
+- [x] Sin cliente, vehículo, kilometraje o persona que recibe → `'Debe completar los campos
+      obligatorios.'` — el literal exacto. Y **`0` km se acepta**: un vehículo nuevo tiene cero, así
+      que la validación compara contra `null` y no por *falsy*
+- [x] El vehículo tiene que ser del cliente, validado en el servidor — 400 `'El vehículo seleccionado
+      no pertenece al cliente elegido.'` Tercera vez que aparece este patrón (#44, #49, #53): dos FK
+      válidas por separado no garantizan que el par tenga sentido
+- [~] 5xx → `'No se pudo registrar la recepción, intente nuevamente.'` conservando lo escrito — el
+      literal está separado y el diálogo no se cierra en el `catch`. **No se forzó un 5xx**
+- [x] El permiso quedó decidido (§2.e) — **dos claves nuevas**: `recepciones/consultar` y
+      `recepciones/registrar`, asignadas a los roles que ya tienen `citas/registrar`
+      (`Administrador`, `Recepcionista`). **No hay `desactivar`**: una recepción no se anula
+- [~] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios — `recepcionesLocal` replica
+      los cuatro obligatorios, el vehículo del cliente, el criterio 4 con su marca, el descarte de
+      renglones vacíos **y la actualización del kilometraje**. 76 tablas, tsc y lint limpios. No
+      ejercitado
 
 ---
 

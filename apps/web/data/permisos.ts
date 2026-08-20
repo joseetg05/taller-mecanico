@@ -40,7 +40,9 @@ export const MODULOS: Modulo[] = [
     // El módulo y sus tres claves de permiso los estrena el #48 (§2.f de su documento).
     { modulo: 'catalogos', etiqueta: 'Catálogos de vehículos', ruta: '/catalogos-vehiculos' },
     // El módulo lo estrena el #49. Los permisos `citas/*` ya existían en el catálogo (#22).
-    { modulo: 'citas', etiqueta: 'Citas', ruta: '/citas' }
+    { modulo: 'citas', etiqueta: 'Citas', ruta: '/citas' },
+    // El módulo y sus dos claves de permiso los estrena el #53 (§2.e de su documento).
+    { modulo: 'recepciones', etiqueta: 'Recepciones', ruta: '/recepciones' }
 ];
 
 /**
@@ -58,6 +60,7 @@ const ETIQUETAS_DE_MODULO: Record<string, string> = {
     vehiculos: 'Vehículos',
     catalogos: 'Catálogos de vehículos',
     citas: 'Citas',
+    recepciones: 'Recepciones',
     diagnosticos: 'Diagnósticos',
     ordenes: 'Órdenes de trabajo',
     inventario: 'Inventario',

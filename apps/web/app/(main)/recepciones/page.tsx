@@ -1,0 +1,774 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from 'primereact/button';
+import { Calendar } from 'primereact/calendar';
+import { Column } from 'primereact/column';
+import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
+import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
+import { Dialog } from 'primereact/dialog';
+import { Divider } from 'primereact/divider';
+import { Dropdown } from 'primereact/dropdown';
+import { FilterMatchMode } from 'primereact/api';
+import { InputNumber } from 'primereact/inputnumber';
+import { InputText } from 'primereact/inputtext';
+import { InputTextarea } from 'primereact/inputtextarea';
+import { Message } from 'primereact/message';
+import { Tag } from 'primereact/tag';
+import { Toast } from 'primereact/toast';
+import { classNames } from 'primereact/utils';
+import { Cliente, OpcionDeCita, Recepcion, RecepcionNueva, Vehiculo } from '@/types';
+import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
+import {
+    CONFIRMAR_KILOMETRAJE_MENOR,
+    MAXIMO_RENGLONES,
+    MENSAJE_ALTA_EXITOSA,
+    MENSAJE_ALTA_FALLIDA,
+    MENSAJE_CAMPOS_OBLIGATORIOS,
+    MENSAJE_CARGA_FALLIDA,
+    MENSAJE_NO_SE_PUDO_LEER,
+    MENSAJE_SIN_COINCIDENCIAS,
+    MENSAJE_SIN_RECEPCIONES,
+    NIVELES_DE_COMBUSTIBLE,
+    SIN_ACCESORIOS,
+    SIN_DANIOS,
+    SIN_VEHICULOS_DEL_CLIENTE,
+    ZONAS_DEL_VEHICULO
+} from '../../../data/recepciones';
+import { ErrorDeNegocio, ErrorHttp, citasService, clientesService, recepcionesService, vehiculosService } from '../../../services';
+import { usePermisos } from '../../../hooks/usePermisos';
+
+type Errores = Partial<Record<'clienteId' | 'vehiculoId' | 'empleadoRecibeId' | 'kilometrajeActual', string>>;
+
+/** Un renglón del sub-formulario de accesorios o de daños, antes de guardarse. */
+interface Renglon {
+    /** Sólo para la `key` de React: los renglones se pueden borrar de en medio. */
+    clave: number;
+    descripcion: string;
+    zona?: string;
+}
+
+function detalleDelFallo(excepcion: unknown, respaldo: string): string {
+    if (excepcion instanceof ErrorHttp) {
+        return excepcion.estado < 500 ? excepcion.message : respaldo;
+    }
+
+    return excepcion instanceof ErrorDeNegocio ? excepcion.message : respaldo;
+}
+
+const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleString('es-CR') : '—');
+const enFecha = (iso: string | null): string => (iso ? new Date(iso).toLocaleDateString('es-CR') : '—');
+
+const RecepcionesPage = () => {
+    const [recepciones, setRecepciones] = useState<Recepcion[]>([]);
+    const [cargando, setCargando] = useState(true);
+    const [filtro, setFiltro] = useState('');
+    const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
+
+    const [clientes, setClientes] = useState<Cliente[]>([]);
+    /** «Persona que recibe»: los empleados activos, que sirve `sp_Citas_ListarCatalogos`. */
+    const [empleados, setEmpleados] = useState<OpcionDeCita[]>([]);
+
+    const [dialogoVisible, setDialogoVisible] = useState(false);
+    const [clienteId, setClienteId] = useState<number | null>(null);
+    const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
+    const [cargandoVehiculos, setCargandoVehiculos] = useState(false);
+    const [vehiculoId, setVehiculoId] = useState<number | null>(null);
+    const [empleadoRecibeId, setEmpleadoRecibeId] = useState<number | null>(null);
+    const [fechaHoraIngreso, setFechaHoraIngreso] = useState<Date | null>(new Date());
+    const [kilometrajeActual, setKilometrajeActual] = useState<number | null>(null);
+    const [nivelCombustible, setNivelCombustible] = useState<string | null>(null);
+    const [motivoVisita, setMotivoVisita] = useState('');
+    const [descripcionProblema, setDescripcionProblema] = useState('');
+    const [fechaEstimadaEntrega, setFechaEstimadaEntrega] = useState<Date | null>(null);
+    const [observaciones, setObservaciones] = useState('');
+    const [accesorios, setAccesorios] = useState<Renglon[]>([]);
+    const [danios, setDanios] = useState<Renglon[]>([]);
+    const [errores, setErrores] = useState<Errores>({});
+    const [guardando, setGuardando] = useState(false);
+
+    /**
+     * Criterio 4. El último kilometraje conocido del vehículo, para poder **advertir antes de
+     * guardar**. `null` cuando no hay con qué comparar.
+     */
+    const [ultimoKilometraje, setUltimoKilometraje] = useState<number | null>(null);
+
+    /** El detalle de una recepción ya registrada. */
+    const [detalleDe, setDetalleDe] = useState<Recepcion | null>(null);
+
+    const toast = useRef<Toast>(null);
+    const permisos = usePermisos('recepciones');
+    const soloLectura = !permisos.tiene('recepciones/registrar');
+
+    const mostrarError = (error: unknown, respaldo = MENSAJE_ERROR_INESPERADO) => {
+        toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error, respaldo), life: 5000 });
+    };
+
+    const cargar = async () => {
+        setCargando(true);
+        setErrorDeCarga(null);
+
+        try {
+            setRecepciones(await recepcionesService.listar());
+        } catch (error) {
+            setRecepciones([]);
+            setErrorDeCarga(detalleDelFallo(error, MENSAJE_CARGA_FALLIDA));
+        } finally {
+            setCargando(false);
+        }
+    };
+
+    useEffect(() => {
+        cargar();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    /**
+     * Clientes y empleados, **en peticiones separadas**: piden permisos de módulos distintos, así
+     * que un 403 en uno no puede tumbar el otro. Es la lección del #34.
+     *
+     * Los empleados salen de `citasService.listarCatalogos()` en vez de un endpoint propio: es la
+     * misma lista de empleados activos, y duplicarla sería tener dos que se desincronizan.
+     */
+    useEffect(() => {
+        if (permisos.cargando || soloLectura) {
+            return;
+        }
+
+        clientesService
+            .listar()
+            .then(setClientes)
+            .catch(() => setClientes([]));
+
+        citasService
+            .listarCatalogos()
+            .then((catalogos) => setEmpleados(catalogos.mecanicos))
+            .catch(() => setEmpleados([]));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [permisos.cargando, soloLectura]);
+
+    /**
+     * Los vehículos del cliente elegido, **sólo activos**. Cambiar de cliente limpia el vehículo y
+     * el último kilometraje: si no, quedaría comparando contra el kilometraje del auto anterior.
+     */
+    useEffect(() => {
+        setVehiculoId(null);
+        setVehiculos([]);
+        setUltimoKilometraje(null);
+
+        if (!clienteId) {
+            return;
+        }
+
+        setCargandoVehiculos(true);
+
+        vehiculosService
+            .listar(clienteId)
+            .then((leidos) => setVehiculos(leidos.filter((vehiculo) => vehiculo.activo)))
+            .catch(() => setVehiculos([]))
+            .finally(() => setCargandoVehiculos(false));
+    }, [clienteId]);
+
+    /**
+     * Criterio 4: al elegir el vehículo se consulta su último kilometraje y **se propone como
+     * punto de partida**. Proponerlo evita el caso más común del aviso —que alguien escriba un
+     * número menor por tipear de cero— sin impedir corregirlo.
+     */
+    useEffect(() => {
+        if (!vehiculoId) {
+            setUltimoKilometraje(null);
+            return;
+        }
+
+        let vigente = true;
+
+        recepcionesService
+            .ultimoKilometraje(vehiculoId)
+            .then(({ ultimoKilometraje: leido }) => {
+                if (!vigente) {
+                    return;
+                }
+
+                setUltimoKilometraje(leido);
+
+                // Sólo se propone si el campo está vacío: no se pisa lo que el usuario escribió.
+                setKilometrajeActual((previo) => previo ?? leido);
+            })
+            .catch(() => vigente && setUltimoKilometraje(null));
+
+        return () => {
+            vigente = false;
+        };
+    }, [vehiculoId]);
+
+    const clientesDisponibles = useMemo(() => clientes.filter((cliente) => cliente.activo), [clientes]);
+
+    /* --- los dos sub-formularios --- */
+
+    const agregarRenglon = (lista: Renglon[], setLista: (valor: Renglon[]) => void) => {
+        if (lista.length >= MAXIMO_RENGLONES) {
+            return;
+        }
+
+        setLista([...lista, { clave: Date.now() + Math.random(), descripcion: '', zona: undefined }]);
+    };
+
+    const cambiarRenglon = (lista: Renglon[], setLista: (valor: Renglon[]) => void, clave: number, cambios: Partial<Renglon>) => {
+        setLista(lista.map((renglon) => (renglon.clave === clave ? { ...renglon, ...cambios } : renglon)));
+    };
+
+    const quitarRenglon = (lista: Renglon[], setLista: (valor: Renglon[]) => void, clave: number) => {
+        setLista(lista.filter((renglon) => renglon.clave !== clave));
+    };
+
+    /* --- diálogo --- */
+
+    const abrirNuevo = () => {
+        setClienteId(null);
+        setVehiculoId(null);
+        setEmpleadoRecibeId(null);
+        // La fecha de ingreso se propone «ahora»: el vehículo está entrando.
+        setFechaHoraIngreso(new Date());
+        setKilometrajeActual(null);
+        setNivelCombustible(null);
+        setMotivoVisita('');
+        setDescripcionProblema('');
+        setFechaEstimadaEntrega(null);
+        setObservaciones('');
+        setAccesorios([]);
+        setDanios([]);
+        setUltimoKilometraje(null);
+        setErrores({});
+        setDialogoVisible(true);
+    };
+
+    const cerrarDialogo = () => {
+        setDialogoVisible(false);
+        setErrores({});
+    };
+
+    /** Criterio 3: cliente, vehículo, kilometraje y persona que recibe. */
+    const validar = (): boolean => {
+        const nuevos: Errores = {};
+
+        if (!clienteId) {
+            nuevos.clienteId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!vehiculoId) {
+            nuevos.vehiculoId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!empleadoRecibeId) {
+            nuevos.empleadoRecibeId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        // `0` es válido —un vehículo nuevo— así que se compara contra null, no por falsy.
+        if (kilometrajeActual === null || kilometrajeActual === undefined) {
+            nuevos.kilometrajeActual = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        setErrores(nuevos);
+
+        return Object.keys(nuevos).length === 0;
+    };
+
+    /** El payload, armado campo por campo. `confirmado` es la marca del criterio 4. */
+    const armarDatos = (confirmado: boolean): RecepcionNueva | null => {
+        if (!clienteId || !vehiculoId || !empleadoRecibeId || kilometrajeActual === null) {
+            return null;
+        }
+
+        const conTexto = (lista: Renglon[]) => lista.filter((renglon) => renglon.descripcion.trim() !== '');
+
+        return {
+            clienteId,
+            vehiculoId,
+            empleadoRecibeId,
+            kilometrajeActual,
+            fechaHoraIngreso: fechaHoraIngreso?.toISOString(),
+            nivelCombustible: nivelCombustible || null,
+            motivoVisita: motivoVisita.trim() || null,
+            descripcionProblema: descripcionProblema.trim() || null,
+            fechaEstimadaEntrega: fechaEstimadaEntrega?.toISOString() ?? null,
+            observaciones: observaciones.trim() || null,
+            accesorios: conTexto(accesorios).map((renglon) => ({ descripcion: renglon.descripcion.trim() })),
+            danios: conTexto(danios).map((renglon) => ({ descripcion: renglon.descripcion.trim(), zona: renglon.zona?.trim() || undefined })),
+            kilometrajeConfirmado: confirmado
+        };
+    };
+
+    const enviar = async (confirmado: boolean) => {
+        const datos = armarDatos(confirmado);
+
+        if (!datos) {
+            return;
+        }
+
+        setGuardando(true);
+
+        try {
+            const creada = await recepcionesService.crear(datos);
+            setRecepciones((previas) => [creada, ...previas]);
+
+            /*
+             * Criterio 2: «mostrarlo en pantalla». El código va en el toast **y** el detalle se
+             * abre solo: es el número que el cliente se lleva anotado, así que dejarlo sólo en un
+             * toast que se va en tres segundos sería perderlo.
+             */
+            toast.current?.show({ severity: 'success', summary: MENSAJE_ALTA_EXITOSA, detail: creada.codigo, life: 4000 });
+            cerrarDialogo();
+            setDetalleDe(creada);
+        } catch (error) {
+            mostrarError(error, MENSAJE_ALTA_FALLIDA);
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    /**
+     * Criterio 4: **advertencia con confirmación**, no rechazo.
+     *
+     * La comparación se hace acá para poder preguntar antes de viajar, pero **la regla la impone el
+     * servidor**: si alguien llama a la API sin la marca, el alta se rechaza con 409. Por eso el
+     * `confirmado` que viaja no es una cortesía — es lo que dice que el aviso se mostró y el
+     * usuario aceptó.
+     */
+    const guardar = () => {
+        if (!validar()) {
+            return;
+        }
+
+        const esMenor = ultimoKilometraje !== null && kilometrajeActual !== null && kilometrajeActual < ultimoKilometraje;
+
+        if (esMenor) {
+            confirmDialog({
+                message: (
+                    <div className="flex flex-column gap-2">
+                        <span>{CONFIRMAR_KILOMETRAJE_MENOR}</span>
+                        <small className="text-500">
+                            Último registrado: {ultimoKilometraje?.toLocaleString('es-CR')} km. Ingresado: {kilometrajeActual?.toLocaleString('es-CR')} km.
+                        </small>
+                    </div>
+                ),
+                header: 'Kilometraje menor al último',
+                icon: 'pi pi-exclamation-triangle',
+                acceptLabel: 'Continuar',
+                rejectLabel: 'Corregir',
+                accept: () => enviar(true)
+            });
+            return;
+        }
+
+        enviar(false);
+    };
+
+    /* --- render --- */
+
+    const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
+
+    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_RECEPCIONES;
+
+    const marcadorDeVehiculos = !clienteId ? 'Elija un cliente primero' : cargandoVehiculos ? 'Cargando...' : vehiculos.length === 0 ? 'Sin vehículos activos' : 'Seleccione';
+
+    /** Un sub-formulario de renglones. El mismo para accesorios y para daños. */
+    const subFormulario = (titulo: string, lista: Renglon[], setLista: (valor: Renglon[]) => void, conZona: boolean, vacio: string) => (
+        <div className="field col-12">
+            <div className="flex align-items-center justify-content-between mb-2">
+                <label className="m-0">{titulo}</label>
+                <Button
+                    label="Agregar"
+                    icon="pi pi-plus"
+                    size="small"
+                    text
+                    onClick={() => agregarRenglon(lista, setLista)}
+                    disabled={lista.length >= MAXIMO_RENGLONES}
+                />
+            </div>
+
+            {lista.length === 0 && <small className="text-500">{vacio}</small>}
+
+            <div className="flex flex-column gap-2">
+                {lista.map((renglon) => (
+                    <div key={renglon.clave} className="flex gap-2 align-items-center">
+                        <InputText
+                            value={renglon.descripcion}
+                            maxLength={200}
+                            placeholder="Descripción"
+                            onChange={(e) => cambiarRenglon(lista, setLista, renglon.clave, { descripcion: e.target.value })}
+                            className="flex-1"
+                        />
+                        {/*
+                          * `editable` a propósito: `ZonaVehiculo` es texto libre en la tabla, así
+                          * que la lista de zonas es una ayuda de la UI y no un catálogo. Encerrar
+                          * a quien recibe en dieciséis opciones sería peor que dejarlo escribir.
+                          */}
+                        {conZona && (
+                            <Dropdown
+                                value={renglon.zona ?? null}
+                                options={ZONAS_DEL_VEHICULO}
+                                editable
+                                placeholder="Zona"
+                                onChange={(e) => cambiarRenglon(lista, setLista, renglon.clave, { zona: (e.value as string) ?? undefined })}
+                                className="w-14rem"
+                            />
+                        )}
+                        <Button icon="pi pi-times" rounded text severity="danger" onClick={() => quitarRenglon(lista, setLista, renglon.clave)} />
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+
+    const error = (campo: keyof Errores) => errores[campo] && <small className="p-error block mt-1">{errores[campo]}</small>;
+
+    const encabezado = (
+        <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
+            <div className="flex align-items-center gap-2">
+                <h5 className="m-0">Recepciones</h5>
+                {soloLectura && !permisos.cargando && <Tag value="Solo lectura" severity="info" icon="pi pi-eye" />}
+            </div>
+            <div className="flex gap-2">
+                <span className="p-input-icon-left">
+                    <i className="pi pi-search" />
+                    <InputText value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder="Buscar..." />
+                </span>
+                {!soloLectura && <Button label="Recibir vehículo" icon="pi pi-plus" onClick={abrirNuevo} />}
+            </div>
+        </div>
+    );
+
+    return (
+        <div className="grid">
+            <div className="col-12">
+                <div className="card">
+                    <Toast ref={toast} />
+                    <ConfirmDialog />
+
+                    {errorDeCarga && (
+                        <Message
+                            severity="error"
+                            className="w-full mb-3"
+                            content={
+                                <div className="flex flex-wrap align-items-center justify-content-between gap-3 w-full">
+                                    <span>{errorDeCarga}</span>
+                                    <Button label="Reintentar" icon="pi pi-refresh" size="small" onClick={cargar} loading={cargando} />
+                                </div>
+                            }
+                        />
+                    )}
+
+                    <DataTable
+                        value={recepciones}
+                        loading={cargando || permisos.cargando}
+                        dataKey="id"
+                        header={encabezado}
+                        filters={filtros}
+                        globalFilterFields={['codigo', 'clienteNombre', 'placa', 'motivoVisita', 'empleadoRecibeNombre']}
+                        paginator
+                        rows={10}
+                        rowsPerPageOptions={[10, 25, 50]}
+                        emptyMessage={mensajeDeGrillaVacia}
+                        responsiveLayout="scroll"
+                        selectionMode="single"
+                        onSelectionChange={(e) => setDetalleDe(e.value as Recepcion)}
+                    >
+                        <Column field="codigo" header="Código" sortable style={{ width: '11rem' }} />
+                        <Column field="fechaHoraIngreso" header="Ingreso" sortable style={{ width: '13rem' }} body={(r: Recepcion) => enFechaHora(r.fechaHoraIngreso)} />
+                        <Column field="clienteNombre" header="Cliente" sortable />
+                        <Column header="Vehículo" sortable sortField="placa" body={(r: Recepcion) => `${r.placa}${r.marca ? ` — ${r.marca} ${r.modelo ?? ''}`.trimEnd() : ''}`} />
+                        <Column
+                            field="kilometrajeActual"
+                            header="Kilometraje"
+                            sortable
+                            align="right"
+                            style={{ width: '9rem' }}
+                            body={(r: Recepcion) => (r.kilometrajeActual === null ? <span className="text-500">—</span> : r.kilometrajeActual.toLocaleString('es-CR'))}
+                        />
+                        <Column field="motivoVisita" header="Motivo" body={(r: Recepcion) => r.motivoVisita ?? <span className="text-500">—</span>} />
+                        <Column field="empleadoRecibeNombre" header="Recibió" sortable style={{ width: '11rem' }} body={(r: Recepcion) => r.empleadoRecibeNombre ?? <span className="text-500">—</span>} />
+                    </DataTable>
+
+                    {/* --- el diálogo de alta: los doce campos del criterio 1 --- */}
+                    <Dialog
+                        visible={dialogoVisible}
+                        onHide={cerrarDialogo}
+                        header="Recepción de vehículo"
+                        footer={
+                            <div className="flex justify-content-end gap-2">
+                                <Button label="Cancelar" severity="secondary" outlined onClick={cerrarDialogo} disabled={guardando} />
+                                <Button label="Registrar" icon="pi pi-check" onClick={guardar} loading={guardando} />
+                            </div>
+                        }
+                        modal
+                        style={{ width: '56rem' }}
+                        breakpoints={{ '960px': '95vw' }}
+                        draggable={false}
+                    >
+                        <div className="formgrid grid pt-2">
+                            <div className="field col-12 md:col-6">
+                                <label htmlFor="clienteId">Cliente *</label>
+                                <Dropdown
+                                    inputId="clienteId"
+                                    value={clienteId}
+                                    options={clientesDisponibles}
+                                    optionLabel="nombre"
+                                    optionValue="id"
+                                    filter
+                                    placeholder={clientesDisponibles.length === 0 ? 'Sin clientes disponibles' : 'Seleccione'}
+                                    onChange={(e) => setClienteId(e.value as number)}
+                                    className={classNames('w-full', { 'p-invalid': errores.clienteId })}
+                                />
+                                {error('clienteId')}
+                            </div>
+
+                            <div className="field col-12 md:col-6">
+                                <label htmlFor="vehiculoId">Vehículo *</label>
+                                <Dropdown
+                                    inputId="vehiculoId"
+                                    value={vehiculoId}
+                                    options={vehiculos}
+                                    optionLabel="placa"
+                                    optionValue="id"
+                                    filter
+                                    disabled={!clienteId || cargandoVehiculos}
+                                    placeholder={marcadorDeVehiculos}
+                                    onChange={(e) => setVehiculoId(e.value as number)}
+                                    itemTemplate={(vehiculo: Vehiculo) => (
+                                        <span>
+                                            {vehiculo.placa}
+                                            <span className="text-500"> — {vehiculo.marca} {vehiculo.modelo}</span>
+                                        </span>
+                                    )}
+                                    className={classNames('w-full', { 'p-invalid': errores.vehiculoId })}
+                                />
+                                {error('vehiculoId')}
+                                {clienteId && !cargandoVehiculos && vehiculos.length === 0 && <small className="text-orange-500 block mt-1">{SIN_VEHICULOS_DEL_CLIENTE}</small>}
+                            </div>
+
+                            <div className="field col-12 md:col-6">
+                                <label htmlFor="fechaHoraIngreso">Fecha y hora de ingreso</label>
+                                <Calendar
+                                    inputId="fechaHoraIngreso"
+                                    value={fechaHoraIngreso}
+                                    onChange={(e) => setFechaHoraIngreso((e.value as Date) ?? null)}
+                                    showTime
+                                    hourFormat="24"
+                                    dateFormat="dd/mm/yy"
+                                    showIcon
+                                    className="w-full"
+                                />
+                            </div>
+
+                            <div className="field col-12 md:col-6">
+                                <label htmlFor="empleadoRecibeId">Persona que recibe *</label>
+                                <Dropdown
+                                    inputId="empleadoRecibeId"
+                                    value={empleadoRecibeId}
+                                    options={empleados}
+                                    optionLabel="nombre"
+                                    optionValue="id"
+                                    filter
+                                    placeholder={empleados.length === 0 ? 'Sin empleados disponibles' : 'Seleccione'}
+                                    onChange={(e) => setEmpleadoRecibeId(e.value as number)}
+                                    className={classNames('w-full', { 'p-invalid': errores.empleadoRecibeId })}
+                                />
+                                {error('empleadoRecibeId')}
+                            </div>
+
+                            {/*
+                              * Criterio 4: se propone el último kilometraje conocido y se avisa
+                              * **en el campo** si el valor escrito es menor. El diálogo de
+                              * confirmación aparece al guardar; esto es el aviso temprano.
+                              */}
+                            <div className="field col-12 md:col-6">
+                                <label htmlFor="kilometrajeActual">Kilometraje actual *</label>
+                                <InputNumber
+                                    inputId="kilometrajeActual"
+                                    value={kilometrajeActual}
+                                    onValueChange={(e) => setKilometrajeActual(e.value ?? null)}
+                                    min={0}
+                                    className={classNames('w-full', { 'p-invalid': errores.kilometrajeActual })}
+                                />
+                                {error('kilometrajeActual')}
+                                {ultimoKilometraje !== null && (
+                                    <small className={kilometrajeActual !== null && kilometrajeActual < ultimoKilometraje ? 'text-orange-500 block mt-1' : 'text-500 block mt-1'}>
+                                        Último registrado: {ultimoKilometraje.toLocaleString('es-CR')} km
+                                        {kilometrajeActual !== null && kilometrajeActual < ultimoKilometraje && ' — el valor ingresado es menor.'}
+                                    </small>
+                                )}
+                            </div>
+
+                            {/*
+                              * «Nivel aproximado» (criterio 1): un desplegable y no texto libre, para
+                              * que la lista del #54 sea comparable. `NivelCombustible` es
+                              * `varchar(20)` y no hay catálogo, así que estas opciones son de la UI.
+                              */}
+                            <div className="field col-12 md:col-6">
+                                <label htmlFor="nivelCombustible">Nivel de combustible</label>
+                                <Dropdown
+                                    inputId="nivelCombustible"
+                                    value={nivelCombustible}
+                                    options={NIVELES_DE_COMBUSTIBLE}
+                                    showClear
+                                    placeholder="Seleccione"
+                                    onChange={(e) => setNivelCombustible((e.value as string) ?? null)}
+                                    className="w-full"
+                                />
+                            </div>
+
+                            <div className="field col-12 md:col-6">
+                                <label htmlFor="motivoVisita">Motivo de la visita</label>
+                                <InputText id="motivoVisita" value={motivoVisita} maxLength={200} onChange={(e) => setMotivoVisita(e.target.value)} className="w-full" />
+                            </div>
+
+                            <div className="field col-12 md:col-6">
+                                <label htmlFor="fechaEstimadaEntrega">Fecha estimada de entrega</label>
+                                <Calendar
+                                    inputId="fechaEstimadaEntrega"
+                                    value={fechaEstimadaEntrega}
+                                    onChange={(e) => setFechaEstimadaEntrega((e.value as Date) ?? null)}
+                                    dateFormat="dd/mm/yy"
+                                    showIcon
+                                    showButtonBar
+                                    className="w-full"
+                                />
+                            </div>
+
+                            <div className="field col-12">
+                                <label htmlFor="descripcionProblema">Problema indicado por el cliente</label>
+                                <InputTextarea id="descripcionProblema" value={descripcionProblema} maxLength={500} rows={2} onChange={(e) => setDescripcionProblema(e.target.value)} className="w-full" autoResize />
+                            </div>
+
+                            <Divider />
+
+                            {/*
+                              * Accesorios y daños: dos listas de **texto libre**, no catálogos. Es
+                              * un patrón nuevo en el proyecto —hasta acá los diálogos eran de campos
+                              * fijos— y por eso el sub-formulario es un componente compartido.
+                              */}
+                            {subFormulario('Accesorios entregados', accesorios, setAccesorios, false, 'Sin accesorios. Use Agregar para anotarlos.')}
+                            {subFormulario('Daños visibles', danios, setDanios, true, 'Sin daños anotados. Use Agregar para registrarlos.')}
+
+                            <Divider />
+
+                            <div className="field col-12">
+                                <label htmlFor="observaciones">Observaciones</label>
+                                <InputTextarea id="observaciones" value={observaciones} maxLength={500} rows={2} onChange={(e) => setObservaciones(e.target.value)} className="w-full" autoResize />
+                            </div>
+                        </div>
+                    </Dialog>
+
+                    {/* --- el detalle: se abre al registrar y al hacer clic en una fila --- */}
+                    <Dialog
+                        visible={detalleDe !== null}
+                        onHide={() => setDetalleDe(null)}
+                        header={detalleDe ? `Recepción ${detalleDe.codigo}` : 'Detalle'}
+                        modal
+                        style={{ width: '40rem' }}
+                        breakpoints={{ '640px': '95vw' }}
+                        draggable={false}
+                    >
+                        {detalleDe && (
+                            <div className="flex flex-column gap-3 pt-2">
+                                {/*
+                                  * Criterio 2: «mostrarlo en pantalla». El consecutivo es el número
+                                  * que el cliente se lleva anotado, así que va grande y arriba.
+                                  */}
+                                <div className="p-3 border-round surface-100 text-center">
+                                    <span className="text-500 text-sm block">Número de recepción</span>
+                                    <span className="text-2xl font-bold">{detalleDe.codigo}</span>
+                                </div>
+
+                                <div className="grid">
+                                    <div className="col-12 md:col-6">
+                                        <span className="text-500 text-sm block">Ingreso</span>
+                                        <span>{enFechaHora(detalleDe.fechaHoraIngreso)}</span>
+                                    </div>
+                                    <div className="col-12 md:col-6">
+                                        <span className="text-500 text-sm block">Entrega estimada</span>
+                                        <span>{enFecha(detalleDe.fechaEstimadaEntrega)}</span>
+                                    </div>
+                                    <div className="col-12 md:col-6">
+                                        <span className="text-500 text-sm block">Cliente</span>
+                                        <span>{detalleDe.clienteNombre}</span>
+                                    </div>
+                                    <div className="col-12 md:col-6">
+                                        <span className="text-500 text-sm block">Vehículo</span>
+                                        <span>
+                                            {detalleDe.placa}
+                                            {detalleDe.marca && <span className="text-500"> — {detalleDe.marca} {detalleDe.modelo}</span>}
+                                        </span>
+                                    </div>
+                                    <div className="col-12 md:col-6">
+                                        <span className="text-500 text-sm block">Kilometraje</span>
+                                        <span>{detalleDe.kilometrajeActual?.toLocaleString('es-CR') ?? '—'} km</span>
+                                    </div>
+                                    <div className="col-12 md:col-6">
+                                        <span className="text-500 text-sm block">Combustible</span>
+                                        <span>{detalleDe.nivelCombustible ?? '—'}</span>
+                                    </div>
+                                    <div className="col-12 md:col-6">
+                                        <span className="text-500 text-sm block">Recibió</span>
+                                        <span>{detalleDe.empleadoRecibeNombre ?? '—'}</span>
+                                    </div>
+                                    <div className="col-12 md:col-6">
+                                        <span className="text-500 text-sm block">Motivo</span>
+                                        <span>{detalleDe.motivoVisita ?? '—'}</span>
+                                    </div>
+                                </div>
+
+                                {detalleDe.descripcionProblema && (
+                                    <div>
+                                        <span className="text-500 text-sm block">Problema indicado por el cliente</span>
+                                        <span>{detalleDe.descripcionProblema}</span>
+                                    </div>
+                                )}
+
+                                <Divider className="my-1" />
+
+                                <div>
+                                    <span className="text-500 text-sm block mb-1">Accesorios entregados</span>
+                                    {detalleDe.accesorios.length === 0 ? (
+                                        <small className="text-500">{SIN_ACCESORIOS}</small>
+                                    ) : (
+                                        <ul className="m-0 pl-4">
+                                            {detalleDe.accesorios.map((accesorio) => (
+                                                <li key={accesorio.id}>{accesorio.descripcion}</li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </div>
+
+                                <div>
+                                    <span className="text-500 text-sm block mb-1">Daños visibles</span>
+                                    {detalleDe.danios.length === 0 ? (
+                                        <small className="text-500">{SIN_DANIOS}</small>
+                                    ) : (
+                                        <ul className="m-0 pl-4">
+                                            {detalleDe.danios.map((danio) => (
+                                                <li key={danio.id}>
+                                                    {danio.descripcion}
+                                                    {danio.zona && <span className="text-500"> — {danio.zona}</span>}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </div>
+
+                                {detalleDe.observaciones && (
+                                    <div>
+                                        <span className="text-500 text-sm block">Observaciones</span>
+                                        <span>{detalleDe.observaciones}</span>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </Dialog>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+export default RecepcionesPage;
