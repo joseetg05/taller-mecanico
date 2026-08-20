@@ -10,6 +10,7 @@ import { Dropdown } from 'primereact/dropdown';
 import { FilterMatchMode } from 'primereact/api';
 import { InputSwitch } from 'primereact/inputswitch';
 import { InputText } from 'primereact/inputtext';
+import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
@@ -22,7 +23,11 @@ import {
     MENSAJE_ALTA_EXITOSA,
     MENSAJE_ALTA_FALLIDA,
     MENSAJE_BORRADO_FALLIDO,
+    MENSAJE_CARGA_FALLIDA,
     MENSAJE_ESTADO_FALLIDO,
+    MENSAJE_NO_SE_PUDO_LEER,
+    MENSAJE_SIN_CLIENTES,
+    MENSAJE_SIN_COINCIDENCIAS,
     TIPOS_DE_CLIENTE,
     etiquetaDeTipo
 } from '../../../data/clientes';
@@ -56,6 +61,12 @@ const ClientesPage = () => {
     const [clientes, setClientes] = useState<Cliente[]>([]);
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
+    /**
+     * Criterio 5 de la #42: el fallo de la carga vive **en la pantalla**, con un botón que
+     * reintenta, y no en un toast. Un toast se va solo y deja una grilla vacía sin
+     * explicación, que es exactamente el estado que este mensaje viene a evitar.
+     */
+    const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
     /** El cliente en edición, o `null` cuando el diálogo es un alta. Decide literales y endpoint. */
@@ -86,12 +97,21 @@ const ClientesPage = () => {
 
     const cargar = async () => {
         setCargando(true);
+        setErrorDeCarga(null);
 
         try {
             setClientes(await clientesService.listar());
         } catch (error) {
+            /*
+             * La lista se deja **vacía** en vez de conservar la copia vieja: mostrar datos
+             * de hace un rato como si fueran los actuales es peor que decir que no se pudo
+             * leer. Es la decisión del #34, y acá el criterio 5 pide lo mismo.
+             *
+             * El mensaje que la API redactó para el usuario (un 4xx, como el 403 de
+             * `clientes/consultar`) se muestra tal cual; un 5xx muestra el literal.
+             */
             setClientes([]);
-            mostrarError(error);
+            setErrorDeCarga(detalleDelFallo(error, MENSAJE_CARGA_FALLIDA));
         } finally {
             setCargando(false);
         }
@@ -414,6 +434,17 @@ const ClientesPage = () => {
     const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
 
     /**
+     * Los **tres** estados vacíos del criterio 4, que no son el mismo (§2.b del documento):
+     * en `/usuarios` y `/roles` el `emptyMessage` es único, así que buscar `zzz` ahí muestra
+     * 'No hay usuarios cargados.' — engañoso, y es la misma línea que ésta. Esta pantalla
+     * nace sin el problema.
+     *
+     * El orden importa: el fallo de la carga gana, porque con la lista vacía por un error
+     * decir 'no hay clientes' sería mentira.
+     */
+    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_CLIENTES;
+
+    /**
      * En edición sin `clientes/modificar` el diálogo es una vista: no hay botón de guardar y
      * los campos van deshabilitados. Es el mismo diálogo, no una pantalla aparte, porque
      * precargar todos los datos es lo que pide el criterio 1 y verlos es `clientes/consultar`.
@@ -434,6 +465,24 @@ const ClientesPage = () => {
                     <Toast ref={toast} />
                     <ConfirmDialog />
 
+                    {/*
+                      * Criterio 5 de la #42: el mensaje en la pantalla, con qué reintentar.
+                      * Mientras esté, la grilla queda vacía y lo dice — el `emptyMessage`
+                      * cambia a 'No se pudo leer la lista de clientes.'
+                      */}
+                    {errorDeCarga && (
+                        <Message
+                            severity="error"
+                            className="w-full mb-3"
+                            content={
+                                <div className="flex flex-wrap align-items-center justify-content-between gap-3 w-full">
+                                    <span>{errorDeCarga}</span>
+                                    <Button label="Reintentar" icon="pi pi-refresh" size="small" onClick={cargar} loading={cargando} />
+                                </div>
+                            }
+                        />
+                    )}
+
                     <DataTable
                         value={clientes}
                         loading={cargando || permisos.cargando}
@@ -444,7 +493,7 @@ const ClientesPage = () => {
                         paginator
                         rows={10}
                         rowsPerPageOptions={[10, 25, 50]}
-                        emptyMessage="No hay clientes cargados."
+                        emptyMessage={mensajeDeGrillaVacia}
                         responsiveLayout="scroll"
                     >
                         <Column field="tipoCliente" header="Tipo" body={columnaTipo} sortable style={{ width: '8rem' }} />

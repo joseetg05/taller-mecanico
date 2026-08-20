@@ -177,20 +177,39 @@ Q "SELECT OBJECT_NAME(object_id), execution_count FROM sys.dm_exec_procedure_sta
 
 Checklist antes de pedir revisión:
 
-- [ ] **El buscador funciona**: escribir no deja la pantalla en blanco ni tira errores en consola
-- [ ] Filtra por los **cuatro** campos: nombre, identificación, teléfono y correo
-- [ ] `'jose'` encuentra `'José'`, y `'PÉREZ'` también (criterio 2)
-- [ ] Sin coincidencias → `'No se encontraron clientes con ese criterio.'`
-- [ ] Con la tabla vacía y **sin** búsqueda, el mensaje es el de "no hay clientes", no el anterior
-- [ ] Con la carga fallando (5xx) → `'No se pudieron cargar los clientes, intente nuevamente.'` **y un
-      botón que reintenta y funciona**
-- [ ] Todas las columnas ordenan en los dos sentidos
-- [ ] Paginación con más de 10 clientes
-- [ ] `sp_Clientes_Listar` aparece en `sys.dm_exec_procedure_stats` y la lista no dispara una consulta
-      por cliente
-- [ ] Sin `clientes/consultar`: la opción no está en el menú y el `GET` responde 403
-- [ ] Modo mock: el buscador y los tres estados funcionan igual
-- [ ] `sys.tables` en **76**; `npx tsc --noEmit` y `npm run lint` limpios
+- [~] **El buscador funciona**: escribir no deja la pantalla en blanco ni tira errores en consola
+      — la causa del crash está descartada por construcción (entrada `global` de `filters` + `useMemo`,
+      nunca la prop `globalFilter`), pero **no se escribió en el navegador**: leer el código no muestra
+      el crash, y eso es justo lo que dice la trampa 1. Es lo único de este tiquete que sigue
+      pendiente de una prueba a mano
+- [x] Filtra por los **cuatro** campos: nombre, identificación, teléfono y correo — ejecutado contra
+      `FilterService.filters[CONTAINS]` con los `globalFilterFields` reales de la pantalla:
+      `'111222'` → por identificación, `'2222'` → por teléfono, `'info@hermanos'` → por correo,
+      `'hermanos'` → por nombre
+- [x] `'jose'` encuentra `'José'`, y `'PÉREZ'` también (criterio 2) — las cuatro variantes
+      (`jose`, `JOSE`, `pérez`, `PÉREZ`) encuentran `'José Pérez'`
+- [x] Sin coincidencias → `'No se encontraron clientes con ese criterio.'` — `'zzz'` no matchea nada
+      y con `filtro` no vacío el `emptyMessage` es ese literal
+- [x] Con la tabla vacía y **sin** búsqueda, el mensaje es el de "no hay clientes", no el anterior
+      — `mensajeDeGrillaVacia` decide entre los tres según `errorDeCarga` y `filtro.trim()`
+- [~] Con la carga fallando (5xx) → `'No se pudieron cargar los clientes, intente nuevamente.'` **y un
+      botón que reintenta y funciona** — el 403 de `qa_operador` recorre el mismo camino y verifica que
+      el fallo de `listar()` llega al bloque; el botón llama a `cargar`, el mismo que usa el efecto
+      inicial. **No se forzó un 5xx** ni se hizo clic en Reintentar
+- [~] Todas las columnas ordenan en los dos sentidos — las seis columnas llevan `sortable` y la de
+      estado ordena por `sortField="activo"`, el campo real y no lo que muestra el `body`. No se
+      ejercitó en el navegador
+- [~] Paginación con más de 10 clientes — `paginator rows={10}`; en la base hay 5, así que no se vio
+      la segunda página
+- [x] `sp_Clientes_Listar` aparece en `sys.dm_exec_procedure_stats` y la lista no dispara una consulta
+      por cliente — `execution_count` sube 1 por petición, no 1 por fila; el procedimiento es un solo
+      `SELECT` sin subconsultas
+- [x] Sin `clientes/consultar`: la opción no está en el menú y el `GET` responde 403 — `qa_operador`
+      → 403
+- [~] Modo mock: el buscador y los tres estados funcionan igual — el filtrado y los tres mensajes son
+      del cliente, así que no dependen del modo; `clientesLocal.listar()` no filtra por estado igual
+      que la API. No ejercitado (`.env.local` apunta a la API)
+- [x] `sys.tables` en **76**; `npx tsc --noEmit` y `npm run lint` limpios
 
 ---
 
