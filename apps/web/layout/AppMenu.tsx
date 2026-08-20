@@ -32,7 +32,8 @@ const MENU: EntradaDelMenu[] = [
             { label: 'Vehículos', icon: 'pi pi-fw pi-car', to: '/vehiculos', modulo: 'vehiculos' },
             { label: 'Catálogos de vehículos', icon: 'pi pi-fw pi-tags', to: '/catalogos-vehiculos', modulo: 'catalogos' },
             { label: 'Citas', icon: 'pi pi-fw pi-calendar', to: '/citas', modulo: 'citas' },
-            { label: 'Recepciones', icon: 'pi pi-fw pi-inbox', to: '/recepciones', modulo: 'recepciones' }
+            { label: 'Recepciones', icon: 'pi pi-fw pi-inbox', to: '/recepciones', modulo: 'recepciones' },
+            { label: 'Diagnósticos', icon: 'pi pi-fw pi-search-plus', to: '/diagnosticos', modulo: 'diagnosticos' }
         ]
     }
 ];

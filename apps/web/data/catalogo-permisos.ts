@@ -62,6 +62,12 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
      */
     { nombre: 'recepciones/consultar', descripcion: 'Ver las recepciones de vehículos', modulo: 'recepciones' },
     { nombre: 'recepciones/registrar', descripcion: 'Registrar la recepción de un vehículo', modulo: 'recepciones' },
+    /*
+     * `diagnosticos/modificar` la agrega el #55 (§2.d): el catálogo tenía consultar, registrar y
+     * aprobar, pero no la de modificación — y el #56 es «modificar diagnóstico». Quinta vez que un
+     * tiquete de estas fases se topa con un permiso que no existe.
+     */
+    { nombre: 'diagnosticos/modificar', descripcion: 'Modificar diagnósticos existentes', modulo: 'diagnosticos' },
 
     // Taller
     { nombre: 'citas/consultar', descripcion: 'Ver la agenda de citas', modulo: 'citas' },

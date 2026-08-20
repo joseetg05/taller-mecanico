@@ -1459,3 +1459,113 @@ del archivo, el 404 del segundo borrado, el estático sirviendo la imagen, y los
 Del navegador: la galería, el botón de agregar, la subida en serie de varias fotos, el diálogo de
 confirmación del criterio 4, y el modo mock. Tampoco se provocó un fallo de disco para ver el
 best-effort del borrado del archivo.
+
+---
+
+## #55 — Registrar diagnóstico
+
+### 55.a Los criterios 2 y 3 piden columnas que el esquema no tiene **[bloqueado a medias]**
+
+**Es el hallazgo más importante de este tiquete.** Medido:
+
+```
+ServiciosXDiagnosticos   DiagnosticoID, ServicioID              ← sin cantidad, sin precio
+RepuestosXDiagnosticos   DiagnosticoID, ProductoID, Cantidad    ← sin precio
+```
+
+El criterio 2 pide servicios «con su cantidad y precio» y el criterio 3 repuestos «con cantidad y
+precio». **No hay dónde guardar la cantidad del servicio ni el precio de ninguno de los dos.**
+
+Y no es un olvido del esquema. Mirá la cotización, cinco tiquetes después:
+
+```
+ServiciosXCotizaciones   ..., HorasManoObra, CostoManoObra, Aprobado
+ProductosXCotizaciones   ..., Cantidad, PrecioUnitario, Aprobado
+```
+
+**El esquema pone los precios en la cotización, no en el diagnóstico**, y tiene sentido de negocio: el
+diagnóstico dice *qué hace falta*, la cotización dice *cuánto cuesta* y es la que congela el precio —
+que es exactamente lo que el #47 verificó en las órdenes.
+
+→ Se aplicó la salida recomendada de §2.a:
+
+- se guarda **qué** servicios y **qué** repuestos, con la cantidad de los repuestos (la única que la
+  tabla admite);
+- la lectura **calcula** el `precioVigente` del catálogo y lo devuelve;
+- ese cálculo alimenta `Diagnosticos.CostoEstimado`, **una columna que sí existe** y es donde el esquema
+  quiere el número.
+
+**Lo que no se hizo, a propósito:** inventar un `VARCHAR` para meter el precio adentro, ni pedir columnas
+nuevas.
+
+**La consecuencia, que está dicha en la pantalla:** el precio del diagnóstico es el **vigente hoy**, no
+uno congelado. Si el catálogo cambia, el costo estimado de un diagnóstico viejo cambia con él. El aviso
+dice literalmente *«Los precios son los vigentes del catálogo y sirven para estimar. El precio en firme
+se congela en la cotización.»* Sin eso, alguien lee el total como un compromiso.
+
+**Si querés que el diagnóstico congele precios, hay que pedir columnas** —`PrecioUnitario` en los dos
+puentes y `Cantidad` en el de servicios— al dueño del esquema. Es la segunda petición de DDL de esta
+serie, después de la de T2.
+
+### 55.b La existencia disponible se **suma** entre bodegas **[decisión]**
+
+§2.b: `ExistenciasProductos` la guarda **por bodega**, así que había que elegir entre sumar todas o
+mostrar una.
+
+→ **Se suman.** Decir «hay 4» cuando hay 3 en una bodega y 1 en otra es cierto; elegir una escondería el
+resto y el usuario pediría un repuesto que sí existe.
+
+Y el aviso de existencia insuficiente **es un aviso, no un bloqueo**: un diagnóstico puede pedir un
+repuesto que hay que encargar. Bloquearlo impediría diagnosticar lo que realmente hace falta.
+
+### 55.c Tres reglas de las tablas puente que no son obvias
+
+Las tres tablas son puentes **sin clave propia**, y eso decide cómo se tratan los duplicados:
+
+- **Servicios: se deduplican.** El mismo servicio dos veces sería una fila indistinguible sin
+  significado. `DISTINCT` en el alta, `NOT EXISTS` en el procedimiento individual. Y en silencio: agregar
+  dos veces el mismo servicio es un doble clic, no un error que valga interrumpir.
+- **Repuestos: se suman.** Acá el duplicado **sí significa algo** —hacen falta más unidades— así que las
+  cantidades se acumulan (`GROUP BY` en el alta, `UPDATE` en el individual). Verificado: 2 + 3 quedó
+  como una fila de 5.
+- **Mecánicos: el responsable se agrega solo.** Si no estuviera en `MecanicosXDiagnosticos`, la consulta
+  del #59 mostraría un diagnóstico «sin mecánicos» que sí tiene uno. El criterio 4 habla de asociar
+  *varios*; el responsable es el primero.
+
+### 55.d Dos catálogos más que estaban vacíos **[decisión]**
+
+`Productos` y `ExistenciasProductos` estaban en **cero filas**, igual que `Servicios` en el #49. Es el
+mismo caso: **catálogos de negocio sin tiquete de administración en esta fase**.
+
+→ `sp_Diagnosticos_SembrarProductos` siembra 8 productos con sus seis catálogos (marca, categoría, tipo,
+unidad, impuesto, bodega) **y existencias en la bodega principal** — sin existencias, el criterio 3
+mostraría «0 disponibles» para todo y no se podría ver funcionando.
+
+**Una consecuencia que hay que saber:** la pantalla lee los catálogos de servicios y repuestos de
+`data/diagnosticos-semilla.ts` **incluso contra la API**, porque no hay endpoint que los liste. La
+semilla replica los mismos códigos, nombres y precios que los procedimientos siembran, así que los ids
+coinciden. Cuando exista el módulo de inventario, eso se cambia por una llamada y nada más. Está anotado
+en la página.
+
+### 55.e El permiso que faltaba, otra vez
+
+El catálogo tenía `diagnosticos/consultar`, `registrar` y `aprobar`, pero **no `modificar`** — y el #56
+es «modificar diagnóstico».
+
+→ Agregado y asignado acá, en el primer tiquete del módulo, para que el #56 no arranque tropezando. A
+los roles que ya tienen `diagnosticos/registrar`: el mecánico que escribe el diagnóstico es el que lo
+corrige.
+
+**Quinta vez en esta serie** (#45, #47, #48, #53, #55). A esta altura vale como observación general: **el
+catálogo de permisos del #22 se armó para las fases 1 y 2, y las fases 3 y 4 le van a faltar claves de
+forma sistemática.**
+
+### 55.f Lo que quedó sin verificar **[no verificado]**
+
+La API completa: los cinco estados, los tres casos de obligatorios, el alta con las tres listas, las tres
+reglas de duplicados, el rechazo de `estadoDiagnosticoId`, la lectura con precios y existencias, **el
+`ROLLBACK` forzado** y el 403.
+
+Del navegador: el diálogo con sus nueve campos, el `MultiSelect` de servicios, el sub-formulario de
+repuestos con la existencia a la vista, el aviso de existencia insuficiente, el costo sugerido, el
+detalle, y el modo mock.

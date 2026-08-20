@@ -1,0 +1,756 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from 'primereact/button';
+import { Column } from 'primereact/column';
+import { ConfirmDialog } from 'primereact/confirmdialog';
+import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
+import { Dialog } from 'primereact/dialog';
+import { Divider } from 'primereact/divider';
+import { Dropdown } from 'primereact/dropdown';
+import { FilterMatchMode } from 'primereact/api';
+import { InputNumber } from 'primereact/inputnumber';
+import { InputText } from 'primereact/inputtext';
+import { InputTextarea } from 'primereact/inputtextarea';
+import { Message } from 'primereact/message';
+import { MultiSelect } from 'primereact/multiselect';
+import { Tag } from 'primereact/tag';
+import { Toast } from 'primereact/toast';
+import { classNames } from 'primereact/utils';
+import { Diagnostico, DiagnosticoNuevo, OpcionDeCita, Recepcion } from '@/types';
+import { enColones } from '../../../data/clientes';
+import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
+import {
+    AVISO_EXISTENCIA_INSUFICIENTE,
+    AVISO_PRECIOS_CORTO,
+    AVISO_PRECIOS_VIGENTES,
+    ESTADO_INICIAL,
+    MENSAJE_ALTA_EXITOSA,
+    MENSAJE_ALTA_FALLIDA,
+    MENSAJE_CAMPOS_OBLIGATORIOS,
+    MENSAJE_CARGA_FALLIDA,
+    MENSAJE_NO_SE_PUDO_LEER,
+    MENSAJE_SIN_COINCIDENCIAS,
+    MENSAJE_SIN_DIAGNOSTICOS,
+    SIN_REPUESTOS,
+    SIN_SERVICIOS,
+    costoEstimadoSugerido,
+    severidadDeEstado
+} from '../../../data/diagnosticos';
+import { CATALOGOS_DE_DIAGNOSTICOS } from '../../../data/diagnosticos-semilla';
+import { ErrorDeNegocio, ErrorHttp, citasService, diagnosticosService, recepcionesService } from '../../../services';
+import { usePermisos } from '../../../hooks/usePermisos';
+
+type Errores = Partial<Record<'recepcionId' | 'empleadoResponsableId' | 'problemasEncontrados', string>>;
+
+/** Un renglón de repuesto en el formulario, antes de guardarse. */
+interface RenglonDeRepuesto {
+    productoId: number;
+    cantidad: number;
+}
+
+function detalleDelFallo(excepcion: unknown, respaldo: string): string {
+    if (excepcion instanceof ErrorHttp) {
+        return excepcion.estado < 500 ? excepcion.message : respaldo;
+    }
+
+    return excepcion instanceof ErrorDeNegocio ? excepcion.message : respaldo;
+}
+
+const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleString('es-CR') : '—');
+
+const DiagnosticosPage = () => {
+    const [diagnosticos, setDiagnosticos] = useState<Diagnostico[]>([]);
+    const [cargando, setCargando] = useState(true);
+    const [filtro, setFiltro] = useState('');
+    const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
+
+    const [recepciones, setRecepciones] = useState<Recepcion[]>([]);
+    const [mecanicos, setMecanicos] = useState<OpcionDeCita[]>([]);
+
+    const [dialogoVisible, setDialogoVisible] = useState(false);
+    const [recepcionId, setRecepcionId] = useState<number | null>(null);
+    const [empleadoResponsableId, setEmpleadoResponsableId] = useState<number | null>(null);
+    const [problemasEncontrados, setProblemasEncontrados] = useState('');
+    const [pruebasRealizadas, setPruebasRealizadas] = useState('');
+    const [posiblesCausas, setPosiblesCausas] = useState('');
+    const [recomendaciones, setRecomendaciones] = useState('');
+    const [manoObraEstimadaHoras, setManoObraEstimadaHoras] = useState<number | null>(null);
+    const [tiempoEstimadoReparacion, setTiempoEstimadoReparacion] = useState('');
+    const [costoEstimado, setCostoEstimado] = useState<number | null>(null);
+    /** Los ids de servicio elegidos. **Sin cantidad**: la tabla puente no la tiene. */
+    const [serviciosElegidos, setServiciosElegidos] = useState<number[]>([]);
+    const [repuestosElegidos, setRepuestosElegidos] = useState<RenglonDeRepuesto[]>([]);
+    const [mecanicosElegidos, setMecanicosElegidos] = useState<number[]>([]);
+    const [errores, setErrores] = useState<Errores>({});
+    const [guardando, setGuardando] = useState(false);
+
+    const [detalleDe, setDetalleDe] = useState<Diagnostico | null>(null);
+
+    const toast = useRef<Toast>(null);
+    const permisos = usePermisos('diagnosticos');
+    const soloLectura = !permisos.tiene('diagnosticos/registrar');
+
+    const mostrarError = (error: unknown, respaldo = MENSAJE_ERROR_INESPERADO) => {
+        toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error, respaldo), life: 5000 });
+    };
+
+    const cargar = async () => {
+        setCargando(true);
+        setErrorDeCarga(null);
+
+        try {
+            setDiagnosticos(await diagnosticosService.listar());
+        } catch (error) {
+            setDiagnosticos([]);
+            setErrorDeCarga(detalleDelFallo(error, MENSAJE_CARGA_FALLIDA));
+        } finally {
+            setCargando(false);
+        }
+    };
+
+    useEffect(() => {
+        cargar();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    /**
+     * Las recepciones y los mecánicos, **en peticiones separadas**: piden permisos de módulos
+     * distintos, así que un 403 en uno no puede tumbar el otro (lección del #34).
+     *
+     * Los mecánicos salen de `citasService.listarCatalogos()`: es la misma lista de empleados
+     * activos con especialidad, y duplicarla sería tener dos que se desincronizan.
+     */
+    useEffect(() => {
+        if (permisos.cargando || soloLectura) {
+            return;
+        }
+
+        recepcionesService
+            .listar()
+            .then(setRecepciones)
+            .catch(() => setRecepciones([]));
+
+        citasService
+            .listarCatalogos()
+            .then((catalogos) => setMecanicos(catalogos.mecanicos))
+            .catch(() => setMecanicos([]));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [permisos.cargando, soloLectura]);
+
+    /*
+     * Los catálogos de servicios y repuestos salen del mock incluso contra la API.
+     *
+     * Es deliberado y transitorio: **`Servicios` y `Productos` no tienen tiquete de administración
+     * en esta fase** —el #49 y el #55 los siembran— así que no hay endpoint que los liste. Cuando
+     * exista, esto se cambia por una llamada y nada más. La semilla replica los mismos nombres,
+     * códigos y precios que los procedimientos siembran, así que los ids coinciden.
+     */
+    const catalogoDeServicios = CATALOGOS_DE_DIAGNOSTICOS.servicios;
+    const catalogoDeRepuestos = CATALOGOS_DE_DIAGNOSTICOS.repuestos;
+
+    /** Las líneas elegidas, resueltas contra el catálogo, para el subtotal y los avisos. */
+    const serviciosResueltos = useMemo(
+        () => serviciosElegidos.map((id) => catalogoDeServicios.find((servicio) => servicio.id === id)).filter((servicio): servicio is (typeof catalogoDeServicios)[number] => Boolean(servicio)),
+        [serviciosElegidos, catalogoDeServicios]
+    );
+
+    const repuestosResueltos = useMemo(
+        () =>
+            repuestosElegidos
+                .map((renglon) => {
+                    const producto = catalogoDeRepuestos.find((item) => item.id === renglon.productoId);
+
+                    return producto ? { ...producto, cantidad: renglon.cantidad } : null;
+                })
+                .filter((item): item is NonNullable<typeof item> => item !== null),
+        [repuestosElegidos, catalogoDeRepuestos]
+    );
+
+    /**
+     * El costo estimado **sugerido**: los precios vigentes del catálogo. Se propone en el campo pero
+     * el usuario lo puede corregir — el criterio 1 lo pide como campo del formulario, y hay costos
+     * que no salen de estas dos listas (grúa, insumos, terceros).
+     */
+    const sugerido = useMemo(
+        () =>
+            costoEstimadoSugerido(
+                serviciosResueltos.map((servicio) => ({ precioVigente: servicio.precioBase })),
+                repuestosResueltos.map((repuesto) => ({ precioVigente: repuesto.precioVenta, cantidad: repuesto.cantidad }))
+            ),
+        [serviciosResueltos, repuestosResueltos]
+    );
+
+    /* --- diálogo --- */
+
+    const abrirNuevo = () => {
+        setRecepcionId(null);
+        setEmpleadoResponsableId(null);
+        setProblemasEncontrados('');
+        setPruebasRealizadas('');
+        setPosiblesCausas('');
+        setRecomendaciones('');
+        setManoObraEstimadaHoras(null);
+        setTiempoEstimadoReparacion('');
+        setCostoEstimado(null);
+        setServiciosElegidos([]);
+        setRepuestosElegidos([]);
+        setMecanicosElegidos([]);
+        setErrores({});
+        setDialogoVisible(true);
+    };
+
+    const cerrarDialogo = () => {
+        setDialogoVisible(false);
+        setErrores({});
+    };
+
+    /** Criterio 5: el problema encontrado y el mecánico responsable. */
+    const validar = (): boolean => {
+        const nuevos: Errores = {};
+
+        if (!recepcionId) {
+            nuevos.recepcionId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!empleadoResponsableId) {
+            nuevos.empleadoResponsableId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!problemasEncontrados.trim()) {
+            nuevos.problemasEncontrados = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        setErrores(nuevos);
+
+        return Object.keys(nuevos).length === 0;
+    };
+
+    const guardar = async () => {
+        if (!validar() || !recepcionId || !empleadoResponsableId) {
+            return;
+        }
+
+        setGuardando(true);
+
+        try {
+            const datos: DiagnosticoNuevo = {
+                recepcionId,
+                empleadoResponsableId,
+                problemasEncontrados: problemasEncontrados.trim(),
+                pruebasRealizadas: pruebasRealizadas.trim() || null,
+                posiblesCausas: posiblesCausas.trim() || null,
+                recomendaciones: recomendaciones.trim() || null,
+                manoObraEstimadaHoras,
+                tiempoEstimadoReparacion: tiempoEstimadoReparacion.trim() || null,
+                // Si el usuario no lo tocó, se manda el sugerido: es lo que la pantalla mostró.
+                costoEstimado: costoEstimado ?? (sugerido > 0 ? sugerido : null),
+                servicios: serviciosElegidos.map((servicioId) => ({ servicioId })),
+                repuestos: repuestosElegidos.filter((renglon) => renglon.cantidad > 0),
+                /*
+                 * El responsable **no** se manda acá: el procedimiento lo agrega solo a
+                 * `MecanicosXDiagnosticos`. Mandarlo también sería redundante y el `UNION` del
+                 * procedimiento lo deduplicaría igual.
+                 */
+                mecanicos: mecanicosElegidos.filter((id) => id !== empleadoResponsableId).map((empleadoId) => ({ empleadoId }))
+            };
+
+            const creado = await diagnosticosService.crear(datos);
+            setDiagnosticos((previos) => [creado, ...previos]);
+
+            toast.current?.show({ severity: 'success', summary: MENSAJE_ALTA_EXITOSA, detail: `Recepción ${creado.codigoRecepcion}`, life: 3000 });
+            cerrarDialogo();
+            setDetalleDe(creado);
+        } catch (error) {
+            mostrarError(error, MENSAJE_ALTA_FALLIDA);
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    /* --- los dos sub-formularios de líneas --- */
+
+    const agregarRepuesto = () => {
+        const disponible = catalogoDeRepuestos.find((producto) => !repuestosElegidos.some((renglon) => renglon.productoId === producto.id));
+
+        if (disponible) {
+            setRepuestosElegidos([...repuestosElegidos, { productoId: disponible.id, cantidad: 1 }]);
+        }
+    };
+
+    const cambiarRepuesto = (indice: number, cambios: Partial<RenglonDeRepuesto>) => {
+        setRepuestosElegidos(repuestosElegidos.map((renglon, i) => (i === indice ? { ...renglon, ...cambios } : renglon)));
+    };
+
+    const quitarRepuesto = (indice: number) => {
+        setRepuestosElegidos(repuestosElegidos.filter((_, i) => i !== indice));
+    };
+
+    /* --- render --- */
+
+    const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
+
+    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_DIAGNOSTICOS;
+
+    const encabezado = (
+        <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
+            <div className="flex align-items-center gap-2">
+                <h5 className="m-0">Diagnósticos</h5>
+                {soloLectura && !permisos.cargando && <Tag value="Solo lectura" severity="info" icon="pi pi-eye" />}
+            </div>
+            <div className="flex gap-2">
+                <span className="p-input-icon-left">
+                    <i className="pi pi-search" />
+                    <InputText value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder="Buscar..." />
+                </span>
+                {!soloLectura && <Button label="Nuevo diagnóstico" icon="pi pi-plus" onClick={abrirNuevo} />}
+            </div>
+        </div>
+    );
+
+    const error = (campo: keyof Errores) => errores[campo] && <small className="p-error block mt-1">{errores[campo]}</small>;
+
+    return (
+        <div className="grid">
+            <div className="col-12">
+                <div className="card">
+                    <Toast ref={toast} />
+                    <ConfirmDialog />
+
+                    {errorDeCarga && (
+                        <Message
+                            severity="error"
+                            className="w-full mb-3"
+                            content={
+                                <div className="flex flex-wrap align-items-center justify-content-between gap-3 w-full">
+                                    <span>{errorDeCarga}</span>
+                                    <Button label="Reintentar" icon="pi pi-refresh" size="small" onClick={cargar} loading={cargando} />
+                                </div>
+                            }
+                        />
+                    )}
+
+                    <DataTable
+                        value={diagnosticos}
+                        loading={cargando || permisos.cargando}
+                        dataKey="id"
+                        header={encabezado}
+                        filters={filtros}
+                        globalFilterFields={['codigoRecepcion', 'clienteNombre', 'placa', 'empleadoResponsableNombre', 'problemasEncontrados', 'estado']}
+                        paginator
+                        rows={10}
+                        rowsPerPageOptions={[10, 25, 50]}
+                        emptyMessage={mensajeDeGrillaVacia}
+                        responsiveLayout="scroll"
+                        selectionMode="single"
+                        onSelectionChange={(e) => setDetalleDe(e.value as Diagnostico)}
+                    >
+                        <Column field="fechaHora" header="Fecha" sortable style={{ width: '13rem' }} body={(d: Diagnostico) => enFechaHora(d.fechaHora)} />
+                        <Column field="codigoRecepcion" header="Recepción" sortable style={{ width: '11rem' }} />
+                        <Column field="clienteNombre" header="Cliente" sortable />
+                        <Column header="Vehículo" sortable sortField="placa" body={(d: Diagnostico) => `${d.placa}${d.marca ? ` — ${d.marca} ${d.modelo ?? ''}`.trimEnd() : ''}`} />
+                        <Column field="problemasEncontrados" header="Problema encontrado" body={(d: Diagnostico) => <span className="text-overflow-ellipsis">{d.problemasEncontrados ?? '—'}</span>} />
+                        <Column field="empleadoResponsableNombre" header="Responsable" sortable style={{ width: '11rem' }} />
+                        <Column
+                            field="costoEstimado"
+                            header="Costo estimado"
+                            sortable
+                            align="right"
+                            style={{ width: '11rem' }}
+                            body={(d: Diagnostico) => enColones(d.costoEstimado)}
+                        />
+                        <Column
+                            field="estado"
+                            header="Estado"
+                            sortable
+                            style={{ width: '11rem' }}
+                            body={(d: Diagnostico) => <Tag value={d.estado ?? '—'} severity={severidadDeEstado(d.estado)} />}
+                        />
+                    </DataTable>
+
+                    {/* --- el diálogo de alta: los nueve campos del criterio 1 y las tres listas --- */}
+                    <Dialog
+                        visible={dialogoVisible}
+                        onHide={cerrarDialogo}
+                        header="Nuevo diagnóstico"
+                        footer={
+                            <div className="flex justify-content-end gap-2">
+                                <Button label="Cancelar" severity="secondary" outlined onClick={cerrarDialogo} disabled={guardando} />
+                                <Button label="Registrar" icon="pi pi-check" onClick={guardar} loading={guardando} />
+                            </div>
+                        }
+                        modal
+                        style={{ width: '60rem' }}
+                        breakpoints={{ '960px': '95vw' }}
+                        draggable={false}
+                    >
+                        <div className="formgrid grid pt-2">
+                            {/*
+                              * El diagnóstico cuelga de la **recepción**, no del vehículo directo:
+                              * `Diagnosticos.RecepcionID` es su única relación con el cliente y el
+                              * auto. Por eso el primer campo es la recepción y no el cliente.
+                              */}
+                            <div className="field col-12 md:col-7">
+                                <label htmlFor="recepcionId">Recepción *</label>
+                                <Dropdown
+                                    inputId="recepcionId"
+                                    value={recepcionId}
+                                    options={recepciones}
+                                    optionLabel="codigo"
+                                    optionValue="id"
+                                    filter
+                                    placeholder={recepciones.length === 0 ? 'Sin recepciones registradas' : 'Seleccione'}
+                                    onChange={(e) => setRecepcionId(e.value as number)}
+                                    itemTemplate={(recepcion: Recepcion) => (
+                                        <span>
+                                            {recepcion.codigo}
+                                            <span className="text-500">
+                                                {' '}
+                                                — {recepcion.clienteNombre}, {recepcion.placa}
+                                            </span>
+                                        </span>
+                                    )}
+                                    className={classNames('w-full', { 'p-invalid': errores.recepcionId })}
+                                />
+                                {error('recepcionId')}
+                            </div>
+
+                            <div className="field col-12 md:col-5">
+                                <label htmlFor="empleadoResponsableId">Mecánico responsable *</label>
+                                <Dropdown
+                                    inputId="empleadoResponsableId"
+                                    value={empleadoResponsableId}
+                                    options={mecanicos}
+                                    optionLabel="nombre"
+                                    optionValue="id"
+                                    filter
+                                    placeholder={mecanicos.length === 0 ? 'Sin mecánicos disponibles' : 'Seleccione'}
+                                    onChange={(e) => setEmpleadoResponsableId(e.value as number)}
+                                    className={classNames('w-full', { 'p-invalid': errores.empleadoResponsableId })}
+                                />
+                                {error('empleadoResponsableId')}
+                            </div>
+
+                            <div className="field col-12">
+                                <label htmlFor="problemasEncontrados">Problemas encontrados *</label>
+                                <InputTextarea
+                                    id="problemasEncontrados"
+                                    value={problemasEncontrados}
+                                    maxLength={1000}
+                                    rows={2}
+                                    onChange={(e) => setProblemasEncontrados(e.target.value)}
+                                    className={classNames('w-full', { 'p-invalid': errores.problemasEncontrados })}
+                                    autoResize
+                                />
+                                {error('problemasEncontrados')}
+                            </div>
+
+                            <div className="field col-12 md:col-6">
+                                <label htmlFor="pruebasRealizadas">Pruebas realizadas</label>
+                                <InputTextarea id="pruebasRealizadas" value={pruebasRealizadas} maxLength={1000} rows={2} onChange={(e) => setPruebasRealizadas(e.target.value)} className="w-full" autoResize />
+                            </div>
+
+                            <div className="field col-12 md:col-6">
+                                <label htmlFor="posiblesCausas">Posibles causas</label>
+                                <InputTextarea id="posiblesCausas" value={posiblesCausas} maxLength={1000} rows={2} onChange={(e) => setPosiblesCausas(e.target.value)} className="w-full" autoResize />
+                            </div>
+
+                            <div className="field col-12">
+                                <label htmlFor="recomendaciones">Recomendaciones</label>
+                                <InputTextarea id="recomendaciones" value={recomendaciones} maxLength={1000} rows={2} onChange={(e) => setRecomendaciones(e.target.value)} className="w-full" autoResize />
+                            </div>
+
+                            <div className="field col-12 md:col-4">
+                                <label htmlFor="manoObraEstimadaHoras">Mano de obra (horas)</label>
+                                <InputNumber
+                                    inputId="manoObraEstimadaHoras"
+                                    value={manoObraEstimadaHoras}
+                                    onValueChange={(e) => setManoObraEstimadaHoras(e.value ?? null)}
+                                    min={0}
+                                    maxFractionDigits={2}
+                                    className="w-full"
+                                />
+                            </div>
+
+                            {/* Texto en la tabla: '1 día', '2 a 3 horas'. No un número de minutos. */}
+                            <div className="field col-12 md:col-4">
+                                <label htmlFor="tiempoEstimadoReparacion">Tiempo estimado</label>
+                                <InputText
+                                    id="tiempoEstimadoReparacion"
+                                    value={tiempoEstimadoReparacion}
+                                    maxLength={50}
+                                    placeholder="1 día"
+                                    onChange={(e) => setTiempoEstimadoReparacion(e.target.value)}
+                                    className="w-full"
+                                />
+                            </div>
+
+                            <div className="field col-12 md:col-4">
+                                <label htmlFor="costoEstimado">Costo estimado</label>
+                                <InputNumber
+                                    inputId="costoEstimado"
+                                    value={costoEstimado ?? (sugerido > 0 ? sugerido : null)}
+                                    onValueChange={(e) => setCostoEstimado(e.value ?? null)}
+                                    mode="currency"
+                                    currency="CRC"
+                                    locale="es-CR"
+                                    min={0}
+                                    className="w-full"
+                                />
+                                {sugerido > 0 && <small className="text-500 block mt-1">Sugerido: {enColones(sugerido)}. {AVISO_PRECIOS_CORTO}</small>}
+                            </div>
+
+                            <Divider />
+
+                            {/*
+                              * Criterio 2: los servicios. **Un `MultiSelect` y no una tabla con
+                              * cantidad**, porque `ServiciosXDiagnosticos` no tiene columna de
+                              * cantidad: pedirla en la pantalla sería pedir un dato que no se puede
+                              * guardar. Ver el aviso de abajo.
+                              */}
+                            <div className="field col-12">
+                                <label htmlFor="servicios">Servicios requeridos</label>
+                                <MultiSelect
+                                    inputId="servicios"
+                                    value={serviciosElegidos}
+                                    options={catalogoDeServicios}
+                                    optionLabel="nombre"
+                                    optionValue="id"
+                                    filter
+                                    display="chip"
+                                    placeholder="Seleccione los servicios"
+                                    onChange={(e) => setServiciosElegidos((e.value as number[]) ?? [])}
+                                    itemTemplate={(servicio: (typeof catalogoDeServicios)[number]) => (
+                                        <span>
+                                            {servicio.nombre}
+                                            <span className="text-500"> — {enColones(servicio.precioBase)}</span>
+                                        </span>
+                                    )}
+                                    className="w-full"
+                                />
+                                {serviciosElegidos.length === 0 && <small className="text-500">{SIN_SERVICIOS}</small>}
+                            </div>
+
+                            {/*
+                              * Criterio 3: los repuestos, **con cantidad** —esa sí existe— y con la
+                              * **existencia disponible** a la vista.
+                              */}
+                            <div className="field col-12">
+                                <div className="flex align-items-center justify-content-between mb-2">
+                                    <label className="m-0">Repuestos necesarios</label>
+                                    <Button label="Agregar" icon="pi pi-plus" size="small" text onClick={agregarRepuesto} disabled={repuestosElegidos.length >= catalogoDeRepuestos.length} />
+                                </div>
+
+                                {repuestosElegidos.length === 0 && <small className="text-500">{SIN_REPUESTOS}</small>}
+
+                                <div className="flex flex-column gap-2">
+                                    {repuestosElegidos.map((renglon, indice) => {
+                                        const producto = catalogoDeRepuestos.find((item) => item.id === renglon.productoId);
+                                        const insuficiente = producto ? renglon.cantidad > producto.existenciaDisponible : false;
+
+                                        return (
+                                            <div key={indice} className="flex flex-column gap-1">
+                                                <div className="flex gap-2 align-items-center">
+                                                    <Dropdown
+                                                        value={renglon.productoId}
+                                                        options={catalogoDeRepuestos}
+                                                        optionLabel="nombre"
+                                                        optionValue="id"
+                                                        filter
+                                                        onChange={(e) => cambiarRepuesto(indice, { productoId: e.value as number })}
+                                                        itemTemplate={(item: (typeof catalogoDeRepuestos)[number]) => (
+                                                            <span>
+                                                                {item.nombre}
+                                                                <span className="text-500">
+                                                                    {' '}
+                                                                    — {enColones(item.precioVenta)}, {item.existenciaDisponible} disp.
+                                                                </span>
+                                                            </span>
+                                                        )}
+                                                        className="flex-1"
+                                                    />
+                                                    <InputNumber
+                                                        value={renglon.cantidad}
+                                                        onValueChange={(e) => cambiarRepuesto(indice, { cantidad: e.value ?? 0 })}
+                                                        min={0.01}
+                                                        maxFractionDigits={2}
+                                                        showButtons
+                                                        className={classNames('w-9rem', { 'p-invalid': insuficiente })}
+                                                    />
+                                                    {/* Criterio 3: la existencia disponible, siempre visible. */}
+                                                    <span className={insuficiente ? 'text-orange-500 w-8rem text-sm' : 'text-500 w-8rem text-sm'}>{producto?.existenciaDisponible ?? 0} disponibles</span>
+                                                    <Button icon="pi pi-times" rounded text severity="danger" onClick={() => quitarRepuesto(indice)} />
+                                                </div>
+                                                {/*
+                                                  * Es un **aviso, no un bloqueo**: un diagnóstico puede
+                                                  * pedir un repuesto que hay que encargar. Bloquearlo
+                                                  * impediría diagnosticar lo que realmente hace falta.
+                                                  */}
+                                                {insuficiente && <small className="text-orange-500">{AVISO_EXISTENCIA_INSUFICIENTE}</small>}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            {/* Criterio 4: varios mecánicos. El responsable se agrega solo. */}
+                            <div className="field col-12">
+                                <label htmlFor="mecanicos">Otros mecánicos asignados</label>
+                                <MultiSelect
+                                    inputId="mecanicos"
+                                    value={mecanicosElegidos}
+                                    options={mecanicos.filter((mecanico) => mecanico.id !== empleadoResponsableId)}
+                                    optionLabel="nombre"
+                                    optionValue="id"
+                                    filter
+                                    display="chip"
+                                    placeholder="Opcional"
+                                    onChange={(e) => setMecanicosElegidos((e.value as number[]) ?? [])}
+                                    className="w-full"
+                                />
+                                <small className="text-500">El mecánico responsable queda asignado automáticamente.</small>
+                            </div>
+
+                            {/*
+                              * **El aviso que hace honesta a esta pantalla.** Los criterios 2 y 3 piden
+                              * precios que el esquema no guarda, así que estos son los vigentes del
+                              * catálogo y pueden cambiar. Sin decirlo, alguien lee el total como un
+                              * compromiso de precio.
+                              */}
+                            <div className="field col-12">
+                                <Message severity="info" className="w-full" text={AVISO_PRECIOS_VIGENTES} />
+                            </div>
+
+                            <div className="field col-12">
+                                <label className="block">Estado</label>
+                                <div className="flex align-items-center gap-2">
+                                    <Tag value={ESTADO_INICIAL} severity={severidadDeEstado(ESTADO_INICIAL)} />
+                                    <small className="text-500">Todo diagnóstico nuevo se registra en este estado.</small>
+                                </div>
+                            </div>
+                        </div>
+                    </Dialog>
+
+                    {/* --- el detalle --- */}
+                    <Dialog
+                        visible={detalleDe !== null}
+                        onHide={() => setDetalleDe(null)}
+                        header={detalleDe ? `Diagnóstico de ${detalleDe.codigoRecepcion}` : 'Detalle'}
+                        modal
+                        style={{ width: '46rem' }}
+                        breakpoints={{ '640px': '95vw' }}
+                        draggable={false}
+                    >
+                        {detalleDe && (
+                            <div className="flex flex-column gap-3 pt-2">
+                                <div className="flex align-items-center gap-2 flex-wrap">
+                                    <Tag value={detalleDe.estado ?? '—'} severity={severidadDeEstado(detalleDe.estado)} />
+                                    <span className="text-500">{enFechaHora(detalleDe.fechaHora)}</span>
+                                </div>
+
+                                <div className="grid">
+                                    <div className="col-12 md:col-6">
+                                        <span className="text-500 text-sm block">Cliente</span>
+                                        <span>{detalleDe.clienteNombre}</span>
+                                    </div>
+                                    <div className="col-12 md:col-6">
+                                        <span className="text-500 text-sm block">Vehículo</span>
+                                        <span>
+                                            {detalleDe.placa}
+                                            {detalleDe.marca && <span className="text-500"> — {detalleDe.marca} {detalleDe.modelo}</span>}
+                                        </span>
+                                    </div>
+                                    <div className="col-12 md:col-6">
+                                        <span className="text-500 text-sm block">Responsable</span>
+                                        <span>{detalleDe.empleadoResponsableNombre ?? '—'}</span>
+                                    </div>
+                                    <div className="col-12 md:col-6">
+                                        <span className="text-500 text-sm block">Mano de obra / tiempo</span>
+                                        <span>
+                                            {detalleDe.manoObraEstimadaHoras ?? '—'} h
+                                            {detalleDe.tiempoEstimadoReparacion && <span className="text-500"> — {detalleDe.tiempoEstimadoReparacion}</span>}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {[
+                                    ['Problemas encontrados', detalleDe.problemasEncontrados],
+                                    ['Pruebas realizadas', detalleDe.pruebasRealizadas],
+                                    ['Posibles causas', detalleDe.posiblesCausas],
+                                    ['Recomendaciones', detalleDe.recomendaciones]
+                                ].map(([titulo, valor]) =>
+                                    valor ? (
+                                        <div key={titulo as string}>
+                                            <span className="text-500 text-sm block">{titulo}</span>
+                                            <span>{valor}</span>
+                                        </div>
+                                    ) : null
+                                )}
+
+                                <Divider className="my-1" />
+
+                                <div>
+                                    <span className="text-500 text-sm block mb-1">Servicios requeridos</span>
+                                    {detalleDe.servicios.length === 0 ? (
+                                        <small className="text-500">{SIN_SERVICIOS}</small>
+                                    ) : (
+                                        <DataTable value={detalleDe.servicios} dataKey="id" responsiveLayout="scroll">
+                                            <Column field="codigoInterno" header="Código" style={{ width: '9rem' }} />
+                                            <Column field="nombre" header="Servicio" />
+                                            <Column field="precioVigente" header="Precio vigente" align="right" style={{ width: '11rem' }} body={(s: { precioVigente: number }) => enColones(s.precioVigente)} />
+                                        </DataTable>
+                                    )}
+                                </div>
+
+                                <div>
+                                    <span className="text-500 text-sm block mb-1">Repuestos necesarios</span>
+                                    {detalleDe.repuestos.length === 0 ? (
+                                        <small className="text-500">{SIN_REPUESTOS}</small>
+                                    ) : (
+                                        <DataTable value={detalleDe.repuestos} dataKey="id" responsiveLayout="scroll">
+                                            <Column field="codigoInterno" header="Código" style={{ width: '9rem' }} />
+                                            <Column field="nombre" header="Repuesto" />
+                                            <Column field="cantidad" header="Cantidad" align="right" style={{ width: '7rem' }} />
+                                            <Column field="precioVigente" header="Precio vigente" align="right" style={{ width: '10rem' }} body={(r: { precioVigente: number }) => enColones(r.precioVigente)} />
+                                            <Column
+                                                field="existenciaDisponible"
+                                                header="Disponible"
+                                                align="right"
+                                                style={{ width: '8rem' }}
+                                                body={(r: { cantidad: number; existenciaDisponible: number }) => (
+                                                    <span className={r.cantidad > r.existenciaDisponible ? 'text-orange-500' : ''}>{r.existenciaDisponible}</span>
+                                                )}
+                                            />
+                                        </DataTable>
+                                    )}
+                                </div>
+
+                                <div>
+                                    <span className="text-500 text-sm block mb-1">Mecánicos asignados</span>
+                                    <div className="flex flex-wrap gap-2">
+                                        {detalleDe.mecanicos.map((mecanico) => (
+                                            <Tag
+                                                key={mecanico.id}
+                                                value={mecanico.id === detalleDe.empleadoResponsableId ? `${mecanico.nombre} (responsable)` : mecanico.nombre}
+                                                severity={mecanico.id === detalleDe.empleadoResponsableId ? 'info' : undefined}
+                                            />
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="flex align-items-center justify-content-between p-3 border-round surface-100">
+                                    <span className="font-medium">Costo estimado</span>
+                                    <span className="text-xl font-bold">{enColones(detalleDe.costoEstimado)}</span>
+                                </div>
+
+                                <Message severity="info" className="w-full" text={AVISO_PRECIOS_VIGENTES} />
+                            </div>
+                        )}
+                    </Dialog>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+export default DiagnosticosPage;

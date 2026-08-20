@@ -42,7 +42,9 @@ export const MODULOS: Modulo[] = [
     // El módulo lo estrena el #49. Los permisos `citas/*` ya existían en el catálogo (#22).
     { modulo: 'citas', etiqueta: 'Citas', ruta: '/citas' },
     // El módulo y sus dos claves de permiso los estrena el #53 (§2.e de su documento).
-    { modulo: 'recepciones', etiqueta: 'Recepciones', ruta: '/recepciones' }
+    { modulo: 'recepciones', etiqueta: 'Recepciones', ruta: '/recepciones' },
+    // El módulo lo estrena el #55. `diagnosticos/modificar` lo agrega ese mismo tiquete (§2.d).
+    { modulo: 'diagnosticos', etiqueta: 'Diagnósticos', ruta: '/diagnosticos' }
 ];
 
 /**

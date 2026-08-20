@@ -1,4 +1,4 @@
-import { FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -309,6 +309,28 @@ export interface RecepcionesService {
     subirFoto(recepcionId: number, archivo: File): Promise<FotoDeRecepcion>;
     /** Borra la fila **y el archivo del disco**. La confirmación del criterio 4 es de la pantalla. */
     eliminarFoto(fotoId: number): Promise<void>;
+}
+
+/**
+ * Diagnósticos (#55 a #59).
+ *
+ * **Los criterios 2 y 3 piden precios que el esquema no guarda**: las tablas puente no tienen
+ * columna de precio, y el esquema los pone en la cotización (#60). La lectura devuelve el
+ * `precioVigente` del catálogo para que la pantalla estime; el número que queda guardado es
+ * `costoEstimado`, que sí es una columna.
+ */
+export interface DiagnosticosService {
+    listar(filtros?: FiltrosDeDiagnosticos): Promise<Diagnostico[]>;
+    obtener(id: number): Promise<Diagnostico | null>;
+    /**
+     * Crea el diagnóstico y sus tres listas —servicios, repuestos y mecánicos— en la misma
+     * transacción del procedimiento.
+     *
+     * Sin `estadoDiagnosticoId`: nace en `'Pendiente'` (criterio 5). Y el **mecánico responsable se
+     * agrega solo** a la lista de mecánicos, para que un diagnóstico nunca aparezca «sin mecánicos»
+     * teniendo uno.
+     */
+    crear(datos: DiagnosticoNuevo): Promise<Diagnostico>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */

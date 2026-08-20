@@ -689,3 +689,113 @@ export interface FiltrosDeRecepciones {
     desde?: string;
     hasta?: string;
 }
+
+/* ------------------------------------------------------------------
+   Diagnósticos (#55 a #59). Tabla `Diagnosticos` más tres puentes.
+
+   **Los criterios 2 y 3 piden precios que el esquema no guarda.**
+   `ServiciosXDiagnosticos` sólo tiene `DiagnosticoID` y `ServicioID`;
+   `RepuestosXDiagnosticos` agrega `Cantidad` y nada más. El esquema
+   pone los precios en la **cotización** (#60), que es la que los
+   congela.
+
+   Así que `precioVigente` **no está guardado**: se calcula del
+   catálogo en cada lectura. Si el catálogo cambia, ese número cambia
+   con él — el precio que no se mueve es el de la cotización y el de
+   la orden (#47).
+   ------------------------------------------------------------------ */
+
+/** Un servicio requerido. **Sin cantidad**: la tabla puente no la tiene. */
+export interface ServicioDelDiagnostico {
+    id: number;
+    nombre: string;
+    codigoInterno: string;
+    /** Del catálogo, no guardado. Ver el comentario del bloque. */
+    precioVigente: number;
+}
+
+/** Un repuesto necesario. **Con cantidad** —la tabla la tiene— y con su existencia. */
+export interface RepuestoDelDiagnostico {
+    id: number;
+    nombre: string;
+    codigoInterno: string;
+    cantidad: number;
+    /** Del catálogo, no guardado. */
+    precioVigente: number;
+    /**
+     * Criterio 3. **Suma de todas las bodegas**: `ExistenciasProductos` la guarda por bodega, y
+     * elegir una escondería el resto.
+     */
+    existenciaDisponible: number;
+}
+
+/** Un mecánico asignado (criterio 4). El responsable siempre está en la lista. */
+export interface MecanicoDelDiagnostico {
+    id: number;
+    nombre: string;
+    especialidad: string | null;
+}
+
+export interface Diagnostico {
+    id: number;
+    /** El diagnóstico cuelga de la **recepción**, no del vehículo directo. */
+    recepcionId: number;
+    codigoRecepcion: string;
+    clienteId: number;
+    clienteNombre: string;
+    vehiculoId: number;
+    placa: string;
+    marca: string | null;
+    modelo: string | null;
+    empleadoResponsableId: number;
+    empleadoResponsableNombre: string | null;
+    /** ISO 8601 con `Z`. */
+    fechaHora: string | null;
+    problemasEncontrados: string | null;
+    pruebasRealizadas: string | null;
+    posiblesCausas: string | null;
+    recomendaciones: string | null;
+    manoObraEstimadaHoras: number | null;
+    /** Texto: `'1 día'`, `'2 a 3 horas'`. No un número de minutos. */
+    tiempoEstimadoReparacion: string | null;
+    /**
+     * **La única columna de dinero del diagnóstico.** Es un estimado que la pantalla propone
+     * sumando los precios vigentes; el precio congelado lo pone la cotización (#60).
+     */
+    costoEstimado: number | null;
+    estadoDiagnosticoId: number;
+    estado: string | null;
+    servicios: ServicioDelDiagnostico[];
+    repuestos: RepuestoDelDiagnostico[];
+    mecanicos: MecanicoDelDiagnostico[];
+}
+
+/**
+ * Lo que viaja al crear. **Sin `estadoDiagnosticoId`**: el criterio 5 dice que nace en
+ * `'Pendiente'` y mandarlo responde 400.
+ *
+ * Las líneas no llevan precio porque las tablas puente no lo tienen.
+ */
+export interface DiagnosticoNuevo {
+    recepcionId: number;
+    empleadoResponsableId: number;
+    problemasEncontrados: string;
+    fechaHora?: string;
+    pruebasRealizadas?: string | null;
+    posiblesCausas?: string | null;
+    recomendaciones?: string | null;
+    manoObraEstimadaHoras?: number | null;
+    tiempoEstimadoReparacion?: string | null;
+    costoEstimado?: number | null;
+    servicios?: { servicioId: number }[];
+    repuestos?: { productoId: number; cantidad: number }[];
+    mecanicos?: { empleadoId: number }[];
+}
+
+export interface FiltrosDeDiagnosticos {
+    recepcionId?: number;
+    estadoDiagnosticoId?: number;
+    vehiculoId?: number;
+    desde?: string;
+    hasta?: string;
+}

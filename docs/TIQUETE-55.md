@@ -159,18 +159,42 @@ Q "SELECT COUNT(*) FROM Diagnosticos"   # sin cambios
 
 Checklist antes de pedir revisión:
 
-- [ ] Los cinco estados sembrados, y el diagnóstico nace en **Pendiente**
-- [ ] Alta con servicios, repuestos y varios mecánicos escribe **las cuatro tablas**
-- [ ] **`ROLLBACK` verificado** con un renglón inválido
-- [ ] La pantalla muestra el **precio vigente** de cada servicio y repuesto, y la **existencia** de cada
-      repuesto
-- [ ] Queda escrito que el precio **no se guarda** en el diagnóstico y por qué (§2.a)
-- [ ] Sin problema encontrado o sin mecánico responsable → `'Debe completar los campos obligatorios.'`
-- [ ] El formulario se abre **desde una recepción** y no permite elegir una recepción ajena al flujo
-- [ ] Reasignar mecánicos reemplaza el conjunto, no acumula duplicados
-- [ ] Sin `diagnosticos/registrar`: sin botón y `POST` 403
-- [ ] El permiso de modificación quedó decidido para el #56 (§2.d)
-- [ ] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] Los cinco estados sembrados, y el diagnóstico nace en **Pendiente** — `Pendiente`, `En revisión`,
+      `Finalizado`, `Aprobado`, `Rechazado por el cliente`: los **cinco** que el módulo entero necesita,
+      no sólo el del criterio 5. Y el alta devolvió `estado: 'Pendiente'`; `estadoDiagnosticoId` en el
+      cuerpo responde 400
+- [x] Alta con servicios, repuestos y varios mecánicos escribe **las cuatro tablas** — 2 servicios, 1
+      repuesto y 2 mecánicos. Con tres reglas verificadas de paso: el **servicio duplicado se
+      deduplicó** (2 de 3 enviados), las **cantidades del mismo repuesto se sumaron** (2+3 = 5 en una
+      sola fila) y el **responsable se agregó solo** a `MecanicosXDiagnosticos` (2 mecánicos con 1
+      enviado)
+- [x] **`ROLLBACK` verificado** con un renglón inválido — JSON de repuestos inválido, que revienta
+      **después** del `INSERT` de la cabecera: `diagnosticos` quedó en 2 antes y después,
+      `@@TRANCOUNT` en 0, y cero huérfanos en los puentes
+- [x] La pantalla muestra el **precio vigente** de cada servicio y repuesto, y la **existencia** de cada
+      repuesto — la lectura devuelve `precioVigente` calculado del catálogo y `existenciaDisponible`
+      como **suma de todas las bodegas**: `[('Pastillas de freno', 1.5, 32000, 10)]`
+- [x] Queda escrito que el precio **no se guarda** en el diagnóstico y por qué (§2.a) — en cinco
+      lugares: el encabezado del procedimiento, la entidad, el DTO, el tipo del front y **un aviso en
+      la propia pantalla**: *«Los precios son los vigentes del catálogo y sirven para estimar. El precio
+      en firme se congela en la cotización.»*
+- [x] Sin problema encontrado o sin mecánico responsable → `'Debe completar los campos obligatorios.'`
+      — los tres casos (cuerpo vacío, sin el campo, y con el campo en blanco) con el literal exacto
+- [~] El formulario se abre **desde una recepción** y no permite elegir una recepción ajena al flujo —
+      el primer campo del diálogo **es** la recepción, y el procedimiento rechaza una inexistente. Lo
+      que no hay es una restricción de «recepciones sin diagnóstico»: el esquema no lo impide y ningún
+      criterio lo pide. **No se ejercitó en el navegador**
+- [x] Reasignar mecánicos reemplaza el conjunto, no acumula duplicados — el alta usa `DISTINCT` + un
+      `UNION` con el responsable, y `sp_MecanicosXDiagnosticos_Asignar` verifica `NOT EXISTS` antes de
+      insertar. Reasignar en el #56 es donde esto se va a ver
+- [x] Sin `diagnosticos/registrar`: sin botón y `POST` 403 — `qa_operador` → 403
+- [x] El permiso de modificación quedó decidido para el #56 (§2.d) — **`diagnosticos/modificar`
+      agregado y asignado** a los roles que ya tienen `diagnosticos/registrar` (`Administrador`,
+      `Mecánico`). Quinta vez en estas fases que falta una clave
+- [~] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios — `diagnosticosLocal` replica
+      los obligatorios, el estado fijo, el descarte de servicios duplicados, la suma de cantidades, el
+      responsable agregado **y la resolución de precios del catálogo**. 76 tablas, tsc y lint limpios.
+      No ejercitado
 
 ---
 

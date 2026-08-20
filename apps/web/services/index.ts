@@ -1,6 +1,7 @@
-import { CatalogosVehiculosService, CitasService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
+import { CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
 import { catalogosVehiculosApi } from './api/catalogosVehiculosApi';
 import { citasApi } from './api/citasApi';
+import { diagnosticosApi } from './api/diagnosticosApi';
 import { recepcionesApi } from './api/recepcionesApi';
 import { clientesApi } from './api/clientesApi';
 import { empleadosApi } from './api/empleadosApi';
@@ -10,6 +11,7 @@ import { usuariosApi } from './api/usuariosApi';
 import { vehiculosApi } from './api/vehiculosApi';
 import { catalogosVehiculosLocal } from './local/catalogosVehiculosLocal';
 import { citasLocal } from './local/citasLocal';
+import { diagnosticosLocal } from './local/diagnosticosLocal';
 import { recepcionesLocal } from './local/recepcionesLocal';
 import { clientesLocal } from './local/clientesLocal';
 import { empleadosLocal } from './local/empleadosLocal';
@@ -36,7 +38,8 @@ export const vehiculosService: VehiculosService = usaApi ? vehiculosApi : vehicu
 export const catalogosVehiculosService: CatalogosVehiculosService = usaApi ? catalogosVehiculosApi : catalogosVehiculosLocal;
 export const citasService: CitasService = usaApi ? citasApi : citasLocal;
 export const recepcionesService: RecepcionesService = usaApi ? recepcionesApi : recepcionesLocal;
+export const diagnosticosService: DiagnosticosService = usaApi ? diagnosticosApi : diagnosticosLocal;
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';
-export type { CambiosDeVehiculo, CatalogosVehiculosService, CitasService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
+export type { CambiosDeVehiculo, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
