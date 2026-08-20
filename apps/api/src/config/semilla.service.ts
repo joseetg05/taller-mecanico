@@ -6,17 +6,20 @@ import { Permiso } from '../modules/permisos/permiso.entity';
 import { PermisosService } from '../modules/permisos/permisos.service';
 import { Rol } from '../modules/roles/rol.entity';
 import { RolesService } from '../modules/roles/roles.service';
+import { Usuario } from '../modules/usuarios/usuario.entity';
 import { UsuariosService } from '../modules/usuarios/usuarios.service';
 import { CATALOGO_PERMISOS } from './catalogo-permisos';
+import { ROLES_SEMILLA } from './roles-semilla';
 
 /**
  * Datos mínimos para poder entrar al sistema en una base recién creada con
  * `sql/01_TallerMecanico_Schema.sql`: los mismos que siembra el mock del front
  * (`apps/web/services/local/almacen.ts`).
  *
- * Sólo corre si no hay roles cargados, así que nunca pisa datos existentes. Va por
- * los servicios y no por SQL directo para que los permisos queden en `PermisosXRoles`
- * con el mismo camino que usa la pantalla de roles.
+ * Nunca pisa datos existentes: los permisos se siembran sólo con la tabla vacía y los
+ * roles se crean **por nombre faltante** (#35), así que un segundo arranque no toca los
+ * que ya están. Va por los servicios y no por SQL directo para que los permisos queden
+ * en `PermisosXRoles` con el mismo camino que usa la pantalla de roles.
  */
 @Injectable()
 export class SemillaService implements OnApplicationBootstrap {
@@ -26,6 +29,7 @@ export class SemillaService implements OnApplicationBootstrap {
         @InjectRepository(Rol) private readonly roles: Repository<Rol>,
         @InjectRepository(Empleado) private readonly empleados: Repository<Empleado>,
         @InjectRepository(Permiso) private readonly permisos: Repository<Permiso>,
+        @InjectRepository(Usuario) private readonly usuarios: Repository<Usuario>,
         private readonly permisosService: PermisosService,
         private readonly rolesService: RolesService,
         private readonly usuariosService: UsuariosService
@@ -34,26 +38,64 @@ export class SemillaService implements OnApplicationBootstrap {
     async onApplicationBootstrap(): Promise<void> {
         // Los permisos van primero: los roles se crean asignándose los que ya existen.
         await this.sembrarPermisos();
+        await this.sembrarRoles();
+        await this.sembrarAdministrador();
+    }
 
-        if ((await this.roles.count()) > 0) {
+    /**
+     * Los roles del criterio 5 de la #35 (RF-013), por **nombre faltante**.
+     *
+     * No es lo mismo que «sólo si la tabla está vacía», que es como se sembraba hasta la
+     * #35: con esa salvaguarda, agregar nombres al arreglo no creaba ninguno en una base
+     * que ya tenía los dos roles originales, y el criterio se cumplía en una base nueva y
+     * no en la que estamos usando (trampa 1).
+     *
+     * Lo que sí se conserva es la otra mitad de la salvaguarda: al rol que **ya existe**
+     * no se le toca nada, ni el nombre, ni el estado, ni los permisos. Cambiarle los
+     * permisos a `Administrador` en un arranque rompería accesos que nadie pidió cambiar
+     * (trampa 2).
+     *
+     * La comparación es por nombre sin distinguir mayúsculas, igual que la del
+     * `LOWER(...)` de `sp_Roles_Insertar`: si no, el alta fallaría con el 50102 en vez de
+     * saltearse el rol.
+     */
+    private async sembrarRoles(): Promise<void> {
+        const existentes = new Set((await this.roles.find({ select: { nombre: true } })).map((rol) => rol.nombre.trim().toLowerCase()));
+        const creados: string[] = [];
+
+        for (const rol of ROLES_SEMILLA) {
+            if (existentes.has(rol.nombre.trim().toLowerCase())) {
+                continue;
+            }
+
+            // Por `sp_Roles_Insertar` (criterio 6): el servicio es el mismo camino que usa
+            // la pantalla, y ese procedimiento rechaza la lista de permisos vacía (50105),
+            // así que cada rol de `ROLES_SEMILLA` trae las suyas decididas.
+            await this.rolesService.crear({ nombre: rol.nombre, descripcion: rol.descripcion, permisos: rol.permisos, activo: true });
+            creados.push(rol.nombre);
+        }
+
+        if (creados.length > 0) {
+            this.logger.log(`Semilla aplicada: roles ${creados.join(', ')}.`);
+        }
+    }
+
+    /**
+     * El empleado y la cuenta `admin/admin123` con la que se entra a una base recién
+     * creada. Sigue condicionada a que no haya usuarios: la cuenta ya existente puede
+     * tener otra contraseña y otros roles, y reponerla sería pisar datos.
+     */
+    private async sembrarAdministrador(): Promise<void> {
+        if ((await this.usuarios.count()) > 0) {
             return;
         }
 
-        // Acceso total es el catálogo completo: si mañana se agrega un permiso, el rol
-        // Administrador de una base nueva lo tiene sin tocar esta lista.
-        const administrador = await this.rolesService.crear({
-            nombre: 'Administrador',
-            descripcion: 'Acceso total al sistema',
-            permisos: CATALOGO_PERMISOS.map((permiso) => permiso.nombre),
-            activo: true
-        });
+        const administrador = await this.roles.findOne({ where: { nombre: 'Administrador' } });
 
-        await this.rolesService.crear({
-            nombre: 'Operador',
-            descripcion: 'Consulta de usuarios, sin edición',
-            permisos: ['inicio/consultar', 'usuarios/consultar'],
-            activo: true
-        });
+        if (!administrador) {
+            this.logger.warn('No se pudo sembrar el usuario admin: no existe el rol Administrador.');
+            return;
+        }
 
         // `Usuarios.EmpleadoID` es NOT NULL: primero la persona, después la cuenta.
         const empleado = await this.empleados.save(
@@ -75,7 +117,7 @@ export class SemillaService implements OnApplicationBootstrap {
             activo: true
         });
 
-        this.logger.log('Semilla aplicada: empleado y usuario admin, roles Administrador y Operador.');
+        this.logger.log('Semilla aplicada: empleado y usuario admin.');
     }
 
     /**

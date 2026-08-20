@@ -2,6 +2,7 @@ import { Rol, RolNuevo } from '@/types';
 import { ErrorDeNegocio, RolesService } from '../contratos';
 import { demora, escribirRoles, leerPermisos, leerRoles, leerUsuarios, siguienteId } from './almacen';
 import { ordenarClaves } from '../../data/permisos';
+import { MENSAJE_NOMBRE_REPETIDO, MENSAJE_SIN_PERMISOS } from '../../data/roles';
 
 const normalizar = (texto: string) => texto.trim().toLowerCase();
 
@@ -13,7 +14,7 @@ function validarPermisos(permisos: string[]): string[] {
     const claves = ordenarClaves(permisos ?? []);
 
     if (claves.length === 0) {
-        throw new ErrorDeNegocio('Debe asignar al menos un permiso al rol.');
+        throw new ErrorDeNegocio(MENSAJE_SIN_PERMISOS);
     }
 
     const catalogo = leerPermisos();
@@ -30,7 +31,9 @@ function validarNombreLibre(roles: Rol[], nombre: string, idAExcluir?: number): 
     const repetido = roles.some((rol) => normalizar(rol.nombre) === normalizar(nombre) && rol.id !== idAExcluir);
 
     if (repetido) {
-        throw new ErrorDeNegocio(`Ya existe un rol con el nombre "${nombre}".`);
+        // El literal del criterio 3 de la #35, sin el nombre interpolado: la API dice
+        // exactamente esto y el mock tiene que decir lo mismo.
+        throw new ErrorDeNegocio(MENSAJE_NOMBRE_REPETIDO);
     }
 }
 

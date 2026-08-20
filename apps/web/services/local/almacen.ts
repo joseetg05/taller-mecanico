@@ -1,5 +1,6 @@
 import { Empleado, Permiso, Rol, Usuario } from '@/types';
 import { CATALOGO_PERMISOS } from '../../data/catalogo-permisos';
+import { ROLES_DE_SEMILLA } from '../../data/roles-semilla';
 import { ordenarClaves } from '../../data/permisos';
 
 /**
@@ -39,23 +40,19 @@ const PERMISOS_SEMILLA: Permiso[] = CATALOGO_PERMISOS.map((permiso, indice) => (
     activo: true
 }));
 
-const ROLES_SEMILLA: Rol[] = [
-    {
-        id: 1,
-        nombre: 'Administrador',
-        descripcion: 'Acceso total al sistema',
-        // Acceso total es el catálogo completo, igual que la semilla de la API.
-        permisos: ordenarClaves(CATALOGO_PERMISOS.map((permiso) => permiso.nombre)),
-        activo: true
-    },
-    {
-        id: 2,
-        nombre: 'Operador',
-        descripcion: 'Consulta de usuarios, sin edición',
-        permisos: ordenarClaves(['inicio/consultar', 'usuarios/consultar']),
-        activo: true
-    }
-];
+/**
+ * Los mismos roles que siembra la API (criterio 5 de la #35): el orden del arreglo fija
+ * los ids, así que `Administrador` sigue siendo el 1 y `Operador` —que era el 2— se
+ * corre al final. El único id del que algo depende es el 1, que es el rol del `admin`
+ * de `USUARIOS_SEMILLA`.
+ */
+const ROLES_SEMILLA: Rol[] = ROLES_DE_SEMILLA.map((rol, indice) => ({
+    id: indice + 1,
+    nombre: rol.nombre,
+    descripcion: rol.descripcion,
+    permisos: ordenarClaves(rol.permisos),
+    activo: true
+}));
 
 const EMPLEADOS_SEMILLA: Empleado[] = [
     {

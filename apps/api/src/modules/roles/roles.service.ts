@@ -5,6 +5,7 @@ import { Rol } from './rol.entity';
 import { Permiso } from '../permisos/permiso.entity';
 import { ActualizarRolDto } from './dto/actualizar-rol.dto';
 import { CrearRolDto } from './dto/crear-rol.dto';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_NOMBRE_REPETIDO, MENSAJE_ROL_INEXISTENTE, MENSAJE_SIN_PERMISOS } from './mensajes';
 
 /**
  * Forma que consume el front: el rol con la lista explícita de permisos otorgados.
@@ -135,7 +136,7 @@ export class RolesService {
         const rol = await this.roles.findOne({ where: { id } });
 
         if (!rol) {
-            throw new NotFoundException('El rol no existe.');
+            throw new NotFoundException(MENSAJE_ROL_INEXISTENTE);
         }
 
         return rol;
@@ -152,7 +153,7 @@ export class RolesService {
         const claves = Array.from(new Set(permisos.map((permiso) => permiso.trim()).filter(Boolean)));
 
         if (claves.length === 0) {
-            throw new BadRequestException('Debe asignar al menos un permiso al rol.');
+            throw new BadRequestException(MENSAJE_SIN_PERMISOS);
         }
 
         const existentes = await this.permisos
@@ -182,15 +183,15 @@ export class RolesService {
             const { number: numero, message } = error as { number?: number; message?: string };
 
             if (numero === 50101) {
-                throw new BadRequestException('Debe completar los campos obligatorios.');
+                throw new BadRequestException(MENSAJE_CAMPOS_OBLIGATORIOS);
             }
 
             if (numero === 50102) {
-                throw new ConflictException('Ya existe un rol con ese nombre.');
+                throw new ConflictException(MENSAJE_NOMBRE_REPETIDO);
             }
 
             if (numero === 50103) {
-                throw new NotFoundException('El rol no existe.');
+                throw new NotFoundException(MENSAJE_ROL_INEXISTENTE);
             }
 
             if (numero === 50104) {
@@ -198,7 +199,7 @@ export class RolesService {
             }
 
             if (numero === 50105) {
-                throw new BadRequestException('Debe asignar al menos un permiso al rol.');
+                throw new BadRequestException(MENSAJE_SIN_PERMISOS);
             }
 
             // El 50106 nombra las claves que sobran: el mensaje del SP ya es el útil.
