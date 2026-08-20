@@ -216,22 +216,43 @@ curl -s -b $C -o /dev/null -w "404: %{http_code}\n" $A/clientes/999999/vehiculos
 
 Checklist antes de pedir revisión:
 
-- [ ] Las tres pestañas traen datos reales de un cliente con historial fabricado
-- [ ] Vehículos muestra **marca y modelo como texto**, no identificadores
-- [ ] Reparaciones muestra el total, y **queda escrito de dónde sale**; una orden sin nada muestra un
-      guion, no `0`
-- [ ] Facturas muestra número, fecha, total, saldo y estado, y **el total adeudado** coincide con
-      `SUM(SaldoPendiente)` de la base
-- [ ] Los pagos de cada factura aparecen (y no se perdieron por venir en un segundo recordset)
-- [ ] Sin `facturas/consultar`: la pestaña **no se muestra** y el endpoint responde **403**
-- [ ] Queda decidido y escrito qué pasa con `vehiculos/consultar` y `ordenes/consultar` (§2.d)
-- [ ] Un cliente **sin** historial muestra el mensaje propio de cada pestaña, no una tabla vacía sin
-      explicación
-- [ ] `GET /clientes/999999/...` responde 404
-- [ ] Ninguna de las tres lecturas dispara una consulta por fila (sin N+1)
-- [ ] Queda escrito en el PR **cómo se fabricaron los datos** para probar
-- [ ] Modo mock: las pestañas funcionan con la semilla del mock
-- [ ] `sys.tables` en **76**; `npx tsc --noEmit` y `npm run lint` limpios
+- [x] Las tres pestañas traen datos reales de un cliente con historial fabricado — y la cuarta
+      (compras). Fixture `sql/pruebas/historial-cliente-43.sql`: cliente 9 con 2 vehículos, 2 órdenes,
+      2 facturas, 2 pagos y 1 venta. Los cuatro endpoints devolvieron los datos completos
+- [x] Vehículos muestra **marca y modelo como texto**, no identificadores — `"marca": "QA43 Toyota"`,
+      `"modelo": "QA43 Corolla"`, resueltos por los dos `JOIN` del procedimiento
+- [x] Reparaciones muestra el total, y **queda escrito de dónde sale**; una orden sin nada muestra un
+      guion, no `0` — orden con detalle: `95000` (2×25000 servicios + 3×15000 repuestos, las **dos**
+      mitades de la fórmula ejercitadas); orden sin detalle: `"total": null`, y la pantalla lo pinta
+      con `enColones(null) === '—'`. De dónde sale está escrito en el procedimiento, en el tipo, en la
+      columna (rótulo `'Total del trabajo'`) y en el PR
+- [x] Facturas muestra número, fecha, total, saldo y estado, y **el total adeudado** coincide con
+      `SUM(SaldoPendiente)` de la base — `totalAdeudado: 53000` = 33000 + 20000, el mismo número que
+      devolvió `SUM(SaldoPendiente)` en la base
+- [x] Los pagos de cada factura aparecen (y no se perdieron por venir en un segundo recordset) — los
+      dos pagos de `QA43-FAC-001` llegaron anidados con monto, fecha, referencia y forma de pago; la
+      factura sin pagos trajo `[]` y no `undefined`
+- [x] Sin `facturas/consultar`: la pestaña **no se muestra** y el endpoint responde **403** — con
+      `qa_mecanico` (tiene vehículos y órdenes, no ventas ni facturas): vehiculos 200,
+      reparaciones 200, compras **403**, facturas **403**. La pestaña se esconde con el mismo permiso
+- [x] Queda decidido y escrito qué pasa con `vehiculos/consultar` y `ordenes/consultar` (§2.d) — cada
+      pestaña exige el permiso de **su** módulo, y los cuatro ya estaban en el catálogo. Escrito en el
+      controlador, en el contrato y en `docs/DUDAS-41-65.md` §43.c
+- [~] Un cliente **sin** historial muestra el mensaje propio de cada pestaña, no una tabla vacía sin
+      explicación — los cuatro literales existen y van como `emptyMessage` de su grilla; verificado
+      leyendo el código y con la base vacía los endpoints devuelven `[]`. **No se vio en el navegador**
+- [x] `GET /clientes/999999/...` responde 404 — vehículos y facturas, los dos 404 con
+      `'El cliente no existe.'`
+- [x] Ninguna de las tres lecturas dispara una consulta por fila (sin N+1) — `execution_count` sube 1
+      por **petición**; los totales son subconsultas agregadas en un `OUTER APPLY` y los pagos van en
+      un `FOR JSON PATH` anidado, no en una consulta por factura
+- [x] Queda escrito en el PR **cómo se fabricaron los datos** para probar — el fixture está versionado
+      con su script de limpieza, y el PR dice el comando exacto
+- [~] Modo mock: las pestañas funcionan con la semilla del mock — `data/historial-cliente.ts` replica
+      la **misma forma** que el fixture (vehículo sin año, orden sin total, factura sin pagos) y el
+      mock lanza el 404 igual que la API. **No ejercitado** (`.env.local` apunta a la API)
+- [x] `sys.tables` en **76**; `npx tsc --noEmit` y `npm run lint` limpios — y el fixture se borró al
+      terminar: `Vehiculos`, `OrdenesTrabajo`, `Facturas` y `Ventas` volvieron a 0
 
 ---
 

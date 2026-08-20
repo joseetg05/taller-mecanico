@@ -143,3 +143,92 @@ export interface Cliente {
 export type TipoCliente = 'Fisico' | 'Juridico';
 
 export type ClienteNuevo = Omit<Cliente, 'id' | 'fechaRegistro'>;
+
+/* ------------------------------------------------------------------
+   Historial del cliente (#43). Una forma por pestaña, y las cuatro
+   son de **sólo lectura**: esta pantalla no escribe nada.
+
+   Los importes llegan como `number` ya convertidos por la API: el
+   driver entrega los `decimal` de SQL Server como cadena y el
+   servicio los pasa por `Number()`, así que acá no hay que volver a
+   hacerlo.
+   ------------------------------------------------------------------ */
+
+/** Criterio 2. `marca` y `modelo` son texto: los `JOIN` los resolvió el procedimiento. */
+export interface VehiculoDelCliente {
+    id: number;
+    placa: string;
+    marca: string;
+    modelo: string;
+    /** Admite NULL en la tabla; la pantalla muestra un guion. */
+    anio: number | null;
+    activo: boolean;
+}
+
+/** Criterio 3: las órdenes de trabajo del cliente. */
+export interface ReparacionDelCliente {
+    id: number;
+    codigo: string;
+    /** ISO 8601 con `Z`. */
+    fechaApertura: string | null;
+    fechaEstimadaEntrega: string | null;
+    prioridad: string;
+    vehiculoId: number;
+    placa: string;
+    marca: string;
+    modelo: string;
+    estado: string;
+    /**
+     * La suma del detalle de la orden —repuestos + servicios—, no el total de la factura.
+     *
+     * **`null` no es `0`**: significa que la orden todavía no tiene detalle cargado, y la
+     * pantalla muestra un guion. Un cero diría que el trabajo no cuesta nada.
+     */
+    total: number | null;
+}
+
+export interface PagoDeFactura {
+    id: number;
+    monto: number;
+    fecha: string | null;
+    numeroReferencia: string | null;
+    formaPago: string | null;
+}
+
+/** Criterio 4, con sus pagos anidados en la misma fila. */
+export interface FacturaDelCliente {
+    id: number;
+    codigo: string;
+    fecha: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estado: string;
+    pagos: PagoDeFactura[];
+}
+
+/**
+ * La pestaña «Compras» del criterio 1. **En la base son `Ventas`**: la tabla `Compras` es a
+ * proveedores y no tiene `ClienteID`. «Compras» es la etiqueta del mostrador —lo que el
+ * cliente compró—; `Ventas` es el nombre de la tabla.
+ */
+export interface CompraDelCliente {
+    id: number;
+    codigo: string;
+    fecha: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    estado: string;
+    formaPago: string | null;
+}
+
+/** Lo que devuelve el endpoint de facturación: las facturas y el total adeudado ya sumado. */
+export interface FacturacionDelCliente {
+    facturas: FacturaDelCliente[];
+    /** `SUM(SaldoPendiente)`. Lo calcula la API para que haya un solo número, no N. */
+    totalAdeudado: number;
+}

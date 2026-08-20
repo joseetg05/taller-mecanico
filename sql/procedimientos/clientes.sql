@@ -346,3 +346,242 @@ BEGIN
     DELETE FROM dbo.Clientes WHERE ClienteID = @ClienteID;
 END;
 GO
+
+/* ============================================================
+   Historial del cliente (#43, criterio 6)
+
+   Los tres procedimientos que el criterio nombra. Los tres
+   reciben `@ClienteID`, lanzan el 50303 si el cliente no existe
+   —el servicio lo traduce al 404— y devuelven **texto ya
+   resuelto**: marca, modelo y estados salen de sus `JOIN` acá y
+   no de más consultas desde el front.
+
+   Ninguno filtra por `Estado` del cliente: el historial de un
+   cliente desactivado se conserva completo y visible, que es la
+   otra mitad del criterio 3 del #41.
+
+   Dos cosas medidas en el schema que cambian el diseño:
+
+   - **`OrdenesTrabajo` no tiene columna de total.** Se suma el
+     detalle (repuestos + servicios). Ver el comentario de
+     `sp_Clientes_ListarReparaciones`.
+   - **`PagosFacturas` no tiene `ClienteID`**: se llega por
+     `Facturas`. Por eso el criterio junta facturas y pagos en un
+     solo procedimiento, y por eso los pagos viajan como JSON
+     dentro de cada factura: `query()` del driver entrega **sólo
+     el primer recordset**, así que devolver dos los perdería
+     —lo descubrió el #34—.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Clientes_ListarVehiculos  (#43, criterio 2)
+   Placa, marca, modelo, año y estado. Marca y modelo son FK en
+   la tabla (`MarcaID`, `ModeloID`), así que el texto lo resuelven
+   estos dos `JOIN` y no el front con una consulta por fila.
+
+   `Anio` admite NULL en la tabla; se devuelve tal cual y la
+   pantalla muestra un guion. Inventar un año es peor que no
+   tenerlo.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Clientes_ListarVehiculos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Clientes_ListarVehiculos;
+GO
+
+CREATE PROCEDURE dbo.sp_Clientes_ListarVehiculos
+    @ClienteID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE ClienteID = @ClienteID)
+    BEGIN
+        THROW 50303, 'El cliente no existe.', 1;
+    END
+
+    SELECT
+        v.VehiculoID,
+        v.Placa,
+        ma.Nombre AS Marca,
+        mo.Nombre AS Modelo,
+        v.Anio,
+        v.Estado
+    FROM dbo.Vehiculos v
+    INNER JOIN dbo.MarcasVehiculos  ma ON ma.MarcaVehiculoID  = v.MarcaID
+    INNER JOIN dbo.ModelosVehiculos mo ON mo.ModeloVehiculoID = v.ModeloID
+    WHERE v.ClienteID = @ClienteID
+    ORDER BY v.VehiculoID ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Clientes_ListarReparaciones  (#43, criterio 3)
+   Fecha, vehículo, estado y total de cada orden de trabajo.
+
+   **De dónde sale el total.** `OrdenesTrabajo` no tiene columna
+   de total, y había dos candidatos que dan números distintos
+   cuando hay descuentos o la orden no se facturó:
+
+     a) la suma del detalle: repuestos + servicios de la orden;
+     b) el total de la factura asociada.
+
+   Se eligió **(a)**, y la pantalla rotula la columna
+   'Total del trabajo' para que diga qué muestra. Razón: es el
+   total **de la orden**, existe desde que se carga el detalle y
+   no depende de que alguien haya facturado. El (b) es lo que se
+   cobró —otro dato, igual de válido— y vive en la pestaña de
+   facturas, que es donde alguien lo va a buscar.
+
+   **NULL no es 0.** Una orden sin ningún detalle devuelve NULL y
+   la pantalla muestra un guion: un `0` ahí diría «este trabajo
+   no cuesta nada», que es distinto de «todavía no se cargó qué
+   lleva». Por eso el CASE en vez de un ISNULL suelto — con una
+   sola de las dos sumas presente, esa manda.
+
+   Sin N+1: las dos sumas son subconsultas agregadas por orden,
+   una sola pasada.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Clientes_ListarReparaciones', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Clientes_ListarReparaciones;
+GO
+
+CREATE PROCEDURE dbo.sp_Clientes_ListarReparaciones
+    @ClienteID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE ClienteID = @ClienteID)
+    BEGIN
+        THROW 50303, 'El cliente no existe.', 1;
+    END
+
+    SELECT
+        o.OrdenTrabajoID,
+        o.CodigoOrdenTrabajo,
+        o.FechaApertura,
+        o.FechaEstimadaEntrega,
+        o.Prioridad,
+        v.VehiculoID,
+        v.Placa,
+        ma.Nombre AS Marca,
+        mo.Nombre AS Modelo,
+        eo.Nombre AS Estado,
+        CASE
+            WHEN d.TotalRepuestos IS NULL AND d.TotalServicios IS NULL THEN NULL
+            ELSE ISNULL(d.TotalRepuestos, 0) + ISNULL(d.TotalServicios, 0)
+        END AS Total
+    FROM dbo.OrdenesTrabajo o
+    INNER JOIN dbo.Vehiculos            v  ON v.VehiculoID          = o.VehiculoID
+    INNER JOIN dbo.MarcasVehiculos      ma ON ma.MarcaVehiculoID    = v.MarcaID
+    INNER JOIN dbo.ModelosVehiculos     mo ON mo.ModeloVehiculoID   = v.ModeloID
+    INNER JOIN dbo.EstadosOrdenTrabajo  eo ON eo.EstadoOrdenTrabajoID = o.EstadoOrdenID
+    OUTER APPLY (
+        SELECT
+            (SELECT SUM(r.Cantidad * r.PrecioUnitario)
+             FROM dbo.RepuestosXOrdenTrabajo r WHERE r.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalRepuestos,
+            (SELECT SUM(s.Cantidad * s.PrecioUnitario)
+             FROM dbo.ServiciosXOrdenTrabajo s WHERE s.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalServicios
+    ) d
+    WHERE o.ClienteID = @ClienteID
+    ORDER BY o.FechaApertura DESC, o.OrdenTrabajoID DESC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Clientes_ListarFacturasYPagos  (#43, criterios 1 y 4)
+
+   Devuelve **una sola fila con dos columnas JSON**: `Facturas`
+   —cada una con sus pagos anidados— y `Ventas`. Por qué así:
+
+   - **Los pagos van anidados y no en un segundo recordset.**
+     `query()` del driver entrega sólo el primero, así que un
+     segundo `SELECT` se perdería en silencio (trampa 5, y lo
+     descubrió el #34). `FOR JSON PATH` anidado los trae en la
+     misma fila de su factura.
+   - **Las ventas viajan acá y no en un cuarto procedimiento.**
+     El criterio 1 pide una pestaña de «compras» y el criterio 6
+     nombra **exactamente tres** procedimientos, ninguno de
+     ventas. Agregar un cuarto contradice el 6; dejar la pestaña
+     afuera contradice el 1. Viajan en este, que es el de la
+     plata, y `Facturas.VentaID` ya las relaciona.
+
+     Ojo con el nombre: **«Compras» en la pantalla es `Ventas` en
+     la base.** La tabla `Compras` es a **proveedores** y no tiene
+     `ClienteID`: no es ésta. Lo que el cliente compró son las
+     ventas.
+   - **El total adeudado no viene como columna repetida** en cada
+     fila. Es `SUM(SaldoPendiente)` y lo calcula el servicio sobre
+     lo que ya recibió: repetir el mismo número en N filas invita
+     a que alguien lea el de una fila cualquiera y lo tome por el
+     total.
+
+   `FOR JSON` sin `WITHOUT_ARRAY_WRAPPER` y con `ISNULL(..., '[]')`:
+   un cliente sin facturas devuelve un arreglo vacío y no NULL, así
+   el servicio no tiene que distinguir los dos casos.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Clientes_ListarFacturasYPagos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Clientes_ListarFacturasYPagos;
+GO
+
+CREATE PROCEDURE dbo.sp_Clientes_ListarFacturasYPagos
+    @ClienteID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE ClienteID = @ClienteID)
+    BEGIN
+        THROW 50303, 'El cliente no existe.', 1;
+    END
+
+    SELECT
+        ISNULL((
+            SELECT
+                f.FacturaID,
+                f.CodigoFactura,
+                f.FechaHora,
+                f.Subtotal,
+                f.Impuestos,
+                f.Descuentos,
+                f.Total,
+                f.SaldoPendiente,
+                ef.Nombre AS Estado,
+                Pagos = ISNULL((
+                    SELECT
+                        p.PagoFacturaID,
+                        p.Monto,
+                        p.FechaHora,
+                        p.NumeroReferencia,
+                        fp.Nombre AS FormaPago
+                    FROM dbo.PagosFacturas p
+                    LEFT JOIN dbo.FormasPago fp ON fp.FormaPagoID = p.FormaPagoID
+                    WHERE p.FacturaID = f.FacturaID
+                    ORDER BY p.FechaHora ASC, p.PagoFacturaID ASC
+                    FOR JSON PATH
+                ), '[]')
+            FROM dbo.Facturas f
+            INNER JOIN dbo.EstadosFactura ef ON ef.EstadoFactura = f.EstadoFacturaID
+            WHERE f.ClienteID = @ClienteID
+            ORDER BY f.FechaHora DESC, f.FacturaID DESC
+            FOR JSON PATH
+        ), '[]') AS Facturas,
+        ISNULL((
+            SELECT
+                vt.VentaID,
+                vt.CodigoVenta,
+                vt.FechaHora,
+                vt.Subtotal,
+                vt.Impuestos,
+                vt.Descuentos,
+                vt.Total,
+                ev.Nombre AS Estado,
+                fp.Nombre AS FormaPago
+            FROM dbo.Ventas vt
+            INNER JOIN dbo.EstadosVentas ev ON ev.EstadoVentaID = vt.EstadoVentaID
+            LEFT  JOIN dbo.FormasPago    fp ON fp.FormaPagoID   = vt.FormaPagoID
+            WHERE vt.ClienteID = @ClienteID
+            ORDER BY vt.FechaHora DESC, vt.VentaID DESC
+            FOR JSON PATH
+        ), '[]') AS Ventas;
+END;
+GO

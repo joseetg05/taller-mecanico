@@ -245,3 +245,175 @@ nace con los tres estados separados.
 Arreglarlo allá es **la misma línea** (`mensajeDeGrillaVacia`), pero es otro tiquete: no lo toqué para
 no meter cambios ajenos en este PR. Da para un tiquete chico de consistencia, y lo menciona el propio
 documento del #42 en §7.
+
+---
+
+## #43 — Historial del cliente
+
+El más grande de los cuatro de clientes, y el que traía **tres decisiones abiertas** y una
+contradicción entre criterios. Las cuatro resueltas acá.
+
+### 43.a De dónde sale el total de una reparación **[decisión]**
+
+`OrdenesTrabajo` **no tiene columna de total** y el criterio 3 lo pide. §2.a dejaba dos candidatos, y
+dan números distintos cuando hay descuentos o la orden no se facturó:
+
+| Opción | Qué es |
+|---|---|
+| **(a) suma del detalle** — repuestos + servicios de la orden | el total **del trabajo** |
+| (b) total de la factura asociada | lo que efectivamente **se cobró** |
+
+→ **Se eligió (a)**, y la columna se rotula **'Total del trabajo'** para que diga qué muestra.
+
+Razones: es el total *de la orden*, existe desde que se carga el detalle y no depende de que alguien
+haya facturado; y (b) ya está a un clic, en la pestaña de facturas, que es donde alguien lo va a
+buscar. Con (b) una orden sin factura mostraría un guion aunque tuviera el trabajo entero cargado.
+
+**`NULL` no es `0`.** Una orden sin ningún detalle devuelve `null` y la pantalla muestra `—`. Un cero
+diría "este trabajo no cuesta nada", que es distinto de "todavía no se cargó qué lleva". En el
+procedimiento eso es un `CASE` y no un `ISNULL` suelto, para que con **una** de las dos sumas presente
+esa mande.
+
+Si se prefiere (b): es el `CASE` de `sp_Clientes_ListarReparaciones` y el rótulo de la columna.
+
+### 43.b «Compras» es `Ventas`, y hay una contradicción entre el criterio 1 y el 6 **[decisión]**
+
+Dos cosas que el issue no dice:
+
+**Qué es la pestaña.** `Compras` en el schema es a **proveedores** y no tiene `ClienteID`: no puede
+ser esa tabla. Lo que un cliente compra son las **`Ventas`**. → La pestaña se llama **«Compras»** en
+la pantalla —es lo que se entiende desde el mostrador— y es `Ventas` en el código y en la base. Está
+anotado en el tipo, en el procedimiento, en el controlador y en la pestaña.
+
+**La contradicción.** El criterio 1 pide cinco bloques (uno es compras); el criterio 6 nombra
+**exactamente tres** procedimientos y **ninguno** de ventas. Las dos salidas incumplen algo:
+
+- un cuarto procedimiento → contradice el criterio 6;
+- sin pestaña de compras → contradice el criterio 1.
+
+→ **Las ventas viajan dentro de `sp_Clientes_ListarFacturasYPagos`**, que es el de la plata y donde
+`Facturas.VentaID` ya las relaciona. Así se cumplen los dos criterios al pie de la letra: cinco
+bloques, tres procedimientos.
+
+Cómo: el procedimiento devuelve **una fila con dos columnas JSON**, `Facturas` (con los pagos
+anidados) y `Ventas`. La API expone **dos endpoints** —`/compras` y `/facturas`— que llaman al mismo
+procedimiento y cada uno se queda con su mitad. Eso es deliberado y no un descuido: si compartieran
+endpoint compartirían permiso, y quien puede ver facturas no necesariamente puede ver ventas.
+
+El costo es que cada una de esas dos llamadas calcula los dos JSON y descarta uno. Sobre el volumen de
+un cliente es irrelevante, y me pareció mejor que inventar un cuarto procedimiento que el criterio no
+autoriza. **Si preferís el cuarto procedimiento, decilo y lo separo**: son diez líneas.
+
+### 43.c Cada pestaña exige el permiso de su módulo **[decisión]**
+
+§2.d lo dejaba planteado y pedía escribirlo. El criterio 5 sólo habla de facturación, pero si las
+otras pestañas no pidieran nada, **un usuario con sólo `clientes/consultar` vería todo el historial**
+—las órdenes, las ventas— de módulos que no puede consultar.
+
+→ Regla elegida, la conservadora, que **generaliza** el criterio 5 en vez de tratarlo como excepción:
+
+| Pestaña | Permiso |
+|---|---|
+| Vehículos | `vehiculos/consultar` |
+| Reparaciones | `ordenes/consultar` |
+| Compras | `ventas/consultar` |
+| Facturas y pagos | `facturas/consultar` ← el del criterio 5 |
+
+Los cuatro **ya estaban en el catálogo** (#22): no hubo que inventar ninguno.
+
+Y el permiso se exige **en el endpoint**, no sólo escondiendo la pestaña: esconderla es UX y un `curl`
+la traería igual (trampa 7). Verificado con `qa_mecanico`, que tiene vehículos y órdenes pero no
+ventas ni facturas: 200, 200, **403**, **403**.
+
+Consecuencia de diseño: las cuatro pestañas se piden **por separado, no en un `Promise.all`**. Con un
+`Promise.all`, un 403 en una tumbaría las otras tres y el usuario vería todo vacío — es exactamente lo
+que le pasó a la pantalla de usuarios en el #34 con los catálogos. Y un 403 se muestra como
+*'No tiene permiso para consultar esta información.'*, no como un fallo: mostrar "no se pudo cargar"
+sobre un permiso que falta manda a buscar un problema que no existe.
+
+### 43.d Los datos de prueba: un fixture, no una semilla **[decisión]**
+
+La base estaba **vacía de verdad**: `Vehiculos = 0`, `OrdenesTrabajo = 0`, `Facturas = 0`,
+`Ventas = 0`, y hasta los catálogos (marcas, modelos, tipos, estados, formas de pago, servicios,
+productos, impuestos, bodegas) en cero. Sin fabricar datos este tiquete no se verifica y el PR no se
+revisa.
+
+§2.c daba dos caminos y el mejor —un script de datos de prueba del proyecto— **hay que coordinarlo con
+la otra persona** (es el criterio 4 del #38) y no puedo preguntarle.
+
+→ Salida intermedia: **un fixture de verificación propio de este tiquete**, versionado, en
+`sql/pruebas/`, con estas propiedades para que **no compita** con la semilla del #38:
+
+- todo lo que inserta lleva el prefijo **`QA43`** en su nombre o código;
+- **sabe borrarse** (`historial-cliente-43-limpiar.sql`), y el fixture corre esa limpieza al empezar,
+  así que es idempotente;
+- **no crea tablas** (`sys.tables` sigue en 76);
+- **no se adelanta a la semilla de `EstadosOrdenTrabajo`**, que es del #65 (decisión T4): mete sus
+  propios estados con nombre `QA43 ...` y se los lleva.
+
+**Lo dejé borrado al terminar**, así que la base está como estaba. Para ver las pestañas con datos:
+
+```bash
+docker cp sql/pruebas/historial-cliente-43.sql taller-sqlserver:/tmp/fix43.sql
+docker exec taller-sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa \
+  -P 'Taller_2026!' -C -d tiusr23pl_TallerMecanicoDB -i /tmp/fix43.sql
+# imprime el ClienteID y los totales esperados
+```
+
+**Si preferís que esto no viva en el repo, se borra y no se pierde nada** — pero entonces el próximo
+que toque el historial vuelve a pagar el rato de fabricar la cadena.
+
+### 43.e Cuánto arrastra este schema: hallazgo para el #53, el #55, el #60 y el #65
+
+Fabricar **una** orden de trabajo obligó a fabricar toda esta cadena, porque cada eslabón es `NOT NULL`:
+
+```
+recepción → diagnóstico → cotización → orden de trabajo → factura → pago
+```
+
+más los catálogos de vehículo (marca, modelo, tipo, combustible, categoría), de servicio (impuesto,
+categoría) y de producto (marca, categoría, tipo, unidad, bodega).
+
+Dos consecuencias concretas para los tiquetes que vienen:
+
+- **Ninguno de #53 (recepción), #55 (diagnóstico), #60 (cotización) y #65 (orden) se puede verificar
+  sin el anterior.** El fixture del #43 ya tiene la cadena mínima armada y sirve de molde.
+- **`Cotizacion.DiagnosticoID` es `NOT NULL`**, igual que `OrdenesTrabajo.CotizacionID` (T2). Es la
+  misma clase de problema: la cadena no admite empezar por el medio. Vale mencionárselo al dueño del
+  esquema junto con T2.
+
+### 43.f Los pagos no son una pestaña aparte **[decisión]**
+
+El criterio 1 los nombra junto a las facturas, y en la base **no existen sin una**: `PagosFacturas` no
+tiene `ClienteID`, se llega por `FacturaID`. → Son la **fila expandible** de cada factura, que es
+donde alguien los busca. La pestaña se llama 'Facturas y pagos', como el criterio.
+
+Y viajan **anidados en la fila de su factura**, no en un segundo recordset: `query()` del driver
+entrega sólo el primero y el segundo se perdería en silencio (trampa 5, lo descubrió el #34).
+
+### 43.g El total adeudado lo calcula la API, no la pantalla **[decisión]**
+
+§4.a daba dos opciones: columna repetida en cada fila, o sumar en el front. Ninguna me convenció del
+todo, así que **lo suma el servicio** y viaja como un campo aparte (`totalAdeudado`).
+
+Repetir el mismo número en N filas invita a que alguien lea el de una fila cualquiera y lo tome por el
+total; sumarlo en el front lo obliga a derivar un dato de negocio. Así hay **un** número, y el mock
+usa la misma línea. Verificado: `53000`, igual que `SUM(SaldoPendiente)` en la base.
+
+El criterio 4 lo pide **visible**, así que va arriba del `TabView` y no dentro de la pestaña: se ve sin
+tener que abrirla. Y sólo si el usuario puede ver facturación — si no, ni el número.
+
+### 43.h Lo que quedó sin verificar **[no verificado]**
+
+La API y los procedimientos se ejecutaron completos contra datos reales. Del navegador, nada:
+
+1. **Las cinco pestañas en pantalla**, la expansión de una factura para ver sus pagos, y el `TabView`
+   con sólo algunas pestañas visibles según permiso. El comportamiento está verificado a nivel de
+   endpoint (200/200/403/403); lo que no se vio es el render.
+2. **Los mensajes de pestaña vacía.** Los cuatro literales existen y son el `emptyMessage` de su
+   grilla, y con la base vacía los endpoints devuelven `[]`. No se vio dibujado.
+3. **El modo mock.** `data/historial-cliente.ts` replica la misma forma que el fixture —vehículo sin
+   año, orden sin total, factura sin pagos, cliente sin nada— y lanza el 404 igual que la API, pero no
+   se ejecutó.
+4. **El 403 con el diálogo abierto** (permiso revocado en caliente). El camino existe —el `catch` de
+   cada pestaña distingue el 403— pero no se provocó.

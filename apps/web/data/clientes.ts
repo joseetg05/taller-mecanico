@@ -97,3 +97,42 @@ export const MENSAJE_CARGA_FALLIDA = 'No se pudieron cargar los clientes, intent
 
 /** El tercer estado, dentro de la grilla, mientras el mensaje de error está arriba. */
 export const MENSAJE_NO_SE_PUDO_LEER = 'No se pudo leer la lista de clientes.';
+
+/* --- Historial del cliente (#43) --- */
+
+/**
+ * El mensaje vacío de **cada** pestaña, propio y no uno genérico.
+ *
+ * No es cosmético: lo habitual va a ser un cliente **sin** historial —los módulos de
+ * órdenes, ventas y facturación son de fases posteriores—, así que el caso vacío es el caso
+ * normal, y una pantalla que en el caso normal muestra "sin datos" cuatro veces parece
+ * rota (trampa 8 del documento).
+ */
+export const SIN_VEHICULOS = 'Este cliente no tiene vehículos registrados.';
+export const SIN_REPARACIONES = 'Este cliente no tiene órdenes de trabajo.';
+export const SIN_COMPRAS = 'Este cliente no tiene compras registradas.';
+export const SIN_FACTURAS = 'Este cliente no tiene facturas emitidas.';
+
+/**
+ * Cuando la API responde 403 en una pestaña. Cada endpoint del historial exige el permiso
+ * de **su** módulo, así que un usuario puede ver unas pestañas y no otras; la que no puede
+ * ver lo dice, en vez de mostrarse vacía como si el cliente no tuviera nada.
+ */
+export const PESTANIA_SIN_PERMISO = 'No tiene permiso para consultar esta información.';
+
+/** Respaldo cuando una pestaña falla por algo que no es un permiso. */
+export const MENSAJE_HISTORIAL_FALLIDO = 'No se pudo cargar el historial, intente nuevamente.';
+
+/**
+ * El rótulo de la columna del criterio 3. Dice **qué** total muestra, porque hay dos
+ * posibles y dan números distintos: el del trabajo (repuestos + servicios de la orden, que
+ * es éste) y el de la factura asociada, que es lo que se cobró y vive en la otra pestaña.
+ */
+export const ETIQUETA_TOTAL_TRABAJO = 'Total del trabajo';
+
+/** Colones, el formato del país. `null` se muestra como guion y nunca como `0`. */
+export const enColones = (monto: number | null): string =>
+    monto === null || monto === undefined ? '—' : monto.toLocaleString('es-CR', { style: 'currency', currency: 'CRC', maximumFractionDigits: 2 });
+
+/** Fecha y hora local a partir del ISO con `Z` que devuelve la API. */
+export const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleString('es-CR') : '—');

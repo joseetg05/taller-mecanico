@@ -1,4 +1,4 @@
-import { Cliente } from '@/types';
+import { Cliente, CompraDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente } from '@/types';
 import { ClientesService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -14,5 +14,15 @@ export const clientesApi: ClientesService = {
     actualizar: (id, cambios) => pedir<Cliente>(`/clientes/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
     cambiarEstado: (id, activo) => pedir<Cliente>(`/clientes/${id}/estado`, { method: 'PATCH', body: JSON.stringify({ activo }) }),
     // 204 sin cuerpo: `pedir` ya devuelve undefined en ese caso.
-    eliminar: (id) => pedir<void>(`/clientes/${id}`, { method: 'DELETE' })
+    eliminar: (id) => pedir<void>(`/clientes/${id}`, { method: 'DELETE' }),
+
+    /*
+     * Historial (#43). Cuatro endpoints, cuatro permisos: el guard responde 403 en el que
+     * el usuario no pueda ver, y la pantalla trata ese 403 como «esta pestaña no está
+     * disponible» en vez de dejarlas todas vacías.
+     */
+    listarVehiculos: (id) => pedir<VehiculoDelCliente[]>(`/clientes/${id}/vehiculos`),
+    listarReparaciones: (id) => pedir<ReparacionDelCliente[]>(`/clientes/${id}/reparaciones`),
+    listarCompras: (id) => pedir<CompraDelCliente[]>(`/clientes/${id}/compras`),
+    listarFacturacion: (id) => pedir<FacturacionDelCliente>(`/clientes/${id}/facturas`)
 };
