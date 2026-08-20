@@ -1,4 +1,4 @@
-import { CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -187,6 +187,35 @@ export type CambiosDeVehiculo = Partial<Omit<VehiculoNuevo, 'activo' | 'anio' | 
     anio?: number | null;
     kilometrajeActual?: number | null;
 };
+
+/**
+ * Los cinco catálogos de vehículos (#48).
+ *
+ * **Un solo servicio para los cinco**, con la clave como primer parámetro: son cinco CRUD
+ * idénticos salvo el `marcaId` de modelos, y cinco servicios habrían sido cinco lugares donde
+ * arreglar el mismo bug. Del lado del SQL sí hay veinticinco procedimientos escritos uno por
+ * uno, porque ahí la alternativa es SQL dinámico y el criterio 6 del #39 lo prohíbe.
+ */
+export interface CatalogosVehiculosService {
+    /** Las cinco pestañas del criterio 1. La pantalla las arma con esto, no con una lista fija. */
+    listarDefiniciones(): Promise<DefinicionDeCatalogo[]>;
+    /**
+     * Los elementos de un catálogo, **activos e inactivos**: la pantalla de administración
+     * tiene que ver los dos para poder reactivar (criterio 5). El que filtra es el desplegable
+     * del alta de vehículos, que es otra lectura.
+     *
+     * `marcaId` sólo aplica a `modelos`.
+     */
+    listar(catalogo: ClaveDeCatalogo, marcaId?: number): Promise<ElementoDeCatalogo[]>;
+    crear(catalogo: ClaveDeCatalogo, datos: ElementoNuevo): Promise<ElementoDeCatalogo>;
+    actualizar(catalogo: ClaveDeCatalogo, id: number, cambios: CambiosDeElemento): Promise<ElementoDeCatalogo>;
+    cambiarEstado(catalogo: ClaveDeCatalogo, id: number, activo: boolean): Promise<ElementoDeCatalogo>;
+    /**
+     * Criterio 4: lanza `ErrorDeNegocio` con el literal cuando el elemento está asociado a
+     * información histórica. El conteo va sobre las llaves foráneas medidas de cada catálogo.
+     */
+    eliminar(catalogo: ClaveDeCatalogo, id: number): Promise<void>;
+}
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */
 export class ErrorDeNegocio extends Error {

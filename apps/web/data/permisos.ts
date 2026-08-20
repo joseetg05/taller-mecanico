@@ -36,7 +36,9 @@ export const MODULOS: Modulo[] = [
     { modulo: 'clientes', etiqueta: 'Clientes', ruta: '/clientes' },
     // El módulo lo estrena el #44. Los permisos ya existían en el catálogo desde el #22,
     // menos `vehiculos/desactivar`, que el #44 agregó (ver §2.d de su documento).
-    { modulo: 'vehiculos', etiqueta: 'Vehículos', ruta: '/vehiculos' }
+    { modulo: 'vehiculos', etiqueta: 'Vehículos', ruta: '/vehiculos' },
+    // El módulo y sus tres claves de permiso los estrena el #48 (§2.f de su documento).
+    { modulo: 'catalogos', etiqueta: 'Catálogos de vehículos', ruta: '/catalogos-vehiculos' }
 ];
 
 /**
@@ -52,6 +54,7 @@ const ETIQUETAS_DE_MODULO: Record<string, string> = {
     permisos: 'Permisos',
     clientes: 'Clientes',
     vehiculos: 'Vehículos',
+    catalogos: 'Catálogos de vehículos',
     citas: 'Citas',
     diagnosticos: 'Diagnósticos',
     ordenes: 'Órdenes de trabajo',

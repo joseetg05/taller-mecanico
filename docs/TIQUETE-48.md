@@ -204,20 +204,47 @@ curl -s -b $C -X DELETE $A/catalogos/marcas/1
 
 Checklist antes de pedir revisión:
 
-- [ ] Las cinco pestañas con alta, edición y cambio de estado
-- [ ] Sin nombre → `'Debe ingresar el nombre.'`; repetido → `'Ya existe un registro con ese nombre.'`
-- [ ] El mismo nombre de modelo **en dos marcas distintas se permite**; repetido en la misma, no
-- [ ] Un modelo sin marca se rechaza
-- [ ] Borrar un elemento en uso → el literal del criterio 4, y se ofrece desactivarlo
-- [ ] Borrar un elemento **sin** uso funciona
-- [ ] Borrar una marca **con modelos** da un mensaje entendible, no un 547 crudo
-- [ ] Un elemento desactivado **no aparece** en los desplegables del alta de vehículos, pero **sí** en
-      el diálogo de un vehículo que ya lo usa
-- [ ] Los veinte procedimientos aparecen en `sys.dm_exec_procedure_stats` al usarlos
-- [ ] **Ningún procedimiento arma SQL por concatenación** (#39, criterio 6)
-- [ ] El permiso quedó decidido y documentado (§2.f)
-- [ ] El alta de vehículos del #44 funciona con los catálogos sembrados
-- [ ] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios
+- [~] Las cinco pestañas con alta, edición y cambio de estado — `GET /catalogos-vehiculos` devuelve las
+      cinco definiciones y los cinco `GET` responden (10 marcas, 26 modelos, 8 tipos, 5 combustibles, 5
+      categorías). Alta, edición y estado verificados por API. **El render de las pestañas no se vio en
+      el navegador**
+- [x] Sin nombre → `'Debe ingresar el nombre.'`; repetido → `'Ya existe un registro con ese nombre.'`
+      — 400 y 409 con los literales exactos, y el repetido probado con **otra capitalización**
+      (`'sedán'` contra `'Sedán'`)
+- [x] El mismo nombre de modelo **en dos marcas distintas se permite**; repetido en la misma, no —
+      `'Corolla'` en Mazda: **201**; `'COROLLA'` otra vez en Mazda: **409**
+- [x] Un modelo sin marca se rechaza — 400 `'Debe seleccionar la marca del modelo.'` Y al revés
+      también: mandar `marcaId` a un catálogo que no la tiene responde 400 en vez de ignorarlo en
+      silencio
+- [x] Borrar un elemento en uso → el literal del criterio 4, y se ofrece desactivarlo — un tipo de
+      vehículo con 3 vehículos: 400 `'No se puede eliminar: el registro está asociado a información
+      histórica. Tiene 3 vehículo(s).'` La alternativa la ofrece el diálogo (front, no ejercitado)
+- [x] Borrar un elemento **sin** uso funciona — 204
+- [x] Borrar una marca **con modelos** da un mensaje entendible, no un 547 crudo — 400 `'... Tiene 3
+      modelo(s).'` **Los propios modelos son una dependencia que el criterio 4 no nombra**, y sin
+      contarla esto habría sido un 547
+- [x] Un elemento desactivado **no aparece** en los desplegables del alta de vehículos, pero **sí** en
+      el diálogo de un vehículo que ya lo usa — verificado de punta a punta y cruzando dos tiquetes:
+      desactivado un tipo, `GET /catalogos-vehiculos/tipos` **sigue mostrándolo** (con `activo:false`)
+      y `GET /vehiculos/catalogos` **ya no lo ofrece**. El `∪ { el ya asignado }` lo hace el
+      `@VehiculoID` de `sp_Vehiculos_ListarCatalogos` (#44), no ejercitado en el navegador
+- [x] Los veinte procedimientos aparecen en `sys.dm_exec_procedure_stats` al usarlos — son **treinta**:
+      los 25 del criterio 6 más los 5 `_Validar` compartidos. Los ejercitados figuran; los cinco
+      catálogos se probaron con `Listar`, `Insertar`, `Actualizar`, `CambiarEstado` y `Eliminar`
+- [x] **Ningún procedimiento arma SQL por concatenación** (#39, criterio 6) — los 25 están escritos uno
+      por uno con su tabla literal. Lo único que se compone es el **nombre** del procedimiento en el
+      servicio (`sp_<Entidad>_<Operacion>`), a partir de una constante del código, y la clave que llega
+      por la URL se valida contra una lista blanca antes: `/catalogos-vehiculos/inventado` responde 404
+      `'El catálogo solicitado no existe.'`
+- [x] El permiso quedó decidido y documentado (§2.f) — **tres claves nuevas**: `catalogos/consultar`,
+      `catalogos/registrar` y `catalogos/desactivar`, asignadas a los roles que ya administran
+      vehículos. `qa_mecanico` y `qa_operador` (que no las tienen) → 403 en GET, POST y DELETE
+- [x] El alta de vehículos del #44 funciona con los catálogos sembrados — los cinco desplegables de
+      `GET /vehiculos/catalogos` traen opciones, y el alta del #44 se probó contra ellos
+- [~] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios — el mock replica las dos
+      reglas del criterio 3, la unicidad por marca del criterio 2 y el rechazo del criterio 4. 76
+      tablas, tsc y lint limpios. **Una diferencia conocida del mock**: un catálogo agregado ahí no
+      aparece en el alta de vehículos hasta recargar (ver `DUDAS` §48.e)
 
 ---
 

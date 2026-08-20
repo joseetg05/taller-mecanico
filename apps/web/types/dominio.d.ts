@@ -395,3 +395,52 @@ export interface HistorialDelVehiculo {
     /** El de la ficha: el único que existe cuando no hay recepciones. */
     kilometrajeActual: number | null;
 }
+
+/* ------------------------------------------------------------------
+   Catálogos de vehículos (#48). Cinco catálogos con la misma forma:
+   los procedimientos devuelven la PK como `Id` justamente para eso
+   —cada tabla la llama distinto, y `CategoriasVehiculos` usa
+   `CatVehiculoID`—, así que el front no sabe el nombre de ninguna.
+   ------------------------------------------------------------------ */
+
+/** Las cinco claves que acepta la ruta. Son de la API, no de la base. */
+export type ClaveDeCatalogo = 'marcas' | 'modelos' | 'tipos' | 'combustibles' | 'categorias';
+
+/** Una pestaña, tal cual la describe `GET /catalogos-vehiculos`. */
+export interface DefinicionDeCatalogo {
+    clave: ClaveDeCatalogo;
+    /** El plural de la pestaña. */
+    titulo: string;
+    /** El singular, para los diálogos y los toasts. */
+    etiqueta: string;
+    /** Sólo `modelos`. Decide si el diálogo pide marca (criterio 2). */
+    exigeMarca: boolean;
+}
+
+/** Un elemento de cualquiera de los cinco catálogos. */
+export interface ElementoDeCatalogo {
+    id: number;
+    nombre: string;
+    activo: boolean;
+    /** Sólo los modelos. */
+    marcaId?: number;
+    /** Sólo los modelos: el nombre de la marca, resuelto por el `JOIN`. */
+    marca?: string | null;
+}
+
+/** Lo que viaja al crear. En modelos `marcaId` es obligatorio (criterio 2). */
+export interface ElementoNuevo {
+    nombre: string;
+    marcaId?: number;
+    activo?: boolean;
+}
+
+/**
+ * Lo que viaja al editar. **Sin `activo`**: el estado tiene su propio método, porque la API lo
+ * separó en dos endpoints y el PATCH general responde 400 si le llega.
+ */
+export interface CambiosDeElemento {
+    nombre?: string;
+    /** Mover un modelo a otra marca. La unicidad se revalida en la de destino. */
+    marcaId?: number;
+}
