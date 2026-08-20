@@ -53,3 +53,11 @@ export const MENSAJE_ESTADO_FALLIDO = 'No se pudo cambiar el estado del rol, int
 
 /** El fallo del borrado que no trae un mensaje redactado para el usuario. */
 export const MENSAJE_BORRADO_FALLIDO = 'No se pudo eliminar el rol, intente nuevamente.';
+
+/**
+ * Criterio 5 de la #37: la LECTURA de la lista que falla, que no es ni el guardado ni el
+ * borrado. Va acompañado de un reintento en la propia grilla y no de un toast: el toast
+ * se va en cuatro segundos y deja la pantalla diciendo 'No hay roles cargados.', que hace
+ * pensar que la base está vacía cuando en realidad no se pudo leer.
+ */
+export const MENSAJE_CARGA_FALLIDA = 'No se pudieron cargar los roles, intente nuevamente.';

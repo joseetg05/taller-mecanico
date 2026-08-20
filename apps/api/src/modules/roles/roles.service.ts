@@ -1,7 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
-import { Rol } from './rol.entity';
 import { Permiso } from '../permisos/permiso.entity';
 import { ActualizarRolDto } from './dto/actualizar-rol.dto';
 import { CrearRolDto } from './dto/crear-rol.dto';
@@ -20,6 +19,16 @@ export interface RolRespuesta {
     descripcion: string;
     permisos: string[];
     activo: boolean;
+    /**
+     * Usuarios que tienen el rol asignado (criterio 1 de la #37), contados en
+     * `RolesXUsuarios` por el propio procedimiento.
+     *
+     * Es la misma cuenta con la que `sp_Roles_Eliminar` rechaza el borrado y con la que
+     * la #36 arma su mensaje: se calcula una sola vez, en la base, y viaja en la fila.
+     * Calcularla en el front obligaría a traer todos los usuarios, que es justo lo que
+     * no queremos en la pantalla de roles.
+     */
+    usuariosAsignados: number;
 }
 
 /** Fila de `Roles` tal cual la devuelven los procedimientos. */
@@ -30,12 +39,21 @@ interface FilaRol {
     Estado: boolean;
 }
 
-/** Fila de `sp_PermisosXRoles_ListarPorRol`. */
-interface FilaPermiso {
-    PermisoID: number;
+/**
+ * Fila de las lecturas públicas —`sp_Roles_Listar` y `sp_Roles_Obtener` (#37)—, que
+ * devuelven las dos la misma forma.
+ *
+ * `PermisosJson` es el arreglo de claves serializado por el `FOR JSON PATH` del
+ * procedimiento: `null` cuando el rol no tiene ninguno, porque el `FOR JSON` omite la
+ * columna entera si no hay filas que serializar.
+ */
+interface FilaRolLectura {
+    RolID: number;
     Nombre: string;
-    Modulo: string | null;
+    Descripcion: string | null;
     Estado: boolean;
+    UsuariosAsignados: number;
+    PermisosJson: string | null;
 }
 
 /** Fila de `sp_RolesXUsuarios_ListarPorUsuario`, para la regla del criterio 5 de la #36. */
@@ -65,50 +83,70 @@ const aCsv = (permisos: string[]): string =>
 /**
  * Toda escritura sobre `Roles` y `PermisosXRoles` pasa por los procedimientos de
  * `sql/procedimientos/roles.sql` (criterio 6): el ORM no emite INSERT, UPDATE ni
- * DELETE. El repositorio queda para las lecturas.
+ * DELETE.
+ *
+ * Desde la #37 tampoco quedan lecturas por repositorio: el criterio 6 de ese tiquete
+ * pide que `listar()` y `obtener()` vayan por `sp_Roles_Listar` y `sp_Roles_Obtener`, así
+ * que `Roles` quedó parejo — nada de esta tabla pasa por el ORM. La entidad sigue
+ * existiendo porque la usan las relaciones de otros módulos.
  *
  * Los valores viajan siempre como parámetros de `query`, nunca interpolados.
  */
 @Injectable()
 export class RolesService {
     constructor(
-        @InjectRepository(Rol) private readonly roles: Repository<Rol>,
+        // Sólo el de `Permisos`, para validar las claves que se asignan. El de `Roles` se
+        // fue en la #37: desde que las dos lecturas van por procedimiento, ninguna línea de
+        // este servicio toca la tabla `Roles` por el ORM.
         @InjectRepository(Permiso) private readonly permisos: Repository<Permiso>,
         private readonly dataSource: DataSource
     ) {}
 
-    /** Los permisos de un rol, siempre por el procedimiento (criterio 6). */
-    private async permisosDelRol(id: number): Promise<string[]> {
-        const filas: FilaPermiso[] = await this.ejecutar('EXEC sp_PermisosXRoles_ListarPorRol @0', [id]);
-
-        return filas.map((fila) => fila.Nombre);
-    }
-
-    async listar(): Promise<RolRespuesta[]> {
-        // Una sola consulta con la relación resuelta: N roles no son N+1 lecturas.
-        const roles = await this.roles.find({ relations: { permisos: true }, order: { id: 'ASC' } });
-
-        return roles.map((rol) => ({
-            id: rol.id,
-            nombre: rol.nombre,
-            descripcion: rol.descripcion ?? '',
-            permisos: (rol.permisos ?? [])
-                .map((permiso) => permiso.nombre)
-                .sort((a, b) => a.localeCompare(b)),
-            activo: rol.activo
-        }));
-    }
-
-    async obtener(id: number): Promise<RolRespuesta> {
-        const rol = await this.buscar(id);
-
+    /**
+     * De la fila del procedimiento a lo que consume el front. Es la ÚNICA traducción de
+     * las dos lecturas (#37): `sp_Roles_Listar` y `sp_Roles_Obtener` devuelven la misma
+     * forma justamente para que no haya dos mapeos que puedan divergir.
+     */
+    private aRespuesta(fila: FilaRolLectura): RolRespuesta {
         return {
-            id: rol.id,
-            nombre: rol.nombre,
-            descripcion: rol.descripcion ?? '',
-            permisos: await this.permisosDelRol(id),
-            activo: rol.activo
+            id: fila.RolID,
+            nombre: fila.Nombre,
+            descripcion: fila.Descripcion ?? '',
+            // El procedimiento ya los devuelve ordenados por nombre.
+            permisos: fila.PermisosJson ? (JSON.parse(fila.PermisosJson) as { nombre: string }[]).map((permiso) => permiso.nombre) : [],
+            activo: Boolean(fila.Estado),
+            usuariosAsignados: fila.UsuariosAsignados
         };
+    }
+
+    /**
+     * La lista completa, por `sp_Roles_Listar` (criterio 6 de la #37).
+     *
+     * Una sola lectura para N roles: los permisos y la cuenta de usuarios vienen
+     * resueltos en la propia fila, así que abrir la grilla no dispara una consulta de
+     * permisos por rol (trampa 4). Antes de la #37 esto era un
+     * `find({ relations: { permisos: true } })` del ORM.
+     */
+    async listar(): Promise<RolRespuesta[]> {
+        const filas: FilaRolLectura[] = await this.ejecutar('EXEC sp_Roles_Listar', []);
+
+        return filas.map((fila) => this.aRespuesta(fila));
+    }
+
+    /**
+     * Un rol por identificador, por `sp_Roles_Obtener` (criterio 6 de la #37).
+     *
+     * El 404 'El rol no existe.' lo produce el `THROW 50103` del procedimiento, que
+     * `ejecutar()` traduce. Es el método más caliente que toca este tiquete: además de
+     * la grilla, lo ejecutan el alta, la edición, el cambio de estado (#36) y —una vez
+     * por rol del usuario— el login y `GET /auth/sesion`, donde el
+     * `.catch(() => null)` de `AuthService.rolesDelUsuario` cuenta con que un rol
+     * inexistente lance para degradar a `null` en vez de tumbar la sesión (trampa 3).
+     */
+    async obtener(id: number): Promise<RolRespuesta> {
+        const filas: FilaRolLectura[] = await this.ejecutar('EXEC sp_Roles_Obtener @0', [id]);
+
+        return this.aRespuesta(filas[0]);
     }
 
     async crear(datos: CrearRolDto): Promise<RolRespuesta> {
@@ -125,7 +163,7 @@ export class RolesService {
     }
 
     async actualizar(id: number, cambios: ActualizarRolDto): Promise<RolRespuesta> {
-        await this.buscar(id);
+        await this.obtener(id);
 
         if (cambios.permisos !== undefined) {
             await this.validarPermisosDelCatalogo(cambios.permisos);
@@ -158,7 +196,7 @@ export class RolesService {
      * quedara afuera del sistema.
      */
     async cambiarEstado(id: number, activo: boolean, solicitanteId: number): Promise<RolRespuesta> {
-        await this.buscar(id);
+        await this.obtener(id);
         await this.rechazarDesactivarRolPropio(id, activo, solicitanteId);
 
         await this.ejecutar('EXEC sp_Roles_CambiarEstado @0, @1', [id, activo]);
@@ -201,20 +239,9 @@ export class RolesService {
      * el borrado con el `{n}` del criterio 4 si el rol está asignado a alguien.
      */
     async eliminar(id: number): Promise<void> {
-        await this.buscar(id);
+        await this.obtener(id);
 
         await this.ejecutar('EXEC sp_Roles_Eliminar @0', [id]);
-    }
-
-    /** Entidad de `Roles`. Uso interno; los endpoints devuelven `RolRespuesta`. */
-    async buscar(id: number): Promise<Rol> {
-        const rol = await this.roles.findOne({ where: { id } });
-
-        if (!rol) {
-            throw new NotFoundException(MENSAJE_ROL_INEXISTENTE);
-        }
-
-        return rol;
     }
 
     /**

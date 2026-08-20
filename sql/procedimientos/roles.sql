@@ -377,6 +377,122 @@ BEGIN
 END;
 GO
 
+/* ============================================================
+   LECTURAS PÚBLICAS (#37)
+
+   `sp_Roles_Listar` y `sp_Roles_Obtener` devuelven la MISMA
+   forma a propósito: la API tiene una sola traducción de fila a
+   respuesta, así que no hay dos mapeos que puedan divergir. Es
+   la decisión que ya tomó la #34 para usuarios.
+
+   Los permisos viajan como JSON en la propia fila
+   (`FOR JSON PATH`) y no como CSV ni como segundo recordset: el
+   CSV se rompe con una coma en el valor y el segundo recordset
+   no llega, porque `query()` entrega sólo el primero. Acá las
+   claves son `modulo/accion` y no traen comas, pero el
+   mecanismo es el mismo por consistencia — y porque la cuenta
+   de usuarios viaja al lado.
+
+   La subconsulta la resuelve el motor en la MISMA consulta:
+   `sp_Roles_Listar` es una sola lectura para N roles, no una
+   consulta de permisos por rol (trampa 4).
+
+   Las columnas se enumeran una por una en vez de `SELECT *`,
+   igual que en usuarios: agregar una columna a `Roles` no la
+   publica sin que nadie lo decida (trampa 7).
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Roles_Listar
+   Todos los roles, con sus permisos y la cantidad de usuarios
+   asignados.
+
+   `ORDER BY RolID ASC` es el mismo orden que traía el
+   repositorio: la grilla ordena y pagina en el cliente, así que
+   cambiar el orden base cambiaría lo que se ve al entrar sin
+   que nadie lo haya pedido.
+
+   `UsuariosAsignados` es la misma subconsulta que
+   `sp_Roles_Eliminar` usa para rechazar el borrado, y la que
+   necesita la columna del criterio 1: se cuenta en la base, una
+   vez, y no en el front trayendo los usuarios.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Roles_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Roles_Listar;
+GO
+
+CREATE PROCEDURE dbo.sp_Roles_Listar
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        r.RolID,
+        r.Nombre,
+        r.Descripcion,
+        r.Estado,
+        (SELECT COUNT(*) FROM dbo.RolesXUsuarios AS rxu WHERE rxu.RolID = r.RolID) AS UsuariosAsignados,
+        (
+            SELECT p.Nombre AS nombre
+            FROM dbo.PermisosXRoles AS pxr
+                INNER JOIN dbo.Permisos AS p ON p.PermisoID = pxr.PermisoID
+            WHERE pxr.RolID = r.RolID
+            ORDER BY p.Nombre ASC
+            FOR JSON PATH
+        ) AS PermisosJson
+    FROM dbo.Roles AS r
+    ORDER BY r.RolID ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Roles_Obtener
+   Un rol por identificador, con la misma forma que
+   `sp_Roles_Listar`.
+
+   El `THROW 50103` no es un detalle: la API lo traduce al 404
+   'El rol no existe.', y este método es el más caliente del
+   módulo — el login y `GET /auth/sesion` lo ejecutan una vez
+   por rol del usuario, y el `.catch(() => null)` de
+   `AuthService.rolesDelUsuario` está para que un rol que ya no
+   existe degrade en vez de tumbar la sesión. Devolver cero
+   filas en vez de lanzar convertiría ese 404 en un 500
+   (trampas 2 y 3).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Roles_Obtener', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Roles_Obtener;
+GO
+
+CREATE PROCEDURE dbo.sp_Roles_Obtener
+    @RolID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Roles WHERE RolID = @RolID)
+    BEGIN
+        THROW 50103, 'El rol no existe.', 1;
+    END
+
+    SELECT
+        r.RolID,
+        r.Nombre,
+        r.Descripcion,
+        r.Estado,
+        (SELECT COUNT(*) FROM dbo.RolesXUsuarios AS rxu WHERE rxu.RolID = r.RolID) AS UsuariosAsignados,
+        (
+            SELECT p.Nombre AS nombre
+            FROM dbo.PermisosXRoles AS pxr
+                INNER JOIN dbo.Permisos AS p ON p.PermisoID = pxr.PermisoID
+            WHERE pxr.RolID = r.RolID
+            ORDER BY p.Nombre ASC
+            FOR JSON PATH
+        ) AS PermisosJson
+    FROM dbo.Roles AS r
+    WHERE r.RolID = @RolID;
+END;
+GO
+
 /* ------------------------------------------------------------
    sp_PermisosXRoles_MigrarClavesLegado
    Criterio 3: convierte los permisos con la nomenclatura vieja
