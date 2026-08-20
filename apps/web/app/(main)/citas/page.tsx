@@ -13,6 +13,8 @@ import { InputNumber } from 'primereact/inputnumber';
 import { InputText } from 'primereact/inputtext';
 import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
+import { SelectButton } from 'primereact/selectbutton';
+import { TabPanel, TabView } from 'primereact/tabview';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
@@ -20,6 +22,13 @@ import { CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, Cliente, Dispo
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_SIN_ESPACIOS,
+    ClaveDeRango,
+    MENSAJE_AGENDA_FALLIDA,
+    MENSAJE_SIN_CITAS_EN_RANGO,
+    RANGOS_DE_AGENDA,
+    esCitaInactiva,
+    horaDeFin,
+    inicioDelDia,
     CONFIRMAR_CANCELACION,
     DURACION_MAXIMA,
     DURACION_POR_OMISION,
@@ -45,6 +54,7 @@ import {
 } from '../../../data/citas';
 import { ErrorDeNegocio, ErrorHttp, citasService, clientesService, vehiculosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
+import AgendaDeCitas from './AgendaDeCitas';
 
 type Errores = Partial<Record<'clienteId' | 'vehiculoId' | 'servicioId' | 'empleadoAsignadoId' | 'fechaHora' | 'duracionEstimadaMin', string>>;
 
@@ -65,6 +75,23 @@ const CitasPage = () => {
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
+
+    /* --- #52: los filtros de la agenda, que van al servidor --- */
+
+    /**
+     * Criterio 2. Los tres filtros van a `sp_Citas_Listar` y **no** al array ya cargado.
+     *
+     * En usuarios, roles, clientes y vehículos el filtrado quedó en el cliente porque las listas
+     * son chicas. **Las citas son distintas**: crecen sin techo con el tiempo, y el criterio pide
+     * filtrar por rango de fechas — que es exactamente el filtro que evita traerlas todas.
+     */
+    const [rango, setRango] = useState<ClaveDeRango>('semana');
+    const [empleadoFiltrado, setEmpleadoFiltrado] = useState<number | null>(null);
+    const [estadoFiltrado, setEstadoFiltrado] = useState<number | null>(null);
+    /** Criterio 1: las dos vistas. 0 = calendario, 1 = lista. */
+    const [vista, setVista] = useState(0);
+    /** Criterio 4: la cita cuyo detalle está abierto. */
+    const [detalleDe, setDetalleDe] = useState<Cita | null>(null);
 
     const [catalogos, setCatalogos] = useState<CatalogosDeCitas>(CATALOGOS_VACIOS);
     const [clientes, setClientes] = useState<Cliente[]>([]);
@@ -128,24 +155,55 @@ const CitasPage = () => {
         toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error, respaldo), life: 4000 });
     };
 
+    /**
+     * El rango elegido, como el par cerrado-abierto que el procedimiento espera.
+     *
+     * `'todo'` devuelve `{}`: sin filtro de fechas. Los demás arrancan **hoy a medianoche** —no
+     * «ahora»— porque una agenda de hoy tiene que incluir la cita de las 8 aunque ya sean las 10.
+     */
+    const rangoDeFechas = useMemo((): { desde?: string; hasta?: string } => {
+        const dias = RANGOS_DE_AGENDA.find((item) => item.clave === rango)?.dias ?? 0;
+
+        if (dias === 0) {
+            return {};
+        }
+
+        const desde = inicioDelDia(new Date());
+        const hasta = new Date(desde);
+        hasta.setDate(hasta.getDate() + dias);
+
+        return { desde: desde.toISOString(), hasta: hasta.toISOString() };
+    }, [rango]);
+
     const cargar = async () => {
         setCargando(true);
         setErrorDeCarga(null);
 
         try {
-            setCitas(await citasService.listar());
+            setCitas(
+                await citasService.listar({
+                    ...rangoDeFechas,
+                    empleadoId: empleadoFiltrado ?? undefined,
+                    estadoCitaId: estadoFiltrado ?? undefined
+                })
+            );
         } catch (error) {
             setCitas([]);
-            setErrorDeCarga(detalleDelFallo(error, MENSAJE_CARGA_FALLIDA));
+            // Criterio 5 del #52: el literal de la agenda, distinto del de la lista simple.
+            setErrorDeCarga(detalleDelFallo(error, MENSAJE_AGENDA_FALLIDA));
         } finally {
             setCargando(false);
         }
     };
 
+    /**
+     * Criterio 2: al cambiar cualquier filtro se recarga, y **las dos vistas se actualizan**
+     * porque las dos leen del mismo `citas`. No hay dos estados que sincronizar.
+     */
     useEffect(() => {
         cargar();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [rango, empleadoFiltrado, estadoFiltrado]);
 
     /**
      * Los catálogos y los clientes, **en peticiones separadas**: piden permisos distintos
@@ -153,19 +211,27 @@ const CitasPage = () => {
      * Es la lección del #34.
      */
     useEffect(() => {
-        if (permisos.cargando || soloLectura) {
+        if (permisos.cargando) {
             return;
         }
 
+        /*
+         * Los catálogos se piden **siempre**, también en modo lectura: desde el #52 alimentan los
+         * filtros de mecánico y estado del criterio 2, que un usuario de sólo lectura tiene todo
+         * el derecho de usar. Es el mismo ajuste que el #46 hizo con los clientes en vehículos.
+         */
         citasService
             .listarCatalogos()
             .then(setCatalogos)
             .catch((error) => mostrarError(error, MENSAJE_CATALOGOS_FALLIDOS));
 
-        clientesService
-            .listar()
-            .then(setClientes)
-            .catch(() => setClientes([]));
+        // Los clientes son sólo para el diálogo de alta.
+        if (!soloLectura) {
+            clientesService
+                .listar()
+                .then(setClientes)
+                .catch(() => setClientes([]));
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [permisos.cargando, soloLectura]);
 
@@ -417,7 +483,7 @@ const CitasPage = () => {
 
     const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
 
-    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_CITAS;
+    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : rango === 'todo' ? MENSAJE_SIN_CITAS : MENSAJE_SIN_CITAS_EN_RANGO;
 
     /**
      * Las transiciones que se ofrecen salen de `transicionesDe`, que es **espejo** de la tabla
@@ -455,21 +521,89 @@ const CitasPage = () => {
         );
     };
 
-    const encabezado = (
-        <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
-            <div className="flex align-items-center gap-2">
-                <h5 className="m-0">Citas</h5>
-                {soloLectura && !permisos.cargando && <Tag value="Solo lectura" severity="info" icon="pi pi-eye" />}
+    /**
+     * Criterio 2: los tres filtros. Van al servidor —ver `rangoDeFechas`— y las dos vistas se
+     * actualizan solas porque las dos leen del mismo estado.
+     *
+     * El buscador de texto **sí** es del cliente: el criterio 2 pide filtrar por rango, mecánico y
+     * estado, y no por texto. Dejarlo del lado del cliente conserva el «sin acentos» gratis de
+     * PrimeReact, que se perdería en el servidor por lo del *collation* (#42).
+     */
+    const barraDeFiltros = (
+        <div className="flex flex-column gap-3 mb-3">
+            <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
+                <div className="flex align-items-center gap-2">
+                    <h5 className="m-0">Agenda de citas</h5>
+                    {soloLectura && !permisos.cargando && <Tag value="Solo lectura" severity="info" icon="pi pi-eye" />}
+                </div>
+                {!soloLectura && <Button label="Nueva" icon="pi pi-plus" onClick={abrirNuevo} />}
             </div>
-            <div className="flex gap-2">
+
+            <div className="flex flex-wrap gap-2 align-items-center">
+                <SelectButton
+                    value={rango}
+                    options={RANGOS_DE_AGENDA.map((item) => ({ label: item.etiqueta, value: item.clave }))}
+                    onChange={(e) => e.value && setRango(e.value as ClaveDeRango)}
+                    allowEmpty={false}
+                />
+
+                {/* `showClear` es la única forma de volver a «todos» sin recargar la página. */}
+                <Dropdown
+                    value={empleadoFiltrado}
+                    options={catalogos.mecanicos}
+                    optionLabel="nombre"
+                    optionValue="id"
+                    filter
+                    showClear
+                    placeholder="Todos los mecánicos"
+                    onChange={(e) => setEmpleadoFiltrado((e.value as number) ?? null)}
+                    className="w-full sm:w-14rem"
+                />
+
+                <Dropdown
+                    value={estadoFiltrado}
+                    options={catalogos.estados}
+                    optionLabel="nombre"
+                    optionValue="id"
+                    showClear
+                    placeholder="Todos los estados"
+                    onChange={(e) => setEstadoFiltrado((e.value as number) ?? null)}
+                    className="w-full sm:w-12rem"
+                />
+
                 <span className="p-input-icon-left">
                     <i className="pi pi-search" />
                     <InputText value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder="Buscar..." />
                 </span>
-                {!soloLectura && <Button label="Nueva" icon="pi pi-plus" onClick={abrirNuevo} />}
+
+                <span className="text-500 text-sm ml-auto">
+                    {citas.length} {citas.length === 1 ? 'cita' : 'citas'}
+                </span>
             </div>
         </div>
     );
+
+    /**
+     * El buscador de texto se aplica **en el cliente**, sobre lo que el servidor ya filtró. La
+     * vista de calendario no usa `DataTable`, así que necesita la lista filtrada a mano — y la
+     * lista usa el mismo array para que las dos vistas coincidan siempre (criterio 2).
+     */
+    const citasVisibles = useMemo(() => {
+        const texto = filtro.trim().toLowerCase();
+
+        if (!texto) {
+            return citas;
+        }
+
+        const sinAcentos = (valor: string) => valor.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        const buscado = sinAcentos(texto);
+
+        return citas.filter((cita) =>
+            [cita.codigo, cita.clienteNombre, cita.placa, cita.servicio, cita.empleadoNombre, cita.estado]
+                .filter((campo): campo is string => Boolean(campo))
+                .some((campo) => sinAcentos(campo).includes(buscado))
+        );
+    }, [citas, filtro]);
 
     const pieDelDialogo = (
         <div className="flex justify-content-end gap-2">
@@ -503,21 +637,50 @@ const CitasPage = () => {
                         />
                     )}
 
+                    {barraDeFiltros}
+
+                    {/*
+                      * Criterio 1: calendario **y** lista. Las dos leen de `citasVisibles`, así que
+                      * el criterio 2 —«actualizar ambas vistas»— sale solo: no hay dos estados que
+                      * sincronizar.
+                      */}
+                    <TabView activeIndex={vista} onTabChange={(e) => setVista(e.index)}>
+                        <TabPanel header="Calendario" leftIcon="pi pi-calendar mr-2">
+                            {cargando ? <p className="text-500 text-center p-4">Cargando la agenda...</p> : <AgendaDeCitas citas={citasVisibles} onSeleccionar={setDetalleDe} />}
+                        </TabPanel>
+
+                        <TabPanel header="Lista" leftIcon="pi pi-list mr-2">
                     <DataTable
-                        value={citas}
+                        value={citasVisibles}
                         loading={cargando || permisos.cargando}
                         dataKey="id"
-                        header={encabezado}
-                        filters={filtros}
-                        globalFilterFields={['codigo', 'clienteNombre', 'placa', 'servicio', 'empleadoNombre', 'estado']}
                         paginator
                         rows={10}
                         rowsPerPageOptions={[10, 25, 50]}
                         emptyMessage={mensajeDeGrillaVacia}
                         responsiveLayout="scroll"
+                        selectionMode="single"
+                        onSelectionChange={(e) => setDetalleDe(e.value as Cita)}
+                        /*
+                         * Criterio 3: la fila de una cita cancelada o con cliente ausente se
+                         * atenúa. El tag ya distingue el estado, pero el criterio pide diferenciar
+                         * **la cita** — y en una lista de veinte filas un tag entre otros se pierde.
+                         */
+                        rowClassName={(cita: Cita) => (esCitaInactiva(cita.estado) ? 'surface-100 text-500' : '')}
                     >
                         <Column field="codigo" header="Código" sortable style={{ width: '11rem' }} />
-                        <Column field="fechaHora" header="Fecha y hora" sortable style={{ width: '13rem' }} body={(c: Cita) => enFechaHora(c.fechaHora)} />
+                        <Column
+                            field="fechaHora"
+                            header="Fecha y hora"
+                            sortable
+                            style={{ width: '15rem' }}
+                            body={(c: Cita) => (
+                                <span>
+                                    {enFechaHora(c.fechaHora)}
+                                    <span className="text-500"> – {horaDeFin(c.fechaHora, c.duracionEstimadaMin)}</span>
+                                </span>
+                            )}
+                        />
                         <Column field="clienteNombre" header="Cliente" sortable />
                         <Column header="Vehículo" sortable sortField="placa" body={(c: Cita) => `${c.placa}${c.marca ? ` — ${c.marca} ${c.modelo ?? ''}`.trimEnd() : ''}`} />
                         <Column field="servicio" header="Servicio" sortable />
@@ -539,6 +702,8 @@ const CitasPage = () => {
                         />
                         <Column header="Cambiar estado" body={columnaAcciones} style={{ width: '22rem' }} />
                     </DataTable>
+                        </TabPanel>
+                    </TabView>
 
                     <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header="Nueva cita" footer={pieDelDialogo} modal style={{ width: '48rem' }} breakpoints={{ '960px': '95vw' }} draggable={false}>
                         <div className="formgrid grid pt-2">
@@ -724,6 +889,113 @@ const CitasPage = () => {
                                 </div>
                             </div>
                         </div>
+                    </Dialog>
+
+                    {/*
+                      * Criterio 4: el detalle de la cita, con **las acciones según permisos**.
+                      *
+                      * `citas/cancelar` habilita los cambios de estado. Si falta, el detalle es de
+                      * sólo lectura y lo dice — mostrar botones que van a dar 403 es peor que no
+                      * mostrarlos, y la regla real la impone el guard de la API.
+                      */}
+                    <Dialog
+                        visible={detalleDe !== null}
+                        onHide={() => setDetalleDe(null)}
+                        header={detalleDe ? `Cita ${detalleDe.codigo}` : 'Detalle'}
+                        modal
+                        style={{ width: '34rem' }}
+                        breakpoints={{ '640px': '95vw' }}
+                        draggable={false}
+                    >
+                        {detalleDe && (
+                            <div className="flex flex-column gap-3 pt-2">
+                                <div className="flex align-items-center gap-2 flex-wrap">
+                                    <Tag value={detalleDe.estado ?? '—'} severity={severidadDeEstado(detalleDe.estado)} />
+                                    {esCitaInactiva(detalleDe.estado) && <small className="text-500">Esta cita no se va a atender.</small>}
+                                </div>
+
+                                {/* Los seis datos del criterio 1, otra vez, en formato de ficha. */}
+                                <div className="flex flex-column gap-2">
+                                    <div>
+                                        <span className="text-500 text-sm block">Fecha y hora</span>
+                                        <span>
+                                            {enFechaHora(detalleDe.fechaHora)} – {horaDeFin(detalleDe.fechaHora, detalleDe.duracionEstimadaMin)}
+                                            <span className="text-500"> ({detalleDe.duracionEstimadaMin ?? 60} min)</span>
+                                        </span>
+                                    </div>
+                                    <div>
+                                        <span className="text-500 text-sm block">Cliente</span>
+                                        <span>{detalleDe.clienteNombre}</span>
+                                    </div>
+                                    <div>
+                                        <span className="text-500 text-sm block">Vehículo</span>
+                                        <span>
+                                            {detalleDe.placa}
+                                            {detalleDe.marca && <span className="text-500"> — {detalleDe.marca} {detalleDe.modelo}</span>}
+                                        </span>
+                                    </div>
+                                    <div>
+                                        <span className="text-500 text-sm block">Servicio</span>
+                                        <span>{detalleDe.servicio ?? '—'}</span>
+                                    </div>
+                                    <div>
+                                        <span className="text-500 text-sm block">Mecánico</span>
+                                        <span>
+                                            {detalleDe.empleadoNombre ?? '—'}
+                                            {detalleDe.especialidad && <span className="text-500"> — {detalleDe.especialidad}</span>}
+                                        </span>
+                                    </div>
+                                    {detalleDe.observaciones && (
+                                        <div>
+                                            <span className="text-500 text-sm block">Observaciones</span>
+                                            <span>{detalleDe.observaciones}</span>
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div>
+                                    <span className="text-500 text-sm block mb-2">Acciones</span>
+                                    {(() => {
+                                        /*
+                                         * Las mismas transiciones que ofrece la grilla, con la misma
+                                         * tabla espejo. Al elegir una, el detalle se cierra y se abre
+                                         * el diálogo del cambio —que es donde se piden la fecha o el
+                                         * motivo—: dos diálogos superpuestos serían ilegibles.
+                                         */
+                                        if (!puedeCambiarEstado) {
+                                            return <small className="text-500">No tiene permiso para cambiar el estado de las citas.</small>;
+                                        }
+
+                                        const disponibles = transicionesDe(detalleDe.estado)
+                                            .map((nombre) => catalogos.estados.find((estado) => estado.nombre === nombre))
+                                            .filter((estado): estado is (typeof catalogos.estados)[number] => Boolean(estado));
+
+                                        if (disponibles.length === 0) {
+                                            return <small className="text-500">Esta cita está en un estado final y no admite más cambios.</small>;
+                                        }
+
+                                        return (
+                                            <div className="flex flex-wrap gap-2">
+                                                {disponibles.map((estado) => (
+                                                    <Button
+                                                        key={estado.id}
+                                                        label={estado.nombre}
+                                                        size="small"
+                                                        outlined
+                                                        severity={estado.nombre.toLowerCase() === 'cancelada' ? 'danger' : 'secondary'}
+                                                        onClick={() => {
+                                                            const cita = detalleDe;
+                                                            setDetalleDe(null);
+                                                            elegirEstado(cita, estado);
+                                                        }}
+                                                    />
+                                                ))}
+                                            </div>
+                                        );
+                                    })()}
+                                </div>
+                            </div>
+                        )}
                     </Dialog>
 
                     {/*

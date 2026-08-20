@@ -132,17 +132,37 @@ curl -s -b $C "$A/citas?estado=Cancelada" | python3 -c 'import json,sys;print(le
 
 Checklist antes de pedir revisión:
 
-- [ ] Las dos vistas muestran los seis datos del criterio 1, con **texto** y no identificadores
-- [ ] Los tres filtros funcionan solos y combinados, y **las dos vistas se actualizan juntas**
-- [ ] Canceladas y "Cliente ausente" se distinguen a simple vista
-- [ ] Clic en una cita abre su detalle; sin `citas/modificar` no aparece Reprogramar; sin
-      `citas/cancelar` no aparece Cancelar
-- [ ] 5xx → `'No se pudo cargar la agenda, intente nuevamente.'` con reintento que funciona
-- [ ] Sin N+1: una lectura por consulta, no una por cita
-- [ ] Sin `citas/consultar`: sin menú y `GET` 403
-- [ ] Queda escrito qué se decidió sobre la vista de calendario (§2.a) y, si se sumó una dependencia,
-      por qué
-- [ ] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] Las dos vistas muestran los seis datos del criterio 1, con **texto** y no identificadores —
+      verificado en la respuesta: `CIT-2026-0012 | Taller Hermanos S.A. | ABC123 | Cambio de aceite y
+      filtro | Ana Solís | Programada`. Los cinco `JOIN` van en el procedimiento
+- [x] Los tres filtros funcionan solos y combinados, y **las dos vistas se actualizan juntas** — los
+      seis casos: sin filtros 14, rango de dos días 4, un solo día 4, mecánico 2004 → 8, mecánico 2005
+      → 1, estado Reprogramada → 3, mecánico+estado → 2, rango+mecánico → 3. Las dos vistas leen del
+      **mismo** array, así que no hay dos estados que sincronizar — el criterio 2 sale por
+      construcción, no por código
+- [~] Canceladas y "Cliente ausente" se distinguen a simple vista — la tarjeta del calendario va
+      atenuada (`opacity: .65`, fondo gris) y con el código **tachado**; la fila de la lista va con
+      `rowClassName` gris. No alcanzaba con el color del tag: el criterio pide diferenciar **la cita**,
+      y en una agenda de veinte bloques un tag rojo entre otros se pierde. **No se vio en el navegador**
+- [~] Clic en una cita abre su detalle; sin `citas/modificar` no aparece Reprogramar; sin
+      `citas/cancelar` no aparece Cancelar — el detalle está y las acciones se ocultan sin
+      `citas/cancelar`, con un aviso que lo dice. **Un matiz:** el endpoint de estado del #50 pide
+      **una sola clave** (`citas/cancelar`) para los seis estados, así que la pantalla no puede
+      separar Reprogramar de Cancelar sin mentir sobre lo que la API permite. Está anotado en `DUDAS`
+      §50.d y §52.c. No ejercitado en el navegador
+- [~] 5xx → `'No se pudo cargar la agenda, intente nuevamente.'` con reintento que funciona — el
+      literal es propio de la agenda (distinto del de la lista simple) y el bloque con reintento es el
+      del #42. **No se forzó un 5xx**
+- [x] Sin N+1: una lectura por consulta, no una por cita — `sp_Citas_Listar` con
+      `execution_count = 14` para 14 peticiones, no 14 por fila. Los cinco `JOIN` van en la consulta
+- [x] Sin `citas/consultar`: sin menú y `GET` 403 — verificado en el #49 con `qa_operador`
+- [x] Queda escrito qué se decidió sobre la vista de calendario (§2.a) y, si se sumó una dependencia,
+      por qué — **no se sumó ninguna dependencia**. Se eligió la tercera salida de §2.a: agrupación por
+      día con PrimeReact. El porqué está en el encabezado de `AgendaDeCitas.tsx`, en `DUDAS` §52.a y en
+      el PR
+- [~] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios — `citasLocal.listar` aplica
+      los mismos filtros con el mismo rango cerrado-abierto. 76 tablas, tsc y lint limpios. No
+      ejercitado
 
 ---
 
