@@ -8,7 +8,7 @@ import { SesionesService } from '../auth/sesiones.service';
 import { Rol } from '../roles/rol.entity';
 import { ActualizarUsuarioDto } from './dto/actualizar-usuario.dto';
 import { CrearUsuarioDto } from './dto/crear-usuario.dto';
-import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_USUARIO_O_CORREO_REPETIDO } from './mensajes';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CONTRASENIA_PROPIA, MENSAJE_NO_SOBRE_UNO_MISMO, MENSAJE_USUARIO_O_CORREO_REPETIDO } from './mensajes';
 
 const VUELTAS_DE_SAL = 10;
 
@@ -312,19 +312,65 @@ export class UsuariosService {
         return this.obtener(id);
     }
 
-    /** Alta y baja lógica. Su propio SP: el endpoint de desactivar no toca nada más. */
-    async cambiarEstado(id: number, activo: boolean): Promise<UsuarioRespuesta> {
+    /**
+     * Alta y baja lógica. Su propio SP: el endpoint de desactivar no toca nada más.
+     *
+     * `solicitanteId` es quien pide la operación, y está para el criterio 4 de la #33:
+     * nadie puede cambiar su propio estado. Se rechaza **cualquier** cambio propio y no
+     * sólo la desactivación, porque activarse a uno mismo es imposible en la práctica
+     * —con la cuenta desactivada no hay sesión con la que pedirlo— y una regla sin
+     * excepciones es más fácil de sostener que una que distingue el valor.
+     */
+    async cambiarEstado(id: number, activo: boolean, solicitanteId: number): Promise<UsuarioRespuesta> {
+        // El chequeo de existencia lo hace `obtener()` desde la #34: `buscar()` ya no
+        // existe, porque esta lectura va por `sp_Usuarios_Obtener` y su THROW 50202 es el
+        // que produce el 404.
         await this.obtener(id);
+        this.rechazarSobreUnoMismo(id, solicitanteId);
         await this.ejecutar('EXEC sp_Usuarios_CambiarEstado @0, @1', [id, activo]);
+
+        /*
+         * Desactivar cierra las sesiones abiertas del afectado, como ya hace el
+         * restablecimiento de la #29.
+         *
+         * El criterio 3 se cumple sin esto —el guard mata la sesión en la petición
+         * siguiente, porque `sp_Permisos_ListarPorUsuario` filtra por `Usuarios.Estado`—,
+         * pero dejar viva una sesión de una cuenta que acaba de perder el acceso es
+         * apostar a que la próxima petición llegue pronto. Sin `conservar`: el afectado no
+         * es quien pide la operación (eso lo garantiza `rechazarSobreUnoMismo`).
+         *
+         * Sólo al desactivar: activar no tiene ninguna sesión que invalidar.
+         */
+        if (!activo) {
+            this.sesiones.cerrarLasDe(id);
+        }
 
         return this.obtener(id);
     }
 
-    /** El SP borra el usuario y sus filas de `RolesXUsuarios` en una transacción. */
-    async eliminar(id: number): Promise<void> {
+    /**
+     * El SP borra el usuario y sus filas de `RolesXUsuarios` en una transacción.
+     *
+     * `solicitanteId` cumple el criterio 4 de la #33, igual que en [[cambiarEstado]]:
+     * borrarse a uno mismo es la versión irreversible de dejarse afuera.
+     */
+    async eliminar(id: number, solicitanteId: number): Promise<void> {
         await this.obtener(id);
+        this.rechazarSobreUnoMismo(id, solicitanteId);
 
         await this.ejecutar('EXEC sp_Usuarios_Eliminar @0', [id]);
+    }
+
+    /**
+     * Criterio 4 de la #33. Va acá, en el servicio, y no en el controlador ni en el
+     * procedimiento: no es una regla de los datos —la fila es válida igual— sino de
+     * **quién** pide la operación, y el servicio es el único punto por el que pasan los
+     * dos caminos que hay que cerrar.
+     */
+    private rechazarSobreUnoMismo(id: number, solicitanteId: number): void {
+        if (id === solicitanteId) {
+            throw new BadRequestException(MENSAJE_NO_SOBRE_UNO_MISMO);
+        }
     }
 
     /**
@@ -491,7 +537,7 @@ export class UsuariosService {
         // El autoservicio es la #28: acá el administrador no conoce la contraseña
         // actual, y para la propia no hace falta generarse una temporal.
         if (id === administradorId) {
-            throw new BadRequestException('Para cambiar tu propia contraseña usá "Cambiar contraseña".');
+            throw new BadRequestException(MENSAJE_CONTRASENIA_PROPIA);
         }
 
         const contraseniaTemporal = generarContraseniaTemporal();
