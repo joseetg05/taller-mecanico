@@ -20,7 +20,7 @@ import { ErrorDeNegocio, ErrorHttp, empleadosService, rolesService, usuariosServ
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
 import { CONFIRMAR_RESTABLECIMIENTO, LARGO_MINIMO_CONTRASENIA, MENSAJE_LARGO_MINIMO_CONTRASENIA, mensajeContraseniaTemporal } from '../../../data/contrasenia';
-import { MENSAJE_ALTA_EXITOSA, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_GUARDADO_FALLIDO } from '../../../data/usuarios';
+import { CONFIRMAR_CAMBIO_DE_ESTADO, MENSAJE_ACTUALIZACION_FALLIDA, MENSAJE_ALTA_EXITOSA, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_GUARDADO_FALLIDO } from '../../../data/usuarios';
 
 type Formulario = UsuarioNuevo;
 type Errores = Partial<Record<keyof Formulario, string>>;
@@ -40,22 +40,26 @@ const FORMATO_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SIN_ROLES = 'Debe asignar al menos un rol al usuario.';
 
 /**
- * Qué mostrar cuando el guardado falla (criterio 5 de la #32).
+ * Qué mostrar cuando la operación falla (criterio 5 de la #32 y de la #33).
  *
  * Sólo los mensajes que la API redacta para el usuario —los 4xx: el correo o el usuario
- * repetidos, los obligatorios, los roles inactivos— se muestran tal cual. Cualquier otra
- * cosa —un 5xx, una caída de red— es el literal del criterio, no el texto interno del
- * servidor: `'Internal server error'` en un toast no le dice nada a nadie.
+ * repetidos, los obligatorios, los roles inactivos, y desde la #33 el intento sobre uno
+ * mismo— se muestran tal cual. Cualquier otra cosa —un 5xx, una caída de red— es el
+ * literal del criterio, no el texto interno del servidor: `'Internal server error'` en un
+ * toast no le dice nada a nadie.
+ *
+ * El `respaldo` lo elige quien llama porque cada operación pide su literal: el alta dice
+ * 'guardar' (#32) y la edición 'actualizar' (#33, criterio 5).
  *
  * El modo mock lanza `ErrorDeNegocio` sin código HTTP y con los mismos mensajes que la
  * API, así que se muestran igual. Es el patrón de la #28 (`CambiarContraseniaDialog`).
  */
-function detalleDelFallo(excepcion: unknown): string {
+function detalleDelFallo(excepcion: unknown, respaldo: string): string {
     if (excepcion instanceof ErrorHttp) {
-        return excepcion.estado < 500 ? excepcion.message : MENSAJE_GUARDADO_FALLIDO;
+        return excepcion.estado < 500 ? excepcion.message : respaldo;
     }
 
-    return excepcion instanceof ErrorDeNegocio ? excepcion.message : MENSAJE_GUARDADO_FALLIDO;
+    return excepcion instanceof ErrorDeNegocio ? excepcion.message : respaldo;
 }
 
 const UsuariosPage = () => {
@@ -326,11 +330,23 @@ const UsuariosPage = () => {
             cerrarDialogo();
         } catch (error) {
             /*
-             * Criterio 5: el literal cuando el fallo no trae un mensaje redactado para el
-             * usuario, y el diálogo **sigue abierto** con lo que se escribió — no se
-             * cierra en el `catch`, que es la otra mitad del criterio.
+             * El literal cuando el fallo no trae un mensaje redactado para el usuario:
+             * el del alta (#32, criterio 5) o el de la edición (#33, criterio 5), que no
+             * son el mismo texto.
+             *
+             * Y el diálogo **sigue abierto con lo que se escribió**, también al editar.
+             * La #33 pide "mantener los valores originales en pantalla" y la #32 pedía
+             * "conservar los datos ingresados": se resuelve a favor de lo ingresado.
+             * Descartar lo que la persona acaba de escribir porque el servidor falló es
+             * hostil, y los valores originales siguen visibles en la grilla de atrás —
+             * intactos, porque la actualización no se aplicó. Cancelar los recupera.
              */
-            toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error), life: 4000 });
+            toast.current?.show({
+                severity: 'error',
+                summary: 'Error',
+                detail: detalleDelFallo(error, editando ? MENSAJE_ACTUALIZACION_FALLIDA : MENSAJE_GUARDADO_FALLIDO),
+                life: 4000
+            });
         } finally {
             setGuardando(false);
         }
@@ -349,8 +365,30 @@ const UsuariosPage = () => {
                 life: 3000
             });
         } catch (error) {
-            mostrarError(error);
+            // El rechazo del criterio 4 llega como 400 con su literal, así que se muestra
+            // tal cual; un 5xx cae en el mensaje de la actualización y no en el texto
+            // interno del servidor.
+            toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error, MENSAJE_ACTUALIZACION_FALLIDA), life: 4000 });
         }
+    };
+
+    /**
+     * Criterio 2 de la #33: el cambio de estado pide confirmación con el literal del
+     * tiquete, igual que el borrado (#24) y el restablecimiento (#29).
+     *
+     * Un solo texto para activar y para desactivar —el criterio pide un literal— y todo
+     * el trabajo dentro de `accept`: cancelar no dispara nada, que es la mitad del
+     * criterio que es fácil olvidar.
+     */
+    const confirmarCambioDeEstado = (usuario: Usuario) => {
+        confirmDialog({
+            message: CONFIRMAR_CAMBIO_DE_ESTADO,
+            header: usuario.activo ? 'Desactivar usuario' : 'Activar usuario',
+            icon: 'pi pi-exclamation-triangle',
+            acceptLabel: usuario.activo ? 'Desactivar' : 'Activar',
+            rejectLabel: 'Cancelar',
+            accept: () => cambiarEstado(usuario)
+        });
     };
 
     /**
@@ -450,7 +488,7 @@ const UsuariosPage = () => {
                         severity={usuario.activo ? 'warning' : 'success'}
                         tooltip={usuario.activo ? 'Desactivar' : 'Activar'}
                         tooltipOptions={{ position: 'top' }}
-                        onClick={() => cambiarEstado(usuario)}
+                        onClick={() => confirmarCambioDeEstado(usuario)}
                     />
                     {/* Criterio 4 de la #29: la opción sólo se ve con permiso de edición, y
                         sobre uno mismo no se ofrece — para eso está 'Cambiar contraseña' (#28). */}

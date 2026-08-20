@@ -4,6 +4,7 @@ import { ErrorDeNegocio } from './contratos';
 import { rolesService, usaApi, usuariosService } from './index';
 import { authApi } from './api/authApi';
 import { ErrorHttp } from './api/cliente';
+import { CLAVE_SESION, Sesion, guardarSesion, olvidarSesionLocal, sesionGuardada } from './local/sesionGuardada';
 import { debeCambiarContraseniaLocal, registrarAccesoLocal } from './local/usuariosLocal';
 
 /**
@@ -17,11 +18,14 @@ import { debeCambiarContraseniaLocal, registrarAccesoLocal } from './local/usuar
  *   un `{ usuarioId }` en `localStorage` y la contraseña se compara en texto plano.
  */
 
-export const CLAVE_SESION = 'taller.sesion';
+/*
+ * La sesión del modo mock se lee y se escribe en `local/sesionGuardada`. Se reexporta
+ * desde acá para que las pantallas sigan importando la sesión de un solo lugar.
+ */
+export { CLAVE_SESION, guardarSesion, olvidarSesionLocal, sesionGuardada };
+export type { Sesion };
 
-export interface Sesion {
-    usuarioId: number;
-}
+const hayNavegador = () => typeof window !== 'undefined';
 
 /**
  * Usuario, roles y permisos vigentes.
@@ -45,40 +49,6 @@ export interface SesionResuelta {
      * lo que no sea ver la sesión, cambiar la contraseña o cerrar sesión.
      */
     debeCambiarContrasenia: boolean;
-}
-
-const hayNavegador = () => typeof window !== 'undefined';
-
-export function sesionGuardada(): Sesion | null {
-    if (!hayNavegador()) {
-        return null;
-    }
-
-    const crudo = window.localStorage.getItem(CLAVE_SESION);
-
-    if (!crudo) {
-        return null;
-    }
-
-    try {
-        const sesion = JSON.parse(crudo);
-        return typeof sesion?.usuarioId === 'number' ? sesion : null;
-    } catch {
-        return null;
-    }
-}
-
-export function guardarSesion(usuarioId: number): void {
-    if (hayNavegador()) {
-        window.localStorage.setItem(CLAVE_SESION, JSON.stringify({ usuarioId }));
-    }
-}
-
-/** Sólo limpia el rastro local; contra la API la sesión la cierra el servidor. */
-export function olvidarSesionLocal(): void {
-    if (hayNavegador()) {
-        window.localStorage.removeItem(CLAVE_SESION);
-    }
 }
 
 /** Cómo salió el cierre. Ver `cerrarSesion`. */
