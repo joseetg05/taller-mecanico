@@ -1569,3 +1569,99 @@ reglas de duplicados, el rechazo de `estadoDiagnosticoId`, la lectura con precio
 Del navegador: el diálogo con sus nueve campos, el `MultiSelect` de servicios, el sub-formulario de
 repuestos con la existencia a la vista, el aviso de existencia insuficiente, el costo sugerido, el
 detalle, y el modo mock.
+
+---
+
+## #56 — Modificar diagnóstico
+
+### 56.a El criterio 4 no tiene dónde guardarse: va a `Bitacoras` **[decisión]**
+
+**`Diagnosticos` no tiene columnas de «quién cambió el estado» ni «cuándo».** Medido, y el criterio 4
+las pide.
+
+El dato que hace la decisión: **`Cotizacion` sí las tiene** (`UsuarioResuelveID`, `FechaResolucion`). O
+sea que el esquema previó eso para la cotización y **no** para el diagnóstico. No es que falte una
+convención: falta esa columna en esa tabla.
+
+→ El «quién y cuándo» va a **`Bitacoras`** (§2.c, la salida recomendada), que existe, tiene usuario,
+fecha, IP y descripción, y es para lo que se creó (#25). El #57 ya pide registrar la aprobación ahí, así
+que el módulo queda coherente.
+
+**Y la otra mitad, que el documento marcaba:** si el histórico vive en la bitácora, la pantalla tiene
+que poder leerlo. Por eso agregué `sp_Diagnosticos_ListarHistorialDeEstados` y
+`GET /diagnosticos/:id/historial`, y el detalle lo muestra como línea de tiempo. **Sin eso, el criterio
+4 se cumpliría «en algún lugar del sistema» y no donde el usuario mira.**
+
+Lo que hay que aceptar: **el histórico se consulta en la bitácora, no en la fila del diagnóstico.** Si
+querés que esté en la fila, hay que pedir dos columnas —como las de `Cotizacion`—. Tercera petición de
+DDL de la serie.
+
+### 56.b El criterio 3 divide el flujo, y el genérico tiene que cerrarse **[decisión]**
+
+Los cinco estados están repartidos en tres tiquetes: `Pendiente`, `En revisión` y `Finalizado` son de
+acá; `Aprobado` es del #57 y `Rechazado por el cliente` del #58.
+
+→ `sp_Diagnosticos_CambiarEstado` **rechaza** el intento de pasar a esos dos, aunque los nombres existan
+en el catálogo. Si no, el #57 y el #58 serían **una formalidad evitable con el endpoint genérico** — el
+mismo problema que el #36 resolvió cerrando el `PATCH` general para `activo`.
+
+Y el mensaje dice **por dónde va cada uno**: *«La aprobación del diagnóstico tiene su propio proceso: use
+la acción de aprobar.»* Un «no permitido» a secas mandaría a buscar un bug que no existe.
+
+Tres decisiones dentro de la tabla de transiciones:
+
+- **`Finalizado` no es terminal**: puede volver a `En revisión`. Un diagnóstico finalizado que el cliente
+  no aprobó todavía puede necesitar una corrección, y el #57 sólo aprueba desde `Finalizado`. Si fuera
+  terminal, un error de tipeo en un diagnóstico finalizado no tendría arreglo.
+- **`Finalizado → Pendiente` no se permite.** Retroceder dos pasos borra el rastro de que el diagnóstico
+  estuvo completo; el camino es de a uno.
+- **`Aprobado` y `Rechazado` son terminales**, y entrar en ellos no es de este procedimiento.
+
+### 56.c La primera edición del proyecto que valida la **situación** y no los datos
+
+Los criterios 1 y 2 son la misma regla: **el estado decide si se puede editar**. Hasta acá todas las
+ediciones del proyecto validaban datos —unicidad, obligatorios, referencias—; ésta valida en qué momento
+del flujo está el registro.
+
+Vive en `sp_Diagnosticos_ValidarEditable`, al principio del `Actualizar`, y en un procedimiento propio
+porque el #57 y el #58 lo necesitan igual antes de resolver. **En el servidor y no en el front**: la
+pantalla esconde el botón, pero un `PATCH` a mano recibe el 409 (#33, #36, #51).
+
+### 56.d Las tres listas se reemplazan enteras, y `[]` no es lo mismo que ausente **[decisión]**
+
+La pregunta que el checklist pedía definir. **Se reemplazan enteras**, con tres comportamientos:
+
+| Se manda | Qué pasa |
+|---|---|
+| ausente (`undefined`) | la lista **no se toca** |
+| `[]` | la lista se **vacía** |
+| `[…]` | la lista se **reemplaza** |
+
+Sin la distinción entre ausente y `[]` **no habría forma de quitar el último repuesto** de un
+diagnóstico. Los tres casos están verificados.
+
+Y el reemplazo es borrar + insertar y no un `MERGE`, porque los puentes **no tienen clave propia** y no
+hay nada que actualizar en su lugar. Todo dentro de una transacción: a mitad de camino el diagnóstico
+quedaría sin líneas.
+
+**El responsable siempre queda** en `MecanicosXDiagnosticos`, incluso si la lista nueva no lo incluye —
+si no, cambiar los mecánicos podría dejarlo afuera y el #59 mostraría un diagnóstico «sin mecánicos»
+teniendo uno.
+
+### 56.e Lo que el mock no puede replicar
+
+`diagnosticosLocal` replica la regla del estado editable, la máquina completa —incluido el rechazo de
+`Aprobado` y `Rechazado`—, el reemplazo de listas y el historial.
+
+**Lo que no puede es el usuario real**: no hay sesión ni IP en `localStorage`, así que el historial
+registra `'Modo local'`. Contra la API queda el usuario de verdad. Está anotado en el archivo.
+
+### 56.f Lo que quedó sin verificar **[no verificado]**
+
+La API completa: las cuatro transiciones válidas, las tres rechazadas (incluidas las dos que van por el
+#57 y el #58), la edición en estado editable, el rechazo en los dos estados terminales por los dos
+caminos, los tres comportamientos de las listas, el rechazo de `estadoDiagnosticoId` en el PATCH general,
+el historial en `Bitacoras` y los dos 403.
+
+Del navegador: el diálogo en modo edición con los campos precargados, los botones de transición del
+detalle, la línea de tiempo del historial, y el modo mock.

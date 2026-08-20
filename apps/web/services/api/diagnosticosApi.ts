@@ -1,4 +1,4 @@
-import { Diagnostico, FiltrosDeDiagnosticos } from '@/types';
+import { Diagnostico, EventoDeDiagnostico, FiltrosDeDiagnosticos } from '@/types';
 import { DiagnosticosService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -13,5 +13,13 @@ const consulta = (filtros: FiltrosDeDiagnosticos = {}): string => {
 export const diagnosticosApi: DiagnosticosService = {
     listar: (filtros) => pedir<Diagnostico[]>(`/diagnosticos${consulta(filtros)}`),
     obtener: (id) => pedir<Diagnostico | null>(`/diagnosticos/${id}`),
-    crear: (datos) => pedir<Diagnostico>('/diagnosticos', { method: 'POST', body: JSON.stringify(datos) })
+    crear: (datos) => pedir<Diagnostico>('/diagnosticos', { method: 'POST', body: JSON.stringify(datos) }),
+
+    /*
+     * #56. El estado va por su propio endpoint: es el que valida la máquina de estados y registra el
+     * «quién y cuándo». El PATCH general responde 400 si le llega `estadoDiagnosticoId`.
+     */
+    actualizar: (id, cambios) => pedir<Diagnostico>(`/diagnosticos/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
+    cambiarEstado: (id, estadoDiagnosticoId) => pedir<Diagnostico>(`/diagnosticos/${id}/estado`, { method: 'PATCH', body: JSON.stringify({ estadoDiagnosticoId }) }),
+    listarHistorial: (id) => pedir<EventoDeDiagnostico[]>(`/diagnosticos/${id}/historial`)
 };

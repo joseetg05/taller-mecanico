@@ -603,3 +603,374 @@ BEGIN
         Estados     = (SELECT COUNT(*) FROM dbo.EstadosDiagnosticos);
 END;
 GO
+
+/* ============================================================
+   LA MÁQUINA DE ESTADOS DEL DIAGNÓSTICO (#56 a #58)
+   ============================================================
+
+   Cinco estados, **repartidos en tres tiquetes**:
+
+     Pendiente, En revisión, Finalizado   ← el #56, por acá
+     Aprobado                             ← el #57, con su procedimiento
+     Rechazado por el cliente             ← el #58, con el suyo
+
+   Eso significa que `sp_Diagnosticos_CambiarEstado` **tiene que
+   rechazar** un intento de pasar a `'Aprobado'` o `'Rechazado por el
+   cliente'`, aunque los dos nombres existan en el catálogo. Si no,
+   el #57 y el #58 serían una formalidad evitable con el endpoint
+   genérico — el mismo problema que el #36 resolvió cerrando el
+   `PATCH` general para `activo`, y el #50 con su propia máquina.
+
+   La forma es la del #50: una tabla de transiciones en un `CASE`
+   dentro del procedimiento. **La regla vive acá y no en el front**:
+   esconder un botón no impide un `PATCH` a mano (#33, #36, #51).
+
+   Las transiciones que este tiquete permite:
+
+     Pendiente    -> En revisión, Finalizado
+     En revisión  -> Pendiente, Finalizado
+     Finalizado   -> En revisión
+
+   Tres decisiones dentro de esa tabla:
+
+   - **`Finalizado` puede volver a `En revisión`.** No es terminal: un
+     diagnóstico finalizado que el cliente no aprobó todavía puede
+     necesitar una corrección, y el #57 sólo aprueba desde
+     `Finalizado`. Si fuera terminal, un error de tipeo en un
+     diagnóstico finalizado no tendría arreglo.
+   - **`Aprobado` y `Rechazado por el cliente` son terminales**, y
+     entrar en ellos no es de este procedimiento. El #57 y el #58 los
+     manejan.
+   - **`Pendiente` no se puede volver a poner desde `Finalizado`.**
+     Retroceder dos pasos borra el rastro de que el diagnóstico estuvo
+     completo; el camino es `Finalizado -> En revisión -> Pendiente`.
+
+   ============================================================
+   EL CRITERIO 4 NO TIENE DÓNDE GUARDARSE — Y LA SALIDA
+   ============================================================
+
+   `Diagnosticos` **no tiene columnas de «quién cambió el estado» ni
+   «cuándo»**. Medido, y el criterio 4 las pide.
+
+   Comparación útil: `Cotizacion` **sí** tiene `UsuarioResuelveID` y
+   `FechaResolucion`. El esquema previó eso para la cotización y no
+   para el diagnóstico.
+
+   → El «quién y cuándo» va a **`Bitacoras`**, que existe, tiene
+   usuario, fecha, IP y descripción, y es justamente para eso (#25).
+   El #57 ya pide explícitamente registrar la aprobación ahí, así que
+   el módulo queda coherente.
+
+   Lo que hay que aceptar: **el «quién y cuándo» se consulta en la
+   bitácora, no en la fila del diagnóstico.** Por eso este archivo
+   agrega `sp_Diagnosticos_ListarHistorialDeEstados`, que lo lee de
+   `Bitacoras` para que el detalle lo pueda mostrar — y que además le
+   sirve al #59.
+
+   La escritura en `Bitacoras` la hace **el servicio**, no el
+   procedimiento: el usuario y la IP los conoce la petición, no la
+   base. Es lo mismo que decidió el #50.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Diagnosticos_ValidarEditable  (#56, criterios 1 y 2)
+
+   Los criterios 1 y 2 son la misma regla: **el estado decide si se
+   puede editar**.
+
+   Es la primera vez en el proyecto que una edición valida **en qué
+   situación está el registro** y no sólo sus datos. Va al principio
+   del `Actualizar`, y en un procedimiento propio porque el #57 y el
+   #58 lo necesitan igual antes de resolver.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Diagnosticos_ValidarEditable', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Diagnosticos_ValidarEditable;
+GO
+
+CREATE PROCEDURE dbo.sp_Diagnosticos_ValidarEditable
+    @DiagnosticoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Estado VARCHAR(50) =
+        (SELECT ed.Nombre
+         FROM dbo.Diagnosticos d
+         INNER JOIN dbo.EstadosDiagnosticos ed ON ed.EstadoDiagnosticoID = d.EstadoDiagnosticoID
+         WHERE d.DiagnosticoID = @DiagnosticoID);
+
+    IF @Estado IS NULL
+    BEGIN
+        THROW 50802, 'El diagnóstico no existe.', 1;
+    END
+
+    /* El literal exacto del criterio 2. */
+    IF LOWER(@Estado) IN ('aprobado', 'rechazado por el cliente')
+    BEGIN
+        THROW 50808, 'No se puede modificar un diagnóstico aprobado o rechazado.', 1;
+    END
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Diagnosticos_Actualizar  (#56, criterios 1, 2 y 6)
+
+   Los parámetros en NULL dejan la columna como está.
+
+   `@EstadoDiagnosticoID` **no es parámetro**: el estado tiene un solo
+   camino, `sp_Diagnosticos_CambiarEstado`. Es la decisión que el #36
+   tomó en roles y que todos los módulos copiaron.
+
+   Las **tres listas** se reemplazan por completo cuando vienen, y se
+   dejan como están cuando no: `NULL` significa «no las toques» y `[]`
+   significa «vaciarlas». Sin esa distinción no habría forma de quitar
+   el último repuesto de un diagnóstico.
+
+   Todo en una transacción: reemplazar una lista es borrar y volver a
+   insertar, y a mitad de camino el diagnóstico quedaría sin líneas.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Diagnosticos_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Diagnosticos_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_Diagnosticos_Actualizar
+    @DiagnosticoID            INT,
+    @EmpleadoResponsableID    INT            = NULL,
+    @ProblemasEncontrados     VARCHAR(1000)  = NULL,
+    @PruebasRealizadas        VARCHAR(1000)  = NULL,
+    @PosiblesCausas           VARCHAR(1000)  = NULL,
+    @Recomendaciones          VARCHAR(1000)  = NULL,
+    @ManoObraEstimadaHoras    DECIMAL(18, 2) = NULL,
+    @TiempoEstimadoReparacion VARCHAR(50)    = NULL,
+    @CostoEstimado            DECIMAL(18, 2) = NULL,
+    /** NULL deja la lista como está; `'[]'` la vacía. */
+    @Servicios                NVARCHAR(MAX)  = NULL,
+    @Repuestos                NVARCHAR(MAX)  = NULL,
+    @Mecanicos                NVARCHAR(MAX)  = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    /* Criterios 1 y 2: el estado decide si se puede editar. */
+    EXEC dbo.sp_Diagnosticos_ValidarEditable @DiagnosticoID = @DiagnosticoID;
+
+    SET @ProblemasEncontrados     = NULLIF(LTRIM(RTRIM(ISNULL(@ProblemasEncontrados, ''))), '');
+    SET @TiempoEstimadoReparacion = NULLIF(LTRIM(RTRIM(ISNULL(@TiempoEstimadoReparacion, ''))), '');
+
+    IF @EmpleadoResponsableID IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM dbo.Empleados WHERE EmpleadoID = @EmpleadoResponsableID AND EstadoLaboral = 1)
+    BEGIN
+        THROW 50804, 'El mecánico responsable no existe o no está activo.', 1;
+    END
+
+    BEGIN TRANSACTION;
+
+    UPDATE dbo.Diagnosticos
+    SET EmpleadoResponsableID    = ISNULL(@EmpleadoResponsableID, EmpleadoResponsableID),
+        ProblemasEncontrados     = ISNULL(@ProblemasEncontrados, ProblemasEncontrados),
+        /* Los opcionales de texto: `''` los limpia, NULL los conserva. */
+        PruebasRealizadas        = CASE WHEN @PruebasRealizadas IS NULL THEN PruebasRealizadas
+                                        ELSE NULLIF(LTRIM(RTRIM(@PruebasRealizadas)), '') END,
+        PosiblesCausas           = CASE WHEN @PosiblesCausas IS NULL THEN PosiblesCausas
+                                        ELSE NULLIF(LTRIM(RTRIM(@PosiblesCausas)), '') END,
+        Recomendaciones          = CASE WHEN @Recomendaciones IS NULL THEN Recomendaciones
+                                        ELSE NULLIF(LTRIM(RTRIM(@Recomendaciones)), '') END,
+        ManoObraEstimadaHoras    = ISNULL(@ManoObraEstimadaHoras, ManoObraEstimadaHoras),
+        TiempoEstimadoReparacion = ISNULL(@TiempoEstimadoReparacion, TiempoEstimadoReparacion),
+        CostoEstimado            = ISNULL(@CostoEstimado, CostoEstimado)
+    WHERE DiagnosticoID = @DiagnosticoID;
+
+    /*
+     * Las tres listas: **se reemplazan enteras**. Borrar y volver a insertar y no un `MERGE`,
+     * porque los puentes no tienen clave propia y no hay nada que actualizar en su lugar.
+     */
+    IF @Servicios IS NOT NULL
+    BEGIN
+        DELETE FROM dbo.ServiciosXDiagnosticos WHERE DiagnosticoID = @DiagnosticoID;
+
+        INSERT INTO dbo.ServiciosXDiagnosticos (DiagnosticoID, ServicioID)
+        SELECT DISTINCT @DiagnosticoID, j.servicioId
+        FROM OPENJSON(@Servicios) WITH (servicioId INT '$.servicioId') j
+        INNER JOIN dbo.Servicios sv ON sv.ServicioID = j.servicioId AND sv.Estado = 1;
+    END
+
+    IF @Repuestos IS NOT NULL
+    BEGIN
+        DELETE FROM dbo.RepuestosXDiagnosticos WHERE DiagnosticoID = @DiagnosticoID;
+
+        INSERT INTO dbo.RepuestosXDiagnosticos (DiagnosticoID, ProductoID, Cantidad)
+        SELECT @DiagnosticoID, j.productoId, SUM(j.cantidad)
+        FROM OPENJSON(@Repuestos) WITH (productoId INT '$.productoId', cantidad DECIMAL(18, 2) '$.cantidad') j
+        INNER JOIN dbo.Productos pr ON pr.ProductoID = j.productoId AND pr.Estado = 1
+        WHERE ISNULL(j.cantidad, 0) > 0
+        GROUP BY j.productoId;
+    END
+
+    /*
+     * Los mecánicos: se reemplazan, **pero el responsable siempre queda**. Si no, cambiar la
+     * lista podría dejar al responsable fuera de `MecanicosXDiagnosticos` y el #59 mostraría un
+     * diagnóstico «sin mecánicos» teniendo uno. Es la misma regla del alta.
+     */
+    IF @Mecanicos IS NOT NULL
+    BEGIN
+        DECLARE @Responsable INT = (SELECT EmpleadoResponsableID FROM dbo.Diagnosticos WHERE DiagnosticoID = @DiagnosticoID);
+
+        DELETE FROM dbo.MecanicosXDiagnosticos WHERE DiagnosticoID = @DiagnosticoID;
+
+        INSERT INTO dbo.MecanicosXDiagnosticos (DiagnosticoID, EmpleadoID)
+        SELECT DISTINCT @DiagnosticoID, e.EmpleadoID
+        FROM (
+            SELECT EmpleadoID = @Responsable
+            UNION
+            SELECT EmpleadoID = j.empleadoId
+            FROM OPENJSON(@Mecanicos) WITH (empleadoId INT '$.empleadoId') j
+        ) e
+        INNER JOIN dbo.Empleados em ON em.EmpleadoID = e.EmpleadoID AND em.EstadoLaboral = 1;
+    END
+
+    COMMIT TRANSACTION;
+
+    EXEC dbo.sp_Diagnosticos_Listar @DiagnosticoID = @DiagnosticoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Diagnosticos_CambiarEstado  (#56, criterios 3, 4 y 6)
+
+   Sólo el estado, y **sólo entre los tres de este tiquete**.
+
+   `'Aprobado'` y `'Rechazado por el cliente'` se rechazan acá con un
+   mensaje que dice **por dónde va cada uno**: el #57 y el #58 tienen
+   su propio proceso, y decir «no permitido» a secas mandaría a
+   buscar un bug que no existe.
+
+   El «quién y cuándo» del criterio 4 lo escribe el **servicio** en
+   `Bitacoras` —`Diagnosticos` no tiene esas columnas— y este
+   procedimiento devuelve la fila actualizada para que la pantalla
+   refleje el cambio sin recargar.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Diagnosticos_CambiarEstado', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Diagnosticos_CambiarEstado;
+GO
+
+CREATE PROCEDURE dbo.sp_Diagnosticos_CambiarEstado
+    @DiagnosticoID       INT,
+    @EstadoDiagnosticoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Actual VARCHAR(50) =
+        (SELECT ed.Nombre
+         FROM dbo.Diagnosticos d
+         INNER JOIN dbo.EstadosDiagnosticos ed ON ed.EstadoDiagnosticoID = d.EstadoDiagnosticoID
+         WHERE d.DiagnosticoID = @DiagnosticoID);
+
+    IF @Actual IS NULL
+    BEGIN
+        THROW 50802, 'El diagnóstico no existe.', 1;
+    END
+
+    DECLARE @Nuevo VARCHAR(50) =
+        (SELECT Nombre FROM dbo.EstadosDiagnosticos WHERE EstadoDiagnosticoID = @EstadoDiagnosticoID);
+
+    IF @Nuevo IS NULL
+    BEGIN
+        THROW 50806, 'El estado de diagnóstico seleccionado no existe.', 1;
+    END
+
+    /*
+     * Criterio 3: la aprobación y el rechazo **no pasan por acá**. El mensaje dice por dónde van,
+     * porque un «no permitido» a secas mandaría a buscar un bug inexistente.
+     */
+    IF LOWER(@Nuevo) = 'aprobado'
+    BEGIN
+        THROW 50807, 'La aprobación del diagnóstico tiene su propio proceso: use la acción de aprobar.', 1;
+    END
+
+    IF LOWER(@Nuevo) = 'rechazado por el cliente'
+    BEGIN
+        THROW 50807, 'El rechazo del cliente tiene su propio proceso: use la acción de registrar el rechazo.', 1;
+    END
+
+    /* Criterio 2: un diagnóstico resuelto no se mueve más desde acá. */
+    IF LOWER(@Actual) IN ('aprobado', 'rechazado por el cliente')
+    BEGIN
+        THROW 50808, 'No se puede modificar un diagnóstico aprobado o rechazado.', 1;
+    END
+
+    /* El mismo estado no es un cambio. */
+    IF LOWER(@Actual) = LOWER(@Nuevo)
+    BEGIN
+        EXEC dbo.sp_Diagnosticos_Listar @DiagnosticoID = @DiagnosticoID;
+        RETURN;
+    END
+
+    DECLARE @Permitida BIT = 0;
+
+    IF LOWER(@Actual) = 'pendiente'   AND LOWER(@Nuevo) IN ('en revisión', 'finalizado') SET @Permitida = 1;
+    IF LOWER(@Actual) = 'en revisión' AND LOWER(@Nuevo) IN ('pendiente', 'finalizado')   SET @Permitida = 1;
+    /*
+     * `Finalizado -> En revisión` sí; `Finalizado -> Pendiente` no. Retroceder dos pasos borra el
+     * rastro de que el diagnóstico estuvo completo; el camino es de a uno.
+     */
+    IF LOWER(@Actual) = 'finalizado'  AND LOWER(@Nuevo) = 'en revisión'                  SET @Permitida = 1;
+
+    IF @Permitida = 0
+    BEGIN
+        DECLARE @Mensaje VARCHAR(300) =
+            CONCAT('No se puede pasar un diagnóstico de ''', @Actual, ''' a ''', @Nuevo, '''.');
+
+        THROW 50807, @Mensaje, 1;
+    END
+
+    UPDATE dbo.Diagnosticos
+    SET EstadoDiagnosticoID = @EstadoDiagnosticoID
+    WHERE DiagnosticoID = @DiagnosticoID;
+
+    EXEC dbo.sp_Diagnosticos_Listar @DiagnosticoID = @DiagnosticoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Diagnosticos_ListarHistorialDeEstados  (#56, criterio 4)
+
+   El «quién y cuándo» que `Diagnosticos` no guarda, **leído de
+   `Bitacoras`**.
+
+   Es la otra mitad de la decisión de §2.c: si el histórico va a la
+   bitácora, la pantalla necesita poder leerlo — o el criterio 4 se
+   cumpliría «en algún lugar del sistema» y no donde el usuario mira.
+
+   Filtra por módulo, tabla y registro, que es exactamente cómo el
+   servicio lo escribe. Le sirve también al #59.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Diagnosticos_ListarHistorialDeEstados', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Diagnosticos_ListarHistorialDeEstados;
+GO
+
+CREATE PROCEDURE dbo.sp_Diagnosticos_ListarHistorialDeEstados
+    @DiagnosticoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        b.BitacoraID,
+        b.FechaHora,
+        b.Accion,
+        b.Descripcion,
+        b.ValoresAnteriores,
+        b.ValoresNuevos,
+        b.UsuarioID,
+        UsuarioNombre = ISNULL(em.Nombre, u.NombreUsuario)
+    FROM dbo.Bitacoras b
+    LEFT JOIN dbo.Usuarios  u  ON u.UsuarioID  = b.UsuarioID
+    LEFT JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
+    WHERE b.Modulo = 'diagnosticos'
+      AND b.TablaAfectada = 'Diagnosticos'
+      AND b.RegistroAfectadoID = @DiagnosticoID
+    ORDER BY b.BitacoraID DESC;
+END;
+GO

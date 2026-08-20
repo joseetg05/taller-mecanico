@@ -138,18 +138,44 @@ Q "SELECT TOP 5 UsuarioID, Accion, Descripcion, FechaHora FROM Bitacoras ORDER B
 
 Checklist antes de pedir revisión:
 
-- [ ] Editable en Pendiente y En revisión
-- [ ] En Aprobado o Rechazado → `'No se puede modificar un diagnóstico aprobado o rechazado.'`,
-      **también por `curl`**
-- [ ] El cambio de estado ofrece **sólo** Pendiente, En revisión y Finalizado
-- [ ] Intentar pasar a **Aprobado o Rechazado por el endpoint genérico se rechaza** (o el #57 y el #58
-      se evaden)
-- [ ] Cada cambio de estado queda registrado con usuario y fecha (§2.c), y queda escrito **dónde**
-- [ ] Cambio correcto → `'Estado del diagnóstico actualizado.'`
-- [ ] 5xx → `'No se pudo actualizar el diagnóstico, intente nuevamente.'` conservando lo escrito
-- [ ] Queda definido si la edición reemplaza servicios, repuestos y mecánicos
-- [ ] El permiso de modificación quedó resuelto (falta en el catálogo, ver #55 §2.d)
-- [ ] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] Editable en Pendiente y En revisión — `PATCH` con `costoEstimado` en `Finalizado`: 200. Y la
+      transición `Finalizado → En revisión` también se permite, que es lo que hace que un diagnóstico
+      finalizado se pueda corregir sin perder el rastro
+- [x] En Aprobado o Rechazado → `'No se puede modificar un diagnóstico aprobado o rechazado.'`,
+      **también por `curl`** — 409 con el literal exacto, en los dos estados y por los dos caminos
+      (`PATCH` de datos y `PATCH` de estado). Puse el estado a mano en la base porque el #57 y el #58
+      no existen todavía
+- [x] El cambio de estado ofrece **sólo** Pendiente, En revisión y Finalizado — la tabla del
+      procedimiento permite `Pendiente ↔ En revisión`, `Pendiente/En revisión → Finalizado` y
+      `Finalizado → En revisión`. **`Finalizado → Pendiente` se rechaza**: retroceder dos pasos
+      borraría el rastro de que el diagnóstico estuvo completo
+- [x] Intentar pasar a **Aprobado o Rechazado por el endpoint genérico se rechaza** (o el #57 y el #58
+      se evaden) — 409, y con un mensaje que dice **por dónde va cada uno**: `'La aprobación del
+      diagnóstico tiene su propio proceso: use la acción de aprobar.'` Un «no permitido» a secas
+      mandaría a buscar un bug que no existe
+- [x] Cada cambio de estado queda registrado con usuario y fecha (§2.c), y queda escrito **dónde** —
+      en **`Bitacoras`**, porque `Diagnosticos` **no tiene esas columnas** (`Cotizacion` sí las tiene:
+      el esquema lo previó para una y no para la otra). Verificado: `'Cambio de estado de diagnóstico
+      | Administrador | Diagnóstico de REC-2026-0001: En revisión -> Finalizado'`. Y como el histórico
+      vive ahí, se agregó `sp_Diagnosticos_ListarHistorialDeEstados` **y un endpoint** para que el
+      detalle lo pueda mostrar — si no, el criterio se cumpliría «en algún lugar del sistema» y no
+      donde el usuario mira
+- [x] Cambio correcto → `'Estado del diagnóstico actualizado.'` — el literal está en
+      `data/diagnosticos.ts` y el endpoint devuelve la fila actualizada, así que se refleja sin
+      recargar
+- [~] 5xx → `'No se pudo actualizar el diagnóstico, intente nuevamente.'` conservando lo escrito — los
+      dos literales están separados (alta y edición) y el respaldo se elige con `editando ? … : …`. **No
+      se forzó un 5xx**
+- [x] Queda definido si la edición reemplaza servicios, repuestos y mecánicos — **reemplaza entero**, y
+      la distinción está verificada: `[]` **vacía** la lista (servicios=0), un arreglo la **reemplaza**
+      (servicios=1), y **omitir la clave la deja como está** (servicios=1). Sin esa distinción no habría
+      forma de quitar el último repuesto. Y el responsable **siempre queda** en la lista de mecánicos
+- [x] El permiso de modificación quedó resuelto (falta en el catálogo, ver #55 §2.d) —
+      `diagnosticos/modificar`, agregada y asignada por el #55. `qa_operador` → 403 en los dos endpoints
+- [~] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios — `diagnosticosLocal` replica
+      la regla del estado editable, la máquina completa **incluido el rechazo de Aprobado y Rechazado**,
+      el reemplazo de listas y el historial. **Lo que el mock no puede replicar** es el usuario real del
+      historial: registra `'Modo local'`. 76 tablas, tsc y lint limpios
 
 ---
 

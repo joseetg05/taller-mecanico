@@ -1,13 +1,19 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ActualizarDiagnosticoDto, CambiarEstadoDiagnosticoDto } from './dto/actualizar-diagnostico.dto';
 import { CrearDiagnosticoDto } from './dto/crear-diagnostico.dto';
+import { BitacorasService } from '../bitacoras/bitacoras.service';
 import {
+    ACCION_CAMBIO_DE_ESTADO,
+    ACCION_MODIFICACION,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_CATALOGO_INVALIDO,
     MENSAJE_DIAGNOSTICO_INEXISTENTE,
     MENSAJE_EMPLEADO_INVALIDO,
     MENSAJE_ESTADO_INVALIDO,
-    MENSAJE_RECEPCION_INEXISTENTE
+    MENSAJE_NO_MODIFICABLE,
+    MENSAJE_RECEPCION_INEXISTENTE,
+    MODULO_BITACORA
 } from './mensajes';
 
 /**
@@ -77,6 +83,23 @@ export interface DiagnosticoRespuesta {
     mecanicos: MecanicoDelDiagnostico[];
 }
 
+/**
+ * Un evento del historial de estados (#56, criterio 4).
+ *
+ * **Sale de `Bitacoras`, no de `Diagnosticos`**: la tabla no tiene columnas de «quién cambió el
+ * estado» ni «cuándo». `Cotizacion` sí las tiene (`UsuarioResuelveID`, `FechaResolucion`), así que
+ * el esquema lo previó para una y no para la otra.
+ */
+export interface EventoDeDiagnostico {
+    id: number;
+    fecha: string | null;
+    accion: string | null;
+    descripcion: string | null;
+    usuarioId: number;
+    /** El nombre del empleado si el usuario lo tiene; si no, el nombre de usuario. */
+    usuarioNombre: string | null;
+}
+
 export interface FiltrosDeDiagnosticos {
     recepcionId?: number;
     estadoDiagnosticoId?: number;
@@ -129,7 +152,10 @@ const numero = (valor: number | string | null | undefined): number | null => (va
  */
 @Injectable()
 export class DiagnosticosService {
-    constructor(private readonly dataSource: DataSource) {}
+    constructor(
+        private readonly dataSource: DataSource,
+        private readonly bitacoras: BitacorasService
+    ) {}
 
     private deFila(fila: FilaDiagnostico): DiagnosticoRespuesta {
         /* `FOR JSON PATH` omite las claves nulas: `?? null` cierra el contrato (#47). */
@@ -233,6 +259,117 @@ export class DiagnosticosService {
         return this.deFila(filas[0]);
     }
 
+    /**
+     * Edición por `sp_Diagnosticos_Actualizar` (#56, criterios 1, 2 y 6).
+     *
+     * El procedimiento valida **primero el estado**: un diagnóstico aprobado o rechazado no se
+     * modifica, y ese rechazo llega como 409 con el literal del criterio 2. Es la primera edición
+     * del proyecto que se rechaza por la **situación** del registro y no por sus datos.
+     *
+     * Las tres listas se mandan **completas o no se mandan**: `undefined` las deja como están y `[]`
+     * las vacía. Sin esa distinción no habría forma de quitar el último repuesto.
+     *
+     * La modificación se audita porque el diagnóstico es un documento que respalda una cotización:
+     * saber que alguien le cambió el costo estimado después de que el cliente lo vio importa.
+     */
+    async actualizar(id: number, cambios: ActualizarDiagnosticoDto, usuarioId: number, direccionIp: string | null): Promise<DiagnosticoRespuesta> {
+        /** `undefined` → NULL (conservar); `''` → cadena vacía (limpiar). */
+        const texto = (valor: string | undefined): string | null => (valor === undefined ? null : valor.trim());
+
+        /** `undefined` → NULL (no tocar la lista); un arreglo → JSON, incluido `[]` (vaciarla). */
+        const lista = (valor: unknown[] | undefined): string | null => (valor === undefined ? null : JSON.stringify(valor));
+
+        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_Actualizar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11', [
+            id,
+            cambios.empleadoResponsableId ?? null,
+            cambios.problemasEncontrados?.trim() ?? null,
+            texto(cambios.pruebasRealizadas),
+            texto(cambios.posiblesCausas),
+            texto(cambios.recomendaciones),
+            cambios.manoObraEstimadaHoras ?? null,
+            texto(cambios.tiempoEstimadoReparacion),
+            cambios.costoEstimado ?? null,
+            lista(cambios.servicios),
+            lista(cambios.repuestos),
+            lista(cambios.mecanicos)
+        ]);
+
+        const actualizado = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_MODIFICACION,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Diagnosticos',
+            registroAfectadoId: id,
+            valoresNuevos: JSON.stringify({ costoEstimado: actualizado.costoEstimado, servicios: actualizado.servicios.length, repuestos: actualizado.repuestos.length }),
+            descripcion: `Diagnóstico de ${actualizado.codigoRecepcion} modificado.`
+        });
+
+        return actualizado;
+    }
+
+    /**
+     * Cambio de estado (#56, criterios 3 y 4), por `sp_Diagnosticos_CambiarEstado`.
+     *
+     * El procedimiento sólo mueve entre `Pendiente`, `En revisión` y `Finalizado`: la aprobación
+     * (#57) y el rechazo (#58) tienen su propio proceso, y el intento por acá se rechaza con un
+     * mensaje que dice por dónde van. Si no, esos dos tiquetes serían una formalidad evitable con el
+     * endpoint genérico — el problema que el #36 resolvió cerrando el `PATCH` general.
+     *
+     * **El «quién y cuándo» del criterio 4 se escribe acá**, en `Bitacoras`, porque
+     * `Diagnosticos` no tiene esas columnas. El usuario y la IP los conoce la petición, no la base.
+     */
+    async cambiarEstado(id: number, datos: CambiarEstadoDiagnosticoDto, usuarioId: number, direccionIp: string | null): Promise<DiagnosticoRespuesta> {
+        /* El estado anterior se lee **antes**: después del UPDATE ya no existe. */
+        const anterior = await this.obtener(id);
+
+        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_CambiarEstado @0, @1', [id, datos.estadoDiagnosticoId]);
+
+        const actualizado = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_CAMBIO_DE_ESTADO,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Diagnosticos',
+            registroAfectadoId: id,
+            valoresAnteriores: JSON.stringify({ estado: anterior.estado }),
+            valoresNuevos: JSON.stringify({ estado: actualizado.estado }),
+            descripcion: `Diagnóstico de ${actualizado.codigoRecepcion}: ${anterior.estado} -> ${actualizado.estado}`
+        });
+
+        return actualizado;
+    }
+
+    /**
+     * El historial de estados (#56, criterio 4), leído de `Bitacoras`.
+     *
+     * Es la otra mitad de esa decisión: si el «quién y cuándo» vive en la bitácora, la pantalla
+     * necesita poder leerlo — o el criterio se cumpliría «en algún lugar del sistema» y no donde el
+     * usuario mira.
+     */
+    async listarHistorial(id: number): Promise<EventoDeDiagnostico[]> {
+        /* Que el diagnóstico exista: un historial vacío de algo inexistente sería un 200 mentiroso. */
+        await this.obtener(id);
+
+        const filas: { BitacoraID: number; FechaHora: Date | null; Accion: string | null; Descripcion: string | null; UsuarioID: number; UsuarioNombre: string | null }[] =
+            await this.ejecutar('EXEC sp_Diagnosticos_ListarHistorialDeEstados @0', [id]);
+
+        return filas.map((fila) => ({
+            id: fila.BitacoraID,
+            fecha: enIso(fila.FechaHora),
+            accion: fila.Accion,
+            descripcion: fila.Descripcion,
+            usuarioId: fila.UsuarioID,
+            usuarioNombre: fila.UsuarioNombre
+        }));
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -270,8 +407,20 @@ export class DiagnosticosService {
             }
 
             /* Las máquinas de estado del #56 al #58. 409: conflicto con el estado, no dato inválido. */
-            if (numero === 50807 || numero === 50808) {
-                throw new ConflictException(message ?? 'El cambio solicitado no está permitido.');
+            /*
+             * Las máquinas de estado del #56 al #58. **409 y no 400**: el dato está bien formado, el
+             * conflicto es con la situación del diagnóstico.
+             *
+             * El mensaje del procedimiento se pasa tal cual porque dice **qué** transición se
+             * intentó o **por dónde** va la que se pidió (la aprobación es del #57, el rechazo del
+             * #58). Un texto genérico mandaría a buscar un bug que no existe.
+             */
+            if (numero === 50807) {
+                throw new ConflictException(message ?? 'El cambio de estado solicitado no está permitido.');
+            }
+
+            if (numero === 50808) {
+                throw new ConflictException(message ?? MENSAJE_NO_MODIFICABLE);
             }
 
             throw error;

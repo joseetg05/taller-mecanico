@@ -1,7 +1,11 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
+import { Request } from 'express';
 import { DiagnosticosService } from './diagnosticos.service';
+import { ActualizarDiagnosticoDto, CambiarEstadoDiagnosticoDto } from './dto/actualizar-diagnostico.dto';
 import { CrearDiagnosticoDto } from './dto/crear-diagnostico.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
+import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
+import { direccionIpDe } from '../../common/direccion-ip';
 
 /**
  * Diagnósticos (#55 a #59).
@@ -39,9 +43,55 @@ export class DiagnosticosController {
     }
 
     /** Criterio 5: nace en `'Pendiente'`, que lo fija el procedimiento y no el DTO. */
+    /**
+     * El historial de estados (#56, criterio 4). Va **antes** de `:id` no haría falta —`:id/historial`
+     * no colisiona— pero se deja junto a la lectura para que se lea como parte de ella.
+     *
+     * Sale de `Bitacoras`, porque `Diagnosticos` no tiene columnas de «quién y cuándo».
+     */
+    @RequierePermiso('diagnosticos/consultar')
+    @Get(':id/historial')
+    listarHistorial(@Param('id', ParseIntPipe) id: number) {
+        return this.diagnosticosService.listarHistorial(id);
+    }
+
     @RequierePermiso('diagnosticos/registrar')
     @Post()
     crear(@Body() datos: CrearDiagnosticoDto) {
         return this.diagnosticosService.crear(datos);
+    }
+
+    /**
+     * Los datos del diagnóstico (#56, criterios 1 y 2). **No** el estado.
+     *
+     * Pide **`diagnosticos/modificar`**, la clave que el #55 agregó al catálogo porque no existía.
+     */
+    @RequierePermiso('diagnosticos/modificar')
+    @Patch(':id')
+    actualizar(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() cambios: ActualizarDiagnosticoDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.diagnosticosService.actualizar(id, cambios, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * El estado (#56, criterios 3 y 4). Endpoint aparte porque es el que valida la máquina de estados
+     * y registra el «quién y cuándo».
+     *
+     * **Sólo mueve entre `Pendiente`, `En revisión` y `Finalizado`**: la aprobación es del #57 y el
+     * rechazo del #58, cada uno con su propio proceso y su propio permiso.
+     */
+    @RequierePermiso('diagnosticos/modificar')
+    @Patch(':id/estado')
+    cambiarEstado(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: CambiarEstadoDiagnosticoDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.diagnosticosService.cambiarEstado(id, datos, actual.usuarioId, direccionIpDe(peticion));
     }
 }
