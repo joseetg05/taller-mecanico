@@ -15,8 +15,8 @@ import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
 import { Permiso, Rol, RolNuevo } from '@/types';
 import { CLAVES_DE_ADMINISTRACION, accionDeClave, claveConsultar, claveModificar, etiquetaDeModulo, moduloDeClave, ordenarClaves } from '../../../data/permisos';
-import { MENSAJE_ALTA_EXITOSA, MENSAJE_DESCRIPCION_REQUERIDA, MENSAJE_NOMBRE_REQUERIDO, MENSAJE_SIN_PERMISOS } from '../../../data/roles';
-import { ErrorDeNegocio, permisosService, rolesService } from '../../../services';
+import { CONFIRMAR_DESACTIVACION, MENSAJE_ALTA_EXITOSA, MENSAJE_BORRADO_FALLIDO, MENSAJE_DESCRIPCION_REQUERIDA, MENSAJE_ESTADO_FALLIDO, MENSAJE_NOMBRE_REQUERIDO, MENSAJE_SIN_PERMISOS } from '../../../data/roles';
+import { ErrorDeNegocio, ErrorHttp, permisosService, rolesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
 
@@ -57,6 +57,26 @@ function agruparPorModulo(permisos: Permiso[]): GrupoDeModulo[] {
             permisos: [...delModulo].sort((a, b) => accionDeClave(a.nombre).localeCompare(accionDeClave(b.nombre)))
         }))
         .sort((a, b) => a.etiqueta.localeCompare(b.etiqueta));
+}
+
+const FALLO_INESPERADO = 'Ocurrió un error inesperado.';
+
+/**
+ * El texto que se le muestra al usuario cuando una operación falla, con el mismo
+ * criterio que la pantalla de usuarios (#32 a #34): los mensajes que la API **redactó
+ * para el usuario** —un 4xx de negocio, como el rechazo del criterio 4 o el del criterio
+ * 5— se muestran tal cual; cualquier otra cosa —un 5xx, una caída de red— es el literal
+ * de la operación, porque `'Internal server error'` en un toast no le dice nada a nadie.
+ *
+ * El modo mock lanza `ErrorDeNegocio` sin código HTTP y con los mismos mensajes que la
+ * API, así que se muestran igual.
+ */
+function detalleDelFallo(excepcion: unknown, respaldo: string): string {
+    if (excepcion instanceof ErrorHttp) {
+        return excepcion.estado < 500 ? excepcion.message : respaldo;
+    }
+
+    return excepcion instanceof ErrorDeNegocio ? excepcion.message : respaldo;
 }
 
 const RolesPage = () => {
@@ -141,9 +161,8 @@ const RolesPage = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const mostrarError = (error: unknown) => {
-        const detalle = error instanceof ErrorDeNegocio ? error.message : 'Ocurrió un error inesperado.';
-        toast.current?.show({ severity: 'error', summary: 'Error', detail: detalle, life: 4000 });
+    const mostrarError = (error: unknown, respaldo = FALLO_INESPERADO) => {
+        toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error, respaldo), life: 4000 });
     };
 
     /* --- diálogo --- */
@@ -175,13 +194,6 @@ const RolesPage = () => {
     };
 
     const existeEnCatalogo = (clave: string) => catalogo.some((permiso) => permiso.nombre === clave);
-
-    /**
-     * Desactivar un rol lo deja sin aportar permisos. Sólo se bloquea si es el único de
-     * mis roles que otorga la administración: con dos roles administradores, desactivar
-     * uno no me deja afuera (#24).
-     */
-    const esMiUnicoRolAdministrador = Boolean(editando) && CLAVES_DE_ADMINISTRACION.some((clave) => perderiaLaClave(clave));
 
     /**
      * Criterio 5: si estoy editando mi propio rol, las claves de administración no se
@@ -286,7 +298,13 @@ const RolesPage = () => {
             };
 
             if (editando) {
-                const actualizado = await rolesService.actualizar(editando.id, datos);
+                /*
+                 * Sin `activo`: desde la #36 el estado va por su propio endpoint y el PATCH
+                 * general responde 400 si le llega. El diálogo de edición muestra el estado
+                 * pero no lo cambia — para eso está el botón de la fila.
+                 */
+                const { activo: _sinEstado, ...cambios } = datos;
+                const actualizado = await rolesService.actualizar(editando.id, cambios);
                 setRoles((previos) => previos.map((item) => (item.id === actualizado.id ? actualizado : item)));
 
                 // Si edité mi propio rol, los permisos vigentes cambiaron: hay que releerlos.
@@ -318,6 +336,55 @@ const RolesPage = () => {
         }
     };
 
+    /* --- estado (criterios 2 y 5 de la #36) --- */
+
+    const cambiarEstado = async (rol: Rol) => {
+        try {
+            const actualizado = await rolesService.cambiarEstado(rol.id, !rol.activo);
+            setRoles((previos) => previos.map((item) => (item.id === actualizado.id ? actualizado : item)));
+
+            // Desactivar un rol propio lo rechaza la API, así que acá el rol siempre es
+            // ajeno; pero si además era mío por otro camino, los permisos vigentes
+            // cambiaron y hay que releerlos, igual que al editarlo.
+            if (esMiRol(actualizado)) {
+                await refrescar();
+            }
+
+            toast.current?.show({
+                severity: 'success',
+                summary: actualizado.activo ? 'Rol activado' : 'Rol desactivado',
+                detail: actualizado.nombre,
+                life: 3000
+            });
+        } catch (error) {
+            // El rechazo del criterio 5 llega como 400 con su literal, así que se muestra
+            // tal cual (`mostrarError` ya distingue el error de negocio del inesperado).
+            mostrarError(error, MENSAJE_ESTADO_FALLIDO);
+        }
+    };
+
+    /**
+     * Criterio 2 de la #36: **sólo** la desactivación pide confirmación, con el literal
+     * completo. Activar no necesita advertencia, y todo el trabajo va dentro de `accept`
+     * para que cancelar no cambie nada.
+     */
+    const confirmarCambioDeEstado = (rol: Rol) => {
+        if (rol.activo) {
+            confirmDialog({
+                message: CONFIRMAR_DESACTIVACION,
+                header: 'Desactivar rol',
+                icon: 'pi pi-exclamation-triangle',
+                acceptLabel: 'Desactivar',
+                rejectLabel: 'Cancelar',
+                acceptClassName: 'p-button-danger',
+                accept: () => cambiarEstado(rol)
+            });
+            return;
+        }
+
+        cambiarEstado(rol);
+    };
+
     const confirmarEliminar = (rol: Rol) => {
         confirmDialog({
             message: `¿Eliminar el rol "${rol.nombre}"? Esta acción no se puede deshacer.`,
@@ -332,8 +399,30 @@ const RolesPage = () => {
                     setRoles((previos) => previos.filter((item) => item.id !== rol.id));
                     toast.current?.show({ severity: 'success', summary: 'Rol eliminado', detail: rol.nombre, life: 3000 });
                 } catch (error) {
-                    // El servicio rechaza el borrado si hay usuarios con el rol.
-                    mostrarError(error);
+                    /*
+                     * Criterio 4 de la #36: el rechazo llega con la cantidad de usuarios
+                     * —la cuenta la hace `sp_Roles_Eliminar`, que ya la calcula para
+                     * decidir— y acá se ofrece la alternativa en el mismo lugar donde se
+                     * dio la noticia, en vez de un toast que sólo dice que no se pudo.
+                     *
+                     * Sólo si el rol está activo: ofrecer desactivar uno que ya está
+                     * inactivo no lleva a ninguna parte.
+                     */
+                    const detalle = detalleDelFallo(error, MENSAJE_BORRADO_FALLIDO);
+
+                    if (rol.activo) {
+                        confirmDialog({
+                            message: `${detalle} ¿Desea desactivarlo? Los usuarios que lo tengan perderán esos permisos.`,
+                            header: 'No se puede eliminar',
+                            icon: 'pi pi-info-circle',
+                            acceptLabel: 'Desactivar',
+                            rejectLabel: 'Cerrar',
+                            accept: () => cambiarEstado(rol)
+                        });
+                        return;
+                    }
+
+                    mostrarError(error, MENSAJE_BORRADO_FALLIDO);
                 }
             }
         });
@@ -366,12 +455,38 @@ const RolesPage = () => {
 
     const columnaEstado = (rol: Rol) => <Tag value={rol.activo ? 'Activo' : 'Inactivo'} severity={rol.activo ? 'success' : 'danger'} />;
 
-    const columnaAcciones = (rol: Rol) => (
-        <div className="flex gap-2 justify-content-end">
-            <Button icon={soloLectura ? 'pi pi-eye' : 'pi pi-pencil'} rounded text tooltip={soloLectura ? 'Ver' : 'Editar'} tooltipOptions={{ position: 'top' }} onClick={() => abrirEdicion(rol)} />
-            {!soloLectura && !esMiRol(rol) && <Button icon="pi pi-trash" rounded text severity="danger" tooltip="Eliminar" tooltipOptions={{ position: 'top' }} onClick={() => confirmarEliminar(rol)} />}
-        </div>
-    );
+    /**
+     * Editar, activar/desactivar y eliminar.
+     *
+     * El botón de estado no aparece sobre un rol propio que está activo: desactivarlo es
+     * justo lo que prohíbe el criterio 5, y ofrecer el botón para que la API responda 400
+     * es peor experiencia que no ofrecerlo. Si el rol propio estuviera inactivo —posible
+     * con varios roles (#24)— el botón sí aparece, porque activarlo no deja a nadie
+     * afuera.
+     *
+     * La regla de verdad la impone la API: esconder el botón es cortesía, no seguridad.
+     */
+    const columnaAcciones = (rol: Rol) => {
+        const puedeCambiarEstado = !esMiRol(rol) || !rol.activo;
+
+        return (
+            <div className="flex gap-2 justify-content-end">
+                <Button icon={soloLectura ? 'pi pi-eye' : 'pi pi-pencil'} rounded text tooltip={soloLectura ? 'Ver' : 'Editar'} tooltipOptions={{ position: 'top' }} onClick={() => abrirEdicion(rol)} />
+                {!soloLectura && puedeCambiarEstado && (
+                    <Button
+                        icon={rol.activo ? 'pi pi-ban' : 'pi pi-check-circle'}
+                        rounded
+                        text
+                        severity={rol.activo ? 'warning' : 'success'}
+                        tooltip={rol.activo ? 'Desactivar' : 'Activar'}
+                        tooltipOptions={{ position: 'top' }}
+                        onClick={() => confirmarCambioDeEstado(rol)}
+                    />
+                )}
+                {!soloLectura && !esMiRol(rol) && <Button icon="pi pi-trash" rounded text severity="danger" tooltip="Eliminar" tooltipOptions={{ position: 'top' }} onClick={() => confirmarEliminar(rol)} />}
+            </div>
+        );
+    };
 
     const encabezado = (
         <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
@@ -475,12 +590,31 @@ const RolesPage = () => {
                                 {errores.descripcion && <small className="p-error block mt-1">{errores.descripcion}</small>}
                             </div>
 
+                            {/*
+                              * En el alta el estado se elige acá. En la edición se muestra
+                              * pero no se cambia: desde la #36 el estado tiene un solo
+                              * camino —`PATCH /roles/:id/estado`, por
+                              * `sp_Roles_CambiarEstado`— y es el botón de la fila, que
+                              * además pide la confirmación del criterio 2. Dejarlo editable
+                              * acá sería el segundo camino que la trampa 2 pide evitar.
+                              *
+                              * Acá vivía además `esMiUnicoRolAdministrador` (#23), que
+                              * deshabilitaba el switch cuando desactivar el rol me dejaba
+                              * sin las claves de administración. La regla del criterio 5 de
+                              * la #36 es más estricta —prohíbe desactivar CUALQUIER rol
+                              * propio, la imponga o no la pantalla— así que ese cálculo
+                              * quedó sin alcance y se fue. La protección de la #23 sigue
+                              * viva donde importa: `perderiaLaClave` y
+                              * `bloqueaElDesmarcado` siguen impidiendo **desmarcar** las
+                              * claves de administración del rol propio, que es un problema
+                              * distinto y no lo cubre nada más.
+                              */}
                             <div className="field col-12">
                                 <label className="block">Estado</label>
                                 <div className="flex align-items-center gap-2">
-                                    <InputSwitch checked={activo} onChange={(e) => setActivo(e.value as boolean)} disabled={soloLectura || esMiUnicoRolAdministrador} />
+                                    <InputSwitch checked={activo} onChange={(e) => setActivo(e.value as boolean)} disabled={soloLectura || Boolean(editando)} />
                                     <span>{activo ? 'Activo' : 'Inactivo'}</span>
-                                    {esMiUnicoRolAdministrador && <small className="text-500">No puede desactivar el único de sus roles que administra los accesos.</small>}
+                                    {!soloLectura && editando && <small className="text-500">El estado se cambia con el botón de la fila.</small>}
                                 </div>
                             </div>
 

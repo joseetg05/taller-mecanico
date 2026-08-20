@@ -2,7 +2,8 @@ import { Rol, RolNuevo } from '@/types';
 import { ErrorDeNegocio, RolesService } from '../contratos';
 import { demora, escribirRoles, leerPermisos, leerRoles, leerUsuarios, siguienteId } from './almacen';
 import { ordenarClaves } from '../../data/permisos';
-import { MENSAJE_NOMBRE_REPETIDO, MENSAJE_SIN_PERMISOS } from '../../data/roles';
+import { MENSAJE_NOMBRE_REPETIDO, MENSAJE_NO_DESACTIVAR_ROL_PROPIO, MENSAJE_SIN_PERMISOS, mensajeRolEnUso } from '../../data/roles';
+import { sesionGuardada } from './sesionGuardada';
 
 const normalizar = (texto: string) => texto.trim().toLowerCase();
 
@@ -34,6 +35,27 @@ function validarNombreLibre(roles: Rol[], nombre: string, idAExcluir?: number): 
         // El literal del criterio 3 de la #35, sin el nombre interpolado: la API dice
         // exactamente esto y el mock tiene que decir lo mismo.
         throw new ErrorDeNegocio(MENSAJE_NOMBRE_REPETIDO);
+    }
+}
+
+/**
+ * Criterio 5 de la #36 en el mock: los roles del usuario logueado, para no dejarlo
+ * desactivar uno propio. La sesión del mock vive en `taller.sesion` —y por eso la #33 la
+ * movió a su propio módulo—, así que la regla se puede replicar sin servidor.
+ *
+ * Se rechaza cualquier rol propio, no sólo el último activo: la misma decisión que la
+ * API (ver `MENSAJE_NO_DESACTIVAR_ROL_PROPIO`).
+ */
+function rechazarDesactivarRolPropio(id: number, activo: boolean): void {
+    if (activo) {
+        return;
+    }
+
+    const sesion = sesionGuardada();
+    const yo = sesion ? leerUsuarios().find((usuario) => usuario.id === sesion.usuarioId) : null;
+
+    if (yo?.rolesIds.includes(id)) {
+        throw new ErrorDeNegocio(MENSAJE_NO_DESACTIVAR_ROL_PROPIO);
     }
 }
 
@@ -80,6 +102,23 @@ export const rolesLocal: RolesService = {
         return demora(actualizado);
     },
 
+    async cambiarEstado(id, activo) {
+        const roles = leerRoles();
+        const actual = roles.find((rol) => rol.id === id);
+
+        if (!actual) {
+            throw new ErrorDeNegocio('El rol no existe.');
+        }
+
+        rechazarDesactivarRolPropio(id, activo);
+
+        // Sólo el estado, igual que `sp_Roles_CambiarEstado`: ni el nombre ni los permisos.
+        const actualizado: Rol = { ...actual, activo };
+        escribirRoles(roles.map((rol) => (rol.id === id ? actualizado : rol)));
+
+        return demora(actualizado);
+    },
+
     async eliminar(id) {
         const roles = leerRoles();
 
@@ -92,7 +131,9 @@ export const rolesLocal: RolesService = {
         const enUso = leerUsuarios().filter((usuario) => usuario.rolesIds.includes(id)).length;
 
         if (enUso > 0) {
-            throw new ErrorDeNegocio(`No se puede eliminar: hay ${enUso} usuario(s) con este rol.`);
+            // Criterio 4 de la #36: el literal con la cantidad, el mismo que redacta
+            // `sp_Roles_Eliminar` contra la API.
+            throw new ErrorDeNegocio(mensajeRolEnUso(enUso));
         }
 
         escribirRoles(roles.filter((rol) => rol.id !== id));

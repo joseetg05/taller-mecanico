@@ -5,7 +5,7 @@ import { Rol } from './rol.entity';
 import { Permiso } from '../permisos/permiso.entity';
 import { ActualizarRolDto } from './dto/actualizar-rol.dto';
 import { CrearRolDto } from './dto/crear-rol.dto';
-import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_NOMBRE_REPETIDO, MENSAJE_ROL_INEXISTENTE, MENSAJE_SIN_PERMISOS } from './mensajes';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_NOMBRE_REPETIDO, MENSAJE_NO_DESACTIVAR_ROL_PROPIO, MENSAJE_ROL_EN_USO, MENSAJE_ROL_INEXISTENTE, MENSAJE_SIN_PERMISOS } from './mensajes';
 
 /**
  * Forma que consume el front: el rol con la lista explícita de permisos otorgados.
@@ -36,6 +36,26 @@ interface FilaPermiso {
     Nombre: string;
     Modulo: string | null;
     Estado: boolean;
+}
+
+/** Fila de `sp_RolesXUsuarios_ListarPorUsuario`, para la regla del criterio 5 de la #36. */
+interface FilaRolDelUsuario {
+    RolID: number;
+}
+
+/**
+ * El texto que redactó el `THROW` del procedimiento, para los errores cuyo mensaje es el
+ * útil (el 50104 con su `{n}` y el 50106 con las claves que sobran).
+ *
+ * No alcanza con `error.message`: TypeORM lo entrega prefijado con `'Error: '` cuando el
+ * `THROW` viene del procedimiento que se invocó directamente —`originalError` sí trae el
+ * texto limpio—, y sin esto el 400 del criterio 4 de la #36 decía
+ * `'Error: No se puede eliminar: hay 2 usuario(s) con este rol.'`, que no es el literal.
+ */
+function mensajeDelProcedimiento(error: unknown): string | undefined {
+    const { message, originalError } = error as { message?: string; originalError?: { message?: string } };
+
+    return originalError?.message ?? message?.replace(/^Error:\s*/, '');
 }
 
 /** El SP recibe la lista como CSV y la abre con `STRING_SPLIT`. */
@@ -118,13 +138,68 @@ export class RolesService {
             cambios.descripcion === undefined ? null : cambios.descripcion.trim(),
             // `null` no toca la relación: el PATCH que sólo cambia el nombre no repone permisos.
             cambios.permisos === undefined ? null : aCsv(cambios.permisos),
-            cambios.activo ?? null
+            // Siempre `null`: desde la #36 el estado sólo se cambia por `cambiarEstado`, y
+            // el DTO ya rechaza `activo` en este endpoint.
+            null
         ]);
 
         return this.obtener(id);
     }
 
-    /** El SP borra el rol y sus filas de `PermisosXRoles` en una transacción. */
+    /**
+     * Activar o desactivar, por `sp_Roles_CambiarEstado` (criterio 6 de la #36).
+     *
+     * Su propio procedimiento y su propio endpoint: el `PATCH` general va por
+     * `sp_Roles_Actualizar`, que puede cambiar el nombre, la descripción y los 43
+     * permisos del rol, y desactivar no tiene por qué poder hacer nada de eso.
+     *
+     * `solicitanteId` es quien pide la operación, y está por el criterio 5: sin saber
+     * quién pide, la API dejaba que un administrador desactivara su propio rol y se
+     * quedara afuera del sistema.
+     */
+    async cambiarEstado(id: number, activo: boolean, solicitanteId: number): Promise<RolRespuesta> {
+        await this.buscar(id);
+        await this.rechazarDesactivarRolPropio(id, activo, solicitanteId);
+
+        await this.ejecutar('EXEC sp_Roles_CambiarEstado @0, @1', [id, activo]);
+
+        return this.obtener(id);
+    }
+
+    /**
+     * Criterio 5 de la #36. Va en el servicio y no en el controlador ni en el
+     * procedimiento —igual que `rechazarSobreUnoMismo` de la #33—: no es una regla de
+     * los datos, la fila es válida igual, sino de **quién** pide la operación.
+     *
+     * La comparación no es «el mismo id» como en usuarios, sino «este rol es uno de los
+     * míos», así que hay que leer mis roles. Salen de
+     * `sp_RolesXUsuarios_ListarPorUsuario`, el mismo procedimiento que usa el módulo de
+     * usuarios, y no de `peticion.usuarioAutenticado`, que sólo trae los permisos ya
+     * resueltos y no de qué rol viene cada uno.
+     *
+     * Se rechaza cualquier rol propio, no sólo el último activo: ver
+     * `MENSAJE_NO_DESACTIVAR_ROL_PROPIO`. Y sólo al desactivar — activarse un rol no
+     * deja a nadie afuera.
+     *
+     * La lectura se hace únicamente cuando se está desactivando: activar es el caso
+     * frecuente de la grilla y no tiene por qué pagar una consulta.
+     */
+    private async rechazarDesactivarRolPropio(id: number, activo: boolean, solicitanteId: number): Promise<void> {
+        if (activo) {
+            return;
+        }
+
+        const mios: FilaRolDelUsuario[] = await this.ejecutar('EXEC sp_RolesXUsuarios_ListarPorUsuario @0', [solicitanteId]);
+
+        if (mios.some((fila) => fila.RolID === id)) {
+            throw new BadRequestException(MENSAJE_NO_DESACTIVAR_ROL_PROPIO);
+        }
+    }
+
+    /**
+     * El SP borra el rol y sus filas de `PermisosXRoles` en una transacción, y rechaza
+     * el borrado con el `{n}` del criterio 4 si el rol está asignado a alguien.
+     */
     async eliminar(id: number): Promise<void> {
         await this.buscar(id);
 
@@ -180,7 +255,8 @@ export class RolesService {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
         } catch (error) {
-            const { number: numero, message } = error as { number?: number; message?: string };
+            const { number: numero } = error as { number?: number };
+            const message = mensajeDelProcedimiento(error);
 
             if (numero === 50101) {
                 throw new BadRequestException(MENSAJE_CAMPOS_OBLIGATORIOS);
@@ -194,8 +270,14 @@ export class RolesService {
                 throw new NotFoundException(MENSAJE_ROL_INEXISTENTE);
             }
 
+            /*
+             * Criterio 4 de la #36: el mensaje del SP ya trae la cantidad de usuarios —la
+             * calcula para decidir el rechazo—, así que se pasa tal cual, igual que se hace
+             * con el 50106. Reescribirlo acá obligaría a una segunda consulta para
+             * averiguar lo que el procedimiento ya sabe (trampa 3).
+             */
             if (numero === 50104) {
-                throw new BadRequestException('No se puede eliminar: el rol está asignado a uno o más usuarios.');
+                throw new BadRequestException(message ?? MENSAJE_ROL_EN_USO);
             }
 
             if (numero === 50105) {
