@@ -1,8 +1,8 @@
 /**
- * Literales del alta, la edición y el cambio de estado de usuarios (#32 y #33), al
- * lado de los de `data/contrasenia.ts` y por la misma razón: los criterios piden el
- * texto exacto, y dejarlos sueltos en el JSX hace que la próxima pantalla escriba otra
- * variante.
+ * Literales del alta, la edición, el cambio de estado y la consulta de usuarios (#32,
+ * #33 y #34), al lado de los de `data/contrasenia.ts` y por la misma razón: los
+ * criterios piden el texto exacto, y dejarlos sueltos en el JSX hace que la próxima
+ * pantalla escriba otra variante.
  *
  * Los que también redacta la API —`apps/api/src/modules/usuarios/mensajes.ts` y
  * `sql/procedimientos/usuarios.sql`— están copiados palabra por palabra, así que el
@@ -44,3 +44,13 @@ export const CONFIRMAR_CAMBIO_DE_ESTADO = '¿Desea cambiar el estado de este usu
  * se desarrolla la pantalla (trampa 4 del contexto).
  */
 export const MENSAJE_NO_SOBRE_UNO_MISMO = 'No puede desactivar ni eliminar su propio usuario.';
+
+/**
+ * Criterio 5 de la #34: la LECTURA de la lista que falla, que no es ni el guardado del
+ * alta ni el de la edición. Son tres literales distintos, uno por operación.
+ *
+ * Va acompañado de un reintento en la propia grilla y no de un toast: el toast se va en
+ * cuatro segundos y deja la pantalla diciendo 'No hay usuarios cargados.', que hace
+ * pensar que la base está vacía cuando en realidad no se pudo leer (trampa 5).
+ */
+export const MENSAJE_CARGA_FALLIDA = 'No se pudieron cargar los usuarios, intente nuevamente.';

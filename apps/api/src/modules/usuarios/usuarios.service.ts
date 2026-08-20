@@ -5,7 +5,6 @@ import * as bcrypt from 'bcryptjs';
 import { generarContraseniaTemporal } from '../../common/contrasenia';
 import { ACCION_RESTABLECIMIENTO, BitacorasService, EventoDeBitacora } from '../bitacoras/bitacoras.service';
 import { SesionesService } from '../auth/sesiones.service';
-import { Usuario } from './usuario.entity';
 import { Rol } from '../roles/rol.entity';
 import { ActualizarUsuarioDto } from './dto/actualizar-usuario.dto';
 import { CrearUsuarioDto } from './dto/crear-usuario.dto';
@@ -49,13 +48,35 @@ export interface UsuarioRespuesta {
     ultimoAcceso: string | null;
 }
 
-/** Fila de `Usuarios` tal cual la devuelven los procedimientos. */
+/** Fila de `Usuarios` tal cual la devuelven los procedimientos de escritura. */
 interface FilaUsuario {
     UsuarioID: number;
     NombreUsuario: string;
     Correo: string | null;
     EmpleadoID: number;
     Estado: boolean;
+}
+
+/**
+ * Fila de las lecturas públicas —`sp_Usuarios_Listar` y `sp_Usuarios_Obtener` (#34)—,
+ * que devuelven las dos la misma forma.
+ *
+ * `NombreEmpleado` viene de `Empleados.Nombre` (`Usuarios` no tiene columna de nombre
+ * desde la #147) y `RolesJson` es el arreglo de roles serializado por el `FOR JSON PATH`
+ * del procedimiento: `null` cuando el usuario no tiene ninguno.
+ *
+ * Lo que NO trae, y es a propósito: `ContraseniaHash`, `Sal`, `IntentosFallidos` ni
+ * `BloqueadoHasta`. Eso es `FilaCredencial`, de un procedimiento distinto.
+ */
+interface FilaUsuarioLectura {
+    UsuarioID: number;
+    NombreUsuario: string;
+    Correo: string | null;
+    EmpleadoID: number;
+    NombreEmpleado: string;
+    Estado: boolean;
+    UltimoAcceso: Date | null;
+    RolesJson: string | null;
 }
 
 /**
@@ -132,11 +153,16 @@ const aCsv = (rolesIds: number[]): string => Array.from(new Set(rolesIds)).join(
 /**
  * Toda escritura sobre `Usuarios` y `RolesXUsuarios` pasa por los procedimientos de
  * `sql/procedimientos/usuarios.sql` (criterio 6 de la #24): el ORM no emite INSERT,
- * UPDATE ni DELETE. El repositorio queda para las lecturas.
+ * UPDATE ni DELETE.
  *
  * Eso no es un lujo: `usuarios.save(usuario)` con `usuario.roles` cargado hace que
  * TypeORM sincronice `RolesXUsuarios` por su cuenta, así que mientras hubiera un
  * `save()` la relación la seguía escribiendo el ORM aunque el procedimiento existiera.
+ *
+ * Desde la #34 tampoco quedan lecturas por repositorio: el criterio 6 de ese tiquete pide
+ * que `listar()` y `obtener()` vayan por `sp_Usuarios_Listar` y `sp_Usuarios_Obtener`, así
+ * que `Usuarios` quedó parejo — nada de esta tabla pasa por el ORM. La entidad sigue
+ * existiendo porque la usan las relaciones de otros módulos.
  *
  * Los valores viajan siempre como parámetros de `query`, nunca interpolados.
  */
@@ -145,7 +171,9 @@ export class UsuariosService {
     private readonly logger = new Logger(UsuariosService.name);
 
     constructor(
-        @InjectRepository(Usuario) private readonly usuarios: Repository<Usuario>,
+        // Sólo el de `Roles`, para validar los que se asignan. El de `Usuarios` se fue en
+        // la #34: desde que las dos lecturas van por procedimiento, ninguna línea de este
+        // servicio toca la tabla `Usuarios` por el ORM.
         @InjectRepository(Rol) private readonly roles: Repository<Rol>,
         private readonly dataSource: DataSource,
         // Los dos vienen de módulos globales (`AuthModule` y `BitacorasModule`): no se
@@ -154,16 +182,26 @@ export class UsuariosService {
         private readonly bitacoras: BitacorasService
     ) {}
 
-    private aRespuesta(usuario: Usuario, roles: RolAsignado[]): UsuarioRespuesta {
+    /**
+     * De la fila del procedimiento a lo que consume el front. Es la ÚNICA traducción de
+     * las dos lecturas (#34): `sp_Usuarios_Listar` y `sp_Usuarios_Obtener` devuelven la
+     * misma forma justamente para que no haya dos mapeos que puedan divergir.
+     *
+     * `UltimoAcceso` sale como ISO con `Z` (#31): la fecha llega ya en UTC por el
+     * `useUTC: true` de la conexión, así que sólo hay que serializarla.
+     */
+    private aRespuesta(fila: FilaUsuarioLectura): UsuarioRespuesta {
         return {
-            id: usuario.id,
-            usuario: usuario.usuario,
-            nombre: usuario.empleado?.nombre ?? '',
-            correo: usuario.correo ?? '',
-            empleadoId: usuario.empleadoId,
-            roles,
-            activo: usuario.activo,
-            ultimoAcceso: usuario.ultimoAcceso?.toISOString() ?? null
+            id: fila.UsuarioID,
+            usuario: fila.NombreUsuario,
+            nombre: fila.NombreEmpleado ?? '',
+            correo: fila.Correo ?? '',
+            empleadoId: fila.EmpleadoID,
+            // `null` es «sin roles»: el procedimiento omite la columna entera cuando el
+            // `FOR JSON` no tiene filas que serializar.
+            roles: fila.RolesJson ? (JSON.parse(fila.RolesJson) as RolAsignado[]) : [],
+            activo: Boolean(fila.Estado),
+            ultimoAcceso: fila.UltimoAcceso ? new Date(fila.UltimoAcceso).toISOString() : null
         };
     }
 
@@ -174,18 +212,32 @@ export class UsuariosService {
         return filas.map((fila) => ({ id: fila.RolID, nombre: fila.Nombre }));
     }
 
-    /** La contraseña no se devuelve nunca: la columna es `select: false`. */
+    /**
+     * La lista completa, por `sp_Usuarios_Listar` (criterio 6 de la #34).
+     *
+     * Una sola lectura para N usuarios: los roles vienen resueltos en la propia fila, así
+     * que abrir la grilla no dispara una consulta de roles por usuario (trampa 2). La
+     * contraseña no se devuelve nunca — el procedimiento ni la selecciona.
+     */
     async listar(): Promise<UsuarioRespuesta[]> {
-        // Una sola consulta con la relación resuelta: N usuarios no son N+1 lecturas.
-        const usuarios = await this.usuarios.find({ relations: { empleado: true, roles: true }, order: { id: 'ASC' } });
+        const filas: FilaUsuarioLectura[] = await this.ejecutar('EXEC sp_Usuarios_Listar', []);
 
-        return usuarios.map((usuario) => this.aRespuesta(usuario, this.aRolesAsignados(usuario)));
+        return filas.map((fila) => this.aRespuesta(fila));
     }
 
+    /**
+     * Un usuario por identificador, por `sp_Usuarios_Obtener` (criterio 6 de la #34).
+     *
+     * El 404 'El usuario no existe.' lo produce el `THROW 50202` del procedimiento, que
+     * `ejecutar()` traduce. Eso importa más de lo que parece: además de la grilla, este
+     * método lo usan el alta (#32), la edición y el cambio de estado (#33), el login y
+     * `GET /auth/sesion` (#26/#27), la lectura de la credencial (#28) y el
+     * restablecimiento (#29) — seis caminos que dependen de ese 404.
+     */
     async obtener(id: number): Promise<UsuarioRespuesta> {
-        const usuario = await this.buscar(id);
+        const filas: FilaUsuarioLectura[] = await this.ejecutar('EXEC sp_Usuarios_Obtener @0', [id]);
 
-        return this.aRespuesta(usuario, await this.rolesDelUsuario(id));
+        return this.aRespuesta(filas[0]);
     }
 
     async crear(datos: CrearUsuarioDto): Promise<UsuarioRespuesta> {
@@ -207,7 +259,8 @@ export class UsuariosService {
     }
 
     async actualizar(id: number, cambios: ActualizarUsuarioDto): Promise<UsuarioRespuesta> {
-        await this.buscar(id);
+        // Existe o 404, por el mismo procedimiento que después devuelve el resultado.
+        await this.obtener(id);
 
         if (cambios.rolesIds !== undefined) {
             await this.validarRolesActivos(cambios.rolesIds);
@@ -269,7 +322,10 @@ export class UsuariosService {
      * excepciones es más fácil de sostener que una que distingue el valor.
      */
     async cambiarEstado(id: number, activo: boolean, solicitanteId: number): Promise<UsuarioRespuesta> {
-        await this.buscar(id);
+        // El chequeo de existencia lo hace `obtener()` desde la #34: `buscar()` ya no
+        // existe, porque esta lectura va por `sp_Usuarios_Obtener` y su THROW 50202 es el
+        // que produce el 404.
+        await this.obtener(id);
         this.rechazarSobreUnoMismo(id, solicitanteId);
         await this.ejecutar('EXEC sp_Usuarios_CambiarEstado @0, @1', [id, activo]);
 
@@ -299,7 +355,7 @@ export class UsuariosService {
      * borrarse a uno mismo es la versión irreversible de dejarse afuera.
      */
     async eliminar(id: number, solicitanteId: number): Promise<void> {
-        await this.buscar(id);
+        await this.obtener(id);
         this.rechazarSobreUnoMismo(id, solicitanteId);
 
         await this.ejecutar('EXEC sp_Usuarios_Eliminar @0', [id]);
@@ -476,7 +532,7 @@ export class UsuariosService {
      * escrituras ya confirmadas.
      */
     async restablecerContrasenia(id: number, administradorId: number, direccionIp?: string | null): Promise<{ contraseniaTemporal: string }> {
-        const usuario = await this.buscar(id);
+        const usuario = await this.obtener(id);
 
         // El autoservicio es la #28: acá el administrador no conoce la contraseña
         // actual, y para la propia no hace falta generarse una temporal.
@@ -513,23 +569,6 @@ export class UsuariosService {
     /** Deja constancia del ingreso y reinicia el contador de intentos fallidos. */
     async registrarAcceso(id: number): Promise<void> {
         await this.ejecutar('EXEC sp_Usuarios_RegistrarAcceso @0', [id]);
-    }
-
-    /** Los roles de una entidad ya cargada, en el mismo orden que devuelve el SP. */
-    private aRolesAsignados(usuario: Usuario): RolAsignado[] {
-        return (usuario.roles ?? [])
-            .map((rol) => ({ id: rol.id, nombre: rol.nombre }))
-            .sort((a, b) => a.nombre.localeCompare(b.nombre));
-    }
-
-    private async buscar(id: number): Promise<Usuario> {
-        const usuario = await this.usuarios.findOne({ where: { id }, relations: { empleado: true } });
-
-        if (!usuario) {
-            throw new NotFoundException('El usuario no existe.');
-        }
-
-        return usuario;
     }
 
     /** bcrypt lleva la sal dentro del hash; `Usuarios.Sal` es NOT NULL, así que se guarda ese prefijo. */
