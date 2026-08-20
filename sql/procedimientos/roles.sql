@@ -19,7 +19,7 @@
      50101  faltan campos obligatorios
      50102  ya existe un rol con ese nombre
      50103  el rol no existe
-     50104  el rol está asignado a usuarios
+     50104  el rol está asignado a usuarios (el mensaje trae la cantidad)
      50105  el rol quedaría sin ningún permiso
      50106  la lista trae permisos inexistentes o inactivos
    ============================================================ */
@@ -277,6 +277,51 @@ END;
 GO
 
 /* ------------------------------------------------------------
+   sp_Roles_CambiarEstado
+   Activar o desactivar sin tocar el resto de la fila. Es su
+   propio procedimiento —y no un `sp_Roles_Actualizar` con un
+   solo parámetro— por la misma razón que
+   `sp_Usuarios_CambiarEstado`: es la operación que expone la
+   grilla, y así el endpoint de desactivar no puede cambiar de
+   paso el nombre, la descripción ni los 43 permisos del rol.
+
+   Desde la #36 es el ÚNICO camino que escribe `Roles.Estado`:
+   `sp_Roles_Actualizar` sigue aceptando `@Estado` para no
+   romper a quien lo invoque desde SQL, pero el `PATCH` general
+   de la API ya no lo manda — la regla del rol propio se impone
+   en un solo lugar y no en dos (trampa 2).
+
+   Desactivar corta los permisos que aporta el rol en la
+   petición siguiente: `sp_Permisos_ListarPorUsuario` filtra por
+   `Roles.Estado` (#25).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Roles_CambiarEstado', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Roles_CambiarEstado;
+GO
+
+CREATE PROCEDURE dbo.sp_Roles_CambiarEstado
+    @RolID  INT,
+    @Estado BIT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Roles WHERE RolID = @RolID)
+    BEGIN
+        THROW 50103, 'El rol no existe.', 1;
+    END
+
+    UPDATE dbo.Roles
+    SET Estado = ISNULL(@Estado, Estado)
+    WHERE RolID = @RolID;
+
+    SELECT RolID, Nombre, Descripcion, Estado
+    FROM dbo.Roles
+    WHERE RolID = @RolID;
+END;
+GO
+
+/* ------------------------------------------------------------
    sp_Roles_Eliminar
    Borra el rol y sus filas de `PermisosXRoles` en una
    transacción, para no dejar la relación huérfana. Un rol
@@ -304,7 +349,13 @@ BEGIN
 
     IF @UsuariosConElRol > 0
     BEGIN
-        THROW 50104, 'No se puede eliminar: el rol está asignado a uno o más usuarios.', 1;
+        -- Criterio 4 de la #36: el mensaje lleva la cantidad, y la cantidad ya está
+        -- calculada acá. La API pasa este texto tal cual, como ya hace con el 50106, en
+        -- vez de repetir la consulta desde el servicio (trampa 3).
+        DECLARE @MensajeEnUso VARCHAR(200) =
+            CONCAT('No se puede eliminar: hay ', @UsuariosConElRol, ' usuario(s) con este rol.');
+
+        THROW 50104, @MensajeEnUso, 1;
     END
 
     BEGIN TRY

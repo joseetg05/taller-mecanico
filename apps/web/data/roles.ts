@@ -26,3 +26,30 @@ export const MENSAJE_SIN_PERMISOS = 'Debe asignar al menos un permiso al rol.';
 
 /** La descripción es obligatoria por el DTO de la API; no la pide ningún criterio. */
 export const MENSAJE_DESCRIPCION_REQUERIDA = 'La descripción es obligatoria.';
+
+/**
+ * Criterio 2 de la #36. Es largo y dice algo importante —lo que les pasa a los usuarios
+ * que tengan el rol—, así que va completo y sólo al **desactivar**: activar no necesita
+ * advertencia.
+ */
+export const CONFIRMAR_DESACTIVACION = '¿Desea desactivar este rol? Los usuarios que lo tengan perderán esos permisos.';
+
+/**
+ * Criterio 5 de la #36, el mismo literal que devuelve la API
+ * (`apps/api/src/modules/roles/mensajes.ts`). Acá lo usa el mock: sin sesión de servidor
+ * no hay quién imponga la regla, pero el mock sí sabe quién está logueado
+ * (`taller.sesion`), así que la replica y el flujo se prueba igual sin base.
+ */
+export const MENSAJE_NO_DESACTIVAR_ROL_PROPIO = 'No puede desactivar su propio rol.';
+
+/**
+ * Criterio 4 de la #36 en el mock. Contra la API el texto lo redacta
+ * `sp_Roles_Eliminar`, que ya cuenta los usuarios para decidir el rechazo.
+ */
+export const mensajeRolEnUso = (usuarios: number): string => `No se puede eliminar: hay ${usuarios} usuario(s) con este rol.`;
+
+/** El fallo del cambio de estado que no trae un mensaje redactado para el usuario. */
+export const MENSAJE_ESTADO_FALLIDO = 'No se pudo cambiar el estado del rol, intente nuevamente.';
+
+/** El fallo del borrado que no trae un mensaje redactado para el usuario. */
+export const MENSAJE_BORRADO_FALLIDO = 'No se pudo eliminar el rol, intente nuevamente.';

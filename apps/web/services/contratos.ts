@@ -51,7 +51,14 @@ export interface RolesService {
     listar(): Promise<Rol[]>;
     obtener(id: number): Promise<Rol | null>;
     crear(datos: RolNuevo): Promise<Rol>;
-    actualizar(id: number, cambios: Partial<RolNuevo>): Promise<Rol>;
+    /**
+     * Los datos del rol. **No** el estado: desde la #36 `activo` tiene su propio método,
+     * porque la API lo pasó a `PATCH /roles/:id/estado` → `sp_Roles_CambiarEstado` y el
+     * PATCH general responde 400 si le llega.
+     */
+    actualizar(id: number, cambios: Partial<Omit<RolNuevo, 'activo'>>): Promise<Rol>;
+    /** Activar o desactivar (#36). Desactivar un rol propio lo rechaza la API. */
+    cambiarEstado(id: number, activo: boolean): Promise<Rol>;
     eliminar(id: number): Promise<void>;
 }
 
