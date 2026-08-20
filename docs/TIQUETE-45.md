@@ -132,18 +132,40 @@ Q "DELETE FROM Citas WHERE VehiculoID = <id>"
 
 Checklist antes de pedir revisión:
 
-- [ ] PATCH parcial no pisa lo que no viaja
-- [ ] Placa o VIN repetidos en la **edición** → el mensaje del #44
-- [ ] Confirmación con el literal; **cancelar no cambia nada**
-- [ ] El `PATCH` general no acepta `activo`
-- [ ] Un vehículo inactivo **sigue visible** en la grilla
-- [ ] El borrado se rechaza con el literal por **cualquiera** de las cuatro asociaciones, y se ofrece
-      desactivar
-- [ ] Borrar un vehículo sin nada asociado funciona
-- [ ] 5xx → `'No se pudo actualizar el vehículo, intente nuevamente.'`; el alta conserva su literal
-- [ ] El permiso del estado quedó decidido y documentado
-- [ ] Queda escrita la regla del criterio 3 para las pantallas futuras
-- [ ] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] PATCH parcial no pisa lo que no viaja — `{"color":"Azul"}` dejó placa, VIN, marca, modelo, año,
+      cilindraje y kilometraje intactos. Y los tres comportamientos de borrado, verificados uno por
+      uno: `{"vin":"","color":""}` → los dos a `null`; `{"kilometrajeActual":null}` → `null` sin tocar
+      el año; la **placa** con `''` conserva la que había, porque es obligatoria
+- [x] Placa o VIN repetidos en la **edición** → el mensaje del #44 — `{"placa":"aaa111"}` contra
+      `AAA111` → 409 `'Ya existe un vehículo con esa placa o VIN.'` Y la **misma placa sobre sí mismo**
+      → 200, que es la mitad que se olvida
+- [~] Confirmación con el literal; **cancelar no cambia nada** — el endpoint responde 200 y sólo toca
+      `Estado` (verificado); el diálogo tiene todo el trabajo dentro de `accept`, pero **no se ejercitó
+      en el navegador**
+- [x] El `PATCH` general no acepta `activo` — 400 `'property activo should not exist'`. Ojo: la primera
+      versión del DTO declaraba `activo?: never` "para documentarlo" y eso lo habría hecho **pasar**
+      —una propiedad declarada es una que el `whitelist` acepta—; se quitó
+- [x] Un vehículo inactivo **sigue visible** en la grilla — desactivado y `GET /vehiculos` lo devuelve
+      con `activo:false`
+- [x] El borrado se rechaza con el literal por **cualquiera** de las cuatro asociaciones, y se ofrece
+      desactivar — probado con una **cita**, que es una de las dos que el criterio **no** nombra: 400
+      `'No se puede eliminar: el vehículo tiene información asociada. Tiene 1 cita(s).'` Contando sólo
+      órdenes y recepciones, ése habría sido un 547 crudo. La alternativa la ofrece el diálogo (front,
+      no ejercitado)
+- [x] Borrar un vehículo sin nada asociado funciona — 204, y otra vez 204 después de quitar la cita
+- [~] 5xx → `'No se pudo actualizar el vehículo, intente nuevamente.'`; el alta conserva su literal —
+      los dos literales están separados y el respaldo se elige con `editando ? … : …` (revisión de
+      código; no se forzó un 5xx)
+- [x] El permiso del estado quedó decidido y documentado — `vehiculos/desactivar`, agregado por el #44
+      y **asignado acá** a los roles que ya tenían `clientes/desactivar` (hoy sólo `Administrador`).
+      Sin la asignación la clave existía y no la tenía nadie: el `PATCH /estado` daba 403 hasta al
+      admin, que es cómo se detectó
+- [x] Queda escrita la regla del criterio 3 para las pantallas futuras — `CONTEXTO-DESARROLLO.md` §4,
+      ahora con una tabla de las **dos** entidades que la tienen (cliente por el #41, vehículo por el
+      #45) y quién debe respetarla
+- [x] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios — el mock replica los tres
+      comportamientos de borrado, la unicidad excluyendo al propio vehículo y la validación del par
+      marca/modelo. **No ejercitado** (`.env.local` apunta a la API)
 
 ---
 

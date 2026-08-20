@@ -499,3 +499,260 @@ INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
 SELECT 'vehiculos/desactivar', 'Desactivar o eliminar vehículos', 'vehiculos', 1
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos WHERE Nombre = 'vehiculos/desactivar');
 GO
+
+/*
+ * Y asignarlo, o la clave existe y no la tiene nadie: `Permisos` es el catálogo,
+ * `PermisosXRoles` es quién puede.
+ *
+ * **A los roles que ya tienen `clientes/desactivar`**, que hoy es sólo `Administrador`. Es
+ * la distribución que ya eligió el proyecto para la misma capacidad en otro módulo, medida y
+ * no supuesta: `Recepcionista` tiene `vehiculos/modificar` y `vehiculos/registrar` pero
+ * **no** `clientes/desactivar`, así que darle el de vehículos sería ampliarle el alcance por
+ * la ventana.
+ *
+ * Colgarlo de `vehiculos/modificar` habría sido más fácil y habría incluido a
+ * `Recepcionista` — justo lo que el #23 separó: corregir una placa mal escrita no es lo
+ * mismo que sacar un vehículo de circulación.
+ *
+ * Si querés que `Recepcionista` también lo tenga, es una fila en `PermisosXRoles` desde la
+ * pantalla de roles: no hace falta tocar esto.
+ */
+INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
+SELECT r.RolID, nuevo.PermisoID
+FROM dbo.Roles r
+CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Nombre = 'vehiculos/desactivar') AS nuevo
+WHERE EXISTS (
+        SELECT 1
+        FROM dbo.PermisosXRoles pr
+        INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
+        WHERE pr.RolID = r.RolID AND p.Nombre = 'clientes/desactivar')
+  AND NOT EXISTS (
+        SELECT 1 FROM dbo.PermisosXRoles pr
+        WHERE pr.RolID = r.RolID AND pr.PermisoID = nuevo.PermisoID);
+GO
+
+/* ------------------------------------------------------------
+   sp_Vehiculos_Actualizar  (#45, criterios 1 y 6)
+   Los parámetros en NULL dejan la columna como está, para servir
+   un PATCH parcial sin releer la fila desde la API. El molde es
+   `sp_Clientes_Actualizar`.
+
+   Los opcionales de texto distinguen «no vino» de «vino vacío»:
+   NULL deja la columna como está, y una cadena vacía la limpia a
+   NULL. Sin esa distinción no habría forma de borrarle el VIN o el
+   color a un vehículo que ya lo tenía.
+
+   Los **numéricos** no pueden hacer eso —no hay «cadena vacía» de
+   un `int`—, así que `@Anio` y `@KilometrajeActual` llevan su
+   propio interruptor: ver `@LimpiarAnio` y `@LimpiarKilometraje`.
+   Es fiero, pero la alternativa es que un kilometraje mal cargado
+   no se pueda borrar nunca.
+
+   `@Estado` NO es parámetro: el estado tiene un solo camino,
+   `sp_Vehiculos_CambiarEstado`. Si viajara también por acá habría
+   dos lugares donde poner cada regla futura, y el `PATCH` general
+   de la API ya rechaza `activo`.
+
+   Reusa `sp_Vehiculos_ValidarReferencias` y
+   `sp_Vehiculos_ValidarPlacaYVin` del #44: las mismas reglas del
+   alta, con el propio vehículo excluido de la unicidad. Validarlas
+   sólo en el alta deja el agujero abierto por la edición, que es lo
+   que le pasó al correo de usuarios en el #32.
+
+   Ojo con la validación cruzada marca/modelo: si sólo viaja uno de
+   los dos, hay que comparar contra **el que ya está en la fila**, o
+   cambiar de marca sin cambiar de modelo pasaría sin que nadie
+   note que el par quedó inconsistente.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Vehiculos_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Vehiculos_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_Vehiculos_Actualizar
+    @VehiculoID          INT,
+    @ClienteID           INT          = NULL,
+    @Placa               VARCHAR(20)  = NULL,
+    @MarcaID             INT          = NULL,
+    @ModeloID            INT          = NULL,
+    @TipoVehiculoID      INT          = NULL,
+    @TipoCombustibleID   INT          = NULL,
+    @CategoriaVehiculoID INT          = NULL,
+    @VIN                 VARCHAR(50)  = NULL,
+    @Anio                INT          = NULL,
+    @Color               VARCHAR(30)  = NULL,
+    @Cilindraje          VARCHAR(20)  = NULL,
+    @KilometrajeActual   INT          = NULL,
+    @Observaciones       VARCHAR(500) = NULL,
+    /** Los dos interruptores de los numéricos: 1 pone la columna en NULL. */
+    @LimpiarAnio         BIT          = 0,
+    @LimpiarKilometraje  BIT          = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Vehiculos WHERE VehiculoID = @VehiculoID)
+    BEGIN
+        THROW 50403, 'El vehículo no existe.', 1;
+    END
+
+    /*
+     * La placa **no se puede vaciar**: es obligatoria, así que `''` y «no vino» colapsan al
+     * mismo NULL y el `ISNULL(@Placa, Placa)` del UPDATE conserva la que había. Eso es
+     * deliberado y distinto de los opcionales, donde `''` sí significa «bórralo»: dejar un
+     * vehículo sin placa no es un caso de uso, es un dato perdido.
+     */
+    SET @Placa = NULLIF(LTRIM(RTRIM(ISNULL(@Placa, ''))), '');
+
+    /*
+     * Marca y modelo se validan **como par**, contra lo que quede después del UPDATE: si
+     * sólo viaja la marca, el modelo a comparar es el que ya está en la fila.
+     */
+    DECLARE @MarcaFinal INT, @ModeloFinal INT;
+
+    SELECT @MarcaFinal  = ISNULL(@MarcaID, MarcaID),
+           @ModeloFinal = ISNULL(@ModeloID, ModeloID)
+    FROM dbo.Vehiculos
+    WHERE VehiculoID = @VehiculoID;
+
+    /*
+     * El cliente y los cinco catálogos: sólo se valida lo que viaja, salvo el par
+     * marca/modelo, que se valida completo por lo de arriba.
+     */
+    EXEC dbo.sp_Vehiculos_ValidarReferencias
+        @ClienteID = @ClienteID, @MarcaID = @MarcaFinal, @ModeloID = @ModeloFinal,
+        @TipoVehiculoID = @TipoVehiculoID, @TipoCombustibleID = @TipoCombustibleID,
+        @CategoriaVehiculoID = @CategoriaVehiculoID;
+
+    /*
+     * Placa y VIN, excluyendo al propio vehículo. El VIN se pasa sólo si viene con
+     * contenido: una cadena vacía es «bórralo», no «comparalo contra los demás».
+     */
+    DECLARE @VinAComparar VARCHAR(50) = NULLIF(LTRIM(RTRIM(ISNULL(@VIN, ''))), '');
+
+    EXEC dbo.sp_Vehiculos_ValidarPlacaYVin @Placa = @Placa, @VIN = @VinAComparar, @VehiculoID = @VehiculoID;
+
+    UPDATE dbo.Vehiculos
+    SET ClienteID           = ISNULL(@ClienteID, ClienteID),
+        Placa               = ISNULL(@Placa, Placa),
+        MarcaID             = ISNULL(@MarcaID, MarcaID),
+        ModeloID            = ISNULL(@ModeloID, ModeloID),
+        TipoVehiculoID      = ISNULL(@TipoVehiculoID, TipoVehiculoID),
+        TipoCombustibleID   = ISNULL(@TipoCombustibleID, TipoCombustibleID),
+        CategoriaVehiculoID = ISNULL(@CategoriaVehiculoID, CategoriaVehiculoID),
+        VIN                 = CASE WHEN @VIN IS NULL THEN VIN
+                                   ELSE NULLIF(LTRIM(RTRIM(@VIN)), '') END,
+        Color               = CASE WHEN @Color IS NULL THEN Color
+                                   ELSE NULLIF(LTRIM(RTRIM(@Color)), '') END,
+        Cilindraje          = CASE WHEN @Cilindraje IS NULL THEN Cilindraje
+                                   ELSE NULLIF(LTRIM(RTRIM(@Cilindraje)), '') END,
+        Observaciones       = CASE WHEN @Observaciones IS NULL THEN Observaciones
+                                   ELSE NULLIF(LTRIM(RTRIM(@Observaciones)), '') END,
+        -- Los numéricos: el interruptor gana, después el valor, después lo que había.
+        Anio                = CASE WHEN @LimpiarAnio = 1 THEN NULL ELSE ISNULL(@Anio, Anio) END,
+        KilometrajeActual   = CASE WHEN @LimpiarKilometraje = 1 THEN NULL
+                                   ELSE ISNULL(@KilometrajeActual, KilometrajeActual) END
+    WHERE VehiculoID = @VehiculoID;
+
+    EXEC dbo.sp_Vehiculos_Listar @VehiculoID = @VehiculoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Vehiculos_CambiarEstado  (#45, criterios 2 y 6)
+   Sólo `Estado`, sin tocar el resto de la fila. Es su propio
+   procedimiento —y no un `sp_Vehiculos_Actualizar` con un solo
+   parámetro— por la misma razón que en clientes y roles: es la
+   operación que expone la grilla, y así el endpoint de desactivar
+   no puede cambiarle de paso la placa al vehículo.
+
+   Desactivar **no borra nada**: las órdenes, recepciones y citas
+   del vehículo siguen existiendo y visibles (#47). Lo único que
+   cambia es que no se lo ofrece para operaciones nuevas —criterio
+   3—, y eso lo tienen que respetar los selectores de vehículo de
+   las pantallas que vienen: ver `docs/CONTEXTO-DESARROLLO.md` §4.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Vehiculos_CambiarEstado', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Vehiculos_CambiarEstado;
+GO
+
+CREATE PROCEDURE dbo.sp_Vehiculos_CambiarEstado
+    @VehiculoID INT,
+    @Estado     BIT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Vehiculos WHERE VehiculoID = @VehiculoID)
+    BEGIN
+        THROW 50403, 'El vehículo no existe.', 1;
+    END
+
+    UPDATE dbo.Vehiculos
+    SET Estado = ISNULL(@Estado, Estado)
+    WHERE VehiculoID = @VehiculoID;
+
+    EXEC dbo.sp_Vehiculos_Listar @VehiculoID = @VehiculoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Vehiculos_Eliminar  (#45, criterio 4)
+   El tiquete no lo nombra, pero hace falta: el criterio 4
+   restringe un borrado que tiene que existir para restringirse.
+
+   **Cuenta en las CUATRO tablas que referencian a `Vehiculos`**, no
+   en las dos que nombra el criterio. Medido sobre el schema:
+
+     Citas    Recepciones    OrdenesTrabajo    Cotizacion
+
+   El criterio habla de «órdenes o recepciones», pero la llave
+   foránea rechaza el DELETE por cualquiera de las cuatro: contando
+   dos, un vehículo con una cita o una cotización fallaría con un
+   547 crudo en vez del mensaje del criterio. Es el mismo hallazgo
+   que el #41 hizo con las siete tablas de `Clientes`, repetido.
+
+   El mensaje cumple el literal del criterio **y** agrega el detalle
+   de qué hay asociado, igual que `sp_Clientes_Eliminar`: el
+   procedimiento ya cuenta para decidir, así que no decir el
+   resultado sería tirar un dato calculado. El literal va primero y
+   completo, así que quien busque el texto exacto lo encuentra.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Vehiculos_Eliminar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Vehiculos_Eliminar;
+GO
+
+CREATE PROCEDURE dbo.sp_Vehiculos_Eliminar
+    @VehiculoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Vehiculos WHERE VehiculoID = @VehiculoID)
+    BEGIN
+        THROW 50403, 'El vehículo no existe.', 1;
+    END
+
+    DECLARE @Asociaciones TABLE (Etiqueta VARCHAR(30) NOT NULL, Cantidad INT NOT NULL);
+
+    INSERT INTO @Asociaciones (Etiqueta, Cantidad)
+    SELECT 'orden(es) de trabajo', (SELECT COUNT(*) FROM dbo.OrdenesTrabajo WHERE VehiculoID = @VehiculoID)
+    UNION ALL SELECT 'recepción(es)',   (SELECT COUNT(*) FROM dbo.Recepciones WHERE VehiculoID = @VehiculoID)
+    UNION ALL SELECT 'cita(s)',         (SELECT COUNT(*) FROM dbo.Citas       WHERE VehiculoID = @VehiculoID)
+    UNION ALL SELECT 'cotización(es)',  (SELECT COUNT(*) FROM dbo.Cotizacion  WHERE VehiculoID = @VehiculoID);
+
+    DECLARE @Detalle VARCHAR(400) =
+        (SELECT STRING_AGG(CONCAT(Cantidad, ' ', Etiqueta), ', ')
+         FROM @Asociaciones
+         WHERE Cantidad > 0);
+
+    IF @Detalle IS NOT NULL
+    BEGIN
+        DECLARE @MensajeEnUso VARCHAR(500) =
+            CONCAT('No se puede eliminar: el vehículo tiene información asociada. Tiene ', @Detalle, '.');
+
+        THROW 50406, @MensajeEnUso, 1;
+    END
+
+    DELETE FROM dbo.Vehiculos WHERE VehiculoID = @VehiculoID;
+END;
+GO

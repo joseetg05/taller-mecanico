@@ -30,4 +30,4 @@ export const vehiculosService: VehiculosService = usaApi ? vehiculosApi : vehicu
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';
-export type { ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
+export type { CambiosDeVehiculo, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';

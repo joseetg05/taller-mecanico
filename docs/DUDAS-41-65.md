@@ -509,3 +509,80 @@ navegador:
 3. **El diálogo entero**: trece campos, y el aviso de 'Sin clientes disponibles' cuando falta
    `clientes/consultar`.
 4. **El modo mock.**
+
+---
+
+## #45 — Modificar y activar o desactivar vehículo
+
+Casi todo es el #41 con otro sustantivo. Tres cosas propias.
+
+### 45.a El criterio 4 son cuatro tablas, no dos — y se detectó con una cita
+
+Cuatro tablas referencian a `Vehiculos`: `Citas`, `Recepciones`, `OrdenesTrabajo` y `Cotizacion`. El
+criterio nombra «órdenes o recepciones». `sp_Vehiculos_Eliminar` cuenta en las cuatro.
+
+**Verificado con el caso que importa**: fabriqué una **cita** —una de las dos que el criterio no
+nombra— y el rechazo salió con el literal correcto y el detalle (`'Tiene 1 cita(s).'`). Contando sólo
+dos, ése habría sido un 547 crudo. Es el mismo hallazgo del #41 con las siete tablas de `Clientes`,
+repetido en el módulo siguiente: **vale asumir que el patrón se repite en cada módulo que tenga
+borrado**.
+
+### 45.b La clave de permiso existía y no la tenía nadie **[decisión]**
+
+El #44 agregó `vehiculos/desactivar` al catálogo. Pero `Permisos` es sólo el catálogo: quién puede está
+en `PermisosXRoles`. Sin asignar, **el `PATCH /estado` daba 403 hasta al admin** — así lo encontré.
+
+→ Se asigna **a los roles que ya tienen `clientes/desactivar`**, que hoy es sólo `Administrador`. No lo
+supuse: lo medí. `Recepcionista` tiene `vehiculos/modificar` y `vehiculos/registrar` pero **no**
+`clientes/desactivar`, así que darle el de vehículos le ampliaría el alcance por la ventana.
+
+Colgarlo de `vehiculos/modificar` habría sido más fácil y habría incluido a `Recepcionista` — justo lo
+que el #23 separó: corregir una placa mal escrita no es lo mismo que sacar un vehículo de circulación.
+
+**Si querés que `Recepcionista` también lo tenga**, es una fila en `PermisosXRoles` desde la pantalla
+de roles: no hace falta tocar el SQL.
+
+Nota para los tiquetes que vienen: **agregar una clave al catálogo no alcanza**, hay que asignarla. Lo
+mismo va a valer para las claves `cotizaciones/*` de T1.
+
+### 45.c Los numéricos no tienen «cadena vacía», y hubo que inventarles una
+
+El patrón del proyecto para un PATCH parcial es: `undefined` conserva, `''` borra. Funciona para texto.
+Para `Anio` y `KilometrajeActual` **no hay cadena vacía de un `int`**, así que un kilometraje mal
+cargado no se podría borrar nunca.
+
+→ `null` explícito significa «bórralo», y el procedimiento lo recibe como dos interruptores
+(`@LimpiarAnio`, `@LimpiarKilometraje`).
+
+Es fiero, y lo escribo por si preferís otra cosa. El detalle que lo hace funcionar: en el servicio la
+distinción entre «mandó `null`» y «no mandó nada» se hace con `hasOwnProperty`, no con `=== null` — en
+JSON un `undefined` llega como **clave ausente**, no como `null`.
+
+Los tres comportamientos quedaron verificados por separado, y la placa es el cuarto caso: es
+obligatoria, así que `''` **no** la borra —conserva la que había—, porque dejar un vehículo sin placa no
+es un caso de uso sino un dato perdido.
+
+### 45.d Un `never` en el DTO habría abierto el agujero que venía a cerrar
+
+Escribí `activo?: never` en `ActualizarVehiculoDto` "para documentar que no se acepta". Está mal, y
+vale anotarlo porque parece razonable: **una propiedad declarada es una propiedad que el `whitelist`
+acepta**. Con eso, mandar `activo` habría pasado la validación y se habría ignorado en silencio — lo
+contrario de lo que el criterio pide.
+
+Ausente, el `ValidationPipe` responde 400. La documentación va en un comentario, no en el tipo.
+
+### 45.e El par marca/modelo en la edición
+
+Si sólo viaja la marca, el modelo a comparar es **el que ya está en la fila**. Sin eso, cambiar de marca
+sin cambiar de modelo dejaría el par inconsistente y ninguna llave foránea lo notaría.
+
+`sp_Vehiculos_Actualizar` lee la fila y valida el par completo. Verificado: cambiar sólo a otra marca →
+400 `'El modelo seleccionado no corresponde a la marca elegida.'`; cambiar a la misma → 200. El mock
+hace lo mismo.
+
+### 45.f Lo que quedó sin verificar **[no verificado]**
+
+La API completa (PATCH parcial, los cuatro comportamientos de borrado de campo, unicidad en la edición
+y sobre sí mismo, el par marca/modelo, estado, borrado con y sin asociación, los tres 403). Del
+navegador: los diálogos de confirmación, el "no se puede eliminar → ¿desea desactivarlo?", el diálogo
+de edición con los trece campos precargados, y el modo mock.

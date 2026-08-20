@@ -36,3 +36,20 @@ export const MENSAJE_CLIENTE_INVALIDO = 'El cliente no existe o está inactivo.'
  * 'un catálogo es inválido' no le sirve a nadie para arreglarlo.
  */
 export const MENSAJE_CATALOGO_INVALIDO = 'Alguno de los catálogos seleccionados no existe o está inactivo.';
+
+/**
+ * Criterio 5 del #45. **No es el literal del alta** (#44): son dos textos, uno para
+ * 'guardar' y otro para 'actualizar', y el criterio de cada tiquete pide el suyo.
+ */
+export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar el vehículo, intente nuevamente.';
+
+/**
+ * Criterio 4 del #45, y respaldo del 50406 si el procedimiento no devolviera su mensaje. El
+ * que se muestra es el del SP, que además del literal trae **qué** hay asociado.
+ *
+ * El conteo va sobre las **cuatro** tablas que referencian a `Vehiculos` —citas, recepciones,
+ * órdenes de trabajo y cotizaciones— y no sobre las dos que nombra el criterio: la llave
+ * foránea rechaza el DELETE por cualquiera de las cuatro, así que contar dos dejaría pasar
+ * una cita al error crudo 547. Es el mismo hallazgo que el #41 hizo con `Clientes`.
+ */
+export const MENSAJE_VEHICULO_CON_INFORMACION = 'No se puede eliminar: el vehículo tiene información asociada.';
