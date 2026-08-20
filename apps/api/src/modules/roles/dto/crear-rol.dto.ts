@@ -1,8 +1,11 @@
 import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { MENSAJE_NOMBRE_REQUERIDO, MENSAJE_SIN_PERMISOS } from '../mensajes';
 
 export class CrearRolDto {
     @IsString()
-    @IsNotEmpty({ message: 'El nombre es obligatorio.' })
+    // Criterio 2 de la #35: el mismo literal que muestra el diálogo, así que un POST
+    // hecho a mano recibe el texto del criterio y no una variante interna.
+    @IsNotEmpty({ message: MENSAJE_NOMBRE_REQUERIDO })
     @MaxLength(60)
     nombre: string;
 
@@ -19,7 +22,7 @@ export class CrearRolDto {
      * CSV: un payload más grande no cabría y se rechaza acá, no en la base.
      */
     @IsArray()
-    @ArrayNotEmpty({ message: 'Debe asignar al menos un permiso al rol.' })
+    @ArrayNotEmpty({ message: MENSAJE_SIN_PERMISOS })
     @ArrayMaxSize(100)
     @IsString({ each: true })
     @MaxLength(100, { each: true })

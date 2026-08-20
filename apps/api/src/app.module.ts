@@ -16,6 +16,7 @@ import { UsuariosModule } from './modules/usuarios/usuarios.module';
 import { Empleado } from './modules/empleados/empleado.entity';
 import { Permiso } from './modules/permisos/permiso.entity';
 import { Rol } from './modules/roles/rol.entity';
+import { Usuario } from './modules/usuarios/usuario.entity';
 
 @Module({
     // El guard es GLOBAL: un endpoint sin `@RequierePermiso` queda cerrado (exige
@@ -35,7 +36,7 @@ import { Rol } from './modules/roles/rol.entity';
         RolesModule,
         PermisosModule,
         AuthModule,
-        TypeOrmModule.forFeature([Rol, Empleado, Permiso])
+        TypeOrmModule.forFeature([Rol, Empleado, Permiso, Usuario])
     ]
 })
 export class AppModule {}

@@ -15,6 +15,7 @@ import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
 import { Permiso, Rol, RolNuevo } from '@/types';
 import { CLAVES_DE_ADMINISTRACION, accionDeClave, claveConsultar, claveModificar, etiquetaDeModulo, moduloDeClave, ordenarClaves } from '../../../data/permisos';
+import { MENSAJE_ALTA_EXITOSA, MENSAJE_DESCRIPCION_REQUERIDA, MENSAJE_NOMBRE_REQUERIDO, MENSAJE_SIN_PERMISOS } from '../../../data/roles';
 import { ErrorDeNegocio, permisosService, rolesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
@@ -23,8 +24,6 @@ type Errores = Partial<Record<'nombre' | 'descripcion' | 'permisos', string>>;
 
 /** El catálogo son 43 permisos: se piden todos de una, no paginados. */
 const TAMANIO_DEL_CATALOGO = 200;
-
-const SIN_PERMISOS = 'Debe asignar al menos un permiso al rol.';
 
 /**
  * Mensaje del criterio 5 de la #23. Sin estas claves nadie puede volver a repartir
@@ -246,16 +245,18 @@ const RolesPage = () => {
         const nuevos: Errores = {};
 
         if (!nombre.trim()) {
-            nuevos.nombre = 'El nombre es obligatorio.';
+            // Criterio 2 de la #35: el literal nombra el campo, así que va en el error del
+            // campo y no hace falta un resumen arriba del diálogo como el de la #32.
+            nuevos.nombre = MENSAJE_NOMBRE_REQUERIDO;
         }
 
         if (!descripcion.trim()) {
-            nuevos.descripcion = 'La descripción es obligatoria.';
+            nuevos.descripcion = MENSAJE_DESCRIPCION_REQUERIDA;
         }
 
         if (seleccionados.length === 0) {
             // Criterio 4: un rol sin permisos no puede ni entrar al sistema.
-            nuevos.permisos = SIN_PERMISOS;
+            nuevos.permisos = MENSAJE_SIN_PERMISOS;
         } else if (editando && esMiRol(editando)) {
             const faltante = CLAVES_DE_ADMINISTRACION.filter((clave) => existeEnCatalogo(clave) && perderiaLaClave(clave)).find((clave) => !marcados.has(clave));
 
@@ -297,9 +298,14 @@ const RolesPage = () => {
                 setRoles((previos) => [...previos, creado]);
             }
 
+            /*
+             * Criterio 4 de la #35: el literal es del **alta**. La edición conserva su
+             * 'Rol actualizado' —el mismo criterio que se usó en usuarios— porque la #36
+             * no pide cambiarlo y «guardado» diría menos que «actualizado».
+             */
             toast.current?.show({
                 severity: 'success',
-                summary: editando ? 'Rol actualizado' : 'Rol creado',
+                summary: editando ? 'Rol actualizado' : MENSAJE_ALTA_EXITOSA,
                 detail: datos.nombre,
                 life: 3000
             });
