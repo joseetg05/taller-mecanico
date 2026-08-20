@@ -134,3 +134,29 @@ export const MENSAJE_ESTADO_FALLIDO = 'No se pudo cambiar el estado del vehícul
 export const MENSAJE_VEHICULO_CON_INFORMACION = 'No se puede eliminar: el vehículo tiene información asociada.';
 
 export const MENSAJE_BORRADO_FALLIDO = 'No se pudo eliminar el vehículo, intente nuevamente.';
+
+/* --- #47: historial del vehículo --- */
+
+/**
+ * Criterio 3 del #47, **literal exacto**. Y es el estado que se va a ver **casi siempre**:
+ * los módulos de órdenes, diagnósticos y recepciones son de fases posteriores, así que un
+ * vehículo sin historial es el caso normal, no el raro.
+ */
+export const MENSAJE_SIN_HISTORIAL = 'Este vehículo aún no tiene servicios registrados.';
+
+/** Criterio 5 del #47. Con reintento en la pantalla, no en un toast. */
+export const MENSAJE_HISTORIAL_FALLIDO = 'No se pudo cargar el historial, intente nuevamente.';
+
+/** Cuando falta `ordenes/consultar`: no es un fallo, es «esta información no es para vos». */
+export const HISTORIAL_SIN_PERMISO = 'No tiene permiso para consultar el historial de órdenes.';
+
+/**
+ * El rótulo de la columna del criterio 4. Dice **precio aplicado** y no «precio» a secas,
+ * para que nadie lo confunda con el vigente del catálogo: son dos números distintos y el
+ * criterio pide justo el histórico.
+ */
+export const ETIQUETA_PRECIO_APLICADO = 'Precio aplicado';
+
+/** Los vacíos de cada bloque del historial, propios y no uno genérico. */
+export const SIN_DIAGNOSTICOS = 'Este vehículo no tiene diagnósticos registrados.';
+export const SIN_KILOMETRAJES = 'No hay kilometrajes registrados. Se anotan al recibir el vehículo.';

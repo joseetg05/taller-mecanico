@@ -35,6 +35,7 @@ import {
 } from '../../../data/vehiculos';
 import { CambiosDeVehiculo, ErrorDeNegocio, ErrorHttp, clientesService, vehiculosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
+import HistorialDelVehiculo from './HistorialDelVehiculo';
 
 type Errores = Partial<Record<'clienteId' | 'placa' | 'marcaId' | 'modeloId' | 'tipoVehiculoId' | 'tipoCombustibleId' | 'categoriaVehiculoId', string>>;
 
@@ -87,6 +88,8 @@ const VehiculosPage = () => {
     const [activo, setActivo] = useState(true);
     const [errores, setErrores] = useState<Errores>({});
     const [guardando, setGuardando] = useState(false);
+    /** El vehículo cuyo historial está abierto (#47), o `null`. */
+    const [historialDe, setHistorialDe] = useState<Vehiculo | null>(null);
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('vehiculos');
@@ -457,6 +460,12 @@ const VehiculosPage = () => {
      */
     const columnaAcciones = (vehiculo: Vehiculo) => (
         <div className="flex gap-2 justify-content-end">
+            {/*
+              * Historial (#47). Sin condición de permiso acá: el diálogo pide
+              * `ordenes/consultar` a la API y si falta lo dice. Esconder el botón obligaría a
+              * consultar un permiso de otro módulo desde esta pantalla.
+              */}
+            <Button icon="pi pi-history" rounded text severity="secondary" tooltip="Historial" tooltipOptions={{ position: 'top' }} onClick={() => setHistorialDe(vehiculo)} />
             <Button
                 icon={puedeModificar ? 'pi pi-pencil' : 'pi pi-eye'}
                 rounded
@@ -546,6 +555,7 @@ const VehiculosPage = () => {
                 <div className="card">
                     <Toast ref={toast} />
                     <ConfirmDialog />
+                    <HistorialDelVehiculo vehiculo={historialDe} onHide={() => setHistorialDe(null)} />
 
                     {errorDeCarga && (
                         <Message
@@ -592,7 +602,7 @@ const VehiculosPage = () => {
                             body={(v: Vehiculo) => (v.kilometrajeActual === null ? <span className="text-500">—</span> : <span>{v.kilometrajeActual.toLocaleString('es-CR')}</span>)}
                         />
                         <Column header="Estado" sortable sortField="activo" body={columnaEstado} style={{ width: '8rem' }} />
-                        <Column body={columnaAcciones} style={{ width: '10rem' }} />
+                        <Column body={columnaAcciones} style={{ width: '13rem' }} />
                     </DataTable>
 
                     <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header={editando ? 'Editar vehículo' : 'Nuevo vehículo'} footer={pieDelDialogo} modal style={{ width: '52rem' }} breakpoints={{ '960px': '95vw' }} draggable={false}>

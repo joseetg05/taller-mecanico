@@ -305,3 +305,93 @@ export interface CatalogosDeVehiculos {
     combustibles: OpcionDeCatalogo[];
     categorias: OpcionDeCatalogo[];
 }
+
+/* ------------------------------------------------------------------
+   Historial del vehículo (#47). Cinco bloques, todos de sólo lectura
+   y de más reciente a más antiguo.
+
+   Los importes llegan como `number` ya convertidos por la API.
+   ------------------------------------------------------------------ */
+
+/**
+ * Una línea de servicio o de repuesto de una orden.
+ *
+ * **`precioUnitario` es el de la línea, no el del catálogo de hoy.** Es el criterio 4 del
+ * #47 (RF-076, TRV-04) y sale gratis porque la base ya lo guarda así en
+ * `RepuestosXOrdenTrabajo.PrecioUnitario`. Lo que **no** hay que hacer es "mejorarlo"
+ * trayendo `Productos.PrecioVenta`: eso mostraría el precio actual y rompería el criterio en
+ * silencio.
+ */
+export interface LineaDeOrden {
+    id: number;
+    /** Nombre del servicio o del repuesto, resuelto por el `JOIN` del procedimiento. */
+    descripcion: string | null;
+    /** Sólo los repuestos lo traen. */
+    codigoInterno?: string | null;
+    cantidad: number;
+    /** **El precio aplicado en ese momento.** La pantalla lo rotula así, no 'Precio'. */
+    precioUnitario: number;
+    subtotal: number;
+}
+
+export interface CambioDeEstado {
+    id: number;
+    estado: string | null;
+    fecha: string | null;
+    observaciones: string | null;
+}
+
+/** Una orden del historial, **con su detalle completo** ya cargado (criterio 2). */
+export interface OrdenDelHistorial {
+    id: number;
+    codigo: string;
+    fechaApertura: string | null;
+    fechaEstimadaEntrega: string | null;
+    prioridad: string;
+    observaciones: string | null;
+    estado: string | null;
+    /** Suma del detalle. `null` cuando la orden no tiene ninguno — **no es `0`**. */
+    total: number | null;
+    servicios: LineaDeOrden[];
+    repuestos: LineaDeOrden[];
+    estados: CambioDeEstado[];
+}
+
+export interface DiagnosticoDelHistorial {
+    id: number;
+    fecha: string | null;
+    problemasEncontrados: string | null;
+    pruebasRealizadas: string | null;
+    posiblesCausas: string | null;
+    recomendaciones: string | null;
+    manoObraEstimadaHoras: number | null;
+    tiempoEstimadoReparacion: string | null;
+    costoEstimado: number | null;
+    estado: string | null;
+    responsable: string | null;
+    /** El diagnóstico llega al vehículo por su recepción, no por la orden. */
+    codigoRecepcion: string;
+}
+
+/**
+ * Un punto de la serie de kilometraje.
+ *
+ * **Derivado de `Recepciones`**: no hay tabla de historial de kilometraje en el esquema y
+ * `Vehiculos.KilometrajeActual` se sobrescribe. Sólo las recepciones que anotaron el dato son
+ * puntos de la serie — una sin kilometraje no es un punto, es un dato que no se tomó.
+ */
+export interface KilometrajeRegistrado {
+    recepcionId: number;
+    codigoRecepcion: string;
+    fecha: string | null;
+    kilometraje: number;
+}
+
+/** Los cinco bloques del criterio 1 del #47, en una sola respuesta. */
+export interface HistorialDelVehiculo {
+    ordenes: OrdenDelHistorial[];
+    diagnosticos: DiagnosticoDelHistorial[];
+    kilometrajes: KilometrajeRegistrado[];
+    /** El de la ficha: el único que existe cuando no hay recepciones. */
+    kilometrajeActual: number | null;
+}

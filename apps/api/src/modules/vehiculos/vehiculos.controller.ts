@@ -41,6 +41,23 @@ export class VehiculosController {
         return this.vehiculosService.obtener(id);
     }
 
+    /**
+     * Historial del vehículo (#47). Pide **`ordenes/consultar`** y no `vehiculos/consultar`:
+     * lo que devuelve son órdenes de trabajo, diagnósticos y sus precios, no datos del
+     * vehículo.
+     *
+     * Es la **misma respuesta que dio el #43** para el historial del cliente —cada bloque
+     * exige el permiso de su módulo—, y el documento del #47 pedía explícitamente que los dos
+     * módulos respondieran igual. Si acá pidiera sólo `vehiculos/consultar`, un usuario sin
+     * `ordenes/consultar` vería por esta ventana exactamente lo que el #43 le niega por la
+     * otra.
+     */
+    @RequierePermiso('ordenes/consultar')
+    @Get(':id/historial')
+    listarHistorial(@Param('id', ParseIntPipe) id: number) {
+        return this.vehiculosService.listarHistorial(id);
+    }
+
     @RequierePermiso('vehiculos/registrar')
     @Post()
     crear(@Body() datos: CrearVehiculoDto) {

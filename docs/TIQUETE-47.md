@@ -143,17 +143,38 @@ curl -s -b $C $A/vehiculos/<id>/historial | grep -i precio     # tiene que segui
 
 Checklist antes de pedir revisión:
 
-- [ ] El historial trae órdenes de más reciente a más antigua
-- [ ] Cada orden muestra sus servicios y repuestos, con **el precio de la línea**
-- [ ] Cambiar el precio del producto **no** cambia lo que muestra el historial
-- [ ] El detalle de una orden se abre **sin salir** de la pantalla del vehículo
-- [ ] Un vehículo sin historial muestra `'Este vehículo aún no tiene servicios registrados.'`
-- [ ] 5xx → `'No se pudo cargar el historial, intente nuevamente.'` con reintento que funciona
-- [ ] Queda escrito qué se hizo con "kilometrajes registrados" (§2.b)
-- [ ] `GET /vehiculos/999999/historial` → 404
-- [ ] Sin N+1: una lectura, no una por orden
-- [ ] Queda escrito en el PR **cómo se fabricaron los datos**
-- [ ] `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] El historial trae órdenes de más reciente a más antigua — `ORDER BY FechaApertura DESC`, y los
+      **cuatro** bloques ordenados igual: órdenes, diagnósticos, cambios de estado (el de julio 24
+      antes que el de julio 21) y kilometrajes (84.500 antes que 78.000)
+- [x] Cada orden muestra sus servicios y repuestos, con **el precio de la línea** — servicio
+      2×25.000 = 50.000, repuesto 3×15.000 = 45.000, total 95.000. El `JOIN` con `Productos` es sólo
+      para el nombre y el código
+- [x] Cambiar el precio del producto **no** cambia lo que muestra el historial — **la prueba que
+      importa**: subí `Productos.PrecioVenta` de 15.000 a **99.999** y el historial siguió devolviendo
+      `precioUnitario: 15000` y `subtotal: 45000`. Después lo devolví a 15.000
+- [~] El detalle de una orden se abre **sin salir** de la pantalla del vehículo — el detalle **ya viene
+      cargado** en la única llamada (servicios, repuestos y cambios de estado anidados), así que
+      expandir no va al servidor. **El render no se vio en el navegador**
+- [x] Un vehículo sin historial muestra `'Este vehículo aún no tiene servicios registrados.'` — el
+      vehículo 7 devolvió `ordenes: 0, diagnosticos: 0, kilometrajes: 0`, y ese literal es el
+      `emptyMessage` de la grilla de órdenes
+- [~] 5xx → `'No se pudo cargar el historial, intente nuevamente.'` con reintento que funciona — el 403
+      de `qa_operador` recorre el mismo `catch` y verifica que el fallo llega al bloque; **no se forzó
+      un 5xx** ni se hizo clic en Reintentar. El 403 se muestra con su propio texto y **sin** botón de
+      reintentar, porque volver a pedirlo daría 403 otra vez
+- [x] Queda escrito qué se hizo con "kilometrajes registrados" (§2.b) — **la serie se deriva de
+      `Recepciones.KilometrajeActual`**, que sí guarda el de cada ingreso. `Vehiculos.KilometrajeActual`
+      es un solo valor que se sobrescribe y no hay tabla de historial de odómetro. Escrito en el
+      procedimiento, en el tipo, en la propia pantalla y en `DUDAS` §47.a. Y una recepción **sin**
+      kilometraje no es un punto de la serie: verificado, la tercera recepción del fixture no aparece
+- [x] `GET /vehiculos/999999/historial` → 404 — `'El vehículo no existe.'`
+- [x] Sin N+1: una lectura, no una por orden — un solo `EXEC`; servicios, repuestos y estados van como
+      `FOR JSON PATH` anidado dentro de la misma consulta
+- [x] Queda escrito en el PR **cómo se fabricaron los datos** — el fixture del #43 se **extendió** en
+      vez de escribir otro (pasó a llamarse `sql/pruebas/historial-43-47.sql`), con dos recepciones con
+      kilometraje, una sin, y el historial de estados de la orden. El PR trae el comando
+- [x] `sys.tables` en **76**; `tsc` y `lint` limpios — y el fixture quedó borrado: órdenes, recepciones
+      y diagnósticos de vuelta en 0
 
 ---
 
