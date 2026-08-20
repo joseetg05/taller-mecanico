@@ -1,7 +1,9 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { InterceptorDeFoto } from './interceptor-de-foto';
 import { RecepcionesService } from './recepciones.service';
 import { CrearRecepcionDto } from './dto/crear-recepcion.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
+import { ArchivoSubido } from './fotos.almacen';
 
 /**
  * Recepciones (#53 y #54).
@@ -61,5 +63,49 @@ export class RecepcionesController {
     @Post()
     crear(@Body() datos: CrearRecepcionDto) {
         return this.recepcionesService.crear(datos);
+    }
+
+    /* --- #54: fotografías --- */
+
+    /**
+     * Sube **una** fotografía (criterios 1, 2 y 5).
+     *
+     * Una por llamada y no un lote: el criterio 5 pide subir «sin perder las ya cargadas», así que
+     * cada foto es una operación independiente. La pantalla las sube en serie y el fallo de una no
+     * toca a las otras.
+     *
+     * `memoryStorage` implícito: el archivo llega en un búfer y **no se escribe en disco hasta que
+     * pasa las validaciones**. Con `diskStorage`, multer lo guardaría antes de que nadie mire si es
+     * una imagen — y un archivo rechazado ya estaría en el servidor.
+     *
+     * `InterceptorDeFoto` corta la subida en el tope del criterio 2 **antes** de tener 20 MB en
+     * memoria, y traduce el `413 'File too large'` de multer al literal del criterio. El
+     * `AlmacenDeFotos` lo vuelve a verificar porque ese límite es configuración y la regla es la
+     * del almacén.
+     *
+     * **El `ValidationPipe` global no toca esto**: la petición es `multipart/form-data` y no hay
+     * DTO que validar. Todas las verificaciones del criterio 2 —tamaño y **tipo real por los
+     * primeros bytes**— están explícitas en `AlmacenDeFotos.guardar`.
+     */
+    @RequierePermiso('recepciones/registrar')
+    @Post(':id/fotos')
+    @UseInterceptors(InterceptorDeFoto('archivo'))
+    subirFoto(@Param('id', ParseIntPipe) id: number, @UploadedFile() archivo: ArchivoSubido) {
+        return this.recepcionesService.subirFoto(id, archivo);
+    }
+
+    /**
+     * Borra una fotografía (criterio 4). La confirmación con el literal es de la pantalla; acá
+     * llega ya confirmada.
+     *
+     * Pide `recepciones/registrar` y no una clave de borrado: **el módulo no tiene clave de
+     * borrado** —una recepción no se anula (#53)— y borrar una foto mal tomada es parte de
+     * registrar la recepción, no una capacidad aparte.
+     */
+    @RequierePermiso('recepciones/registrar')
+    @Delete('fotos/:fotoId')
+    @HttpCode(HttpStatus.NO_CONTENT)
+    eliminarFoto(@Param('fotoId', ParseIntPipe) fotoId: number) {
+        return this.recepcionesService.eliminarFoto(fotoId);
     }
 }

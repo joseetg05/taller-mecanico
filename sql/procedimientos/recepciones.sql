@@ -515,3 +515,174 @@ BEGIN
     EXEC dbo.sp_Recepciones_Listar @RecepcionID = @RecepcionID;
 END;
 GO
+
+/* ============================================================
+   FOTOGRAFÍAS DE LA RECEPCIÓN (#54)
+   ============================================================
+
+   `RecepcionesFotos` guarda `RutaArchivo` (texto), **no la imagen**.
+   Y el esquema no dice dónde vive el archivo, así que §2.a del #54
+   daba tres caminos:
+
+     - disco del servidor,
+     - un servicio externo (S3, Cloudinary),
+     - la imagen en la base, en `VARBINARY`.
+
+   El tercero **no se puede sin cambiar el DDL**, y el DDL no es
+   nuestro. Se eligió el primero, con la carpeta configurable por
+   variable de entorno.
+
+   **La limitación, dicha y no escondida:** los archivos no están en
+   git ni en la base, así que si el proyecto se entrega como
+   repositorio + script SQL **las fotos no viajan**, y en un hosting
+   efímero se pierden en cada despliegue. Es una consecuencia del
+   esquema, no un descuido. Queda escrito también en
+   `docs/CONTEXTO-DESARROLLO.md`.
+
+   **No hay transacción en este bloque, al revés del alta del #53.**
+   El criterio 5 pide subir «sin perder las ya cargadas», o sea que
+   cada foto es **una operación independiente**: se sube de a una y
+   el fallo de la tercera no toca a las dos primeras. Envolver las
+   tres en una transacción sería exactamente lo contrario.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_RecepcionesFotos_Insertar  (#54, criterios 1 y 6)
+
+   Asocia **una** foto ya guardada en disco. La API es la que
+   escribió el archivo y le pasa la ruta.
+
+   La ruta se valida no vacía: una fila con `RutaArchivo` en blanco
+   es una foto que no se puede mostrar ni borrar, y ensucia el
+   detalle para siempre.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_RecepcionesFotos_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_RecepcionesFotos_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_RecepcionesFotos_Insertar
+    @RecepcionID INT,
+    @RutaArchivo VARCHAR(300)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SET @RutaArchivo = NULLIF(LTRIM(RTRIM(ISNULL(@RutaArchivo, ''))), '');
+
+    IF @RecepcionID IS NULL OR @RutaArchivo IS NULL
+    BEGIN
+        THROW 50701, 'Debe indicar la recepción y la ruta de la fotografía.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Recepciones WHERE RecepcionID = @RecepcionID)
+    BEGIN
+        THROW 50702, 'La recepción no existe.', 1;
+    END
+
+    /* `FechaCarga` la pone el DEFAULT de la tabla, como todas las fechas del proyecto. */
+    INSERT INTO dbo.RecepcionesFotos (RecepcionID, RutaArchivo)
+    VALUES (@RecepcionID, @RutaArchivo);
+
+    DECLARE @RecepcionFotoID INT = CAST(SCOPE_IDENTITY() AS INT);
+
+    SELECT RecepcionFotoID, RecepcionID, RutaArchivo, FechaCarga
+    FROM dbo.RecepcionesFotos
+    WHERE RecepcionFotoID = @RecepcionFotoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_RecepcionesFotos_Eliminar  (#54, criterios 4 y 6)
+
+   Borra la fila y **devuelve la ruta** del archivo que quedó
+   huérfano, para que la API pueda borrarlo del disco.
+
+   Devolverla es el punto: si el procedimiento sólo borrara la fila,
+   la API no sabría qué archivo eliminar y el disco se llenaría de
+   huérfanos (§2.e).
+
+   El orden es deliberado: **primero la fila, después el archivo**.
+   Al revés, si el borrado de la fila fallara, el detalle mostraría
+   una imagen rota — y una imagen rota es peor que un archivo de más
+   en el disco.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_RecepcionesFotos_Eliminar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_RecepcionesFotos_Eliminar;
+GO
+
+CREATE PROCEDURE dbo.sp_RecepcionesFotos_Eliminar
+    @RecepcionFotoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Ruta VARCHAR(300) =
+        (SELECT RutaArchivo FROM dbo.RecepcionesFotos WHERE RecepcionFotoID = @RecepcionFotoID);
+
+    IF @Ruta IS NULL AND NOT EXISTS (SELECT 1 FROM dbo.RecepcionesFotos WHERE RecepcionFotoID = @RecepcionFotoID)
+    BEGIN
+        THROW 50707, 'La fotografía no existe.', 1;
+    END
+
+    DELETE FROM dbo.RecepcionesFotos WHERE RecepcionFotoID = @RecepcionFotoID;
+
+    /* La ruta del archivo huérfano, para que la API lo borre del disco. */
+    SELECT RutaArchivo = @Ruta;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Recepciones_Obtener  (#54, criterios 3 y 6)
+
+   El detalle completo: **cabecera + accesorios + daños + fotos**.
+   Cuatro conjuntos en una sola llamada.
+
+   Delega en `sp_Recepciones_Listar` —que ya trae la cabecera con
+   accesorios y daños anidados— y le suma las fotos. Es el mismo
+   criterio que el #46 usó con `sp_Vehiculos_Obtener`: el
+   procedimiento existe con el nombre que el criterio 6 pide, y no
+   duplica la consulta de seis `JOIN` que ya está escrita.
+
+   Las tres listas van como **JSON en la fila de la cabecera**,
+   porque varios recordsets no llegan a la API: `query()` entrega
+   sólo el primero (lección del #34).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Recepciones_Obtener', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Recepciones_Obtener;
+GO
+
+CREATE PROCEDURE dbo.sp_Recepciones_Obtener
+    @RecepcionID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    /*
+     * Las fotos van en una tabla temporal y no en un `EXEC` anidado, porque hay que **sumarlas**
+     * al recordset de `sp_Recepciones_Listar` y no devolverlas aparte. `INSERT ... EXEC` es la
+     * única forma de capturar el resultado de un procedimiento en T-SQL.
+     */
+    DECLARE @Cabecera TABLE (
+        RecepcionID INT, CodigoRecepcion VARCHAR(20), ClienteID INT, ClienteNombre VARCHAR(150),
+        VehiculoID INT, Placa VARCHAR(20), Marca VARCHAR(100), Modelo VARCHAR(100),
+        FechaHoraIngreso DATETIME2, KilometrajeActual INT, NivelCombustible VARCHAR(20),
+        MotivoVisita VARCHAR(200), DescripcionProblema VARCHAR(500), EmpleadoRecibeID INT,
+        EmpleadoRecibeNombre VARCHAR(150), FechaEstimadaEntrega DATETIME2,
+        Observaciones VARCHAR(500), Accesorios NVARCHAR(MAX), Danios NVARCHAR(MAX)
+    );
+
+    INSERT INTO @Cabecera
+    EXEC dbo.sp_Recepciones_Listar @RecepcionID = @RecepcionID;
+
+    SELECT
+        c.*,
+        Fotos = ISNULL((
+            SELECT fo.RecepcionFotoID AS id, fo.RutaArchivo AS ruta, fo.FechaCarga AS fechaCarga
+            FROM dbo.RecepcionesFotos fo
+            WHERE fo.RecepcionID = c.RecepcionID
+            ORDER BY fo.RecepcionFotoID ASC
+            FOR JSON PATH
+        ), '[]')
+    FROM @Cabecera c;
+END;
+GO

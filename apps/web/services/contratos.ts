@@ -1,4 +1,4 @@
-import { FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -294,6 +294,21 @@ export interface RecepcionesService {
      * disponibilidad.
      */
     ultimoKilometraje(vehiculoId: number): Promise<UltimoKilometraje>;
+
+    /* --- #54: fotografías --- */
+
+    /**
+     * Sube **una** fotografía. Una por llamada y no un lote: el criterio 5 pide subir «sin perder
+     * las ya cargadas», así que cada foto es una operación independiente y el fallo de la tercera
+     * no toca a las dos primeras.
+     *
+     * El archivo viaja como `multipart/form-data`, así que **no pasa por el `ValidationPipe`**: las
+     * verificaciones del criterio 2 —tamaño y **tipo real por los primeros bytes**— están
+     * explícitas en la API.
+     */
+    subirFoto(recepcionId: number, archivo: File): Promise<FotoDeRecepcion>;
+    /** Borra la fila **y el archivo del disco**. La confirmación del criterio 4 es de la pantalla. */
+    eliminarFoto(fotoId: number): Promise<void>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */

@@ -69,3 +69,49 @@ export const ZONAS_DEL_VEHICULO = [
 
 /** Un tope de sensatez, el mismo que el DTO: veinte renglones es un formulario, no una lista. */
 export const MAXIMO_RENGLONES = 20;
+
+/* --- #54: fotografías --- */
+
+/**
+ * Criterio 2 del #54, **literal exacto**. El mismo texto que la API: el navegador avisa antes de
+ * subir 20 MB al vacío, y la API es la que no se puede evadir.
+ */
+export const MENSAJE_ARCHIVO_INVALIDO = 'Solo se permiten imágenes de hasta 5 MB.';
+
+/** Criterio 5 del #54: el fallo de la subida, **sin perder las ya cargadas**. */
+export const MENSAJE_SUBIDA_FALLIDA = 'No se pudo subir la fotografía, intente nuevamente.';
+
+/** Criterio 4 del #54, **literal exacto**. */
+export const CONFIRMAR_BORRADO_DE_FOTO = '¿Desea eliminar esta fotografía?';
+
+export const MENSAJE_BORRADO_DE_FOTO_FALLIDO = 'No se pudo eliminar la fotografía, intente nuevamente.';
+export const SIN_FOTOS = 'No hay fotografías adjuntas.';
+
+/** 5 MB exactos, no 5 000 000. El mismo número que `TAMANIO_MAXIMO` de la API. */
+export const TAMANIO_MAXIMO = 5 * 1024 * 1024;
+
+/**
+ * Los tipos que el navegador declara para las imágenes que aceptamos.
+ *
+ * **Esto no es la validación real.** La API verifica los **primeros bytes** del archivo, porque el
+ * `type` que da el navegador sale de la extensión y del sistema operativo, no del contenido: un
+ * script renombrado a `.jpg` llega con `image/jpeg`. Esto sólo evita el viaje.
+ */
+export const TIPOS_DE_IMAGEN = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+
+/**
+ * La URL para mostrar una foto.
+ *
+ * Contra la API, `ruta` es relativa (`'5/uuid.jpg'`) y la sirve el estático en `/fotos/` —fuera del
+ * prefijo `/api`, porque es un archivo y no un endpoint—. En modo mock, `ruta` **ya es un `data:`
+ * URL** y se usa tal cual.
+ */
+export const urlDeFoto = (ruta: string): string => {
+    if (ruta.startsWith('data:') || ruta.startsWith('http')) {
+        return ruta;
+    }
+
+    const base = (process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/api\/?$/, '').replace(/\/$/, '');
+
+    return `${base}/fotos/${ruta}`;
+};

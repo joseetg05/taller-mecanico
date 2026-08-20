@@ -1,7 +1,7 @@
-import { Recepcion, RecepcionNueva } from '@/types';
+import { FotoDeRecepcion, Recepcion, RecepcionNueva } from '@/types';
 import { ErrorDeNegocio, RecepcionesService } from '../contratos';
 import { demora, escribirVehiculos, leerClientes, leerVehiculos } from './almacen';
-import { CONFIRMAR_KILOMETRAJE_MENOR, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_RECEPCION_INEXISTENTE } from '../../data/recepciones';
+import { CONFIRMAR_KILOMETRAJE_MENOR, MENSAJE_ARCHIVO_INVALIDO, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_RECEPCION_INEXISTENTE, TAMANIO_MAXIMO, TIPOS_DE_IMAGEN } from '../../data/recepciones';
 
 /**
  * Recepciones en memoria del módulo. Arranca **vacío**: una recepción es un hecho que ocurre en el
@@ -153,6 +153,58 @@ export const recepcionesLocal: RecepcionesService = {
         escribirVehiculos(vehiculos.map((item) => (item.id === datos.vehiculoId ? { ...item, kilometrajeActual: datos.kilometrajeActual } : item)));
 
         return demora(nueva);
+    },
+
+    /**
+     * #54. En el mock **no hay disco ni servidor**, así que la foto se guarda como un `data:` URL
+     * en memoria: es lo que el `<img>` necesita y lo único que `localStorage` puede sostener.
+     *
+     * Las validaciones del criterio 2 **sí se replican** —tamaño y tipo—, o el mock sería más
+     * permisivo que la API y un flujo que anda sin `NEXT_PUBLIC_API_URL` fallaría contra HTTP.
+     *
+     * Lo que el mock **no** puede replicar es la verificación por los **primeros bytes**: el
+     * navegador da el `type` que el sistema operativo declaró, no el contenido real. Contra la API
+     * un `.jpg` que es un script se rechaza; acá pasaría. Está anotado en `docs/DUDAS-41-65.md`.
+     */
+    async subirFoto(recepcionId, archivo) {
+        const recepcion = recepciones.find((item) => item.id === recepcionId);
+
+        if (!recepcion) {
+            throw recepcionInexistente();
+        }
+
+        if (archivo.size > TAMANIO_MAXIMO || !TIPOS_DE_IMAGEN.includes(archivo.type)) {
+            throw new ErrorDeNegocio(MENSAJE_ARCHIVO_INVALIDO);
+        }
+
+        const ruta = await new Promise<string>((resolver, rechazar) => {
+            const lector = new FileReader();
+            lector.onload = () => resolver(String(lector.result));
+            lector.onerror = () => rechazar(new ErrorDeNegocio(MENSAJE_ARCHIVO_INVALIDO));
+            lector.readAsDataURL(archivo);
+        });
+
+        const siguienteIdDeFoto = recepciones.reduce((max, item) => Math.max(max, ...(item.fotos ?? []).map((foto) => foto.id), 0), 0) + 1;
+
+        const foto: FotoDeRecepcion = { id: siguienteIdDeFoto, ruta, fechaCarga: new Date().toISOString() };
+
+        recepciones = recepciones.map((item) => (item.id === recepcionId ? { ...item, fotos: [...(item.fotos ?? []), foto] } : item));
+
+        return demora(foto);
+    },
+
+    async eliminarFoto(fotoId) {
+        const dueña = recepciones.find((item) => (item.fotos ?? []).some((foto) => foto.id === fotoId));
+
+        if (!dueña) {
+            throw new ErrorDeNegocio('La fotografía no existe.');
+        }
+
+        recepciones = recepciones.map((item) =>
+            item.id === dueña.id ? { ...item, fotos: (item.fotos ?? []).filter((foto) => foto.id !== fotoId) } : item
+        );
+
+        await demora(undefined);
     }
 };
 

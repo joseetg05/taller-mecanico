@@ -152,18 +152,43 @@ curl -s -o /dev/null -w "sin sesion: %{http_code}\n" $A/../uploads/<archivo>
 
 Checklist antes de pedir revisión:
 
-- [ ] Subir una imagen la guarda y la asocia a la recepción
-- [ ] Un archivo que **no es imagen** se rechaza con el literal, **aunque tenga extensión `.jpg`**
-- [ ] Un archivo de más de 5 MB se rechaza con el mismo literal, en el navegador **y** por `curl`
-- [ ] El nombre del archivo guardado es generado, no el que subió el usuario
-- [ ] El detalle muestra datos, fotos, accesorios y daños **en una sola lectura**
-- [ ] Eliminar pide confirmación con el literal, borra la fila **y** el archivo
-- [ ] Si el archivo no se puede borrar, la operación no falla y queda registrado
-- [ ] Un fallo en una subida **no pierde las fotos ya cargadas**
-- [ ] Las imágenes no son accesibles sin sesión (o queda escrito por qué sí)
-- [ ] Queda escrito dónde viven los archivos y qué pasa en un despliegue efímero (§2.a)
-- [ ] Modo mock: decidido y escrito qué hace (no hay servidor donde guardar)
-- [ ] `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] Subir una imagen la guarda y la asocia a la recepción — PNG y JPEG reales: 201 con su `id` y su
+      ruta (`5/uuid.png`). El archivo quedó en `apps/api/almacen/recepciones/5/`
+- [x] Un archivo que **no es imagen** se rechaza con el literal, **aunque tenga extensión `.jpg`** —
+      **la prueba que importa**: un `.jpg` cuyo contenido es `<?php system(...) ?>` → 400 `'Solo se
+      permiten imágenes de hasta 5 MB.'` La verificación es por los **primeros bytes**, no por la
+      extensión ni por el `Content-Type` que declara el cliente. Un `.txt` también se rechaza
+- [x] Un archivo de más de 5 MB se rechaza con el mismo literal, en el navegador **y** por `curl` — 400
+      con el literal. Hubo que envolver el `FileInterceptor`: el `limits.fileSize` de multer respondía
+      `413 'File too large'`, que es correcto como HTTP pero **no es el texto del criterio**
+- [x] El nombre del archivo guardado es generado, no el que subió el usuario — `randomUUID()` + la
+      extensión que dijeron los bytes: `e03bd79c-a929-42e1-9cc2-bb1e59015442.jpg`. Reusar el nombre del
+      usuario es pedir una colisión, o algo peor: `../../` escribiría fuera de la carpeta
+- [x] El detalle muestra datos, fotos, accesorios y daños **en una sola lectura** —
+      `sp_Recepciones_Obtener` devuelve los cuatro conjuntos: cabecera + 2 accesorios + 2 daños + 2
+      fotos, con las tres listas como JSON en la fila
+- [x] Eliminar pide confirmación con el literal, borra la fila **y** el archivo — 204, y el archivo
+      dejó de existir en disco (verificado con `[ -f ... ]` antes y después). Un segundo `DELETE` del
+      mismo id → 404
+- [~] Si el archivo no se puede borrar, la operación no falla y queda registrado — el `try/catch` de
+      `AlmacenDeFotos.borrar` no propaga y registra en el log. **No se provocó** un fallo de disco
+- [~] Un fallo en una subida **no pierde las fotos ya cargadas** — la pantalla sube **de a una y en
+      serie**, y agrega cada foto al estado **antes** de intentar la siguiente. Verificado a nivel de
+      API que cada subida es independiente (no hay transacción); el escenario en el navegador no se
+      ejercitó
+- [x] Las imágenes no son accesibles sin sesión (o queda escrito por qué sí) — **son accesibles**:
+      `GET /fotos/...` sin cookie devuelve 200. Es deliberado y está escrito en `main.ts` y en `DUDAS`
+      §54.d: son archivos estáticos, no endpoints, y la URL es un UUID no adivinable. **Si tienen que
+      ser privadas, hay que servirlas por un endpoint con el guard, y eso es un tiquete propio**
+- [x] Queda escrito dónde viven los archivos y qué pasa en un despliegue efímero (§2.a) — disco del
+      servidor, carpeta configurable por `FOTOS_RECEPCIONES_DIR`. Escrito en `fotos.almacen.ts`, en el
+      procedimiento, en `CONTEXTO-DESARROLLO.md` y en el PR: **las fotos no están en git ni en la base**,
+      así que no viajan con el entregable y en un hosting efímero se pierden
+- [x] Modo mock: decidido y escrito qué hace (no hay servidor donde guardar) — guarda un `data:` URL en
+      memoria, que es lo que el `<img>` necesita. Replica las validaciones de tamaño y tipo, pero **no
+      puede replicar la de los primeros bytes**: el navegador da el `type` del sistema operativo, no el
+      contenido. Anotado en el archivo y en `DUDAS` §54.e
+- [x] `sys.tables` en **76**; `tsc` y `lint` limpios
 
 ---
 

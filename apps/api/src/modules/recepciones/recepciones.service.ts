@@ -1,11 +1,14 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { join } from 'node:path';
+import { AlmacenDeFotos, ArchivoSubido } from './fotos.almacen';
 import { CrearRecepcionDto } from './dto/crear-recepcion.dto';
 import {
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_CLIENTE_INVALIDO,
     MENSAJE_EMPLEADO_INVALIDO,
     MENSAJE_KILOMETRAJE_MENOR,
+    MENSAJE_FOTO_INEXISTENTE,
     MENSAJE_RECEPCION_INEXISTENTE,
     MENSAJE_VEHICULO_INVALIDO
 } from './mensajes';
@@ -20,6 +23,18 @@ export interface DanioDeRecepcion {
     descripcion: string;
     /** `ZonaVehiculo` es texto libre: no hay catálogo de zonas en el esquema. */
     zona: string | null;
+}
+
+/**
+ * Una fotografía de la recepción (#54).
+ *
+ * `ruta` es **relativa** —`'5/uuid.jpg'`— y la sirve el estático de la API. Absoluta no serviría
+ * en otra máquina, y la base guarda la ruta, no la imagen.
+ */
+export interface FotoDeRecepcion {
+    id: number;
+    ruta: string;
+    fechaCarga: string | null;
 }
 
 /** Los doce campos del criterio 1, más las dos listas y el texto ya resuelto. */
@@ -44,6 +59,8 @@ export interface RecepcionRespuesta {
     observaciones: string | null;
     accesorios: AccesorioDeRecepcion[];
     danios: DanioDeRecepcion[];
+    /** Sólo el detalle (`obtener`) las trae. La lista no, para no pesar de más. */
+    fotos?: FotoDeRecepcion[];
 }
 
 /** Lo que la pantalla necesita para poder advertir antes de guardar (criterio 4). */
@@ -80,6 +97,7 @@ interface FilaRecepcion {
     Observaciones: string | null;
     Accesorios: string;
     Danios: string;
+    Fotos?: string;
 }
 
 function mensajeDelProcedimiento(error: unknown): string | undefined {
@@ -100,6 +118,15 @@ const enIso = (valor: Date | string | null | undefined): string | null => (valor
  */
 @Injectable()
 export class RecepcionesService {
+    /**
+     * El almacén de fotografías en disco (#54, §2.a).
+     *
+     * La carpeta sale de `FOTOS_RECEPCIONES_DIR` o cae en `apps/api/almacen/recepciones`. Se
+     * resuelve una sola vez acá y no en cada llamada: crear el directorio en cada subida sería
+     * trabajo repetido para un dato que no cambia.
+     */
+    private readonly fotos = new AlmacenDeFotos(process.env.FOTOS_RECEPCIONES_DIR ?? join(process.cwd(), 'almacen', 'recepciones'));
+
     constructor(private readonly dataSource: DataSource) {}
 
     private deFila(fila: FilaRecepcion): RecepcionRespuesta {
@@ -132,7 +159,21 @@ export class RecepcionesService {
                 id: item.id,
                 descripcion: item.descripcion,
                 zona: item.zona ?? null
-            }))
+            })),
+            /*
+             * Sólo el detalle trae fotos: `sp_Recepciones_Listar` no las devuelve, y `Fotos` llega
+             * `undefined` desde ahí. `undefined` y no `[]` a propósito — «no se pidieron» es
+             * distinto de «no tiene».
+             */
+            ...(fila.Fotos !== undefined
+                ? {
+                      fotos: (JSON.parse(fila.Fotos ?? '[]') as { id: number; ruta: string; fechaCarga: string | null }[]).map((item) => ({
+                          id: item.id,
+                          ruta: item.ruta,
+                          fechaCarga: enIso(item.fechaCarga)
+                      }))
+                  }
+                : {})
         };
     }
 
@@ -152,8 +193,12 @@ export class RecepcionesService {
         return filas.map((fila) => this.deFila(fila));
     }
 
+    /**
+     * El detalle completo (#54, criterio 3): cabecera, accesorios, daños **y fotos**, en una sola
+     * llamada por `sp_Recepciones_Obtener`.
+     */
     async obtener(id: number): Promise<RecepcionRespuesta> {
-        const filas: FilaRecepcion[] = await this.ejecutar('EXEC sp_Recepciones_Listar @0', [id]);
+        const filas: FilaRecepcion[] = await this.ejecutar('EXEC sp_Recepciones_Obtener @0', [id]);
 
         if (filas.length === 0) {
             throw new NotFoundException(MENSAJE_RECEPCION_INEXISTENTE);
@@ -206,6 +251,60 @@ export class RecepcionesService {
         return this.deFila(filas[0]);
     }
 
+    /**
+     * Sube **una** fotografía (#54, criterios 1, 2 y 5).
+     *
+     * Una por llamada, no un lote: el criterio 5 pide subir «sin perder las ya cargadas», o sea
+     * que cada foto es una operación independiente y el fallo de la tercera no toca a las dos
+     * primeras. Un lote con transacción sería exactamente lo contrario.
+     *
+     * El orden importa: **primero el archivo al disco, después la fila**. Al revés, si la escritura
+     * del archivo fallara quedaría una fila apuntando a un archivo que no existe — y el detalle
+     * mostraría una imagen rota, que es peor que un archivo huérfano.
+     *
+     * Y si la fila falla después de escribir el archivo, el archivo se borra: es la única forma de
+     * no dejar basura por un error de la base.
+     */
+    async subirFoto(recepcionId: number, archivo: ArchivoSubido | undefined): Promise<FotoDeRecepcion> {
+        /* Que la recepción exista se comprueba antes de escribir nada en disco. */
+        await this.obtener(recepcionId);
+
+        const ruta = this.fotos.guardar(recepcionId, archivo);
+
+        try {
+            const filas: { RecepcionFotoID: number; RutaArchivo: string; FechaCarga: Date | null }[] = await this.ejecutar('EXEC sp_RecepcionesFotos_Insertar @0, @1', [
+                recepcionId,
+                ruta
+            ]);
+
+            return {
+                id: filas[0].RecepcionFotoID,
+                ruta: filas[0].RutaArchivo,
+                fechaCarga: enIso(filas[0].FechaCarga)
+            };
+        } catch (error) {
+            // La fila no se creó: el archivo que acabamos de escribir sería basura.
+            this.fotos.borrar(ruta);
+            throw error;
+        }
+    }
+
+    /**
+     * Borra una fotografía (#54, criterio 4).
+     *
+     * **Primero la fila, después el archivo**, y el procedimiento devuelve la ruta para que la API
+     * sepa qué borrar. Al revés, si el borrado de la fila fallara el detalle mostraría una imagen
+     * rota; así, en el peor caso queda un archivo de más en el disco.
+     *
+     * Y el borrado del archivo **no rompe la operación si falla** (§2.e): la fila ya no está y el
+     * criterio se cumplió. El fallo va al log, igual que la bitácora best-effort del #26.
+     */
+    async eliminarFoto(fotoId: number): Promise<void> {
+        const filas: { RutaArchivo: string | null }[] = await this.ejecutar('EXEC sp_RecepcionesFotos_Eliminar @0', [fotoId]);
+
+        this.fotos.borrar(filas[0]?.RutaArchivo ?? null);
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -246,6 +345,10 @@ export class RecepcionesService {
              */
             if (numero === 50706) {
                 throw new ConflictException(message ?? MENSAJE_KILOMETRAJE_MENOR);
+            }
+
+            if (numero === 50707) {
+                throw new NotFoundException(MENSAJE_FOTO_INEXISTENTE);
             }
 
             throw error;

@@ -258,6 +258,29 @@ está declarado en su PR en vez de marcado como hecho.
   git genera solos, y se puede saltear a propósito con `PERMITIR_COMMIT_EN_MAIN=1` o con
   `--no-verify`.
 - **En git no se sube nada relacionado con la herramienta de IA** (ni en commits ni en PRs).
+- **Los archivos subidos viven en disco del servidor y NO forman parte del entregable.**
+  Regla escrita en el #54, que fue el primero en necesitar guardar un archivo.
+  `RecepcionesFotos.RutaArchivo` es texto: la base guarda **dónde está** la imagen, no la imagen. Y el
+  esquema no dice dónde es eso.
+
+  Lo que se decidió, y sus consecuencias:
+
+  - **Carpeta en disco**, configurable por `FOTOS_RECEPCIONES_DIR`; por omisión
+    `apps/api/almacen/recepciones/`, que está en `.gitignore`.
+  - Se sirve como estático en **`/fotos/`**, **fuera del prefijo `/api`**: son archivos, no endpoints,
+    y el guard de permisos no tiene nada que hacer con un JPEG.
+  - **Los archivos no están en git ni en la base.** Si el proyecto se entrega como repositorio + script
+    SQL, **las fotos no viajan**; y en un hosting efímero se pierden en cada despliegue. Es una
+    consecuencia del esquema —`VARBINARY` habría necesitado cambiar el DDL, que no es nuestro— y no un
+    descuido.
+  - **Las imágenes quedan accesibles a quien tenga la URL.** Es un UUID no adivinable, pero no un
+    secreto. Si alguna vez tienen que ser privadas, hay que servirlas por un endpoint con el guard.
+  - **El nombre del archivo se genera** (`randomUUID()` + la extensión real). Reusar el que sube el
+    usuario es pedir una colisión, o algo peor: `../../` en el nombre escribiría fuera de la carpeta.
+  - **El tipo se verifica por los primeros bytes del archivo**, no por la extensión ni por el
+    `Content-Type`: los dos los escribe quien sube. Un `.jpg` que en realidad es un script pasa las dos
+    primeras verificaciones y falla la tercera.
+
 - **Los códigos consecutivos legibles se generan en el procedimiento, dentro de la transacción.**
   Regla escrita en el #49 (RF-074), que fue el primero en necesitar uno: hasta ahí todo se
   identificaba por `IDENTITY`. **Se repite cinco veces** —`Citas.CodigoCita`,
