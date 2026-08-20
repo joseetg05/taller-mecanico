@@ -1,4 +1,4 @@
-import { CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -385,4 +385,32 @@ export class ErrorDeNegocio extends Error {
         super(mensaje);
         this.name = 'ErrorDeNegocio';
     }
+}
+
+/**
+ * Cotizaciones (#60 a #64).
+ *
+ * **`precargar` antes de `crear`**: la pantalla se abre desde un diagnóstico aprobado y la precarga
+ * es la que trae cliente, vehículo, servicios y repuestos con sus precios del catálogo (criterio 1
+ * del #60). También aplica la regla del criterio 5 —si el diagnóstico no está aprobado, falla acá y
+ * no cuando el usuario ya llenó el formulario.
+ *
+ * **`crear` no manda totales**: los calcula el procedimiento a partir de las líneas (criterio 2), y
+ * la API rechaza el cuerpo si vienen. La pantalla los muestra calculados en vivo para que el usuario
+ * vea lo mismo, pero el número que vale es el que devuelve el servidor.
+ */
+export interface CotizacionesService {
+    listar(filtros?: FiltrosDeCotizaciones): Promise<Cotizacion[]>;
+    obtener(id: number): Promise<Cotizacion | null>;
+    /** Criterio 1 del #60. Falla con el literal del criterio 5 si el diagnóstico no está aprobado. */
+    precargar(diagnosticoId: number): Promise<PrecargaDeCotizacion>;
+    /**
+     * Criterios 2 a 6 del #60. El consecutivo, los totales y el estado inicial los pone el
+     * procedimiento.
+     *
+     * Si el descuento supera el límite configurado y el usuario **no** tiene
+     * `cotizaciones/aplicar-descuento`, responde 409 con el porcentaje y el límite medidos
+     * (criterio 3). La autorización se mira sobre **el usuario que opera**.
+     */
+    crear(datos: CotizacionNueva): Promise<Cotizacion>;
 }

@@ -1,0 +1,29 @@
+import { Cotizacion, FiltrosDeCotizaciones, PrecargaDeCotizacion } from '@/types';
+import { CotizacionesService } from '../contratos';
+import { pedir } from './cliente';
+
+const consulta = (filtros: FiltrosDeCotizaciones = {}): string => {
+    const partes = Object.entries(filtros)
+        .filter(([, valor]) => valor !== undefined && valor !== null && valor !== '')
+        .map(([clave, valor]) => `${clave}=${encodeURIComponent(String(valor))}`);
+
+    return partes.length > 0 ? `?${partes.join('&')}` : '';
+};
+
+export const cotizacionesApi: CotizacionesService = {
+    listar: (filtros) => pedir<Cotizacion[]>(`/cotizaciones${consulta(filtros)}`),
+    obtener: (id) => pedir<Cotizacion | null>(`/cotizaciones/${id}`),
+
+    /*
+     * #60, criterio 1. `GET` con el **diagnóstico** en la ruta, no la cotización: todavía no existe.
+     * Pide `cotizaciones/registrar` porque es el primer paso de generar una, no una consulta.
+     */
+    precargar: (diagnosticoId) => pedir<PrecargaDeCotizacion>(`/cotizaciones/precarga/${diagnosticoId}`),
+
+    /*
+     * #60, criterios 2 a 6. **No se manda ningún total**: los calcula el procedimiento y la API
+     * rechaza el cuerpo con un 400 si vienen. La bandera de autorización del descuento tampoco
+     * viaja: la pone la API leyendo los permisos de la sesión, o cualquiera se autorizaría solo.
+     */
+    crear: (datos) => pedir<Cotizacion>('/cotizaciones', { method: 'POST', body: JSON.stringify(datos) })
+};

@@ -44,7 +44,9 @@ export const MODULOS: Modulo[] = [
     // El módulo y sus dos claves de permiso los estrena el #53 (§2.e de su documento).
     { modulo: 'recepciones', etiqueta: 'Recepciones', ruta: '/recepciones' },
     // El módulo lo estrena el #55. `diagnosticos/modificar` lo agrega ese mismo tiquete (§2.d).
-    { modulo: 'diagnosticos', etiqueta: 'Diagnósticos', ruta: '/diagnosticos' }
+    { modulo: 'diagnosticos', etiqueta: 'Diagnósticos', ruta: '/diagnosticos' },
+    // El módulo y sus cuatro claves de permiso los estrena el #60 (§2.a de su documento).
+    { modulo: 'cotizaciones', etiqueta: 'Cotizaciones', ruta: '/cotizaciones' }
 ];
 
 /**
@@ -64,6 +66,7 @@ const ETIQUETAS_DE_MODULO: Record<string, string> = {
     citas: 'Citas',
     recepciones: 'Recepciones',
     diagnosticos: 'Diagnósticos',
+    cotizaciones: 'Cotizaciones',
     ordenes: 'Órdenes de trabajo',
     inventario: 'Inventario',
     compras: 'Compras',

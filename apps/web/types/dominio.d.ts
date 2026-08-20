@@ -843,3 +843,148 @@ export interface EventoDeDiagnostico {
     usuarioId: number;
     usuarioNombre: string | null;
 }
+
+/* ------------------------------------------------------------------
+   Cotizaciones (#60 a #64)
+   ------------------------------------------------------------------ */
+
+/**
+ * Una línea de mano de obra de la cotización.
+ *
+ * `costoManoObra` es el **total de la línea**, no el precio por hora: así se llama la columna en la
+ * base y así lo suma el subtotal.
+ *
+ * `aprobado` lo resuelve el #62. Hoy nace en `false` y **un `false` no distingue «rechazada» de
+ * «sin resolver»**: la columna es `bit NOT NULL`. Para saberlo hay que mirar el estado de la
+ * cotización.
+ */
+export interface ServicioDeCotizacion {
+    id: number;
+    servicioId: number;
+    nombre: string | null;
+    codigoInterno: string | null;
+    horasManoObra: number | null;
+    costoManoObra: number | null;
+    aprobado: boolean;
+}
+
+export interface RepuestoDeCotizacion {
+    id: number;
+    productoId: number;
+    nombre: string | null;
+    codigoInterno: string | null;
+    cantidad: number | null;
+    precioUnitario: number | null;
+    aprobado: boolean;
+}
+
+/** La cotización con sus totales calculados y sus dos listas (criterio 2 del #60). */
+export interface Cotizacion {
+    id: number;
+    codigo: string;
+    diagnosticoId: number;
+    codigoRecepcion: string;
+    clienteId: number;
+    clienteNombre: string;
+    vehiculoId: number;
+    placa: string;
+    marca: string | null;
+    modelo: string | null;
+    fechaEmision: string | null;
+    fechaVencimiento: string | null;
+    subtotal: number | null;
+    impuestos: number | null;
+    descuentos: number | null;
+    total: number | null;
+    condiciones: string | null;
+    estadoCotizacionId: number;
+    estado: string | null;
+    usuarioResuelveId: number | null;
+    usuarioResuelveNombre: string | null;
+    fechaResolucion: string | null;
+    /** Vencida **de hecho**: la fecha pasó y el estado sigue en `'Pendiente'` o `'Enviada'`. */
+    estaVencida: boolean;
+    servicios: ServicioDeCotizacion[];
+    repuestos: RepuestoDeCotizacion[];
+}
+
+/** Una línea de mano de obra que se manda al guardar. El precio va **congelado** en el cuerpo. */
+export interface ServicioDeCotizacionNuevo {
+    servicioId: number;
+    horasManoObra: number;
+    costoManoObra: number;
+}
+
+export interface RepuestoDeCotizacionNuevo {
+    productoId: number;
+    cantidad: number;
+    precioUnitario: number;
+}
+
+/**
+ * El alta (#60).
+ *
+ * **Sin subtotal, impuestos ni total**: los calcula el procedimiento a partir de las líneas. La API
+ * rechaza el cuerpo con un 400 si vienen, así que la pantalla los muestra pero no los manda.
+ *
+ * **Sin cliente ni vehículo**: salen del diagnóstico.
+ */
+export interface CotizacionNueva {
+    diagnosticoId: number;
+    fechaVencimiento?: string;
+    condiciones?: string;
+    /** En **monto**, no en porcentaje: así es la columna. El límite configurado sí es porcentaje. */
+    descuentos?: number;
+    servicios?: ServicioDeCotizacionNuevo[];
+    repuestos?: RepuestoDeCotizacionNuevo[];
+}
+
+/** Un servicio propuesto por la precarga, con el precio del catálogo **todavía sin congelar**. */
+export interface ServicioPrecargado {
+    servicioId: number;
+    nombre: string;
+    codigoInterno: string;
+    /** Las horas del diagnóstico repartidas entre sus servicios. Una sugerencia editable. */
+    horasSugeridas: number | null;
+    precioCatalogo: number | null;
+    porcentajeImpuesto: number | null;
+}
+
+export interface RepuestoPrecargado {
+    productoId: number;
+    nombre: string;
+    codigoInterno: string;
+    cantidad: number | null;
+    precioCatalogo: number | null;
+    porcentajeImpuesto: number | null;
+    existenciaDisponible: number | null;
+}
+
+/** Lo que la pantalla necesita para armar la cotización antes de guardarla (criterio 1 del #60). */
+export interface PrecargaDeCotizacion {
+    diagnosticoId: number;
+    clienteId: number;
+    clienteNombre: string;
+    vehiculoId: number;
+    placa: string;
+    marca: string | null;
+    modelo: string | null;
+    codigoRecepcion: string;
+    problemasEncontrados: string | null;
+    recomendaciones: string | null;
+    manoObraEstimadaHoras: number | null;
+    costoEstimado: number | null;
+    /** El límite vigente, para avisar **antes** de mandar el descuento. */
+    limiteDescuentos: number | null;
+    servicios: ServicioPrecargado[];
+    repuestos: RepuestoPrecargado[];
+}
+
+export interface FiltrosDeCotizaciones {
+    diagnosticoId?: number;
+    clienteId?: number;
+    vehiculoId?: number;
+    estadoCotizacionId?: number;
+    desde?: string;
+    hasta?: string;
+}

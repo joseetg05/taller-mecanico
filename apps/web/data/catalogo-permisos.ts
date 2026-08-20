@@ -68,6 +68,18 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
      * tiquete de estas fases se topa con un permiso que no existe.
      */
     { nombre: 'diagnosticos/modificar', descripcion: 'Modificar diagnósticos existentes', modulo: 'diagnosticos' },
+    /*
+     * Las cuatro de cotizaciones las estrena el #60. El catálogo **no tenía módulo
+     * `cotizaciones`** —sí tiene `ordenes/*`, `facturas/*` y `diagnosticos/*`—, así que las agrega
+     * este tiquete y las usan el #60 al #64. Sexta vez que pasa en estas fases.
+     *
+     * `aplicar-descuento` es la del criterio 3 del #60: **una capacidad aparte de generar**, porque
+     * si fuera la misma nadie podría cotizar sin poder descontar por encima del límite.
+     */
+    { nombre: 'cotizaciones/consultar', descripcion: 'Ver cotizaciones', modulo: 'cotizaciones' },
+    { nombre: 'cotizaciones/registrar', descripcion: 'Generar y modificar cotizaciones', modulo: 'cotizaciones' },
+    { nombre: 'cotizaciones/resolver', descripcion: 'Aprobar o rechazar cotizaciones', modulo: 'cotizaciones' },
+    { nombre: 'cotizaciones/aplicar-descuento', descripcion: 'Aplicar descuentos sobre el límite configurado', modulo: 'cotizaciones' },
 
     // Taller
     { nombre: 'citas/consultar', descripcion: 'Ver la agenda de citas', modulo: 'citas' },
