@@ -756,3 +756,247 @@ BEGIN
     EXEC dbo.sp_Cotizaciones_Listar @CotizacionID = @CotizacionID;
 END;
 GO
+
+/* ============================================================
+   #61 — Modificar y enviar la cotización
+   ============================================================
+
+   Dos reglas nuevas y una decisión de esquema.
+
+   **Los estados.** §2.a del documento habla de `'Borrador'`, pero
+   el #60 ya sembró el catálogo con **`'Pendiente'`** como estado
+   inicial, y renombrarlo ahora obligaría a migrar filas ya
+   guardadas para no ganar nada: `'Pendiente'` **es** el borrador.
+   Queda anotado en `docs/DUDAS-41-65.md`.
+
+   Editable: `'Pendiente'` y `'Enviada'`. No editable: `'Aprobada'`,
+   `'Rechazada'` —las dos resueltas, criterio 4— y `'Vencida'`.
+
+   **La fecha de envío no tiene columna.** `Cotizacion` tiene
+   `FechaEmision`, `FechaVencimiento` y `FechaResolucion`, pero
+   **no `FechaEnvio`**. Se registra en `Bitacoras`, como el resto de
+   los «quién y cuándo» de esta fase (#50, #56, #57, #58). **No se
+   reusa `FechaEmision`**: la fija el #60 al generar y son cosas
+   distintas.
+
+   Y **«enviar» no es mandar un correo.** El criterio 3 pide
+   registrar la fecha, cambiar el estado y mostrar un mensaje. Un
+   servicio de correo es una integración que el proyecto no tiene y
+   que nadie pidió; si se quiere, es otro tiquete.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Cotizaciones_ValidarEditable  (#61, criterios 1 y 4)
+
+   Vive aparte porque la llaman la edición y el envío, y porque el
+   #62 necesita la misma lectura del estado. Misma forma que
+   `sp_Diagnosticos_ValidarEditable` del #56.
+
+   **La regla está en el procedimiento, no en el botón** (trampa 5):
+   esconder el botón es cortesía; lo que impide editar es esto.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_ValidarEditable', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_ValidarEditable;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_ValidarEditable
+    @CotizacionID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Estado VARCHAR(50), @Resuelta INT;
+
+    SELECT @Estado = ec.Nombre, @Resuelta = CASE WHEN co.UsuarioResuelveID IS NULL THEN 0 ELSE 1 END
+    FROM dbo.Cotizacion co
+    LEFT JOIN dbo.EstadosCotizaciones ec ON ec.EstadoCotizacionID = co.EstadoCotizacionID
+    WHERE co.CotizacionID = @CotizacionID;
+
+    IF @Estado IS NULL AND @Resuelta IS NULL
+    BEGIN
+        THROW 50902, 'La cotización no existe.', 1;
+    END
+
+    /*
+     * El literal exacto del criterio 4. Se mira **el estado y también `UsuarioResuelveID`**: el
+     * documento (§2.a) pide que los dos queden consistentes, y si por alguna razón no lo están, la
+     * lectura más segura es la que **impide** editar.
+     */
+    IF LOWER(@Estado) IN ('aprobada', 'rechazada') OR @Resuelta = 1
+    BEGIN
+        THROW 50903, 'No se puede modificar una cotización ya resuelta.', 1;
+    END
+
+    /*
+     * Vencida: **no es «resuelta»**, así que no lleva el literal del criterio 4. El criterio 1 sólo
+     * habilita `'Pendiente'` y `'Enviada'`, y editar una vencida sería revivir un precio que ya
+     * caducó sin dejar rastro de que caducó. Lo correcto es generar una nueva.
+     */
+    IF LOWER(@Estado) NOT IN ('pendiente', 'enviada')
+    BEGIN
+        DECLARE @Aviso VARCHAR(300) =
+            CONCAT('Solo se puede modificar una cotización pendiente o enviada. Esta está en ''', @Estado, '''.');
+
+        THROW 50903, @Aviso, 1;
+    END
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Cotizaciones_Actualizar  (#61, criterios 1, 2, 4 y 6)
+
+   La edición **reemplaza el detalle completo**: mismo patrón que
+   `sp_PermisosXRoles_Asignar` (#23) y `sp_RolesXUsuarios_Asignar`
+   (#24) — borrar lo que no viene e insertar lo nuevo, en la misma
+   transacción que el recálculo.
+
+   `NULL` en una lista **conserva** la que está; `'[]'` la vacía.
+   Sin esa distinción no habría forma de quitar el último repuesto,
+   y mandar sólo el descuento borraría las líneas.
+
+   **Los precios llegan del llamador y se guardan tal cual.** El
+   procedimiento **no** vuelve a leer el catálogo (§2.c): si lo
+   hiciera, editar la cantidad de un repuesto «refrescaría» de paso
+   su precio y rompería la trazabilidad que el #47 verifica. Un
+   precio editado a mano es tan válido como el del catálogo — esto
+   es una cotización, no una factura.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_Actualizar
+    @CotizacionID        INT,
+    /** NULL conserva la que está. */
+    @FechaVencimiento    DATETIME2      = NULL,
+    /** NULL conserva; cadena vacía limpia. */
+    @Condiciones         VARCHAR(500)   = NULL,
+    /** NULL conserva el descuento actual. */
+    @Descuentos          DECIMAL(18, 2) = NULL,
+    /** NULL conserva la lista; '[]' la vacía. */
+    @Servicios           NVARCHAR(MAX)  = NULL,
+    @Repuestos           NVARCHAR(MAX)  = NULL,
+    @DescuentoAutorizado BIT            = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    /* Criterios 1 y 4, antes de tocar nada. */
+    EXEC dbo.sp_Cotizaciones_ValidarEditable @CotizacionID = @CotizacionID;
+
+    IF @Descuentos IS NOT NULL AND @Descuentos < 0
+    BEGIN
+        THROW 50901, 'El descuento no puede ser negativo.', 1;
+    END
+
+    BEGIN TRANSACTION;
+
+    UPDATE dbo.Cotizacion
+    SET FechaVencimiento = ISNULL(@FechaVencimiento, FechaVencimiento),
+        Condiciones      = CASE WHEN @Condiciones IS NULL THEN Condiciones
+                                ELSE NULLIF(LTRIM(RTRIM(@Condiciones)), '') END
+    WHERE CotizacionID = @CotizacionID;
+
+    /*
+     * Las líneas. **Se borran y se insertan**, no se hace un `MERGE`: las tablas puente no tienen
+     * más datos que los que vienen, y un reemplazo completo es la única forma de que quitar una
+     * línea signifique quitarla.
+     *
+     * Se pierde el `Aprobado` que el #62 hubiera marcado — y está bien: el criterio 4 impide editar
+     * una cotización resuelta, así que no hay aprobaciones que pisar (§2.d).
+     */
+    IF @Servicios IS NOT NULL
+    BEGIN
+        DELETE FROM dbo.ServiciosXCotizaciones WHERE CotizacionID = @CotizacionID;
+
+        INSERT INTO dbo.ServiciosXCotizaciones (CotizacionID, ServicioID, HorasManoObra, CostoManoObra, Aprobado)
+        SELECT @CotizacionID, j.servicioId, j.horasManoObra, j.costoManoObra, 0
+        FROM OPENJSON(@Servicios) WITH (
+                servicioId    INT            '$.servicioId',
+                horasManoObra DECIMAL(18, 2) '$.horasManoObra',
+                costoManoObra DECIMAL(18, 2) '$.costoManoObra') j
+        INNER JOIN dbo.Servicios sv ON sv.ServicioID = j.servicioId AND sv.Estado = 1;
+    END
+
+    IF @Repuestos IS NOT NULL
+    BEGIN
+        DELETE FROM dbo.ProductosXCotizaciones WHERE CotizacionID = @CotizacionID;
+
+        INSERT INTO dbo.ProductosXCotizaciones (CotizacionID, ProductoID, Cantidad, PrecioUnitario, Aprobado)
+        SELECT @CotizacionID, j.productoId, j.cantidad, j.precioUnitario, 0
+        FROM OPENJSON(@Repuestos) WITH (
+                productoId     INT            '$.productoId',
+                cantidad       DECIMAL(18, 2) '$.cantidad',
+                precioUnitario DECIMAL(18, 2) '$.precioUnitario') j
+        INNER JOIN dbo.Productos pr ON pr.ProductoID = j.productoId AND pr.Estado = 1
+        WHERE ISNULL(j.cantidad, 0) > 0 AND ISNULL(j.precioUnitario, -1) >= 0;
+    END
+
+    /* Criterio 2: el recálculo, con el mismo procedimiento del #60. */
+    EXEC dbo.sp_Cotizaciones_Recalcular
+        @CotizacionID = @CotizacionID, @Descuentos = @Descuentos,
+        @DescuentoAutorizado = @DescuentoAutorizado;
+
+    COMMIT TRANSACTION;
+
+    EXEC dbo.sp_Cotizaciones_Listar @CotizacionID = @CotizacionID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Cotizaciones_RegistrarEnvio  (#61, criterios 3, 5 y 6)
+
+   Cambia el estado a `'Enviada'`. **La fecha de envío la registra
+   la API en `Bitacoras`**, dentro de la misma transacción que este
+   `UPDATE`: es el único lugar donde ese dato existe, así que
+   perderlo dejaría una cotización «enviada» sin saber cuándo ni por
+   quién. Misma decisión que la aprobación del #57.
+
+   Por eso **este procedimiento no abre transacción propia**: corre
+   dentro de la que abre el servicio.
+
+   Se puede enviar desde `'Pendiente'` y **también desde
+   `'Enviada'`**: reenviar una cotización que el cliente dice no
+   haber recibido es normal, y cada envío deja su propio registro.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_RegistrarEnvio', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_RegistrarEnvio;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_RegistrarEnvio
+    @CotizacionID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    /* Las mismas dos reglas que la edición: una resuelta o vencida no se envía. */
+    EXEC dbo.sp_Cotizaciones_ValidarEditable @CotizacionID = @CotizacionID;
+
+    DECLARE @Enviada INT =
+        (SELECT TOP 1 EstadoCotizacionID FROM dbo.EstadosCotizaciones WHERE LOWER(Nombre) = 'enviada' ORDER BY EstadoCotizacionID);
+
+    IF @Enviada IS NULL
+    BEGIN
+        THROW 50906, 'Falta el estado ''Enviada'' en el catálogo. Ejecute sp_Cotizaciones_SembrarCatalogos.', 1;
+    END
+
+    /*
+     * Una cotización con el vencimiento ya pasado **no se envía**: mandarle al cliente un documento
+     * que nació vencido es peor que no mandarlo. Se corrige la fecha y se envía.
+     */
+    IF EXISTS (SELECT 1 FROM dbo.Cotizacion
+               WHERE CotizacionID = @CotizacionID
+                 AND FechaVencimiento IS NOT NULL
+                 AND FechaVencimiento < SYSDATETIME())
+    BEGIN
+        THROW 50904, 'La cotización ya venció. Actualice la fecha de vencimiento antes de enviarla.', 1;
+    END
+
+    UPDATE dbo.Cotizacion
+    SET EstadoCotizacionID = @Enviada
+    WHERE CotizacionID = @CotizacionID;
+
+    EXEC dbo.sp_Cotizaciones_Listar @CotizacionID = @CotizacionID;
+END;
+GO

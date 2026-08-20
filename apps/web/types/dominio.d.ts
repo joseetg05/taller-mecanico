@@ -988,3 +988,21 @@ export interface FiltrosDeCotizaciones {
     desde?: string;
     hasta?: string;
 }
+
+/**
+ * Los cambios del #61. **Todos opcionales**: `undefined` conserva lo que está.
+ *
+ * Las dos listas siguen la convención del #56: ausente deja la lista como está y `[]` la vacía.
+ * Sin esa distinción, mandar sólo el descuento borraría el detalle.
+ *
+ * **Sin totales** —los recalcula el servidor— y **sin estado**: el envío tiene su propio endpoint y
+ * la resolución es del #62.
+ */
+export interface CambiosDeCotizacion {
+    fechaVencimiento?: string;
+    /** `''` limpia las condiciones; ausente las conserva. */
+    condiciones?: string;
+    descuentos?: number;
+    servicios?: ServicioDeCotizacionNuevo[];
+    repuestos?: RepuestoDeCotizacionNuevo[];
+}

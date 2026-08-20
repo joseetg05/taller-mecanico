@@ -5,6 +5,7 @@ import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
+import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { Divider } from 'primereact/divider';
 import { Dropdown } from 'primereact/dropdown';
 import { FilterMatchMode } from 'primereact/api';
@@ -20,6 +21,13 @@ import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_PRECIOS_SE_CONGELAN,
+    CONFIRMAR_ENVIO,
+    DETALLE_ENVIO,
+    MENSAJE_ACTUALIZACION_EXITOSA,
+    MENSAJE_ACTUALIZACION_FALLIDA,
+    MENSAJE_ENVIADA,
+    MENSAJE_ENVIO_FALLIDO,
+    esEditable,
     CLAVE_APLICAR_DESCUENTO,
     ESTADOS_DE_COTIZACION,
     MENSAJE_ALTA_EXITOSA,
@@ -85,6 +93,10 @@ const CotizacionesPage = () => {
     const [fechaVencimiento, setFechaVencimiento] = useState<Date | null>(null);
     const [errorDeLineas, setErrorDeLineas] = useState<string | null>(null);
     const [guardando, setGuardando] = useState(false);
+
+    /** #61: el id que se está editando. `null` = alta. */
+    const [editandoId, setEditandoId] = useState<number | null>(null);
+    const [enviandoId, setEnviandoId] = useState<number | null>(null);
 
     const [detalleDe, setDetalleDe] = useState<Cotizacion | null>(null);
 
@@ -158,6 +170,7 @@ const CotizacionesPage = () => {
 
     const cerrarDialogo = () => {
         setDialogoVisible(false);
+        setEditandoId(null);
         setDiagnosticoId(null);
         setPrecarga(null);
         setServicios([]);
@@ -213,6 +226,65 @@ const CotizacionesPage = () => {
         }
     };
 
+    /**
+     * #61, criterio 1. La edición **reusa la precarga** para conocer los porcentajes de impuesto —el
+     * detalle guardado no los trae, porque la base no los guarda por línea— pero **las líneas se
+     * cargan de la cotización, no del catálogo**: son los precios congelados, y refrescarlos acá
+     * rompería la trazabilidad que el #47 verifica.
+     */
+    const abrirEdicion = async (cotizacion: Cotizacion) => {
+        setEditandoId(cotizacion.id);
+        setDialogoVisible(true);
+        setDiagnosticoId(cotizacion.diagnosticoId);
+        setDescuentos(cotizacion.descuentos ?? null);
+        setCondiciones(cotizacion.condiciones ?? '');
+        setFechaVencimiento(cotizacion.fechaVencimiento ? new Date(cotizacion.fechaVencimiento) : null);
+        setErrorDePrecarga(null);
+        setErrorDeLineas(null);
+        setPrecargando(true);
+
+        try {
+            const datos = await cotizacionesService.precargar(cotizacion.diagnosticoId);
+            setPrecarga(datos);
+        } catch (excepcion) {
+            setErrorDePrecarga(detalleDelFallo(excepcion, MENSAJE_PRECARGA_FALLIDA));
+        } finally {
+            setPrecargando(false);
+        }
+
+        setServicios(cotizacion.servicios.map((linea) => ({ servicioId: linea.servicioId, horasManoObra: linea.horasManoObra ?? 0, costoManoObra: linea.costoManoObra ?? 0 })));
+        setRepuestos(cotizacion.repuestos.map((linea) => ({ productoId: linea.productoId, cantidad: linea.cantidad ?? 0, precioUnitario: linea.precioUnitario ?? 0 })));
+    };
+
+    /**
+     * #61, criterios 3 y 5. La confirmación **dice que el sistema no manda correos**: el criterio
+     * pide registrar la fecha y cambiar el estado, y hacer creer lo contrario sería peor que no
+     * tener el botón.
+     */
+    const enviar = (cotizacion: Cotizacion) => {
+        confirmDialog({
+            message: DETALLE_ENVIO,
+            header: CONFIRMAR_ENVIO,
+            icon: 'pi pi-send',
+            acceptLabel: 'Enviar',
+            rejectLabel: 'Cancelar',
+            accept: async () => {
+                setEnviandoId(cotizacion.id);
+
+                try {
+                    const enviada = await cotizacionesService.registrarEnvio(cotizacion.id);
+                    toast.current?.show({ severity: 'success', summary: MENSAJE_ENVIADA, detail: enviada.codigo, life: 4000 });
+                    await cargar();
+                } catch (excepcion) {
+                    /* Criterio 5: el literal, y **el estado anterior intacto** — lo garantiza el ROLLBACK. */
+                    toast.current?.show({ severity: 'error', summary: MENSAJE_ENVIO_FALLIDO, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+                } finally {
+                    setEnviandoId(null);
+                }
+            }
+        });
+    };
+
     const guardar = async () => {
         if (!diagnosticoId || !precarga) {
             setErrorDePrecarga(MENSAJE_CAMPOS_OBLIGATORIOS);
@@ -231,10 +303,26 @@ const CotizacionesPage = () => {
 
         try {
             /*
-             * **Sin totales en el cuerpo**: los calcula el procedimiento (criterio 2) y la API
-             * rechaza la petición con un 400 si vienen. Los de arriba son para que el usuario vea lo
-             * que va a guardar.
+             * **Sin totales en el cuerpo**: los calcula el procedimiento (criterio 2 del #60 y del
+             * #61) y la API rechaza la petición con un 400 si vienen. Los de arriba son para que el
+             * usuario vea lo que va a guardar.
              */
+            if (editandoId) {
+                const actualizada = await cotizacionesService.actualizar(editandoId, {
+                    fechaVencimiento: fechaVencimiento ? fechaVencimiento.toISOString() : undefined,
+                    condiciones,
+                    descuentos: descuentos ?? 0,
+                    servicios,
+                    repuestos
+                });
+
+                toast.current?.show({ severity: 'success', summary: MENSAJE_ACTUALIZACION_EXITOSA, detail: actualizada.codigo, life: 4000 });
+                cerrarDialogo();
+                await cargar();
+
+                return;
+            }
+
             const creada = await cotizacionesService.crear({
                 diagnosticoId,
                 fechaVencimiento: fechaVencimiento ? fechaVencimiento.toISOString() : undefined,
@@ -248,7 +336,12 @@ const CotizacionesPage = () => {
             cerrarDialogo();
             await cargar();
         } catch (excepcion) {
-            toast.current?.show({ severity: 'error', summary: MENSAJE_ALTA_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+            toast.current?.show({
+                severity: 'error',
+                summary: editandoId ? MENSAJE_ACTUALIZACION_FALLIDA : MENSAJE_ALTA_FALLIDA,
+                detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                life: 8000
+            });
         } finally {
             setGuardando(false);
         }
@@ -284,7 +377,7 @@ const CotizacionesPage = () => {
     const pieDelDialogo = (
         <div className="flex justify-content-end gap-2">
             <Button label="Cancelar" icon="pi pi-times" text onClick={cerrarDialogo} disabled={guardando} />
-            <Button label="Generar" icon="pi pi-check" onClick={guardar} loading={guardando} disabled={!precarga || precargando} />
+            <Button label={editandoId ? 'Guardar' : 'Generar'} icon="pi pi-check" onClick={guardar} loading={guardando} disabled={!precarga || precargando} />
         </div>
     );
 
@@ -293,6 +386,7 @@ const CotizacionesPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
+                    <ConfirmDialog />
 
                     {errorDeCarga && (
                         <Message
@@ -340,12 +434,48 @@ const CotizacionesPage = () => {
                             )}
                             sortable
                         />
+                        {!soloLectura && (
+                            <Column
+                                header="Acciones"
+                                body={(fila: Cotizacion) => (
+                                    <div className="flex gap-1">
+                                        {/* #61: los botones sólo cuando el estado lo permite. La regla real está en el procedimiento. */}
+                                        <Button
+                                            icon="pi pi-pencil"
+                                            text
+                                            rounded
+                                            aria-label="Modificar la cotización"
+                                            tooltip="Modificar"
+                                            disabled={!esEditable(fila.estado, fila.usuarioResuelveId)}
+                                            onClick={(evento) => {
+                                                evento.stopPropagation();
+                                                void abrirEdicion(fila);
+                                            }}
+                                        />
+                                        <Button
+                                            icon="pi pi-send"
+                                            text
+                                            rounded
+                                            aria-label="Enviar la cotización al cliente"
+                                            tooltip="Enviar al cliente"
+                                            loading={enviandoId === fila.id}
+                                            disabled={!esEditable(fila.estado, fila.usuarioResuelveId)}
+                                            onClick={(evento) => {
+                                                evento.stopPropagation();
+                                                enviar(fila);
+                                            }}
+                                        />
+                                    </div>
+                                )}
+                                style={{ width: '8rem' }}
+                            />
+                        )}
                     </DataTable>
                 </div>
             </div>
 
             {/* --- El alta (criterios 1 a 4) --- */}
-            <Dialog header="Generar cotización" visible={dialogoVisible} style={{ width: '55rem' }} breakpoints={{ '960px': '95vw' }} modal onHide={cerrarDialogo} footer={pieDelDialogo}>
+            <Dialog header={editandoId ? 'Modificar cotización' : 'Generar cotización'} visible={dialogoVisible} style={{ width: '55rem' }} breakpoints={{ '960px': '95vw' }} modal onHide={cerrarDialogo} footer={pieDelDialogo}>
                 <div className="formgrid grid">
                     <div className="field col-12">
                         <label htmlFor="diagnostico">Diagnóstico aprobado *</label>
@@ -365,7 +495,8 @@ const CotizacionesPage = () => {
                             )}
                             onChange={(evento) => void elegirDiagnostico(evento.value ?? null)}
                             placeholder={aprobados.length > 0 ? 'Seleccione el diagnóstico' : MENSAJE_SIN_DIAGNOSTICOS_APROBADOS}
-                            disabled={aprobados.length === 0 || precargando}
+                            /* En edición el diagnóstico no se cambia: eso sería otra cotización. */
+                            disabled={Boolean(editandoId) || aprobados.length === 0 || precargando}
                             className="w-full"
                             filter
                         />

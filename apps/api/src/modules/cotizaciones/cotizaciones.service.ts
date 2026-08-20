@@ -1,8 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { CrearCotizacionDto } from './dto/crear-cotizacion.dto';
+import { ActualizarCotizacionDto } from './dto/actualizar-cotizacion.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
-import { ACCION_ALTA, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_COTIZACION_INEXISTENTE, MENSAJE_DESCUENTO_NO_AUTORIZADO, MODULO_BITACORA, PERMISO_APLICAR_DESCUENTO } from './mensajes';
+import { ACCION_ALTA, ACCION_ENVIO, ACCION_MODIFICACION, MENSAJE_NO_MODIFICABLE, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_COTIZACION_INEXISTENTE, MENSAJE_DESCUENTO_NO_AUTORIZADO, MODULO_BITACORA, PERMISO_APLICAR_DESCUENTO } from './mensajes';
 
 /** Una línea de mano de obra ya guardada. `aprobado` lo resuelve el #62. */
 export interface ServicioDeCotizacion {
@@ -347,6 +348,103 @@ export class CotizacionesService {
         return creada;
     }
 
+    /**
+     * Edición por `sp_Cotizaciones_Actualizar` (#61, criterios 1, 2, 4 y 6).
+     *
+     * El procedimiento valida **primero el estado**: una cotización resuelta no se modifica, y ese
+     * rechazo llega como 409 con el literal del criterio 4.
+     *
+     * Las dos listas se mandan **completas o no se mandan**: `undefined` las deja como están y `[]`
+     * las vacía. Y los precios que van en ellas se guardan **tal cual**: el procedimiento no vuelve
+     * a leer el catálogo, o editar una cantidad «refrescaría» de paso el precio y rompería la
+     * trazabilidad que el #47 verifica.
+     *
+     * La modificación se audita porque una cotización es el documento que el cliente firma: saber
+     * que alguien le cambió el descuento después de que la vio importa.
+     */
+    async actualizar(id: number, cambios: ActualizarCotizacionDto, actual: { usuarioId: number; permisos: string[] }, direccionIp: string | null): Promise<CotizacionRespuesta> {
+        const anterior = await this.obtener(id);
+
+        /** `undefined` → NULL (no tocar la lista); un arreglo → JSON, incluido `[]` (vaciarla). */
+        const lista = (valor: unknown[] | undefined): string | null => (valor === undefined ? null : JSON.stringify(valor));
+
+        const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_Actualizar @0, @1, @2, @3, @4, @5, @6', [
+            id,
+            cambios.fechaVencimiento ?? null,
+            cambios.condiciones === undefined ? null : cambios.condiciones.trim(),
+            cambios.descuentos ?? null,
+            lista(cambios.servicios),
+            lista(cambios.repuestos),
+            actual.permisos.includes(PERMISO_APLICAR_DESCUENTO) ? 1 : 0
+        ]);
+
+        const actualizada = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId: actual.usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_MODIFICACION,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Cotizacion',
+            registroAfectadoId: id,
+            valoresAnteriores: JSON.stringify({ total: anterior.total, descuentos: anterior.descuentos, servicios: anterior.servicios.length, repuestos: anterior.repuestos.length }),
+            valoresNuevos: JSON.stringify({ total: actualizada.total, descuentos: actualizada.descuentos, servicios: actualizada.servicios.length, repuestos: actualizada.repuestos.length }),
+            descripcion: `Cotización ${actualizada.codigo} modificada.`
+        });
+
+        return actualizada;
+    }
+
+    /**
+     * Envío al cliente (#61, criterios 3, 5 y 6), por `sp_Cotizaciones_RegistrarEnvio`.
+     *
+     * **La bitácora va en la misma transacción que el cambio de estado**, y con
+     * `registrarObligatorio` en vez de `registrar`. Es la excepción a la regla del proyecto, por el
+     * mismo motivo que el #57: la **fecha de envío que el criterio 3 pide registrar sólo existe
+     * ahí**, porque `Cotizacion` no tiene columna `FechaEnvio`.
+     *
+     * Si el registro se perdiera, quedaría una cotización «enviada» sin saber cuándo ni por quién —
+     * y el criterio 5 pide que un envío fallido **mantenga el estado anterior**, que es exactamente
+     * lo que hace el `ROLLBACK` de esta transacción.
+     *
+     * **No manda ningún correo.** Ver `mensajes.ts` y `docs/DUDAS-41-65.md`.
+     */
+    async registrarEnvio(id: number, usuarioId: number, direccionIp: string | null): Promise<CotizacionRespuesta> {
+        const anterior = await this.obtener(id);
+
+        return this.dataSource.transaction(async (manager) => {
+            let filas: FilaCotizacion[];
+
+            try {
+                filas = (await manager.query('EXEC sp_Cotizaciones_RegistrarEnvio @0', [id])) as FilaCotizacion[];
+            } catch (error) {
+                /* Por el `manager` y no por `ejecutar`, o el `UPDATE` quedaría fuera de la transacción. */
+                throw this.traducir(error);
+            }
+
+            const enviada = this.deFila(filas[0]);
+
+            await this.bitacoras.registrarObligatorio(
+                {
+                    usuarioId,
+                    direccionIp,
+                    modulo: MODULO_BITACORA,
+                    accion: ACCION_ENVIO,
+                    tipoOperacion: 'UPDATE',
+                    tablaAfectada: 'Cotizacion',
+                    registroAfectadoId: id,
+                    valoresAnteriores: JSON.stringify({ estado: anterior.estado }),
+                    valoresNuevos: JSON.stringify({ estado: enviada.estado }),
+                    descripcion: `Cotización ${enviada.codigo} enviada al cliente. Total: ${enviada.total ?? 'sin definir'}.`
+                },
+                manager
+            );
+
+            return enviada;
+        });
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -384,6 +482,20 @@ export class CotizacionesService {
          */
         if (numero === 50905) {
             return new ConflictException(message ?? MENSAJE_DESCUENTO_NO_AUTORIZADO);
+        }
+
+        /*
+         * Criterio 4 del #61. **409 y no 400**: el dato está bien formado, el conflicto es con la
+         * situación de la cotización. El mensaje del procedimiento se pasa tal cual porque distingue
+         * «ya resuelta» de «vencida», que no son lo mismo.
+         */
+        if (numero === 50903) {
+            return new ConflictException(message ?? MENSAJE_NO_MODIFICABLE);
+        }
+
+        /* El envío de una cotización cuyo vencimiento ya pasó. */
+        if (numero === 50904) {
+            return new ConflictException(message ?? 'La cotización ya venció.');
         }
 
         if (numero === 50906) {

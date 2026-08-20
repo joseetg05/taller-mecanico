@@ -1,4 +1,4 @@
-import { Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -413,4 +413,17 @@ export interface CotizacionesService {
      * (criterio 3). La autorización se mira sobre **el usuario que opera**.
      */
     crear(datos: CotizacionNueva): Promise<Cotizacion>;
+    /**
+     * Criterios 1, 2 y 4 del #61. Sólo en `'Pendiente'` o `'Enviada'`: una resuelta responde 409 con
+     * el literal del criterio 4, y una vencida con el suyo.
+     *
+     * Las listas se mandan completas o no se mandan, y **los precios se guardan tal cual**: editar
+     * no refresca el catálogo (§2.c de su documento).
+     */
+    actualizar(id: number, cambios: CambiosDeCotizacion): Promise<Cotizacion>;
+    /**
+     * Criterio 3 del #61: cambia el estado a `'Enviada'` y registra la fecha de envío en la bitácora
+     * —`Cotizacion` no tiene columna para ella—. **No manda ningún correo.**
+     */
+    registrarEnvio(id: number): Promise<Cotizacion>;
 }

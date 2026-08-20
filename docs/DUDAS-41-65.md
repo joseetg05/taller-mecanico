@@ -2067,3 +2067,112 @@ Es una limitación del mock, no una permisividad.
   la entrada del menú están escritos y compilan, pero **no se vieron funcionando**;
 - **el modo mock**, por lo mismo: sus reglas están escritas espejando el procedimiento y compilan,
   pero no se ejecutaron.
+
+---
+
+## #61 — Modificar y enviar cotización
+
+### 61.a `'Pendiente'` **es** el borrador `[decisión]`
+
+§2.a del documento habla de un estado `'Borrador'`. El #60 ya había sembrado el catálogo con
+**`'Pendiente'`** como estado inicial, y renombrarlo ahora obligaba a migrar filas ya guardadas para
+no ganar nada.
+
+Se dejó `'Pendiente'`. Editable: `'Pendiente'` y `'Enviada'`. Los cinco estados del módulo son
+Pendiente, Enviada, Aprobada, Rechazada y Vencida — la lista completa mirando el #62 y el #64, como
+pedía la trampa 6.
+
+### 61.b La fecha de envío vive en `Bitacoras`, y **no se manda ningún correo** `[decisión]`
+
+`Cotizacion` tiene `FechaEmision`, `FechaVencimiento` y `FechaResolucion`; **no tiene `FechaEnvio`**.
+
+Se eligió la bitácora, que es la recomendación de §2.b y lo que el proyecto ya hace con todos los
+«quién y cuándo» de esta fase (#50, #56, #57, #58). **No se reusó `FechaEmision`**: la fija el #60 al
+generar y son cosas distintas.
+
+Y lo más importante para el revisor: **«enviar al cliente» no manda un correo.** El criterio 3 pide
+registrar la fecha, cambiar el estado y mostrar un literal. Un servicio de mail es una integración
+que el proyecto no tiene y que nadie pidió (trampa 1). La confirmación de la pantalla lo dice con
+todas las letras, para que nadie crea que el cliente recibió algo: *«El sistema no envía correos: la
+cotización se le hace llegar al cliente por el medio de siempre.»*
+
+Si el negocio quiere el correo de verdad, es otro tiquete.
+
+**El registro del envío no es best-effort**: va con `registrarObligatorio` dentro de la misma
+transacción que el cambio de estado, porque la fecha **sólo existe ahí**. Es la misma decisión que el
+#57 tomó con la aprobación. Y es además lo que hace verdadero el criterio 5: si el registro falla, el
+`ROLLBACK` deja el estado anterior intacto.
+
+### 61.c Vencida **no es** «resuelta»: le toca otro texto `[decisión]`
+
+El criterio 4 da el literal para «ya aprobada o rechazada». Una cotización **vencida** no está
+resuelta, así que no le corresponde ese literal; pero el criterio 1 tampoco la habilita para editar.
+
+Se rechaza con un texto propio: *«Solo se puede modificar una cotización pendiente o enviada. Esta
+está en 'Vencida'.»* Editar una vencida sería revivir un precio que ya caducó sin dejar rastro de que
+caducó; lo correcto es generar una nueva.
+
+La regla mira **el estado y también `UsuarioResuelveID`**, como pedía §2.a. Si por alguna razón los
+dos no coincidieran, la lectura que gana es la que **impide** editar.
+
+### 61.d Se puede aprobar una cotización que nunca se envió `[decisión]`
+
+El issue no lo dice y §2.b pedía decidirlo: **sí se puede**. El cliente puede aprobar en mostrador
+mirando la pantalla, y exigir un envío que no existe como paso técnico sería inventar una traba.
+
+En consecuencia, `sp_Cotizaciones_RegistrarEnvio` **también acepta reenviar** una que ya está
+`'Enviada'`: reenviar una cotización que el cliente dice no haber recibido es normal, y cada envío
+deja su propio registro en la bitácora.
+
+Lo que **no** se puede enviar es una cuya fecha de vencimiento ya pasó: mandarle al cliente un
+documento que nació vencido es peor que no mandarlo. Se corrige la fecha y se envía.
+
+### 61.e Editar **no refresca** los precios contra el catálogo
+
+`sp_Cotizaciones_Actualizar` guarda los precios que le llegan y **no vuelve a leer el catálogo**
+(§2.c). Si lo hiciera, cambiar la cantidad de un repuesto «refrescaría» de paso su precio y rompería
+la trazabilidad que el #47 verifica.
+
+La pantalla carga las líneas **de la cotización**, no de la precarga: la precarga se usa sólo para
+conocer los porcentajes de impuesto, que la base no guarda por línea.
+
+Verificado: con el catálogo subido a 99 999, un `PATCH` que sólo cambiaba las condiciones dejó la
+línea en 32 000.
+
+### 61.f La edición reemplaza el detalle completo
+
+Mismo patrón que `sp_PermisosXRoles_Asignar` (#23) y `sp_RolesXUsuarios_Asignar` (#24): borrar lo que
+no viene e insertar lo nuevo, en la misma transacción que el recálculo. `undefined` conserva la
+lista, `[]` la vacía — sin esa distinción, mandar sólo el descuento borraría el detalle.
+
+Se pierde el `Aprobado` que el #62 hubiera marcado, y **está bien**: el criterio 4 impide editar una
+cotización resuelta, así que no hay aprobaciones que pisar (§2.d). Las dos reglas juntas no dejan
+hueco — verificado.
+
+### 61.g Lo verificado y lo que quedó sin verificar
+
+**Verificado, ejecutado por HTTP:**
+
+- criterios 1 y 2: cambiar la cantidad de un repuesto de 2 a 5 movió subtotal, impuestos y total
+  **en la base** (210 000 · 27 300 · 237 300);
+- la lista ausente se conserva y `[]` la vacía, **sin dejar líneas huérfanas** (contadas en las dos
+  tablas puente);
+- un total mandado a mano responde **400** (`property total should not exist`), no se ignora en
+  silencio;
+- criterio 3: el envío dejó el estado en `'Enviada'` y la bitácora con la acción, la descripción y la
+  **fecha**;
+- criterio 1 en `'Enviada'`: sigue editable, y el descuento recalculó el total;
+- criterio 4: con la cotización resuelta (simulada desde la base, porque el #62 todavía no existe),
+  el `PATCH` **y** el envío responden 409 con el literal exacto;
+- el texto propio de la vencida, el 404 de la inexistente, y el rechazo del envío de una vencida por
+  fecha — que dejó el estado anterior intacto, que es el criterio 5;
+- §2.c: editar no refresca los precios;
+- `tsc` y `lint` limpios; `sys.tables` en **76**.
+
+**Sin verificar `[no verificado]`:**
+
+- **el navegador**: el diálogo en modo edición, los botones que se esconden según el estado, la
+  confirmación del envío con su texto, y el toast de cada literal. Escrito y compila, no visto;
+- **el modo mock**, por lo mismo. Sus reglas espejan el procedimiento —incluido el texto distinto de
+  la vencida— pero no se ejecutaron. Y tiene una diferencia dicha en el código: **en el mock no hay
+  bitácora**, así que la única señal del envío es el estado.

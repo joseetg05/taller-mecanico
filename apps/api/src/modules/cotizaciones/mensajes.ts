@@ -28,3 +28,37 @@ export const PERMISO_APLICAR_DESCUENTO = 'cotizaciones/aplicar-descuento';
 /** El módulo y las acciones que se registran en `Bitacoras`. */
 export const MODULO_BITACORA = 'cotizaciones';
 export const ACCION_ALTA = 'Generación de cotización';
+
+/* --- #61: modificar y enviar --- */
+
+/**
+ * Criterio 4 del #61, **literal exacto**. Lo lanza `sp_Cotizaciones_ValidarEditable` con el 50903.
+ *
+ * El mismo procedimiento usa el 50903 con otro texto cuando la cotización está **vencida**: vencida
+ * no es «resuelta», así que no le corresponde este literal.
+ */
+export const MENSAJE_NO_MODIFICABLE = 'No se puede modificar una cotización ya resuelta.';
+
+/** El fallo de la edición. */
+export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar la cotización, intente nuevamente.';
+
+/** Criterio 3 del #61: el literal del envío correcto. */
+export const MENSAJE_ENVIADA = 'Cotización enviada al cliente.';
+
+/** Criterio 5 del #61: el fallo del envío, **manteniendo el estado anterior**. */
+export const MENSAJE_ENVIO_FALLIDO = 'No se pudo enviar la cotización, intente nuevamente.';
+
+export const ACCION_MODIFICACION = 'Modificación de cotización';
+
+/**
+ * La acción del envío en `Bitacoras`.
+ *
+ * **No es best-effort.** `Cotizacion` **no tiene columna `FechaEnvio`** —tiene `FechaEmision`,
+ * `FechaVencimiento` y `FechaResolucion`—, así que la fecha que el criterio 3 pide registrar **sólo
+ * existe acá**. Se escribe con `registrarObligatorio` dentro de la misma transacción que el cambio
+ * de estado: es la misma decisión que el #57 con la aprobación del diagnóstico.
+ *
+ * Y **«enviar» no manda un correo**: el criterio pide registrar la fecha, cambiar el estado y
+ * mostrar un mensaje. Un servicio de correo es una integración que nadie pidió.
+ */
+export const ACCION_ENVIO = 'Envío de cotización al cliente';
