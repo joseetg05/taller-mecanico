@@ -119,17 +119,35 @@ curl -s -b $C "$A/vehiculos?clienteId=1" | python3 -c 'import json,sys; d=json.l
 
 Checklist antes de pedir revisión:
 
-- [ ] Las siete columnas del criterio 1, con cliente/marca/modelo como **texto**
-- [ ] **El buscador funciona** (probarlo escribiendo) y filtra por los **cinco** campos del criterio 2
-- [ ] Mayúsculas indistintas; y si hay marcas con acento, también
-- [ ] El filtro por cliente muestra sólo los de ese cliente, y limpiarlo devuelve todos
-- [ ] Todas las columnas ordenan en los dos sentidos
-- [ ] Paginación con más de 10 vehículos
-- [ ] Tres estados distintos: sin datos, sin coincidencias, falló la carga
-- [ ] 5xx → el literal del criterio 5 **con botón que reintenta y funciona**
-- [ ] Sin N+1: `sp_Vehiculos_Listar` una vez por lectura, sin consultas por fila
-- [ ] Sin `vehiculos/consultar`: sin menú y `GET` 403
-- [ ] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] Las siete columnas del criterio 1, con cliente/marca/modelo como **texto** — placa, cliente,
+      marca, modelo, año, kilometraje y estado. Los tres textos los resuelven los `JOIN` del
+      procedimiento; el kilometraje se agregó en este tiquete (el #44 mostraba combustible)
+- [~] **El buscador funciona** (probarlo escribiendo) y filtra por los **cinco** campos del criterio 2
+      — los cinco verificados ejecutando `FilterService.filters[CONTAINS]` con los
+      `globalFilterFields` reales: placa (`abc`), VIN (`1hgcm`), cliente (`hermanos`), marca
+      (`TOYOTA`, `mitsu`), modelo (`corolla`, `L200`); `zzz` no matchea. Un VIN en `null` no lo rompe.
+      **Escribir en el navegador sigue pendiente**
+- [x] Mayúsculas indistintas; y si hay marcas con acento, también — `JOSE` y `pérez` encuentran
+      `'José Pérez'`; `TOYOTA` encuentra `'Toyota'`. Los acentos los resuelve `removeAccents` de
+      PrimeReact **de los dos lados**
+- [x] El filtro por cliente muestra sólo los de ese cliente, y limpiarlo devuelve todos — con dos
+      clientes reales: `?clienteId=2` → `[ABC123, AAA111]`, `?clienteId=3` → `[QA46-111]`, sin filtro →
+      los tres. Un cliente inexistente → lista vacía, no 404 (es un filtro, no una lectura de fila)
+- [~] Todas las columnas ordenan en los dos sentidos — las siete llevan `sortable`, y las dos que usan
+      `body` (kilometraje y estado) ordenan por el campo real y no por lo que muestran. No ejercitado en
+      el navegador
+- [~] Paginación con más de 10 vehículos — `paginator rows={10}`; en la base hay 3, así que la segunda
+      página no se vio
+- [x] Tres estados distintos: sin datos, sin coincidencias, falló la carga — y con un matiz que el
+      criterio 4 obliga: **un filtro por cliente activo también cuenta como búsqueda**. Con el cliente
+      filtrado y sin resultados, 'No hay vehículos cargados.' sería mentira
+- [~] 5xx → el literal del criterio 5 **con botón que reintenta y funciona** — el bloque es el del #42
+      y el 403 recorre el mismo camino; no se forzó un 5xx ni se hizo clic en Reintentar
+- [x] Sin N+1: `sp_Vehiculos_Listar` una vez por lectura, sin consultas por fila — `execution_count`
+      sube 1 por petición. Los seis `JOIN` van en la consulta, no en un bucle
+- [x] Sin `vehiculos/consultar`: sin menú y `GET` 403 — verificado en el #44 con `qa_operador`
+- [~] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios — `vehiculosLocal.listar`
+      acepta el mismo `clienteId` y filtra igual. 76 tablas, tsc y lint limpios. El mock no se ejercitó
 
 ---
 

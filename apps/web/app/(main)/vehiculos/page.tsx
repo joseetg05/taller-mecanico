@@ -53,6 +53,16 @@ const VehiculosPage = () => {
     const [vehiculos, setVehiculos] = useState<Vehiculo[]>([]);
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
+    /**
+     * Criterio 4 del #46: el filtro por cliente, que **no es el buscador**. Escribir en el
+     * buscador filtra por texto en cinco campos; esto restringe la lista a un cliente.
+     *
+     * `null` es «todos». Va al servidor —`GET /vehiculos?clienteId=`— y no filtrando la lista
+     * ya cargada: el procedimiento tiene el parámetro desde el #44 y así el endpoint queda
+     * listo para el #47 y las pantallas de citas, que van a querer «los vehículos de este
+     * cliente» sin traerlos todos.
+     */
+    const [clienteFiltrado, setClienteFiltrado] = useState<number | null>(null);
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
 
     const [catalogos, setCatalogos] = useState<CatalogosDeVehiculos>(CATALOGOS_VACIOS);
@@ -97,7 +107,7 @@ const VehiculosPage = () => {
         setErrorDeCarga(null);
 
         try {
-            setVehiculos(await vehiculosService.listar());
+            setVehiculos(await vehiculosService.listar(clienteFiltrado ?? undefined));
         } catch (error) {
             setVehiculos([]);
             setErrorDeCarga(detalleDelFallo(error, MENSAJE_CARGA_FALLIDA));
@@ -117,28 +127,36 @@ const VehiculosPage = () => {
      * pedirlos sería trabajo y dos 403 posibles al aire.
      */
     const cargarCatalogos = async () => {
-        if (soloLectura) {
-            return;
-        }
-
-        try {
-            setCatalogos(await vehiculosService.listarCatalogos());
-        } catch (error) {
-            mostrarError(error, MENSAJE_CATALOGOS_FALLIDOS);
+        /*
+         * Los catálogos son sólo para el diálogo, así que en modo lectura no se piden. Los
+         * **clientes sí**, siempre: desde el #46 alimentan también el filtro del criterio 4,
+         * que un usuario de sólo lectura tiene todo el derecho de usar.
+         */
+        if (!soloLectura) {
+            try {
+                setCatalogos(await vehiculosService.listarCatalogos());
+            } catch (error) {
+                mostrarError(error, MENSAJE_CATALOGOS_FALLIDOS);
+            }
         }
 
         try {
             setClientes(await clientesService.listar());
         } catch {
-            // Sin `clientes/consultar` el desplegable queda vacío y el diálogo lo dice.
+            // Sin `clientes/consultar` los dos desplegables quedan vacíos y lo dicen.
             setClientes([]);
         }
     };
 
+    /*
+     * Recarga al cambiar el filtro por cliente: el filtrado es del servidor, así que un
+     * cliente distinto es una consulta distinta. El buscador de texto **no** está acá — ése es
+     * del cliente y no dispara nada.
+     */
     useEffect(() => {
         cargar();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [clienteFiltrado]);
 
     useEffect(() => {
         if (!permisos.cargando) {
@@ -468,7 +486,15 @@ const VehiculosPage = () => {
     const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
 
     /** Los tres estados vacíos, con el criterio que estrenó el #42. */
-    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_VEHICULOS;
+    /**
+     * Los tres estados vacíos del #42, con un matiz propio del criterio 4: **un filtro por
+     * cliente activo también cuenta como búsqueda**. Con el cliente filtrado y sin resultados,
+     * 'No hay vehículos cargados.' sería mentira —hay, pero no de ése—, así que el mensaje es
+     * el de «sin coincidencias».
+     */
+    const buscando = filtro.trim() !== '' || clienteFiltrado !== null;
+
+    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : buscando ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_VEHICULOS;
 
     const encabezado = (
         <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
@@ -476,7 +502,23 @@ const VehiculosPage = () => {
                 <h5 className="m-0">Vehículos</h5>
                 {soloLectura && !permisos.cargando && <Tag value="Solo lectura" severity="info" icon="pi pi-eye" />}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+                {/*
+                  * Criterio 4 del #46: el filtro por cliente. `showClear` es la única forma de
+                  * volver a «todos» — sin él, elegir un cliente por error deja la lista
+                  * restringida y no hay manera de salir salvo recargar la página.
+                  */}
+                <Dropdown
+                    value={clienteFiltrado}
+                    options={clientes}
+                    optionLabel="nombre"
+                    optionValue="id"
+                    filter
+                    showClear
+                    placeholder="Todos los clientes"
+                    onChange={(e) => setClienteFiltrado((e.value as number) ?? null)}
+                    className="w-full sm:w-16rem"
+                />
                 <span className="p-input-icon-left">
                     <i className="pi pi-search" />
                     <InputText value={filtro} onChange={(e) => setFiltro(e.target.value)} placeholder="Buscar..." />
@@ -536,7 +578,19 @@ const VehiculosPage = () => {
                         <Column field="marca" header="Marca" sortable style={{ width: '9rem' }} />
                         <Column field="modelo" header="Modelo" sortable style={{ width: '9rem' }} />
                         <Column field="anio" header="Año" sortable style={{ width: '6rem' }} body={(v: Vehiculo) => columnaOpcional(v.anio)} />
-                        <Column field="tipoCombustible" header="Combustible" sortable style={{ width: '9rem' }} body={(v: Vehiculo) => columnaOpcional(v.tipoCombustible)} />
+                        {/*
+                          * Criterio 1 del #46: kilometraje. Con separador de miles, porque
+                          * '84500' se lee peor que '84.500', y un guion cuando no se cargó — un
+                          * `0` diría «cero kilómetros», que es otra cosa.
+                          */}
+                        <Column
+                            field="kilometrajeActual"
+                            header="Kilometraje"
+                            sortable
+                            align="right"
+                            style={{ width: '9rem' }}
+                            body={(v: Vehiculo) => (v.kilometrajeActual === null ? <span className="text-500">—</span> : <span>{v.kilometrajeActual.toLocaleString('es-CR')}</span>)}
+                        />
                         <Column header="Estado" sortable sortField="activo" body={columnaEstado} style={{ width: '8rem' }} />
                         <Column body={columnaAcciones} style={{ width: '10rem' }} />
                     </DataTable>

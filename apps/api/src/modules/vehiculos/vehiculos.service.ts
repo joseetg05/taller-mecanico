@@ -150,11 +150,15 @@ export class VehiculosService {
     }
 
     /**
-     * La fila suelta, por el **mismo** procedimiento. El 404 lo decide acá: un `THROW`
-     * dentro de `sp_Vehiculos_Listar` rompería el listado.
+     * La fila suelta, por `sp_Vehiculos_Obtener` (criterio 6 del #46), que **delega** en
+     * `sp_Vehiculos_Listar`: una sola consulta con sus seis `JOIN`, y las dos lecturas
+     * devuelven la misma forma para que haya un solo `deFila`.
+     *
+     * El 404 lo decide acá y no el procedimiento: un `THROW` dentro de `sp_Vehiculos_Listar`
+     * rompería el listado, y el que sabe que la lectura era de una sola fila es este método.
      */
     async obtener(id: number): Promise<VehiculoRespuesta> {
-        const filas: FilaVehiculo[] = await this.ejecutar('EXEC sp_Vehiculos_Listar @0', [id]);
+        const filas: FilaVehiculo[] = await this.ejecutar('EXEC sp_Vehiculos_Obtener @0', [id]);
 
         if (filas.length === 0) {
             throw new NotFoundException(MENSAJE_VEHICULO_INEXISTENTE);
