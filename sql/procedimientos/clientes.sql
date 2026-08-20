@@ -102,3 +102,188 @@ BEGIN
     WHERE ClienteID = @ClienteID;
 END;
 GO
+
+/* ------------------------------------------------------------
+   sp_Clientes_Actualizar  (#41, criterio 6)
+   Los parámetros en NULL dejan la columna como está, para servir
+   un PATCH parcial sin releer la fila desde la API. El molde es
+   `sp_Usuarios_Actualizar`.
+
+   Los tres opcionales se distinguen entre «no vino» y «vino
+   vacío»: NULL deja la columna como está, y una cadena vacía la
+   limpia a NULL. Sin esa distinción no habría forma de borrar un
+   teléfono desde la pantalla.
+
+   `@Estado` NO es parámetro: el estado tiene un solo camino desde
+   este tiquete, `sp_Clientes_CambiarEstado`. Si viajara también
+   por acá habría dos lugares donde poner cada regla futura
+   —trampa 5— y el `PATCH` general de la API ya rechaza `activo`.
+
+   Lleva el chequeo de identificación repetida **excluyendo al
+   propio cliente**: validarlo sólo en el alta deja el agujero
+   abierto por la edición, que es lo que le pasó al correo de
+   usuarios en la #32.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Clientes_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Clientes_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_Clientes_Actualizar
+    @ClienteID      INT,
+    @TipoCliente    VARCHAR(10)  = NULL,
+    @Identificacion VARCHAR(20)  = NULL,
+    @Nombre         VARCHAR(150) = NULL,
+    @Telefono       VARCHAR(20)  = NULL,
+    @Correo         VARCHAR(100) = NULL,
+    @Direccion      VARCHAR(200) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE ClienteID = @ClienteID)
+    BEGIN
+        THROW 50303, 'El cliente no existe.', 1;
+    END
+
+    SET @TipoCliente    = NULLIF(LTRIM(RTRIM(ISNULL(@TipoCliente, ''))), '');
+    SET @Identificacion = NULLIF(LTRIM(RTRIM(ISNULL(@Identificacion, ''))), '');
+    SET @Nombre         = NULLIF(LTRIM(RTRIM(ISNULL(@Nombre, ''))), '');
+
+    IF @TipoCliente IS NOT NULL AND @TipoCliente NOT IN ('Fisico', 'Juridico')
+    BEGIN
+        THROW 50304, 'El tipo de cliente debe ser Físico o Jurídico.', 1;
+    END
+
+    IF @Identificacion IS NOT NULL AND EXISTS (
+        SELECT 1 FROM dbo.Clientes
+        WHERE LOWER(Identificacion) = LOWER(@Identificacion) AND ClienteID <> @ClienteID
+    )
+    BEGIN
+        THROW 50302, 'Ya existe un cliente con esa identificación.', 1;
+    END
+
+    UPDATE dbo.Clientes
+    SET TipoCliente    = ISNULL(@TipoCliente, TipoCliente),
+        Identificacion = ISNULL(@Identificacion, Identificacion),
+        Nombre         = ISNULL(@Nombre, Nombre),
+        Telefono       = CASE WHEN @Telefono IS NULL THEN Telefono
+                              ELSE NULLIF(LTRIM(RTRIM(@Telefono)), '') END,
+        Correo         = CASE WHEN @Correo IS NULL THEN Correo
+                              ELSE NULLIF(LTRIM(RTRIM(@Correo)), '') END,
+        Direccion      = CASE WHEN @Direccion IS NULL THEN Direccion
+                              ELSE NULLIF(LTRIM(RTRIM(@Direccion)), '') END
+    WHERE ClienteID = @ClienteID;
+
+    SELECT ClienteID, TipoCliente, Identificacion, Nombre, Telefono, Correo, Direccion, Estado, FechaRegistro
+    FROM dbo.Clientes
+    WHERE ClienteID = @ClienteID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Clientes_CambiarEstado  (#41, criterio 6)
+   Sólo `Estado`, sin tocar el resto de la fila. Es su propio
+   procedimiento —y no un `sp_Clientes_Actualizar` con un solo
+   parámetro— por la misma razón que `sp_Roles_CambiarEstado`: es
+   la operación que expone la grilla, y así el endpoint de
+   desactivar no puede cambiarle de paso la identificación al
+   cliente.
+
+   Desactivar **no borra nada**: los vehículos, órdenes y facturas
+   del cliente siguen existiendo y visibles (#43). Lo único que
+   cambia es que no se lo ofrece para operaciones nuevas.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Clientes_CambiarEstado', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Clientes_CambiarEstado;
+GO
+
+CREATE PROCEDURE dbo.sp_Clientes_CambiarEstado
+    @ClienteID INT,
+    @Estado    BIT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE ClienteID = @ClienteID)
+    BEGIN
+        THROW 50303, 'El cliente no existe.', 1;
+    END
+
+    UPDATE dbo.Clientes
+    SET Estado = ISNULL(@Estado, Estado)
+    WHERE ClienteID = @ClienteID;
+
+    SELECT ClienteID, TipoCliente, Identificacion, Nombre, Telefono, Correo, Direccion, Estado, FechaRegistro
+    FROM dbo.Clientes
+    WHERE ClienteID = @ClienteID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Clientes_Eliminar  (#41, criterio 4)
+   El tiquete no nombra este procedimiento, pero hace falta: el
+   criterio 4 restringe un borrado que tiene que existir para
+   poder restringirse.
+
+   **Cuenta en las SIETE tablas que referencian a `Clientes`**, no
+   en las tres que nombra el criterio. Medido sobre el schema:
+
+     Vehiculos    OrdenesTrabajo   Facturas    Ventas
+     Citas        Recepciones      Cotizacion
+
+   El criterio habla de «vehículos, órdenes o facturas», pero la
+   llave foránea rechaza el DELETE por cualquiera de las siete: si
+   el procedimiento contara sólo tres, un cliente con una cita o
+   una cotización fallaría con un error de FK crudo (547) en vez
+   del mensaje del criterio.
+
+   El mensaje cumple el literal del criterio **y** agrega el
+   detalle de qué hay asociado, como hizo `sp_Roles_Eliminar` en
+   la #36: 'No se puede eliminar: el cliente tiene información
+   asociada.' es lo que el criterio pide, y saber que son 2
+   vehículos y 1 factura es lo que le sirve a quien lo lee. El
+   literal va primero y completo, así que quien busque el texto
+   exacto lo encuentra.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Clientes_Eliminar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Clientes_Eliminar;
+GO
+
+CREATE PROCEDURE dbo.sp_Clientes_Eliminar
+    @ClienteID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE ClienteID = @ClienteID)
+    BEGIN
+        THROW 50303, 'El cliente no existe.', 1;
+    END
+
+    DECLARE @Asociaciones TABLE (Etiqueta VARCHAR(30) NOT NULL, Cantidad INT NOT NULL);
+
+    INSERT INTO @Asociaciones (Etiqueta, Cantidad)
+    SELECT 'vehículo(s)',    (SELECT COUNT(*) FROM dbo.Vehiculos      WHERE ClienteID = @ClienteID)
+    UNION ALL SELECT 'orden(es) de trabajo', (SELECT COUNT(*) FROM dbo.OrdenesTrabajo WHERE ClienteID = @ClienteID)
+    UNION ALL SELECT 'factura(s)',   (SELECT COUNT(*) FROM dbo.Facturas       WHERE ClienteID = @ClienteID)
+    UNION ALL SELECT 'venta(s)',     (SELECT COUNT(*) FROM dbo.Ventas         WHERE ClienteID = @ClienteID)
+    UNION ALL SELECT 'cita(s)',      (SELECT COUNT(*) FROM dbo.Citas          WHERE ClienteID = @ClienteID)
+    UNION ALL SELECT 'recepción(es)',(SELECT COUNT(*) FROM dbo.Recepciones    WHERE ClienteID = @ClienteID)
+    UNION ALL SELECT 'cotización(es)',(SELECT COUNT(*) FROM dbo.Cotizacion    WHERE ClienteID = @ClienteID);
+
+    DECLARE @Detalle VARCHAR(400) =
+        (SELECT STRING_AGG(CONCAT(Cantidad, ' ', Etiqueta), ', ')
+         FROM @Asociaciones
+         WHERE Cantidad > 0);
+
+    IF @Detalle IS NOT NULL
+    BEGIN
+        DECLARE @MensajeEnUso VARCHAR(500) =
+            CONCAT('No se puede eliminar: el cliente tiene información asociada. Tiene ', @Detalle, '.');
+
+        THROW 50305, @MensajeEnUso, 1;
+    END
+
+    DELETE FROM dbo.Clientes WHERE ClienteID = @ClienteID;
+END;
+GO

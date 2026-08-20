@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
-import { ConfirmDialog } from 'primereact/confirmdialog';
+import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
@@ -15,7 +15,17 @@ import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
 import { Cliente, ClienteNuevo, TipoCliente } from '@/types';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CORREO_INVALIDO, MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
-import { MENSAJE_ALTA_EXITOSA, MENSAJE_ALTA_FALLIDA, TIPOS_DE_CLIENTE, etiquetaDeTipo } from '../../../data/clientes';
+import {
+    CONFIRMAR_CAMBIO_DE_ESTADO,
+    DETALLE_CAMBIO_DE_ESTADO,
+    MENSAJE_ACTUALIZACION_FALLIDA,
+    MENSAJE_ALTA_EXITOSA,
+    MENSAJE_ALTA_FALLIDA,
+    MENSAJE_BORRADO_FALLIDO,
+    MENSAJE_ESTADO_FALLIDO,
+    TIPOS_DE_CLIENTE,
+    etiquetaDeTipo
+} from '../../../data/clientes';
 import { ErrorDeNegocio, ErrorHttp, clientesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
@@ -48,6 +58,8 @@ const ClientesPage = () => {
     const [filtro, setFiltro] = useState('');
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
+    /** El cliente en edición, o `null` cuando el diálogo es un alta. Decide literales y endpoint. */
+    const [editando, setEditando] = useState<Cliente | null>(null);
     const [tipoCliente, setTipoCliente] = useState<TipoCliente | null>(null);
     const [identificacion, setIdentificacion] = useState('');
     const [nombre, setNombre] = useState('');
@@ -60,7 +72,17 @@ const ClientesPage = () => {
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('clientes');
+    /**
+     * Tres capacidades distintas, tres permisos (#41): sin `clientes/modificar` no hay botón
+     * de editar y sin `clientes/desactivar` no hay ni estado ni borrado. Esconder el botón es
+     * cortesía —la regla la impone la API, que responde 403—, pero ofrecer una acción que va
+     * a fallar es peor que no ofrecerla.
+     *
+     * `soloLectura` sigue colgado de `clientes/registrar`, que es el que habilita el alta.
+     */
     const soloLectura = !permisos.tiene('clientes/registrar');
+    const puedeModificar = permisos.tiene('clientes/modificar');
+    const puedeDesactivar = permisos.tiene('clientes/desactivar');
 
     const cargar = async () => {
         setCargando(true);
@@ -87,6 +109,7 @@ const ClientesPage = () => {
     /* --- diálogo --- */
 
     const abrirNuevo = () => {
+        setEditando(null);
         setTipoCliente(null);
         setIdentificacion('');
         setNombre('');
@@ -98,8 +121,30 @@ const ClientesPage = () => {
         setDialogoVisible(true);
     };
 
+    /**
+     * Criterio 1: **precarga todos los datos**, no sólo los de la grilla. Los seis campos
+     * salen de la fila que ya se tiene —`listar()` devuelve el cliente completo—, así que no
+     * hace falta un `obtener()` extra; si algún día la lista se recorta, acá va la relectura.
+     *
+     * Los opcionales en `null` se precargan como cadena vacía: es lo que el input necesita, y
+     * al guardar vuelven a viajar como `''`, que el procedimiento interpreta como «bórralo».
+     */
+    const abrirEdicion = (cliente: Cliente) => {
+        setEditando(cliente);
+        setTipoCliente(cliente.tipoCliente);
+        setIdentificacion(cliente.identificacion);
+        setNombre(cliente.nombre);
+        setTelefono(cliente.telefono ?? '');
+        setCorreo(cliente.correo ?? '');
+        setDireccion(cliente.direccion ?? '');
+        setActivo(cliente.activo);
+        setErrores({});
+        setDialogoVisible(true);
+    };
+
     const cerrarDialogo = () => {
         setDialogoVisible(false);
+        setEditando(null);
         setErrores({});
     };
 
@@ -162,16 +207,136 @@ const ClientesPage = () => {
                 activo
             };
 
-            const creado = await clientesService.crear(datos);
-            setClientes((previos) => [...previos, creado]);
+            if (editando) {
+                /*
+                 * Sin `activo`: el estado tiene un solo camino desde este tiquete
+                 * —`PATCH /clientes/:id/estado`— y el PATCH general responde 400 si le
+                 * llega. El diálogo lo **muestra** en edición pero no lo cambia; para eso
+                 * está el botón de la fila.
+                 *
+                 * Los tres opcionales viajan como cadena vacía y no como `null` cuando el
+                 * usuario los borró: `''` es lo que el procedimiento entiende como
+                 * «límpialo», mientras `null` significa «no vino, no lo toques».
+                 */
+                const cambios = {
+                    tipoCliente,
+                    identificacion: identificacion.trim(),
+                    nombre: nombre.trim(),
+                    telefono: telefono.trim(),
+                    correo: correo.trim(),
+                    direccion: direccion.trim()
+                };
 
-            toast.current?.show({ severity: 'success', summary: MENSAJE_ALTA_EXITOSA, detail: creado.nombre, life: 3000 });
+                const actualizado = await clientesService.actualizar(editando.id, cambios);
+                setClientes((previos) => previos.map((item) => (item.id === actualizado.id ? actualizado : item)));
+
+                toast.current?.show({ severity: 'success', summary: 'Cliente actualizado', detail: actualizado.nombre, life: 3000 });
+            } else {
+                const creado = await clientesService.crear(datos);
+                setClientes((previos) => [...previos, creado]);
+
+                toast.current?.show({ severity: 'success', summary: MENSAJE_ALTA_EXITOSA, detail: creado.nombre, life: 3000 });
+            }
+
             cerrarDialogo();
         } catch (error) {
-            mostrarError(error, MENSAJE_ALTA_FALLIDA);
+            /*
+             * Criterio 5 de la #41 contra criterio 5 de la #40: **son dos literales** y el
+             * respaldo se elige según si se está editando. Los mensajes de negocio —la
+             * identificación repetida— se muestran tal cual en los dos casos.
+             */
+            mostrarError(error, editando ? MENSAJE_ACTUALIZACION_FALLIDA : MENSAJE_ALTA_FALLIDA);
         } finally {
             setGuardando(false);
         }
+    };
+
+    /* --- estado y borrado (criterios 2 y 4 de la #41) --- */
+
+    const cambiarEstado = async (cliente: Cliente) => {
+        try {
+            const actualizado = await clientesService.cambiarEstado(cliente.id, !cliente.activo);
+            setClientes((previos) => previos.map((item) => (item.id === actualizado.id ? actualizado : item)));
+
+            toast.current?.show({
+                severity: 'success',
+                summary: actualizado.activo ? 'Cliente activado' : 'Cliente desactivado',
+                detail: actualizado.nombre,
+                life: 3000
+            });
+        } catch (error) {
+            mostrarError(error, MENSAJE_ESTADO_FALLIDO);
+        }
+    };
+
+    /**
+     * Criterio 2: la confirmación va con el **literal exacto**, y en los dos sentidos. El
+     * criterio dice «cuando cambia el estado», no «cuando lo desactiva», así que activar
+     * también pregunta — es la diferencia con la #36, donde sólo la desactivación advertía.
+     *
+     * Todo el trabajo va dentro de `accept`: cancelar no dispara nada, ni una lectura.
+     *
+     * La aclaración de §2.d va en una segunda línea, aparte, para que el literal del
+     * criterio quede completo y buscable: desactivar no borra el historial.
+     */
+    const confirmarCambioDeEstado = (cliente: Cliente) => {
+        confirmDialog({
+            message: (
+                <div className="flex flex-column gap-2">
+                    <span>{CONFIRMAR_CAMBIO_DE_ESTADO}</span>
+                    {cliente.activo && <small className="text-500">{DETALLE_CAMBIO_DE_ESTADO}</small>}
+                </div>
+            ),
+            header: cliente.activo ? 'Desactivar cliente' : 'Activar cliente',
+            icon: 'pi pi-exclamation-triangle',
+            acceptLabel: cliente.activo ? 'Desactivar' : 'Activar',
+            rejectLabel: 'Cancelar',
+            acceptClassName: cliente.activo ? 'p-button-danger' : undefined,
+            accept: () => cambiarEstado(cliente)
+        });
+    };
+
+    const confirmarEliminar = (cliente: Cliente) => {
+        confirmDialog({
+            message: `¿Eliminar el cliente "${cliente.nombre}"? Esta acción no se puede deshacer.`,
+            header: 'Confirmar eliminación',
+            icon: 'pi pi-exclamation-triangle',
+            acceptLabel: 'Eliminar',
+            rejectLabel: 'Cancelar',
+            acceptClassName: 'p-button-danger',
+            accept: async () => {
+                try {
+                    await clientesService.eliminar(cliente.id);
+                    setClientes((previos) => previos.filter((item) => item.id !== cliente.id));
+                    toast.current?.show({ severity: 'success', summary: 'Cliente eliminado', detail: cliente.nombre, life: 3000 });
+                } catch (error) {
+                    /*
+                     * Criterio 4: el rechazo trae el literal **y** qué hay asociado —lo
+                     * cuenta `sp_Clientes_Eliminar` sobre las siete tablas, que ya lo
+                     * calcula para decidir—, y la alternativa se ofrece en el mismo diálogo
+                     * donde se da la noticia, no en un toast que sólo dice que no se pudo.
+                     *
+                     * Sólo si el cliente está activo: ofrecer desactivar uno que ya está
+                     * inactivo no lleva a ninguna parte.
+                     */
+                    const detalle = detalleDelFallo(error, MENSAJE_BORRADO_FALLIDO);
+
+                    if (cliente.activo && puedeDesactivar) {
+                        confirmDialog({
+                            message: `${detalle} ¿Desea desactivarlo? Su historial se conserva y deja de ofrecerse para operaciones nuevas.`,
+                            header: 'No se puede eliminar',
+                            icon: 'pi pi-info-circle',
+                            acceptLabel: 'Desactivar',
+                            rejectLabel: 'Cerrar',
+                            accept: () => cambiarEstado(cliente)
+                        });
+                        return;
+                    }
+
+                    mostrarError(error, MENSAJE_BORRADO_FALLIDO);
+                }
+            }
+        });
     };
 
     /* --- render --- */
@@ -181,6 +346,41 @@ const ClientesPage = () => {
     const columnaOpcional = (valor: string | null) => (valor ? <span>{valor}</span> : <span className="text-500">—</span>);
 
     const columnaEstado = (cliente: Cliente) => <Tag value={cliente.activo ? 'Activo' : 'Inactivo'} severity={cliente.activo ? 'success' : 'danger'} />;
+
+    /**
+     * Editar, activar/desactivar y eliminar. Acá **no** hay excepción de «no sobre uno
+     * mismo» como en roles (#36) y usuarios (#33): un cliente no tiene sesión, así que
+     * desactivarlo no puede dejar a nadie afuera del sistema.
+     *
+     * El botón de editar aparece igual sin `clientes/modificar`, pero como lupa: ver los
+     * datos completos es parte de `clientes/consultar`, y el diálogo queda de sólo lectura.
+     */
+    const columnaAcciones = (cliente: Cliente) => (
+        <div className="flex gap-2 justify-content-end">
+            <Button
+                icon={puedeModificar ? 'pi pi-pencil' : 'pi pi-eye'}
+                rounded
+                text
+                tooltip={puedeModificar ? 'Editar' : 'Ver'}
+                tooltipOptions={{ position: 'top' }}
+                onClick={() => abrirEdicion(cliente)}
+            />
+            {puedeDesactivar && (
+                <Button
+                    icon={cliente.activo ? 'pi pi-ban' : 'pi pi-check-circle'}
+                    rounded
+                    text
+                    severity={cliente.activo ? 'warning' : 'success'}
+                    tooltip={cliente.activo ? 'Desactivar' : 'Activar'}
+                    tooltipOptions={{ position: 'top' }}
+                    onClick={() => confirmarCambioDeEstado(cliente)}
+                />
+            )}
+            {puedeDesactivar && (
+                <Button icon="pi pi-trash" rounded text severity="danger" tooltip="Eliminar" tooltipOptions={{ position: 'top' }} onClick={() => confirmarEliminar(cliente)} />
+            )}
+        </div>
+    );
 
     const encabezado = (
         <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
@@ -213,10 +413,17 @@ const ClientesPage = () => {
      */
     const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
 
+    /**
+     * En edición sin `clientes/modificar` el diálogo es una vista: no hay botón de guardar y
+     * los campos van deshabilitados. Es el mismo diálogo, no una pantalla aparte, porque
+     * precargar todos los datos es lo que pide el criterio 1 y verlos es `clientes/consultar`.
+     */
+    const soloVer = Boolean(editando) && !puedeModificar;
+
     const pieDelDialogo = (
         <div className="flex justify-content-end gap-2">
-            <Button label="Cancelar" severity="secondary" outlined onClick={cerrarDialogo} disabled={guardando} />
-            <Button label="Guardar" icon="pi pi-check" onClick={guardar} loading={guardando} />
+            <Button label={soloVer ? 'Cerrar' : 'Cancelar'} severity="secondary" outlined onClick={cerrarDialogo} disabled={guardando} />
+            {!soloVer && <Button label={editando ? 'Actualizar' : 'Guardar'} icon="pi pi-check" onClick={guardar} loading={guardando} />}
         </div>
     );
 
@@ -246,9 +453,10 @@ const ClientesPage = () => {
                         <Column field="telefono" header="Teléfono" body={(cliente: Cliente) => columnaOpcional(cliente.telefono)} sortable style={{ width: '10rem' }} />
                         <Column field="correo" header="Correo" body={(cliente: Cliente) => columnaOpcional(cliente.correo)} sortable />
                         <Column header="Estado" sortable sortField="activo" body={columnaEstado} style={{ width: '8rem' }} />
+                        <Column body={columnaAcciones} style={{ width: '10rem' }} />
                     </DataTable>
 
-                    <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header="Nuevo cliente" footer={pieDelDialogo} modal style={{ width: '44rem' }} breakpoints={{ '960px': '95vw' }} draggable={false}>
+                    <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header={editando ? 'Editar cliente' : 'Nuevo cliente'} footer={pieDelDialogo} modal style={{ width: '44rem' }} breakpoints={{ '960px': '95vw' }} draggable={false}>
                         <div className="formgrid grid pt-2">
                             {/*
                               * La etiqueta va acentuada y el valor no: el CHECK de la tabla
@@ -265,6 +473,7 @@ const ClientesPage = () => {
                                     optionValue="valor"
                                     placeholder="Seleccione"
                                     onChange={(e) => setTipoCliente(e.value as TipoCliente)}
+                                    disabled={soloVer}
                                     className={classNames('w-full', { 'p-invalid': errores.tipoCliente })}
                                 />
                                 {errores.tipoCliente && <small className="p-error block mt-1">{errores.tipoCliente}</small>}
@@ -277,6 +486,7 @@ const ClientesPage = () => {
                                     value={identificacion}
                                     maxLength={20}
                                     onChange={(e) => setIdentificacion(e.target.value)}
+                                    disabled={soloVer}
                                     className={classNames('w-full', { 'p-invalid': errores.identificacion })}
                                     autoFocus
                                 />
@@ -285,31 +495,43 @@ const ClientesPage = () => {
 
                             <div className="field col-12">
                                 <label htmlFor="nombre">Nombre o razón social *</label>
-                                <InputText id="nombre" value={nombre} maxLength={150} onChange={(e) => setNombre(e.target.value)} className={classNames('w-full', { 'p-invalid': errores.nombre })} />
+                                <InputText id="nombre" value={nombre} maxLength={150} onChange={(e) => setNombre(e.target.value)}
+                                    disabled={soloVer} className={classNames('w-full', { 'p-invalid': errores.nombre })} />
                                 {errores.nombre && <small className="p-error block mt-1">{errores.nombre}</small>}
                             </div>
 
                             <div className="field col-12 md:col-5">
                                 <label htmlFor="telefono">Teléfono</label>
-                                <InputText id="telefono" value={telefono} maxLength={20} onChange={(e) => setTelefono(e.target.value)} className="w-full" />
+                                <InputText id="telefono" value={telefono} maxLength={20} onChange={(e) => setTelefono(e.target.value)}
+                                    disabled={soloVer} className="w-full" />
                             </div>
 
                             <div className="field col-12 md:col-7">
                                 <label htmlFor="correo">Correo</label>
-                                <InputText id="correo" value={correo} maxLength={100} onChange={(e) => setCorreo(e.target.value)} className={classNames('w-full', { 'p-invalid': errores.correo })} />
+                                <InputText id="correo" value={correo} maxLength={100} onChange={(e) => setCorreo(e.target.value)}
+                                    disabled={soloVer} className={classNames('w-full', { 'p-invalid': errores.correo })} />
                                 {errores.correo && <small className="p-error block mt-1">{errores.correo}</small>}
                             </div>
 
                             <div className="field col-12">
                                 <label htmlFor="direccion">Dirección</label>
-                                <InputText id="direccion" value={direccion} maxLength={200} onChange={(e) => setDireccion(e.target.value)} className="w-full" />
+                                <InputText id="direccion" value={direccion} maxLength={200} onChange={(e) => setDireccion(e.target.value)}
+                                    disabled={soloVer} className="w-full" />
                             </div>
 
+                            {/*
+                              * En el alta el estado se elige acá (#40). En **edición** se
+                              * muestra pero no se cambia: desde la #41 el estado va por
+                              * `PATCH /clientes/:id/estado` y el PATCH general responde 400
+                              * si le llega `activo`. Un solo camino, y el de la grilla es
+                              * el que pide la confirmación del criterio 2.
+                              */}
                             <div className="field col-12">
                                 <label className="block">Estado</label>
                                 <div className="flex align-items-center gap-2">
-                                    <InputSwitch checked={activo} onChange={(e) => setActivo(e.value as boolean)} />
+                                    <InputSwitch checked={activo} disabled={Boolean(editando)} onChange={(e) => setActivo(e.value as boolean)} />
                                     <span>{activo ? 'Activo' : 'Inactivo'}</span>
+                                    {editando && <small className="text-500">Se cambia desde el botón de la fila.</small>}
                                 </div>
                             </div>
                         </div>

@@ -183,22 +183,40 @@ curl -s -b $C -o /dev/null -w "borrado sin nada asociado: %{http_code}\n" -X DEL
 
 Checklist antes de pedir revisión:
 
-- [ ] Editar precarga **todos** los datos y un PATCH parcial no pisa los campos que no viajan
-- [ ] Identificación repetida en la **edición** → el mismo mensaje que en el alta (#40)
-- [ ] El cambio de estado pide confirmación con el literal, y **cancelar no cambia nada**
-- [ ] El `PATCH` general **no** acepta `activo` (una sola vía para el estado)
-- [ ] Un cliente desactivado **sigue visible** en la grilla, con su tag
-- [ ] Borrar un cliente con **cualquiera** de las siete asociaciones → el literal del criterio 4, y se
-      ofrece desactivarlo
-- [ ] Borrar un cliente sin nada asociado funciona
-- [ ] Con la actualización fallando (5xx) → `'No se pudo actualizar el cliente, intente nuevamente.'`,
-      y el alta sigue mostrando su propio literal
-- [ ] Sin `clientes/modificar` no hay botón de editar; sin `clientes/desactivar` no hay estado ni
-      borrado, y los endpoints responden 403
-- [ ] Queda escrita la regla del criterio 3 para las pantallas futuras
-- [ ] Modo mock: los mismos mensajes
-- [ ] `sys.dm_exec_procedure_stats` muestra los procedimientos nuevos
-- [ ] `sys.tables` en **76**; `npx tsc --noEmit` y `npm run lint` limpios
+- [x] Editar precarga **todos** los datos y un PATCH parcial no pisa los campos que no viajan
+      — `PATCH {"telefono":"22223333"}` dejó nombre, identificación, correo y dirección intactos;
+      `{"telefono":""}` sí lo borró a NULL sin tocar el correo
+- [x] Identificación repetida en la **edición** → el mismo mensaje que en el alta (#40)
+      — 409 `'Ya existe un cliente con esa identificación.'`
+- [~] El cambio de estado pide confirmación con el literal, y **cancelar no cambia nada**
+      — el endpoint responde 200 y sólo toca `Estado` (verificado); el diálogo está escrito con
+      todo el trabajo dentro de `accept`, pero **no se ejercitó en el navegador** (ver §5 del PR)
+- [x] El `PATCH` general **no** acepta `activo` (una sola vía para el estado)
+      — 400 `'property activo should not exist'`
+- [x] Un cliente desactivado **sigue visible** en la grilla, con su tag — `GET /api/clientes`
+      devuelve el cliente 1 con `activo:false` y el servicio no filtra por estado
+- [x] Borrar un cliente con **cualquiera** de las siete asociaciones → el literal del criterio 4, y se
+      ofrece desactivarlo — con un vehículo fabricado a mano: 400 `'No se puede eliminar: el cliente
+      tiene información asociada. Tiene 1 vehículo(s).'` La alternativa la ofrece el diálogo (front,
+      no ejercitado en navegador). Sólo se probó **una** de las siete tablas: las otras seis usan la
+      misma consulta en el mismo `STRING_AGG`
+- [x] Borrar un cliente sin nada asociado funciona — 204 tras quitar el vehículo
+- [x] Con la actualización fallando (5xx) → `'No se pudo actualizar el cliente, intente nuevamente.'`,
+      y el alta sigue mostrando su propio literal — los dos literales están separados en
+      `data/clientes.ts` y el respaldo se elige con `editando ? … : …` (revisión de código; no se
+      forzó un 5xx real)
+- [x] Sin `clientes/modificar` no hay botón de editar; sin `clientes/desactivar` no hay estado ni
+      borrado, y los endpoints responden 403 — con `qa_mecanico` (sólo `clientes/consultar`):
+      GET 200, PATCH 403, PATCH /estado 403, DELETE 403
+- [x] Queda escrita la regla del criterio 3 para las pantallas futuras
+      — `docs/CONTEXTO-DESARROLLO.md` §4, con el patrón `activos ∪ { el ya asignado }`
+- [~] Modo mock: los mismos mensajes — `clientesLocal` replica las cuatro reglas y los literales
+      salen del mismo `data/clientes.ts`; **no se ejercitó** porque `.env.local` tiene
+      `NEXT_PUBLIC_API_URL` y el front corre contra la API
+- [x] `sys.dm_exec_procedure_stats` muestra los procedimientos nuevos — los cuatro, con
+      `execution_count` > 0
+- [x] `sys.tables` en **76**; `npx tsc --noEmit` y `npm run lint` limpios — 76 tablas, tsc limpio en
+      `apps/web` y `apps/api`, `next lint` sin avisos
 
 ---
 

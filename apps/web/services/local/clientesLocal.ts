@@ -1,7 +1,7 @@
 import { Cliente, ClienteNuevo } from '@/types';
 import { ClientesService, ErrorDeNegocio } from '../contratos';
 import { demora, escribirClientes, leerClientes, siguienteId } from './almacen';
-import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CLIENTE_INEXISTENTE, MENSAJE_IDENTIFICACION_REPETIDA, TIPOS_DE_CLIENTE } from '../../data/clientes';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CLIENTE_CON_INFORMACION, MENSAJE_CLIENTE_INEXISTENTE, MENSAJE_IDENTIFICACION_REPETIDA, TIPOS_DE_CLIENTE } from '../../data/clientes';
 
 const normalizar = (texto: string) => texto.trim().toLowerCase();
 
@@ -72,8 +72,104 @@ export const clientesLocal: ClientesService = {
         escribirClientes([...clientes, nuevo]);
 
         return demora(nuevo);
+    },
+
+    /**
+     * Criterio 1 de la #41, con las mismas reglas que `sp_Clientes_Actualizar`: lo que no
+     * viaja no se toca (`undefined` conserva la columna) y una cadena vacía **borra** el
+     * dato opcional, que es la única forma de quitarle el teléfono a un cliente que ya lo
+     * tenía.
+     *
+     * La identificación repetida se valida también acá —excluyendo al propio cliente—, o
+     * el mock queda más permisivo que la API y el agujero que la #40 cerró en el alta
+     * sigue abierto por la edición.
+     *
+     * `activo` no es parte de `cambios`: el estado va por `cambiarEstado`.
+     */
+    async actualizar(id, cambios) {
+        const clientes = leerClientes();
+        const actual = clientes.find((cliente) => cliente.id === id);
+
+        if (!actual) {
+            throw clienteInexistente();
+        }
+
+        const fusionado: Cliente = {
+            ...actual,
+            tipoCliente: cambios.tipoCliente ?? actual.tipoCliente,
+            identificacion: cambios.identificacion?.trim() ?? actual.identificacion,
+            nombre: cambios.nombre?.trim() ?? actual.nombre,
+            telefono: cambios.telefono === undefined ? actual.telefono : opcional(cambios.telefono),
+            correo: cambios.correo === undefined ? actual.correo : opcional(cambios.correo),
+            direccion: cambios.direccion === undefined ? actual.direccion : opcional(cambios.direccion)
+        };
+
+        validarObligatorios(fusionado);
+        validarIdentificacionLibre(clientes, fusionado.identificacion, id);
+
+        escribirClientes(clientes.map((cliente) => (cliente.id === id ? fusionado : cliente)));
+
+        return demora(fusionado);
+    },
+
+    /**
+     * Criterio 2 de la #41. Sólo el estado, igual que `sp_Clientes_CambiarEstado`: acá no
+     * hay regla de «no sobre uno mismo» —un cliente no tiene sesión—, así que el único
+     * rechazo posible es que no exista.
+     */
+    async cambiarEstado(id, activo) {
+        const clientes = leerClientes();
+        const actual = clientes.find((cliente) => cliente.id === id);
+
+        if (!actual) {
+            throw clienteInexistente();
+        }
+
+        const cambiado: Cliente = { ...actual, activo };
+
+        escribirClientes(clientes.map((cliente) => (cliente.id === id ? cambiado : cliente)));
+
+        return demora(cambiado);
+    },
+
+    /**
+     * Criterio 4 de la #41: el borrado se rechaza cuando el cliente tiene información
+     * asociada. Contra la API eso lo cuenta `sp_Clientes_Eliminar` sobre las siete tablas
+     * que referencian a `Clientes`; en `localStorage` esas siete tablas no existen todavía
+     * —vehículos es la #44—, así que la regla se simula con la semilla (§4.c del
+     * documento) y **el mock no es más permisivo**: los clientes sembrados se comportan
+     * como los que tienen historial, y los que se crean desde la pantalla se pueden
+     * borrar.
+     *
+     * Cuando exista el módulo de vehículos, esta función pasa a contar sobre su almacén.
+     */
+    async eliminar(id) {
+        const clientes = leerClientes();
+        const actual = clientes.find((cliente) => cliente.id === id);
+
+        if (!actual) {
+            throw clienteInexistente();
+        }
+
+        if (tieneInformacionAsociada(id)) {
+            throw new ErrorDeNegocio(MENSAJE_CLIENTE_CON_INFORMACION);
+        }
+
+        escribirClientes(clientes.filter((cliente) => cliente.id !== id));
+
+        await demora(undefined);
     }
 };
+
+/**
+ * Los clientes de la semilla, que son los que en la base tendrían vehículos, órdenes o
+ * facturas. Es la sustitución honesta de las siete consultas del procedimiento mientras
+ * los módulos que las llenan no existen: lo importante del criterio 4 es que el rechazo se
+ * vea y que la pantalla ofrezca desactivar, y con esto se ve.
+ */
+const IDS_CON_HISTORIAL_SEMBRADO = [1, 2, 3];
+
+const tieneInformacionAsociada = (id: number): boolean => IDS_CON_HISTORIAL_SEMBRADO.includes(id);
 
 /** El 50303 del procedimiento, para que la edición y el estado (#41) lo compartan. */
 export const clienteInexistente = () => new ErrorDeNegocio(MENSAJE_CLIENTE_INEXISTENTE);

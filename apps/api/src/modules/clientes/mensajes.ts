@@ -25,3 +25,20 @@ export const MENSAJE_TIPO_INVALIDO = 'El tipo de cliente debe ser Físico o Jur�
 
 /** El 50303: el que produce el 404 del que dependen la edición, el estado y el historial. */
 export const MENSAJE_CLIENTE_INEXISTENTE = 'El cliente no existe.';
+
+/**
+ * Criterio 5 de la #41. **No es el literal del alta** (#40): son dos textos, uno para
+ * 'guardar' y otro para 'actualizar', y el criterio de cada tiquete pide el suyo.
+ */
+export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar el cliente, intente nuevamente.';
+
+/**
+ * Criterio 4 de la #41, y respaldo del 50305 si el procedimiento no devolviera su
+ * mensaje. El que se muestra es el del SP, que además del literal trae **qué** hay
+ * asociado —'… Tiene 2 vehículo(s), 1 factura(s).'—, igual que la #36 hizo con los roles.
+ *
+ * El conteo va sobre las **siete** tablas que referencian a `Clientes` y no sobre las tres
+ * que nombra el criterio: la llave foránea rechaza el DELETE por cualquiera de las siete,
+ * así que contar tres dejaría pasar una cita o una cotización al error crudo 547.
+ */
+export const MENSAJE_CLIENTE_CON_INFORMACION = 'No se puede eliminar: el cliente tiene información asociada.';

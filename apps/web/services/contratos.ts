@@ -80,9 +80,29 @@ export interface PermisosService {
  * general responde 400 si le llega `activo`.
  */
 export interface ClientesService {
+    /**
+     * La lista completa, **sin filtrar por estado**: un cliente inactivo sigue visible con
+     * su tag, porque desactivar no es borrar y su historial se conserva (criterio 3 de la
+     * #41). Los selectores de cliente de las pantallas futuras —citas, recepciones, ventas
+     * y facturas— son los que deben ofrecer sólo activos; ver `docs/CONTEXTO-DESARROLLO.md`.
+     */
     listar(): Promise<Cliente[]>;
     obtener(id: number): Promise<Cliente | null>;
     crear(datos: ClienteNuevo): Promise<Cliente>;
+    /**
+     * Los datos del cliente (#41, criterio 1). **No** el estado: `activo` queda fuera del
+     * tipo porque la API lo pasó a `PATCH /clientes/:id/estado` y el PATCH general responde
+     * 400 si le llega. Es `Partial`: lo que no viaja no se toca.
+     */
+    actualizar(id: number, cambios: Partial<Omit<ClienteNuevo, 'activo'>>): Promise<Cliente>;
+    /** Activar o desactivar (#41, criterio 2). La pantalla confirma antes de llamar. */
+    cambiarEstado(id: number, activo: boolean): Promise<Cliente>;
+    /**
+     * Borrado físico (#41, criterio 4). Lanza `ErrorDeNegocio` con el literal del criterio
+     * cuando el cliente tiene información asociada en cualquiera de las siete tablas que
+     * lo referencian.
+     */
+    eliminar(id: number): Promise<void>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */
