@@ -2,7 +2,7 @@ import { Diagnostico, DiagnosticoNuevo, EventoDeDiagnostico } from '@/types';
 import { DiagnosticosService, ErrorDeNegocio } from '../contratos';
 import { demora } from './almacen';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
-import { ESTADO_INICIAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_DIAGNOSTICO_INEXISTENTE, MENSAJE_NO_MODIFICABLE, esEditable, transicionesDe } from '../../data/diagnosticos';
+import { ESTADO_INICIAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_DIAGNOSTICO_INEXISTENTE, MENSAJE_NO_MODIFICABLE, MENSAJE_SOLO_FINALIZADO, esAprobable, esEditable, transicionesDe } from '../../data/diagnosticos';
 import { almacenDeRecepciones } from './recepcionesLocal';
 
 /**
@@ -268,6 +268,34 @@ export const diagnosticosLocal: DiagnosticosService = {
         registrar(id, 'Cambio de estado de diagnóstico', `Diagnóstico de ${cambiado.codigoRecepcion}: ${actual.estado} -> ${cambiado.estado}`);
 
         return demora(cambiado);
+    },
+
+    /**
+     * Aprobación (#57). Replica la regla del criterio 3 —sólo desde `'Finalizado'`, con el literal
+     * exacto— y registra el evento.
+     *
+     * **Lo que el mock no puede replicar** es la atomicidad: contra la API el cambio de estado y el
+     * registro en `Bitacoras` van en la **misma transacción** con `registrarObligatorio`, porque el
+     * «quién aprobó» sólo existe ahí. En memoria no hay transacción que emular.
+     */
+    async aprobar(id) {
+        const actual = diagnosticos.find((item) => item.id === id);
+
+        if (!actual) {
+            throw diagnosticoInexistente();
+        }
+
+        if (!esAprobable(actual.estado)) {
+            throw new ErrorDeNegocio(MENSAJE_SOLO_FINALIZADO);
+        }
+
+        const estadoAprobado = CATALOGOS_DE_DIAGNOSTICOS.estados.find((estado) => estado.nombre === 'Aprobado');
+        const aprobado: Diagnostico = { ...actual, estadoDiagnosticoId: estadoAprobado?.id ?? actual.estadoDiagnosticoId, estado: 'Aprobado' };
+
+        diagnosticos = diagnosticos.map((item) => (item.id === id ? aprobado : item));
+        registrar(id, 'Aprobación de diagnóstico', `Diagnóstico de ${aprobado.codigoRecepcion} aprobado.`);
+
+        return demora(aprobado);
     },
 
     async listarHistorial(id) {

@@ -42,3 +42,24 @@ export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar el diagnóst
 export const MODULO_BITACORA = 'diagnosticos';
 export const ACCION_CAMBIO_DE_ESTADO = 'Cambio de estado de diagnóstico';
 export const ACCION_MODIFICACION = 'Modificación de diagnóstico';
+
+/* --- #57: aprobar --- */
+
+/** Criterio 3 del #57, **literal exacto**. Lo lanza `sp_Diagnosticos_Aprobar` con el 50809. */
+export const MENSAJE_SOLO_FINALIZADO = 'Solo se puede aprobar un diagnóstico finalizado.';
+
+/** Criterio 4 del #57: el literal de la aprobación correcta. */
+export const MENSAJE_APROBADO = 'Diagnóstico aprobado correctamente.';
+
+/** Criterio 5 del #57: el fallo, **manteniendo el estado original**. */
+export const MENSAJE_APROBACION_FALLIDA = 'No se pudo aprobar el diagnóstico, intente nuevamente.';
+
+/**
+ * La acción que se registra en `Bitacoras` al aprobar (criterio 4, AUD-01).
+ *
+ * **Este registro no es best-effort.** El «usuario, fecha y hora» que el criterio pide **sólo existe
+ * ahí** —`Diagnosticos` no tiene esas columnas— así que perderlo dejaría un diagnóstico aprobado sin
+ * responsable. Se escribe con `registrarObligatorio` dentro de la misma transacción que el cambio de
+ * estado: es la misma decisión que el #29 tomó con el restablecimiento de contraseña.
+ */
+export const ACCION_APROBACION = 'Aprobación de diagnóstico';

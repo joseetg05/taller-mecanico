@@ -1665,3 +1665,80 @@ el historial en `Bitacoras` y los dos 403.
 
 Del navegador: el diálogo en modo edición con los campos precargados, los botones de transición del
 detalle, la línea de tiempo del historial, y el modo mock.
+
+---
+
+## #57 — Aprobar diagnóstico
+
+### 57.a El «quién aprobó» vive en `Bitacoras`, y por eso el registro es **obligatorio** **[decisión]**
+
+`Diagnosticos` no tiene `UsuarioApruebaID` ni `FechaAprobacion`. El criterio 4 los pide, y **el propio
+criterio da la salida**: registrar el evento en la bitácora (AUD-01).
+
+Pero eso arrastra una decisión que §2.b marcaba y que el #29 ya había enfrentado: **si el «quién aprobó»
+sólo existe en la bitácora, ese registro no puede ser best-effort.**
+
+→ Se escribe con **`registrarObligatorio` dentro de la misma transacción** que el cambio de estado
+(`dataSource.transaction` + `registrarObligatorio(evento, manager)`), que es exactamente el patrón de
+`actualizarContraseniaAuditada` del #29.
+
+Es la **segunda excepción** a la regla del proyecto —auditar es best-effort en todo el resto— y por el
+mismo motivo: perder el registro dejaría **un diagnóstico aprobado sin responsable**, y ese dato es el
+que respalda la cotización que viene después (#60). Es preferible que la aprobación falle y se reintente.
+
+Detalle de implementación que salió de esto: hubo que **separar la traducción de errores** de `ejecutar`
+en un método `traducir`, porque `aprobar` corre su sentencia por el `manager` de la transacción y
+necesita el mismo mapeo. Si el mapeo viviera sólo dentro del `try` de `ejecutar`, la aprobación
+devolvería un 500 con el texto crudo del motor.
+
+### 57.b Este tiquete es el único camino, y eso lo garantizó el #56
+
+§2.c: para que la confirmación, el permiso y la auditoría **no se puedan evadir**, este tiene que ser el
+único camino a `'Aprobado'`.
+
+Lo está: el `PATCH /estado` del #56 **rechaza** ese destino con 409 y un mensaje que dice por dónde va.
+Verificado como parte de este tiquete, que es donde el checklist lo pedía.
+
+Vale marcarlo porque es una dependencia real entre dos tiquetes: **si alguien "arregla" el #56 abriendo
+el genérico, este tiquete queda sin efecto** y nadie se enteraría — el estado seguiría llegando a
+`Aprobado`, sólo sin permiso, sin confirmación y sin auditoría.
+
+### 57.c `POST` y no `PATCH` **[decisión]**
+
+`POST /diagnosticos/:id/aprobar`, no `PATCH /diagnosticos/:id/estado`.
+
+Aprobar **no es editar un campo**: es ejecutar una acción de negocio con su propia regla (sólo desde
+`Finalizado`), su propia auditoría obligatoria y su propio permiso. Un `PATCH` sugeriría que es lo mismo
+que cambiar el costo estimado, y el resto del proyecto usa `PATCH` para datos.
+
+Es el primer endpoint «de acción» del proyecto. El #58 va a tener el suyo, y el #62 y el #65 también.
+
+### 57.d El permiso ya existía, y los roles ya estaban repartidos
+
+`diagnosticos/aprobar` **estaba en el catálogo** (#22) — es uno de los pocos permisos «de acción» que el
+proyecto tiene, junto con `citas/cancelar`, `ordenes/aprobar`, `ordenes/cerrar` y `facturas/anular`.
+**Primera vez en esta serie que no hubo que agregar una clave.**
+
+Y lo tienen **`Administrador` y `Supervisor`** — medido, no supuesto. No hubo que tocar la semilla del
+#35: aprobar un diagnóstico es una decisión de supervisión, y que el mecánico que lo escribió no pueda
+aprobarlo solo es razonable.
+
+### 57.e La segunda línea del diálogo no es del criterio, y la puse igual
+
+El criterio 2 pide el literal `'¿Desea aprobar este diagnóstico?'`. El diálogo lo lleva exacto, **más
+una segunda línea** en gris: *«Una vez aprobado, el diagnóstico ya no se puede modificar y queda listo
+para cotizar.»*
+
+Aprobar es **irreversible desde la pantalla** —el #56 cierra la edición y no hay «desaprobar»— y decir
+qué habilita antes de confirmar es lo que hace que la decisión no sea a ciegas. El literal del criterio
+queda en su propia línea y buscable.
+
+### 57.f Lo que quedó sin verificar **[no verificado]**
+
+La API completa: la aprobación desde `Finalizado`, el rechazo desde los **cuatro** otros estados
+(incluido aprobar dos veces), el evento en `Bitacoras` con usuario e IP, el cierre del endpoint genérico,
+y los dos 403.
+
+Del navegador: el botón, el diálogo de confirmación, y el modo mock. **Y no se provocó un fallo de la
+bitácora** para ver la atomicidad — está por construcción, con el mismo patrón que el #29, pero no
+forzada.

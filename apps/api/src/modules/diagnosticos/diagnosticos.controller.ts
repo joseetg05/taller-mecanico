@@ -78,6 +78,24 @@ export class DiagnosticosController {
     }
 
     /**
+     * Aprobación (#57). **El único camino a `'Aprobado'`**: el `PATCH` de estado del #56 rechaza ese
+     * destino justamente para que lo sea — si los dos existieran, la confirmación, este permiso y la
+     * auditoría se evadirían con un `PATCH`.
+     *
+     * Pide **`diagnosticos/aprobar`**, que **ya estaba en el catálogo** (#22): es uno de los pocos
+     * permisos «de acción» que el proyecto tiene, junto con `citas/cancelar`, `ordenes/aprobar`,
+     * `ordenes/cerrar` y `facturas/anular`. Lo tienen `Administrador` y `Supervisor` — medido.
+     *
+     * `POST` y no `PATCH`: aprobar no es editar un campo, es **ejecutar una acción de negocio** con
+     * su propia regla, su propia auditoría obligatoria y su propio permiso.
+     */
+    @RequierePermiso('diagnosticos/aprobar')
+    @Post(':id/aprobar')
+    aprobar(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.diagnosticosService.aprobar(id, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
      * El estado (#56, criterios 3 y 4). Endpoint aparte porque es el que valida la máquina de estados
      * y registra el «quién y cuándo».
      *

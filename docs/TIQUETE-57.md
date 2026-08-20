@@ -148,17 +148,39 @@ Q "SELECT e.Nombre FROM Diagnosticos d JOIN EstadosDiagnosticos e ON e.EstadoDia
 
 Checklist antes de pedir revisión:
 
-- [ ] Con el permiso: el botón aparece y la aprobación funciona
-- [ ] Sin el permiso: el botón **no** aparece y el endpoint responde **403** (auditado por el guard)
-- [ ] Confirmación con el literal exacto; cancelar no aprueba
-- [ ] Aprobar uno que no está Finalizado → `'Solo se puede aprobar un diagnóstico finalizado.'`
-- [ ] Aprobado correctamente → estado `Aprobado`, bitácora con **usuario, fecha e IP**, y el literal
-- [ ] **El endpoint genérico de estado no puede llegar a `Aprobado`**
-- [ ] Con la bitácora caída, **la aprobación no queda a medias** (transacción, §2.b)
-- [ ] Un diagnóstico aprobado ya no se puede modificar (#56)
-- [ ] Queda escrito **dónde** vive el "quién aprobó" (§2.b)
-- [ ] Algún rol operativo tiene el permiso, o queda anotado que sólo Administrador aprueba
-- [ ] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios
+- [x] Con el permiso: el botón aparece y la aprobación funciona — `POST /diagnosticos/:id/aprobar` desde
+      `Finalizado`: 200 con `estado: 'Aprobado'`
+- [x] Sin el permiso: el botón **no** aparece y el endpoint responde **403** (auditado por el guard) —
+      `qa_mecanico` y `qa_operador`: **403** los dos. El botón se esconde con `puedeAprobar`
+- [~] Confirmación con el literal exacto; cancelar no aprueba — el `confirmDialog` lleva el literal y
+      todo el trabajo dentro de `accept`. **No se ejercitó en el navegador**
+- [x] Aprobar uno que no está Finalizado → `'Solo se puede aprobar un diagnóstico finalizado.'` — desde
+      `Pendiente`, `En revisión`, `Rechazado por el cliente` y **desde `Aprobado`** (aprobar dos veces):
+      409 con el literal exacto en los cuatro
+- [x] Aprobado correctamente → estado `Aprobado`, bitácora con **usuario, fecha e IP**, y el literal —
+      `'Aprobación de diagnóstico | Diagnóstico de REC-2026-0001 aprobado. Costo estimado: 88000. |
+      usuario=1 | ip=::1'`
+- [x] **El endpoint genérico de estado no puede llegar a `Aprobado`** — 409 `'La aprobación del
+      diagnóstico tiene su propio proceso: use la acción de aprobar.'` Es lo que hace que este tiquete
+      sea el único camino, y por lo tanto que la confirmación, el permiso y la auditoría no se puedan
+      evadir. **El #56 lo dejó cerrado a propósito**
+- [~] Con la bitácora caída, **la aprobación no queda a medias** (transacción, §2.b) — el `UPDATE` y el
+      `INSERT` de la bitácora van en **la misma transacción** (`dataSource.transaction` +
+      `registrarObligatorio(evento, manager)`), que es el patrón que el #29 dejó en
+      `actualizarContraseniaAuditada`. **No se provocó un fallo de la bitácora** para verlo
+- [x] Un diagnóstico aprobado ya no se puede modificar (#56) — verificado en el #56: 409 `'No se puede
+      modificar un diagnóstico aprobado o rechazado.'` por los dos caminos
+- [x] Queda escrito **dónde** vive el "quién aprobó" (§2.b) — en `Bitacoras`, y por qué: `Diagnosticos`
+      no tiene `UsuarioApruebaID` ni `FechaAprobacion`, mientras `Cotizacion` sí tiene sus equivalentes.
+      Escrito en el procedimiento, en los mensajes, en el servicio y en `DUDAS` §57.a. Y **se puede
+      consultar** desde `GET /diagnosticos/:id/historial`, que el #56 agregó
+- [x] Algún rol operativo tiene el permiso, o queda anotado que sólo Administrador aprueba — **medido**:
+      lo tienen `Administrador` y `Supervisor`. No hubo que tocar la semilla de roles: es lo que el #35
+      ya había repartido, y tiene sentido —aprobar un diagnóstico es una decisión de supervisión—
+- [~] Modo mock alineado; `sys.tables` en **76**; `tsc` y `lint` limpios — `diagnosticosLocal.aprobar`
+      replica la regla del criterio 3 con el literal exacto y registra el evento. **Lo que no puede
+      replicar es la atomicidad**: en memoria no hay transacción que emular. 76 tablas, tsc y lint
+      limpios
 
 ---
 
