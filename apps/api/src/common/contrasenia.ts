@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { getRounds } from 'bcryptjs';
 
 /**
  * Reglas de contraseña compartidas por el alta de usuarios y el cambio propio (#28).
@@ -48,4 +49,61 @@ export function generarContraseniaTemporal(largo: number = LARGO_TEMPORAL): stri
     }
 
     return temporal;
+}
+
+/* ============================================================
+   Esquema de hash vigente (#38)
+
+   Las tres constantes que definen CÓMO se hashea viven acá y no en
+   `usuarios.service.ts` porque desde este tiquete tienen dos
+   lectores: el que escribe la contraseña (`UsuariosService.hashear`)
+   y el que decide si un hash guardado quedó viejo
+   (`esquemaDesactualizado`, que usa el login para recalcularlo).
+   Si estuvieran duplicadas, un cambio de coste dejaría al detector
+   comparando contra el valor anterior y el rehash no se dispararía
+   nunca.
+   ------------------------------------------------------------ */
+
+/**
+ * Coste de bcrypt. Subirlo encarece cada login de forma deliberada; si se sube, el
+ * rehash del criterio 5 de la #38 migra las contraseñas existentes solo, a medida que
+ * cada usuario vuelve a entrar.
+ */
+export const VUELTAS_DE_SAL = 10;
+
+/** Variante de bcrypt que emite la versión de `bcryptjs` que usa el proyecto. */
+export const VARIANTE_BCRYPT = '$2b$';
+
+/**
+ * Largo del prefijo `$2b$10$<22 caracteres de sal>` que bcrypt antepone al hash.
+ *
+ * Ese prefijo **es** la sal con la que se hasheó, y es lo que se guarda en
+ * `Usuarios.Sal` (ver `UsuariosService.hashear`).
+ */
+export const LARGO_SAL_BCRYPT = 29;
+
+/**
+ * Si un hash guardado NO corresponde al esquema vigente y hay que recalcularlo en el
+ * próximo ingreso exitoso (criterio 5 de la #38).
+ *
+ * No hace falta una columna de versión: el propio hash dice con qué se generó. El
+ * prefijo identifica la variante —y delataría un cambio de algoritmo, porque un hash
+ * de scrypt o argon2 no empieza con `$2b$`— y `getRounds` devuelve el coste. Se
+ * compara eso contra las constantes de arriba.
+ *
+ * `getRounds` lanza si el valor no es un hash bcrypt válido. Eso también es un
+ * esquema desactualizado —es justo el caso "el algoritmo cambió"—, así que se traduce
+ * a `true` en vez de propagarse: quien llama está dentro de un login que ya fue
+ * exitoso y no puede recibir una excepción por esto.
+ */
+export function esquemaDesactualizado(hash: string): boolean {
+    if (!hash.startsWith(VARIANTE_BCRYPT)) {
+        return true;
+    }
+
+    try {
+        return getRounds(hash) !== VUELTAS_DE_SAL;
+    } catch {
+        return true;
+    }
 }

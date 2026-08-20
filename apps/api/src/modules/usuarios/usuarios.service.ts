@@ -2,18 +2,13 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
-import { generarContraseniaTemporal } from '../../common/contrasenia';
+import { generarContraseniaTemporal, LARGO_SAL_BCRYPT, VUELTAS_DE_SAL } from '../../common/contrasenia';
 import { ACCION_RESTABLECIMIENTO, BitacorasService, EventoDeBitacora } from '../bitacoras/bitacoras.service';
 import { SesionesService } from '../auth/sesiones.service';
 import { Rol } from '../roles/rol.entity';
 import { ActualizarUsuarioDto } from './dto/actualizar-usuario.dto';
 import { CrearUsuarioDto } from './dto/crear-usuario.dto';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CONTRASENIA_PROPIA, MENSAJE_NO_SOBRE_UNO_MISMO, MENSAJE_USUARIO_O_CORREO_REPETIDO } from './mensajes';
-
-const VUELTAS_DE_SAL = 10;
-
-/** Largo del prefijo `$2a$10$<22 chars de sal>` que bcrypt antepone al hash. */
-const LARGO_SAL_BCRYPT = 29;
 
 /**
  * Rol tal como lo ve el front en un usuario: el id para escribir y el nombre para
@@ -81,14 +76,18 @@ interface FilaUsuarioLectura {
 
 /**
  * Fila de `sp_Usuarios_ObtenerPorNombreOCorreo`. Es la única lectura que trae el hash
- * y la sal, y la única que no filtra por `Estado`.
+ * y la única que no filtra por `Estado`.
+ *
+ * Desde la #38 ya NO trae `Sal` (criterio 6): `bcrypt.compare` sólo necesita el hash
+ * completo —la sal viene adentro—, así que esa columna viajaba sin que nadie la
+ * leyera. El hash sí sigue viniendo, y es la única excepción del criterio 6: sin él no
+ * hay comparación posible y no hay login. Es una excepción escrita, no escondida.
  */
 interface FilaCredencial {
     UsuarioID: number;
     NombreUsuario: string;
     Correo: string | null;
     ContraseniaHash: string;
-    Sal: Buffer;
     EmpleadoID: number;
     Estado: boolean;
     IntentosFallidos: number;
@@ -571,7 +570,32 @@ export class UsuariosService {
         await this.ejecutar('EXEC sp_Usuarios_RegistrarAcceso @0', [id]);
     }
 
-    /** bcrypt lleva la sal dentro del hash; `Usuarios.Sal` es NOT NULL, así que se guarda ese prefijo. */
+    /**
+     * El ÚNICO lugar que decide cómo se hashea una contraseña. Que siga siendo el único.
+     *
+     * Qué es `Usuarios.Sal` y por qué (#38, criterio 1). El criterio está redactado
+     * sobre la premisa de que "no se usa la columna de sal", y no es lo que hay: se usa
+     * desde la #147. Vale dejarlo escrito acá porque quien lea el repo sin contexto va a
+     * pensar lo mismo que el tiquete.
+     *
+     * bcrypt genera una sal aleatoria por contraseña y la EMBEBE en el resultado: el
+     * hash de 60 caracteres es `$2b$10$<22 de sal><31 del digest>`. Esa sal es la del
+     * RNF-002 y ya está cumpliendo su función — es lo que hace que dos usuarios con la
+     * misma contraseña tengan hashes distintos, que es la propiedad que una sal aporta.
+     *
+     * `Sal` guarda esos 29 caracteres de prefijo, o sea la MISMA sal, aparte, para
+     * satisfacer la estructura del schema (`VARBINARY(64) NOT NULL`, que hay que llenar
+     * con algo real y no con relleno). No es una segunda sal ni un pepper.
+     *
+     * Lo que deliberadamente NO se hace: generar una sal independiente y hashear
+     * `sal + contraseña`. No mejora nada sobre lo que bcrypt ya hace, invalidaría todas
+     * las contraseñas existentes y armar el pepper a mano suele empeorarlo. Se acordó
+     * esta interpretación antes de escribir el tiquete; está explicada en el PR y en
+     * `docs/CONTEXTO-DESARROLLO.md`.
+     *
+     * El coste y la variante viven en `common/contrasenia.ts`, junto al detector que
+     * usa el login para saber si un hash guardado quedó viejo (criterio 5).
+     */
     private async hashear(contrasenia: string): Promise<{ hash: string; sal: Buffer }> {
         const hash = await bcrypt.hash(contrasenia, VUELTAS_DE_SAL);
 

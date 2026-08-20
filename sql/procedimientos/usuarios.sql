@@ -804,9 +804,17 @@ GO
    `NombreUsuario` **o** por `Correo`, sin distinguir mayúsculas
    (SEG-01, criterio 1 de la #26).
 
-   Devuelve el hash y la sal porque es el único punto del sistema
-   que los necesita; ningún otro procedimiento de este archivo los
-   expone.
+   Devuelve `ContraseniaHash` porque es el único punto del sistema
+   que lo necesita: sin el hash no hay comparación posible y no hay
+   login. Es la única excepción al criterio 6 de la #38 ("ningún
+   procedimiento debe devolver esas columnas"), y está escrita acá
+   en vez de escondida.
+
+   `Sal` ya NO se devuelve, desde la #38. `bcrypt.compare` sólo
+   necesita el hash completo —la sal está embebida en sus primeros
+   29 caracteres—, así que la columna viajaba por la red sin que
+   nadie la leyera. Con esto queda un único procedimiento
+   devolviendo un único dato sensible.
 
    NO filtra por `Estado`: el usuario desactivado tiene que
    encontrarse para poder responder 'El usuario está inactivo...'
@@ -848,7 +856,6 @@ BEGIN
         u.NombreUsuario,
         u.Correo,
         u.ContraseniaHash,
-        u.Sal,
         u.EmpleadoID,
         u.Estado,
         -- Estado del bloqueo por intentos fallidos (#30). Se devuelve acá y no con una

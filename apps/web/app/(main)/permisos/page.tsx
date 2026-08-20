@@ -12,6 +12,7 @@ import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
 import { ConsultaPermisos, Permiso, PermisoNuevo } from '@/types';
+import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import { ErrorDeNegocio, permisosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
@@ -62,7 +63,7 @@ const PermisosPage = () => {
     const soloLectura = !permisosDeLaPantalla.puedeEditar;
 
     const mostrarError = (error: unknown) => {
-        const detalle = error instanceof ErrorDeNegocio ? error.message : 'Ocurrió un error inesperado.';
+        const detalle = error instanceof ErrorDeNegocio ? error.message : MENSAJE_ERROR_INESPERADO;
         toast.current?.show({ severity: 'error', summary: 'Error', detail: detalle, life: 5000 });
     };
 
