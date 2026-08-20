@@ -129,6 +129,40 @@ cliente. La autorización real la impone la API desde #25.
   en modo API, y el 401 se maneja en un solo lugar (`services/api/cliente.ts`), que saca al
   usuario a `/auth/login`. El modo mock sigue usando `localStorage`.
 
+### Contraseñas: hash y sal (#38, RNF-002)
+
+- **bcrypt, coste 10**, y el único lugar que decide cómo se hashea es
+  `UsuariosService.hashear()`. El coste, la variante y el detector de hashes viejos viven
+  en `common/contrasenia.ts`, juntos a propósito: si estuvieran duplicados, subir el coste
+  dejaría al detector comparando contra el valor anterior.
+- **Qué es `Usuarios.Sal`.** bcrypt genera una sal aleatoria por contraseña y la embebe en
+  el hash (`$2b$10$<22 de sal><31 de digest>`). `Sal` guarda esos 29 caracteres de prefijo,
+  o sea **la misma sal**, aparte, porque la columna del schema es `VARBINARY(64) NOT NULL` y
+  hay que llenarla con algo real y no con relleno. **No es una segunda sal ni un pepper.**
+  Se acordó esta lectura del RNF-002 (interpretación A del documento de la #38) frente a la
+  alternativa de generar una sal independiente, que no mejora nada sobre lo que bcrypt ya
+  hace e invalidaría todas las contraseñas existentes. Demostrado: dos usuarios con la misma
+  contraseña producen hashes completamente distintos.
+- **Nunca se descifra.** Todas las validaciones son `bcrypt.compare`; no existe ningún camino
+  que recupere la contraseña original. La comparación es de la aplicación y no de SQL Server,
+  porque el algoritmo lleva la sal adentro.
+- **El hash no sale del servidor.** La columna es `select: false` en la entidad y los
+  procedimientos de lectura enumeran columnas. La **única** excepción es
+  `sp_Usuarios_ObtenerPorNombreOCorreo`, que devuelve `ContraseniaHash` porque sin él no hay
+  login; desde la #38 ya **no** devuelve `Sal`, que viajaba sin que nadie la leyera.
+- **Rehash al iniciar sesión** (criterio 5). Si el hash guardado no corresponde al esquema
+  vigente, el login lo recalcula con la contraseña en claro —el único momento en que existe—
+  y lo guarda. Así un cambio futuro de coste o de algoritmo no obliga a una migración masiva
+  ni invalida contraseñas: cada usuario migra la suya cuando vuelve a entrar. Dos reglas que
+  no son cosméticas: **no escribe la bitácora de 'Cambio de contraseña'** (desde la #29 ese
+  evento cancela la obligación de definir una contraseña nueva, así que un rehash silencioso
+  desactivaría el `debeCambiarContrasenia` de un restablecimiento) sino una acción propia,
+  `'Rehash de contraseña'`, por `registrar`; y **si falla, el login se completa igual**,
+  porque es mantenimiento y el usuario ya probó quién es.
+- **Los usuarios de prueba los siembra la API** (`semilla.service.ts`), no el script de datos
+  de prueba: bcrypt no se puede calcular en T-SQL, así que un `INSERT` de SQL no tiene forma
+  de generar un hash válido. Acordado para el criterio 4 de la #38.
+
 ---
 
 ## 4. Convenciones

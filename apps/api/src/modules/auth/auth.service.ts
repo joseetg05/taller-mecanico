@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
+import { esquemaDesactualizado } from '../../common/contrasenia';
 import { ACCION_CAMBIO_DE_CONTRASENIA, BitacorasService } from '../bitacoras/bitacoras.service';
 import { UsuariosService, UsuarioRespuesta } from '../usuarios/usuarios.service';
 import { RolesService, RolRespuesta } from '../roles/roles.service';
@@ -32,6 +33,15 @@ export interface SesionRespuesta {
 
 /** Mensaje único de la #26: no se confirma qué usuarios existen. */
 const MENSAJE_CREDENCIALES = 'Usuario o contraseña incorrectos.';
+
+/**
+ * Acción del rastro que deja el rehash del criterio 5 de la #38.
+ *
+ * Deliberadamente distinta de `ACCION_CAMBIO_DE_CONTRASENIA`: ese literal tiene un
+ * significado funcional desde la #29 —cancela la obligación de definir una contraseña
+ * nueva— y un rehash automático no puede cancelar nada.
+ */
+const ACCION_REHASH_DE_CONTRASENIA = 'Rehash de contraseña';
 
 /** Texto literal del criterio 2 de la #30. */
 const MENSAJE_CUENTA_BLOQUEADA = 'La cuenta está bloqueada temporalmente por intentos fallidos. Intente nuevamente en unos minutos.';
@@ -104,6 +114,10 @@ export class AuthService {
             throw new UnauthorizedException('Los roles asignados no tienen permisos habilitados. Contactá a un administrador.');
         }
 
+        // Criterio 5 de la #38. Va acá, con el login ya resuelto, porque necesita la
+        // contraseña en claro y este es el único momento en que existe.
+        await this.recalcularHashSiHaceFalta(credencial, contrasenia, direccionIp);
+
         await this.dejarConstanciaDelAcceso(credencial.id, direccionIp);
 
         // El hash nunca sale del servidor: la respuesta pública se lee aparte, sin la
@@ -114,6 +128,58 @@ export class AuthService {
             identificador: this.sesiones.abrir(credencial.id),
             sesion: { usuario, roles, permisos, debeCambiarContrasenia: await this.bitacoras.debeCambiarContrasenia(credencial.id) }
         };
+    }
+
+    /**
+     * Recalcula el hash de la contraseña cuando el que está guardado no corresponde al
+     * esquema vigente (criterio 5 de la #38): el patrón "rehash on login".
+     *
+     * Es lo que hace que un cambio futuro de coste o de algoritmo no obligue a una
+     * migración masiva ni a invalidar contraseñas: cada usuario migra sola la suya la
+     * próxima vez que entra, y mientras no entre su hash viejo sigue validando.
+     *
+     * Sólo se llega acá con el login YA exitoso —`bcrypt.compare` dio verdadero, la
+     * cuenta está activa y tiene permisos—, así que un intento fallido nunca recalcula
+     * nada. Y necesita la contraseña en claro, que existe únicamente dentro de este
+     * método del login; no hay forma de hacerlo en un proceso aparte, y está bien que
+     * sea así.
+     *
+     * Dos decisiones que no son cosméticas:
+     *
+     * - **Escribe por `actualizarContrasenia` y NO por `actualizarContraseniaAuditada`.**
+     *   Ese otro camino deja la bitácora de 'Cambio de contraseña', y desde la #29 ese
+     *   evento no es auditoría: es el dato que CANCELA la obligación de definir una
+     *   contraseña nueva. Un rehash silencioso que lo escribiera desactivaría el
+     *   `debeCambiarContrasenia` de un restablecimiento sin que el usuario haya cambiado
+     *   nada — se quedaría con la temporal, para siempre y sin aviso. El rastro va con
+     *   su propia acción y por `registrar`, que es auditoría de verdad.
+     *
+     * - **Un fallo no puede tumbar el login.** Esto es mantenimiento, igual que el sello
+     *   de último acceso de la #31: el usuario ya probó quién es. Si el UPDATE falla, se
+     *   completa el ingreso con el hash viejo —que sigue siendo válido— y el próximo
+     *   login lo vuelve a intentar.
+     */
+    private async recalcularHashSiHaceFalta(credencial: { id: number; contrasenia: string }, contraseniaEnClaro: string, direccionIp?: string | null): Promise<void> {
+        if (!esquemaDesactualizado(credencial.contrasenia)) {
+            return;
+        }
+
+        try {
+            await this.usuariosService.actualizarContrasenia(credencial.id, contraseniaEnClaro);
+        } catch (excepcion) {
+            this.logger.error('No se pudo recalcular el hash de la contraseña al iniciar sesión.', excepcion instanceof Error ? excepcion.stack : String(excepcion));
+
+            // Sin rastro tampoco: no pasó nada que auditar, y el error ya está en el log.
+            return;
+        }
+
+        await this.bitacoras.registrar({
+            usuarioId: credencial.id,
+            direccionIp: direccionIp ?? null,
+            modulo: 'auth',
+            accion: ACCION_REHASH_DE_CONTRASENIA,
+            descripcion: 'El hash de la contraseña se recalculó con el esquema vigente al iniciar sesión.'
+        });
     }
 
     /**
