@@ -2487,7 +2487,10 @@ IF OBJECT_ID('dbo.ConfiguracionesGenerales', 'U') IS NULL
         HorarioCierre TIME NOT NULL,
         PlazoGarantiasDefault INT NULL,
         ExistenciaMinimaDefault DECIMAL(10,2) NULL,
-    
+        CostoManoObraHoraDefault DECIMAL(12,2) NULL,
+        MaxIntentosFallidosSesion INT NULL DEFAULT 3,
+        MinutosBloqueoSesion INT NULL DEFAULT 30,
+
         CONSTRAINT PK_ConfiguracionesGenerales 
             PRIMARY KEY CLUSTERED (ConfiguracionID),
     
@@ -2509,6 +2512,9 @@ IF OBJECT_ID('dbo.ConfiguracionesGenerales', 'U') IS NULL
                     AND Correo NOT LIKE '[.@]%'
                     AND Correo NOT LIKE '%[@.]'),
     
+        CONSTRAINT CH_ConfiguracionesGenerales_CostoManoObraHoraDefault 
+            CHECK (CostoManoObraHoraDefault IS NULL OR CostoManoObraHoraDefault >= 0),
+    
         CONSTRAINT CH_ConfiguracionesGenerales_LimiteDescuentos 
             CHECK (LimiteDescuentos IS NULL OR (LimiteDescuentos >= 0 AND LimiteDescuentos <= 100)),
     
@@ -2522,6 +2528,12 @@ IF OBJECT_ID('dbo.ConfiguracionesGenerales', 'U') IS NULL
             CHECK (PlazoGarantiasDefault IS NULL OR PlazoGarantiasDefault >= 0),
     
         CONSTRAINT CH_ConfiguracionesGenerales_ExistenciaMinimaDefault 
-            CHECK (ExistenciaMinimaDefault IS NULL OR ExistenciaMinimaDefault >= 0)
+            CHECK (ExistenciaMinimaDefault IS NULL OR ExistenciaMinimaDefault >= 0),
+    
+        CONSTRAINT CH_ConfiguracionesGenerales_MaxIntentosFallidos 
+            CHECK (MaxIntentosFallidosSesion IS NULL OR MaxIntentosFallidosSesion >= 0),
+    
+        CONSTRAINT CH_ConfiguracionesGenerales_MinutosBloqueo 
+            CHECK (MinutosBloqueoSesion IS NULL OR MinutosBloqueoSesion >= 0)
     );
 GO
