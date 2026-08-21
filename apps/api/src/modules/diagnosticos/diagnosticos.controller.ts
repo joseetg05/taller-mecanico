@@ -39,6 +39,16 @@ export class DiagnosticosController {
         });
     }
 
+    /**
+     * El catálogo de estados. **Va declarado antes de `:id`**: al revés, Nest tomaría `estados`
+     * como un id y el `ParseIntPipe` respondería 400.
+     */
+    @RequierePermiso('diagnosticos/consultar')
+    @Get('estados')
+    listarEstados() {
+        return this.diagnosticosService.listarEstados();
+    }
+
     @RequierePermiso('diagnosticos/consultar')
     @Get(':id')
     obtener(@Param('id', ParseIntPipe) id: number) {

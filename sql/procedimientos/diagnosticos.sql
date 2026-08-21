@@ -381,6 +381,33 @@ END;
 GO
 
 /* ------------------------------------------------------------
+   sp_Diagnosticos_ListarEstados  (#59)
+
+   El catálogo de estados, para que la pantalla arme sus filtros
+   y sus botones de transición con **los ids reales de la base**.
+
+   Sin esto el front los tomaba de una constante propia numerada
+   1..5, mientras la base los tenía en 3..7 —los IDENTITY que
+   quedaron al sembrarlos—, así que el filtro por estado pedía uno
+   y recibía otro: elegir «Rechazado por el cliente» consultaba
+   «Finalizado» y la lista salía vacía.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Diagnosticos_ListarEstados', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Diagnosticos_ListarEstados;
+GO
+
+CREATE PROCEDURE dbo.sp_Diagnosticos_ListarEstados
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT EstadoDiagnosticoID AS Id, Nombre, Estado
+    FROM dbo.EstadosDiagnosticos
+    ORDER BY EstadoDiagnosticoID ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
    sp_Diagnosticos_Insertar  (#55, criterios 5 y 6)
 
    El alta completa, **en una transacción**: la cabecera y los tres

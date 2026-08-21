@@ -12,6 +12,7 @@ const consulta = (filtros: FiltrosDeDiagnosticos = {}): string => {
 
 export const diagnosticosApi: DiagnosticosService = {
     listar: (filtros) => pedir<Diagnostico[]>(`/diagnosticos${consulta(filtros)}`),
+    listarEstadosDeDiagnostico: () => pedir<{ id: number; nombre: string; activo: boolean }[]>('/diagnosticos/estados'),
     obtener: (id) => pedir<Diagnostico | null>(`/diagnosticos/${id}`),
     crear: (datos) => pedir<Diagnostico>('/diagnosticos', { method: 'POST', body: JSON.stringify(datos) }),
 
