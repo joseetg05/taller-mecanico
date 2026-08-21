@@ -76,6 +76,8 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
      * `aplicar-descuento` es la del criterio 3 del #60: **una capacidad aparte de generar**, porque
      * si fuera la misma nadie podría cotizar sin poder descontar por encima del límite.
      */
+    /* #86: clave propia para administrar bodegas. **No se reusa `inventario/ajustar`**, que es la del #88. */
+    { nombre: 'inventario/bodegas', descripcion: 'Administrar bodegas', modulo: 'inventario' },
     { nombre: 'cotizaciones/consultar', descripcion: 'Ver cotizaciones', modulo: 'cotizaciones' },
     { nombre: 'cotizaciones/registrar', descripcion: 'Generar y modificar cotizaciones', modulo: 'cotizaciones' },
     { nombre: 'cotizaciones/resolver', descripcion: 'Aprobar o rechazar cotizaciones', modulo: 'cotizaciones' },
