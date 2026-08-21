@@ -265,3 +265,38 @@ export const estaResuelta = (estado: string | null, usuarioResuelveId: number | 
  */
 export const etiquetaDeLinea = (aprobado: boolean, resuelta: boolean): { texto: string; severidad: 'success' | 'danger' | null } =>
     aprobado ? { texto: 'Aprobada', severidad: 'success' } : resuelta ? { texto: 'No aprobada', severidad: 'danger' } : { texto: 'Sin resolver', severidad: null };
+
+/* --- #64: la lista --- */
+
+/**
+ * El día `hasta` de los filtros es **inclusivo**.
+ *
+ * `FechaEmision` es `datetime2`, así que comparar `< hasta` con la fecha a medianoche dejaría fuera
+ * todo el último día — la trampa 2 del documento del #64. El procedimiento cierra el rango con
+ * `DATEADD(DAY, 1, CAST(@Hasta AS DATE))`, y esto es lo mismo para el mock.
+ *
+ * Difiere de la convención cerrado-abierto del #52 y del #59, donde el front mandaba el límite
+ * exclusivo. Es deliberado: acá el usuario elige un día en un calendario, y «hasta el 31» incluye el
+ * 31. Anotado en `docs/DUDAS-41-65.md`.
+ */
+export function finDelDia(fecha: string): string {
+    const limite = new Date(fecha);
+    limite.setHours(0, 0, 0, 0);
+    limite.setDate(limite.getDate() + 1);
+
+    return limite.toISOString();
+}
+
+/** Sólo la parte de fecha, que es lo que el filtro necesita mandar. */
+export const soloFecha = (fecha: Date): string => `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`;
+
+/**
+ * Criterio 3 del #64: **vencida sin resolución**.
+ *
+ * La bandera la calcula el servidor (`EstaVencida`) con `UsuarioResuelveID IS NULL` y su propio
+ * reloj; esto es sólo la clase de la fila. Una vencida **ya resuelta no se destaca**: el criterio
+ * dice *sin resolución*.
+ */
+export const claseDeFila = (cotizacion: { estaVencida: boolean }): string | undefined => (cotizacion.estaVencida ? 'fila-vencida' : undefined);
+
+export const LEYENDA_VENCIDAS = 'Las filas destacadas están vencidas y todavía sin resolver.';

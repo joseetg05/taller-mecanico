@@ -11,6 +11,7 @@ const consulta = (filtros: FiltrosDeCotizaciones = {}): string => {
 };
 
 export const cotizacionesApi: CotizacionesService = {
+    listarEstadosDeCotizacion: () => pedir<{ id: number; nombre: string; activo: boolean }[]>('/cotizaciones/estados'),
     listar: (filtros) => pedir<Cotizacion[]>(`/cotizaciones${consulta(filtros)}`),
     obtener: (id) => pedir<Cotizacion | null>(`/cotizaciones/${id}`),
 
