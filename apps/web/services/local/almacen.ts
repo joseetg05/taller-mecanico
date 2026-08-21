@@ -2,6 +2,7 @@ import { Cliente, Empleado, Permiso, Rol, Usuario, Vehiculo } from '@/types';
 import { CATALOGO_PERMISOS } from '../../data/catalogo-permisos';
 import { ROLES_DE_SEMILLA } from '../../data/roles-semilla';
 import { ordenarClaves } from '../../data/permisos';
+import { sesionGuardada } from './sesionGuardada';
 
 /**
  * Acceso a `localStorage` con la semilla inicial. Es el back-end temporal hasta que
@@ -346,4 +347,32 @@ export function reiniciarDatos(): void {
     escribir(CLAVE_USUARIOS, USUARIOS_SEMILLA);
     escribir(CLAVE_CLIENTES, CLIENTES_SEMILLA);
     escribir(CLAVE_VEHICULOS, VEHICULOS_SEMILLA);
+}
+
+/**
+ * Los permisos vigentes de la sesión del mock, **de forma sincrónica**.
+ *
+ * `services/sesion.ts` ya los resuelve, pero lo hace `async` y devolviendo el usuario completo;
+ * esto es lo mínimo que un servicio del mock necesita para imponer una regla que depende de un
+ * permiso —el descuento del criterio 3 del #60— sin volverse dependiente de la capa de sesión.
+ *
+ * Un rol desactivado no aporta permisos, igual que en `sp_Permisos_ListarPorUsuario`. Sin sesión
+ * devuelve la lista vacía, que es lo correcto: nadie autoriza nada.
+ */
+export function permisosDeLaSesion(): string[] {
+    const sesion = sesionGuardada();
+
+    if (!sesion) {
+        return [];
+    }
+
+    const usuario = leerUsuarios().find((item) => item.id === sesion.usuarioId);
+
+    if (!usuario || !usuario.activo) {
+        return [];
+    }
+
+    const roles = leerRoles().filter((rol) => rol.activo && (usuario.rolesIds ?? []).includes(rol.id));
+
+    return ordenarClaves(roles.flatMap((rol) => rol.permisos));
 }

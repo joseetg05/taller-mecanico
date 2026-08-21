@@ -1,0 +1,758 @@
+/* ============================================================
+   Procedimientos almacenados de `Cotizacion` (#60 a #64)
+
+   Toda escritura pasa por acá: la API no emite INSERT, UPDATE ni
+   DELETE directos (RNF-004, criterio 6). Las lecturas también.
+
+   Ejecutar DESPUÉS de `sql/01_TallerMecanico_Schema.sql`, sobre la
+   misma base. No lleva `USE`. La tabla se llama **`Cotizacion`**, en
+   singular: es la única del esquema que rompe esa convención.
+
+   Códigos de error de negocio — el módulo estrena el rango 509xx:
+     50901  faltan campos obligatorios
+     50902  la cotización no existe
+     50903  el diagnóstico no existe
+     50904  transición de estado no permitida (#62)
+     50905  el descuento supera el límite y no viene autorizado
+     50906  el estado de cotización no existe
+     50907  la cotización ya no admite cambios (#61, #62)
+     50908  el servicio o el producto no existe o está inactivo
+
+   ============================================================
+   ACÁ ES DONDE EL PRECIO SE CONGELA — leer antes de tocar nada
+   ============================================================
+
+   El #55 dedujo esto y el esquema lo confirma:
+
+     ServiciosXCotizaciones   ..., HorasManoObra, CostoManoObra, Aprobado
+     ProductosXCotizaciones   ..., Cantidad, PrecioUnitario, Aprobado
+
+   **El diagnóstico dice qué hace falta; la cotización pone precio.**
+   Y ese `PrecioUnitario` de la línea es el mismo que el #47 mostró
+   como «precio aplicado en ese momento» en las órdenes de trabajo:
+   **la cotización es donde el precio deja de moverse.**
+
+   Consecuencia práctica, y es la regla que sostiene toda la
+   trazabilidad de precios del sistema:
+
+   - al precargar desde el diagnóstico (criterio 1), los precios
+     salen del **catálogo vigente** —`Servicios.PrecioBase`,
+     `Productos.PrecioVenta`— y **se copian** a las líneas;
+   - de ahí en adelante son de la cotización, y **no cambian si
+     cambia el catálogo**;
+   - por eso las lecturas de este archivo **nunca** hacen `JOIN` con
+     el catálogo para traer el precio. El `JOIN` con `Servicios` y
+     `Productos` es sólo para el **nombre**. Es la misma trampa que
+     el #47 documentó.
+
+   ============================================================
+   `Aprobado` ES `bit NOT NULL` — y eso decide el diseño del #62
+   ============================================================
+
+   Las dos tablas de líneas tienen `Aprobado bit **NOT NULL**`. O sea
+   que **no hay un tercer valor para «todavía no resuelto»**.
+
+   Así que este tiquete lo inicializa en **`0`**, y el #62 —que hace
+   la aprobación parcial— **no puede distinguir «no aprobado» de «sin
+   resolver» mirando la línea**. Tiene que mirar **el estado de la
+   cotización**: mientras esté en `'Pendiente'` o `'Enviada'`, ningún
+   `Aprobado = 0` significa «rechazado», significa «sin resolver».
+
+   Está anotado también en el #62. Si se quisiera el tercer valor,
+   habría que hacer la columna nullable — y eso cambia el DDL.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   Semilla de `EstadosCotizaciones` y de la configuración (#60)
+
+   Dos tablas vacías que bloquean este tiquete:
+
+     EstadosCotizaciones      0 filas
+     ConfiguracionesGenerales 0 filas  ← y ahí vive `LimiteDescuentos`
+
+   Los estados que el módulo necesita, mirando los cuatro tiquetes:
+
+     Pendiente   ← nace acá (#60)
+     Enviada     ← el #61
+     Aprobada, Rechazada, Vencida  ← el #62
+
+   Se siembran los cinco, por lo mismo que el #49 y el #55: sembrar
+   uno ahora obligaría a sembrar cuatro después.
+
+   Y `ConfiguracionesGenerales`, que es de donde sale el
+   **`LimiteDescuentos`** del criterio 3 — la columna existe, así que
+   el «límite configurado» tiene dónde vivir y no hay que inventarlo.
+   Se siembra una fila con valores razonables si la tabla está vacía;
+   si ya hay una, no se toca.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_SembrarCatalogos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_SembrarCatalogos;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_SembrarCatalogos
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    INSERT INTO dbo.EstadosCotizaciones (Nombre, Estado)
+    SELECT e.Nombre, 1
+    FROM (VALUES ('Pendiente'), ('Enviada'), ('Aprobada'), ('Rechazada'), ('Vencida')) AS e(Nombre)
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosCotizaciones x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
+
+    /*
+     * La configuración general. Una sola fila: es la configuración del taller, no una lista.
+     *
+     * `LimiteDescuentos = 10` (por ciento) es un valor de arranque, **no un dato del enunciado**:
+     * el criterio 3 habla del «límite configurado» y esto le da uno. Se cambia desde la base o
+     * desde la pantalla de configuración que corresponda.
+     *
+     * `FormatoCodigos` es `varchar(20)`, así que la plantilla va corta: `'XXX-AAAA-0000'` describe
+     * el formato que el #49 dejó como patrón (prefijo, año, cuatro dígitos).
+     */
+    IF NOT EXISTS (SELECT 1 FROM dbo.ConfiguracionesGenerales)
+    BEGIN
+        INSERT INTO dbo.ConfiguracionesGenerales
+            (NombreTaller, IdentificacionJuridica, Direccion, Telefono, Correo, Moneda,
+             FormatoCodigos, LimiteDescuentos, PorcentajeImpuestoDefault,
+             HorarioApertura, HorarioCierre, PlazoGarantiasDefault, ExistenciaMinimaDefault)
+        VALUES
+            ('Taller Mecánico', '3101000000', 'San José, Costa Rica', '2222-0000', 'info@taller.cr', 'CRC',
+             'XXX-AAAA-0000', 10, 13,
+             '08:00', '17:00', 90, 2);
+    END
+
+    /* El IVA, que el cálculo de impuestos necesita. El #55 ya lo siembra; esto lo respeta. */
+    INSERT INTO dbo.Impuestos (Nombre, Porcentaje, Estado)
+    SELECT 'IVA', 13, 1 WHERE NOT EXISTS (SELECT 1 FROM dbo.Impuestos WHERE LOWER(Nombre) = 'iva');
+
+    SELECT
+        Estados          = (SELECT COUNT(*) FROM dbo.EstadosCotizaciones),
+        Configuraciones  = (SELECT COUNT(*) FROM dbo.ConfiguracionesGenerales),
+        LimiteDescuentos = (SELECT TOP 1 LimiteDescuentos FROM dbo.ConfiguracionesGenerales ORDER BY ConfiguracionID),
+        Impuestos        = (SELECT COUNT(*) FROM dbo.Impuestos);
+END;
+GO
+
+/* ------------------------------------------------------------
+   Los permisos que faltaban  (#60, §2.c y decisión T1)
+
+   Dos problemas distintos:
+
+   1. **El catálogo no tiene módulo `cotizaciones`.** Los de
+      `ordenes` sí existen, pero del #60 al #64 no hay ninguna clave.
+   2. **El criterio 3 nombra un permiso `'Aplicar descuentos'` que no
+      existe.** Séptima vez en estas fases que un criterio nombra un
+      permiso inexistente.
+
+   Se agregan cuatro, con el formato `modulo/pantalla` del catálogo:
+
+     cotizaciones/consultar          ver y listar (#64)
+     cotizaciones/registrar          generar y modificar (#60, #61)
+     cotizaciones/resolver           aprobar o rechazar (#62)
+     cotizaciones/aplicar-descuento  el permiso del criterio 3
+
+   El nombre del cuarto sigue el de **`ventas/aplicar-descuento`**,
+   que ya estaba en el catálogo: el proyecto ya tenía una clave para
+   esa misma capacidad en otro módulo, y usar otro formato habría
+   dejado dos convenciones.
+
+   Asignación, medida y no supuesta:
+   - `consultar` y `registrar` a quien ya tiene
+     `diagnosticos/registrar` (quien cotiza es quien diagnosticó);
+   - `resolver` y `aplicar-descuento` a quien ya tiene
+     `ventas/aplicar-descuento` **o** `diagnosticos/aprobar`, que son
+     los roles de decisión.
+   ------------------------------------------------------------ */
+INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+SELECT c.Nombre, c.Descripcion, 'cotizaciones', 1
+FROM (VALUES
+        ('cotizaciones/consultar',         'Ver y consultar cotizaciones'),
+        ('cotizaciones/registrar',         'Generar y modificar cotizaciones'),
+        ('cotizaciones/resolver',          'Aprobar o rechazar cotizaciones'),
+        ('cotizaciones/aplicar-descuento', 'Autorizar descuentos sobre el límite configurado')
+     ) AS c(Nombre, Descripcion)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos p WHERE p.Nombre = c.Nombre);
+GO
+
+INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
+SELECT r.RolID, nuevo.PermisoID
+FROM dbo.Roles r
+CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Nombre IN ('cotizaciones/consultar', 'cotizaciones/registrar')) AS nuevo
+WHERE EXISTS (
+        SELECT 1 FROM dbo.PermisosXRoles pr
+        INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
+        WHERE pr.RolID = r.RolID AND p.Nombre = 'diagnosticos/registrar')
+  AND NOT EXISTS (
+        SELECT 1 FROM dbo.PermisosXRoles pr WHERE pr.RolID = r.RolID AND pr.PermisoID = nuevo.PermisoID);
+GO
+
+INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
+SELECT r.RolID, nuevo.PermisoID
+FROM dbo.Roles r
+CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Nombre IN ('cotizaciones/resolver', 'cotizaciones/aplicar-descuento')) AS nuevo
+WHERE EXISTS (
+        SELECT 1 FROM dbo.PermisosXRoles pr
+        INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
+        WHERE pr.RolID = r.RolID AND p.Nombre IN ('ventas/aplicar-descuento', 'diagnosticos/aprobar'))
+  AND NOT EXISTS (
+        SELECT 1 FROM dbo.PermisosXRoles pr WHERE pr.RolID = r.RolID AND pr.PermisoID = nuevo.PermisoID);
+GO
+
+/* ------------------------------------------------------------
+   sp_Cotizaciones_PrecargarDesdeDiagnostico  (#60, criterio 1)
+
+   Lo que el diálogo necesita para abrirse: los datos del cliente y
+   del vehículo, y **las líneas del diagnóstico con su precio del
+   catálogo vigente**.
+
+   Es una **lectura**, no una escritura: devuelve la propuesta y el
+   usuario la ajusta antes de guardar. Los precios que salen de acá
+   son los que se van a **congelar** al insertar (ver el encabezado).
+
+   Los servicios traen `HorasManoObra` sugerida desde
+   `Diagnosticos.ManoObraEstimadaHoras` **repartida entre ellos**: el
+   diagnóstico estima las horas del trabajo completo y
+   `ServiciosXDiagnosticos` no las desglosa —no tiene columna—, así
+   que repartir en partes iguales es la única propuesta honesta. El
+   usuario las corrige.
+
+   Valida la precondición **antes** de devolver nada
+   (`sp_Diagnosticos_ValidarCotizable`, del #58): abrir el diálogo de
+   un diagnóstico que no se puede cotizar sería ofrecer algo que va a
+   fallar al guardar.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_PrecargarDesdeDiagnostico', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_PrecargarDesdeDiagnostico;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_PrecargarDesdeDiagnostico
+    @DiagnosticoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    /* Criterio 5 del #60 y criterio 3 del #58, los dos en un solo lugar. */
+    EXEC dbo.sp_Diagnosticos_ValidarCotizable @DiagnosticoID = @DiagnosticoID;
+
+    DECLARE @Servicios INT = (SELECT COUNT(*) FROM dbo.ServiciosXDiagnosticos WHERE DiagnosticoID = @DiagnosticoID);
+    DECLARE @Horas DECIMAL(18, 2) = (SELECT ManoObraEstimadaHoras FROM dbo.Diagnosticos WHERE DiagnosticoID = @DiagnosticoID);
+
+    SELECT
+        d.DiagnosticoID,
+        re.ClienteID,
+        cl.Nombre AS ClienteNombre,
+        re.VehiculoID,
+        v.Placa,
+        ma.Nombre AS Marca,
+        mo.Nombre AS Modelo,
+        re.CodigoRecepcion,
+        d.ProblemasEncontrados,
+        d.Recomendaciones,
+        d.ManoObraEstimadaHoras,
+        d.CostoEstimado,
+        /* El límite de descuento vigente, para que la pantalla sepa cuándo pedir autorización. */
+        LimiteDescuentos = (SELECT TOP 1 LimiteDescuentos FROM dbo.ConfiguracionesGenerales ORDER BY ConfiguracionID),
+        /*
+         * Los servicios recomendados con su **precio del catálogo vigente** y las horas repartidas.
+         * `NULLIF(@Servicios, 0)` evita la división por cero cuando el diagnóstico no tiene
+         * servicios.
+         */
+        Servicios = ISNULL((
+            SELECT sv.ServicioID AS servicioId, sv.Nombre AS nombre, sv.CodigoInterno AS codigoInterno,
+                   horasSugeridas = CAST(ISNULL(@Horas, 0) / NULLIF(@Servicios, 0) AS DECIMAL(18, 2)),
+                   precioCatalogo = sv.PrecioBase,
+                   porcentajeImpuesto = ISNULL(im.Porcentaje, 0)
+            FROM dbo.ServiciosXDiagnosticos sxd
+            INNER JOIN dbo.Servicios sv ON sv.ServicioID = sxd.ServicioID
+            LEFT  JOIN dbo.Impuestos im ON im.ImpuestoID = sv.ImpuestoID
+            WHERE sxd.DiagnosticoID = d.DiagnosticoID
+            ORDER BY sv.Nombre ASC
+            FOR JSON PATH
+        ), '[]'),
+        /* Los repuestos, con su cantidad del diagnóstico y su precio del catálogo vigente. */
+        Repuestos = ISNULL((
+            SELECT pr.ProductoID AS productoId, pr.Nombre AS nombre, pr.CodigoInterno AS codigoInterno,
+                   rxd.Cantidad AS cantidad, precioCatalogo = pr.PrecioVenta,
+                   porcentajeImpuesto = ISNULL(im.Porcentaje, 0),
+                   existenciaDisponible = ISNULL((SELECT SUM(ex.ExistenciaActual)
+                                                  FROM dbo.ExistenciasProductos ex
+                                                  WHERE ex.ProductoID = pr.ProductoID), 0)
+            FROM dbo.RepuestosXDiagnosticos rxd
+            INNER JOIN dbo.Productos pr ON pr.ProductoID = rxd.ProductoID
+            LEFT  JOIN dbo.Impuestos im ON im.ImpuestoID = pr.ImpuestoID
+            WHERE rxd.DiagnosticoID = d.DiagnosticoID
+            ORDER BY pr.Nombre ASC
+            FOR JSON PATH
+        ), '[]')
+    FROM dbo.Diagnosticos d
+    INNER JOIN dbo.Recepciones      re ON re.RecepcionID       = d.RecepcionID
+    INNER JOIN dbo.Clientes         cl ON cl.ClienteID         = re.ClienteID
+    INNER JOIN dbo.Vehiculos        v  ON v.VehiculoID         = re.VehiculoID
+    LEFT  JOIN dbo.MarcasVehiculos  ma ON ma.MarcaVehiculoID   = v.MarcaID
+    LEFT  JOIN dbo.ModelosVehiculos mo ON mo.ModeloVehiculoID  = v.ModeloID
+    WHERE d.DiagnosticoID = @DiagnosticoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Cotizaciones_Listar  (#60 y #64)
+
+   La lectura del módulo, con las dos listas anidadas como JSON.
+
+   **El precio sale de la línea, no del catálogo.** El `JOIN` con
+   `Servicios` y `Productos` es sólo para el nombre y el código: si
+   trajera el precio de ahí, la cotización mostraría el precio de hoy
+   y no el que se congeló. Es la misma trampa que el #47 documentó
+   para las órdenes, y acá es todavía más importante porque **esta es
+   la tabla donde el precio se congela**.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_Listar;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_Listar
+    @CotizacionID        INT       = NULL,
+    @DiagnosticoID       INT       = NULL,
+    @ClienteID           INT       = NULL,
+    @VehiculoID          INT       = NULL,
+    @EstadoCotizacionID  INT       = NULL,
+    @Desde               DATETIME2 = NULL,
+    @Hasta               DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        co.CotizacionID,
+        co.CodigoCotizacion,
+        co.DiagnosticoID,
+        re.CodigoRecepcion,
+        co.ClienteID,
+        cl.Nombre AS ClienteNombre,
+        co.VehiculoID,
+        v.Placa,
+        ma.Nombre AS Marca,
+        mo.Nombre AS Modelo,
+        co.FechaEmision,
+        co.FechaVencimiento,
+        co.Subtotal,
+        co.Impuestos,
+        co.Descuentos,
+        co.Total,
+        co.Condiciones,
+        co.EstadoCotizacionID,
+        ec.Nombre AS Estado,
+        co.UsuarioResuelveID,
+        UsuarioResuelveNombre = ISNULL(em.Nombre, u.NombreUsuario),
+        co.FechaResolucion,
+        /*
+         * `Vencida` es un estado del catálogo, pero también una condición del reloj: una cotización
+         * `'Enviada'` cuya `FechaVencimiento` ya pasó **está vencida de hecho**, aunque nadie haya
+         * cambiado su estado. Se devuelve como bandera para que la pantalla lo muestre sin que haga
+         * falta un proceso que recorra la tabla cambiando estados.
+         */
+        EstaVencida = CAST(CASE
+            WHEN co.FechaVencimiento IS NOT NULL
+                 AND co.FechaVencimiento < SYSDATETIME()
+                 AND LOWER(ec.Nombre) IN ('pendiente', 'enviada')
+            THEN 1 ELSE 0 END AS BIT),
+        Servicios = ISNULL((
+            SELECT sxc.ServicioXCotizacionID AS id, sxc.ServicioID AS servicioId,
+                   sv.Nombre AS nombre, sv.CodigoInterno AS codigoInterno,
+                   sxc.HorasManoObra AS horasManoObra, sxc.CostoManoObra AS costoManoObra,
+                   sxc.Aprobado AS aprobado
+            FROM dbo.ServiciosXCotizaciones sxc
+            LEFT JOIN dbo.Servicios sv ON sv.ServicioID = sxc.ServicioID
+            WHERE sxc.CotizacionID = co.CotizacionID
+            ORDER BY sxc.ServicioXCotizacionID ASC
+            FOR JSON PATH
+        ), '[]'),
+        Repuestos = ISNULL((
+            SELECT pxc.ProductoXCotizacionID AS id, pxc.ProductoID AS productoId,
+                   pr.Nombre AS nombre, pr.CodigoInterno AS codigoInterno,
+                   pxc.Cantidad AS cantidad, pxc.PrecioUnitario AS precioUnitario,
+                   pxc.Aprobado AS aprobado
+            FROM dbo.ProductosXCotizaciones pxc
+            LEFT JOIN dbo.Productos pr ON pr.ProductoID = pxc.ProductoID
+            WHERE pxc.CotizacionID = co.CotizacionID
+            ORDER BY pxc.ProductoXCotizacionID ASC
+            FOR JSON PATH
+        ), '[]')
+    FROM dbo.Cotizacion co
+    INNER JOIN dbo.Diagnosticos         d  ON d.DiagnosticoID       = co.DiagnosticoID
+    INNER JOIN dbo.Recepciones          re ON re.RecepcionID        = d.RecepcionID
+    INNER JOIN dbo.Clientes             cl ON cl.ClienteID          = co.ClienteID
+    INNER JOIN dbo.Vehiculos            v  ON v.VehiculoID          = co.VehiculoID
+    LEFT  JOIN dbo.MarcasVehiculos      ma ON ma.MarcaVehiculoID    = v.MarcaID
+    LEFT  JOIN dbo.ModelosVehiculos     mo ON mo.ModeloVehiculoID   = v.ModeloID
+    LEFT  JOIN dbo.EstadosCotizaciones  ec ON ec.EstadoCotizacionID = co.EstadoCotizacionID
+    LEFT  JOIN dbo.Usuarios             u  ON u.UsuarioID           = co.UsuarioResuelveID
+    LEFT  JOIN dbo.Empleados            em ON em.EmpleadoID         = u.EmpleadoID
+    WHERE (@CotizacionID       IS NULL OR co.CotizacionID       = @CotizacionID)
+      AND (@DiagnosticoID      IS NULL OR co.DiagnosticoID      = @DiagnosticoID)
+      AND (@ClienteID          IS NULL OR co.ClienteID          = @ClienteID)
+      AND (@VehiculoID         IS NULL OR co.VehiculoID         = @VehiculoID)
+      AND (@EstadoCotizacionID IS NULL OR co.EstadoCotizacionID = @EstadoCotizacionID)
+      AND (@Desde              IS NULL OR co.FechaEmision      >= @Desde)
+      AND (@Hasta              IS NULL OR co.FechaEmision      <  @Hasta)
+    ORDER BY co.FechaEmision DESC, co.CotizacionID DESC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   Los dos procedimientos de línea  (#60, criterio 6)
+
+   El criterio 6 los nombra, así que existen. Los dos corren **dentro
+   de la transacción** de `sp_Cotizaciones_Insertar` y **no abren una
+   propia**: si cada uno abriera la suya, un fallo en la tercera línea
+   dejaría las dos primeras guardadas.
+
+   El alta las inserta por lote (`OPENJSON`) por lo mismo que el #53 y
+   el #55; existen igual porque el #61 necesita agregar una línea a
+   una cotización ya creada.
+
+   **`Aprobado` se inicializa en `0`**, que es lo único que la columna
+   admite (`bit NOT NULL`). Ver el encabezado: eso obliga al #62 a
+   mirar el estado de la cotización para saber si un `0` significa
+   «rechazado» o «sin resolver».
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_ServiciosXCotizaciones_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ServiciosXCotizaciones_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_ServiciosXCotizaciones_Insertar
+    @CotizacionID  INT,
+    @ServicioID    INT,
+    @HorasManoObra DECIMAL(18, 2) = NULL,
+    @CostoManoObra DECIMAL(18, 2) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID)
+    BEGIN
+        THROW 50902, 'La cotización no existe.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Servicios WHERE ServicioID = @ServicioID AND Estado = 1)
+    BEGIN
+        THROW 50908, 'El servicio seleccionado no existe o está inactivo.', 1;
+    END
+
+    /*
+     * A diferencia del diagnóstico, acá el mismo servicio **dos veces sí tiene sentido**: la tabla
+     * tiene clave propia (`ServicioXCotizacionID`) y horas por línea, así que dos líneas del mismo
+     * servicio con horas distintas son dos trabajos distintos. No se deduplica.
+     */
+    INSERT INTO dbo.ServiciosXCotizaciones (CotizacionID, ServicioID, HorasManoObra, CostoManoObra, Aprobado)
+    VALUES (@CotizacionID, @ServicioID, @HorasManoObra, @CostoManoObra, 0);
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_ProductosXCotizaciones_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ProductosXCotizaciones_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_ProductosXCotizaciones_Insertar
+    @CotizacionID   INT,
+    @ProductoID     INT,
+    @Cantidad       DECIMAL(18, 2),
+    @PrecioUnitario DECIMAL(18, 2)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID)
+    BEGIN
+        THROW 50902, 'La cotización no existe.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID AND Estado = 1)
+    BEGIN
+        THROW 50908, 'El repuesto seleccionado no existe o está inactivo.', 1;
+    END
+
+    IF ISNULL(@Cantidad, 0) <= 0
+    BEGIN
+        THROW 50901, 'La cantidad del repuesto debe ser mayor que cero.', 1;
+    END
+
+    IF @PrecioUnitario IS NULL OR @PrecioUnitario < 0
+    BEGIN
+        THROW 50901, 'El precio unitario del repuesto es obligatorio y no puede ser negativo.', 1;
+    END
+
+    INSERT INTO dbo.ProductosXCotizaciones (CotizacionID, ProductoID, Cantidad, PrecioUnitario, Aprobado)
+    VALUES (@CotizacionID, @ProductoID, @Cantidad, @PrecioUnitario, 0);
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Cotizaciones_Recalcular  (#60, criterios 2 y 3)
+
+   **Quien calcula los totales es el procedimiento, no el llamador**
+   (§2.b). Es la única forma de que subtotal, impuestos y total sean
+   consistentes con el detalle sin importar quién llame a la API: si
+   vinieran del front, cualquiera podría mandar un total que no
+   corresponde a sus líneas — y este documento es el que el cliente
+   firma.
+
+   Lo llaman el alta (#60) y la edición (#61), así que vive aparte.
+
+   **El impuesto se calcula por línea**, con el porcentaje del
+   catálogo de cada servicio y producto. Un repuesto exento y uno
+   gravado en la misma cotización dan impuestos distintos, y aplicar
+   un porcentaje único sobre el subtotal los mezclaría.
+
+   **El descuento se resta del total, después de los impuestos.** Es
+   la interpretación conservadora: descontar antes de calcular el
+   impuesto **reduciría el impuesto**, y eso es una decisión fiscal
+   que no me corresponde tomar. Queda anotado en el PR.
+
+   Criterio 3: el descuento sobre el límite exige autorización. El
+   límite sale de `ConfiguracionesGenerales.LimiteDescuentos` —una
+   columna que **sí existe**— y se interpreta como **porcentaje del
+   subtotal más impuestos**, que es lo que un límite de descuento
+   significa en un taller. Si `@DescuentoAutorizado` no viene, se
+   rechaza con el 50905.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_Recalcular', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_Recalcular;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_Recalcular
+    @CotizacionID        INT,
+    /** NULL conserva el descuento que ya tiene la cotización. */
+    @Descuentos          DECIMAL(18, 2) = NULL,
+    @DescuentoAutorizado BIT            = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID)
+    BEGIN
+        THROW 50902, 'La cotización no existe.', 1;
+    END
+
+    SET @Descuentos = ISNULL(@Descuentos, (SELECT Descuentos FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID));
+    SET @Descuentos = ISNULL(@Descuentos, 0);
+
+    /* El subtotal: la mano de obra de los servicios más los repuestos por su cantidad. */
+    DECLARE @SubtotalServicios DECIMAL(18, 2) =
+        ISNULL((SELECT SUM(ISNULL(CostoManoObra, 0)) FROM dbo.ServiciosXCotizaciones WHERE CotizacionID = @CotizacionID), 0);
+
+    DECLARE @SubtotalRepuestos DECIMAL(18, 2) =
+        ISNULL((SELECT SUM(Cantidad * PrecioUnitario) FROM dbo.ProductosXCotizaciones WHERE CotizacionID = @CotizacionID), 0);
+
+    DECLARE @Subtotal DECIMAL(18, 2) = @SubtotalServicios + @SubtotalRepuestos;
+
+    /* El impuesto, **por línea**: cada servicio y cada producto con el porcentaje de su impuesto. */
+    DECLARE @ImpuestoServicios DECIMAL(18, 2) =
+        ISNULL((SELECT SUM(ISNULL(sxc.CostoManoObra, 0) * ISNULL(im.Porcentaje, 0) / 100.0)
+                FROM dbo.ServiciosXCotizaciones sxc
+                LEFT JOIN dbo.Servicios sv ON sv.ServicioID = sxc.ServicioID
+                LEFT JOIN dbo.Impuestos im ON im.ImpuestoID = sv.ImpuestoID
+                WHERE sxc.CotizacionID = @CotizacionID), 0);
+
+    DECLARE @ImpuestoRepuestos DECIMAL(18, 2) =
+        ISNULL((SELECT SUM(pxc.Cantidad * pxc.PrecioUnitario * ISNULL(im.Porcentaje, 0) / 100.0)
+                FROM dbo.ProductosXCotizaciones pxc
+                LEFT JOIN dbo.Productos pr ON pr.ProductoID = pxc.ProductoID
+                LEFT JOIN dbo.Impuestos im ON im.ImpuestoID = pr.ImpuestoID
+                WHERE pxc.CotizacionID = @CotizacionID), 0);
+
+    DECLARE @Impuestos DECIMAL(18, 2) = @ImpuestoServicios + @ImpuestoRepuestos;
+
+    /*
+     * Criterio 3. El límite es un **porcentaje** sobre subtotal + impuestos, que es lo que un
+     * límite de descuento significa en un taller. Con la base en cero no hay descuento posible que
+     * validar, así que sólo se compara si hay algo que descontar.
+     */
+    DECLARE @Base DECIMAL(18, 2) = @Subtotal + @Impuestos;
+    DECLARE @Limite DECIMAL(18, 2) =
+        ISNULL((SELECT TOP 1 LimiteDescuentos FROM dbo.ConfiguracionesGenerales ORDER BY ConfiguracionID), 0);
+
+    /*
+     * El descuento no puede dejar el total en negativo: un descuento mayor que la base es un error
+     * de tipeo, no una cortesía.
+     */
+    IF @Descuentos > @Base
+    BEGIN
+        THROW 50901, 'El descuento no puede ser mayor que el total del documento.', 1;
+    END
+
+    IF @Descuentos > 0 AND @Base > 0
+    BEGIN
+        DECLARE @Porcentaje DECIMAL(18, 4) = @Descuentos * 100.0 / @Base;
+
+        IF @Porcentaje > @Limite AND ISNULL(@DescuentoAutorizado, 0) = 0
+        BEGIN
+            DECLARE @Mensaje VARCHAR(400) =
+                CONCAT('El descuento de ', CAST(CAST(@Porcentaje AS DECIMAL(18, 2)) AS VARCHAR),
+                       '% supera el límite configurado de ', CAST(CAST(@Limite AS DECIMAL(18, 2)) AS VARCHAR),
+                       '%. Requiere autorización de un usuario con el permiso de aplicar descuentos.');
+
+            THROW 50905, @Mensaje, 1;
+        END
+    END
+
+    UPDATE dbo.Cotizacion
+    SET Subtotal   = @Subtotal,
+        Impuestos  = @Impuestos,
+        Descuentos = @Descuentos,
+        Total      = @Base - @Descuentos
+    WHERE CotizacionID = @CotizacionID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Cotizaciones_Insertar  (#60, criterios 2 a 6)
+
+   El alta completa, **en una transacción**: la cabecera, las dos
+   listas de líneas y el recálculo de los totales. `ROLLBACK` completo
+   ante cualquier error (criterio 6).
+
+   **Los totales los calcula el procedimiento** (§2.b), no el
+   llamador. Es la única forma de que subtotal, impuestos y total sean
+   consistentes con el detalle sin importar quién llame a la API: si
+   vinieran del front, cualquiera podría mandar un total que no
+   corresponde a sus líneas — y este documento es el que el cliente
+   firma.
+
+   El impuesto se calcula **por línea**, con el porcentaje del
+   catálogo de cada servicio y producto: un repuesto exento y uno
+   gravado en la misma cotización dan impuestos distintos, y un
+   porcentaje único sobre el subtotal los mezclaría.
+
+   **El descuento se resta después de los impuestos** y se aplica al
+   total, no al subtotal. Es la interpretación conservadora: descontar
+   antes de calcular el impuesto reduciría el impuesto, y eso es una
+   decisión fiscal que no me corresponde tomar. Queda anotado.
+
+   El consecutivo usa el patrón del #49 —cuarto de cinco— con prefijo
+   `COT-`.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_Insertar
+    @DiagnosticoID          INT,
+    @FechaVencimiento       DATETIME2      = NULL,
+    @Condiciones            VARCHAR(500)   = NULL,
+    @Descuentos             DECIMAL(18, 2) = 0,
+    /** `[{"servicioId":1,"horasManoObra":2,"costoManoObra":50000}]` */
+    @Servicios              NVARCHAR(MAX)  = NULL,
+    /** `[{"productoId":1,"cantidad":2,"precioUnitario":32000}]` */
+    @Repuestos              NVARCHAR(MAX)  = NULL,
+    /**
+     * Criterio 3: `1` cuando el descuento supera el límite **y quien opera tiene el permiso**
+     * `cotizaciones/aplicar-descuento`. La API lo pone según el permiso del usuario; el
+     * procedimiento sólo comprueba que venga.
+     */
+    @DescuentoAutorizado    BIT            = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Condiciones = NULLIF(LTRIM(RTRIM(ISNULL(@Condiciones, ''))), '');
+    SET @Descuentos  = ISNULL(@Descuentos, 0);
+
+    IF @DiagnosticoID IS NULL
+    BEGIN
+        THROW 50901, 'Debe indicar el diagnóstico que se va a cotizar.', 1;
+    END
+
+    IF @Descuentos < 0
+    BEGIN
+        THROW 50901, 'El descuento no puede ser negativo.', 1;
+    END
+
+    /* Criterio 5 del #60 y criterio 3 del #58, los dos en el mismo procedimiento del #58. */
+    EXEC dbo.sp_Diagnosticos_ValidarCotizable @DiagnosticoID = @DiagnosticoID;
+
+    DECLARE @ClienteID INT, @VehiculoID INT;
+
+    SELECT @ClienteID = re.ClienteID, @VehiculoID = re.VehiculoID
+    FROM dbo.Diagnosticos d
+    INNER JOIN dbo.Recepciones re ON re.RecepcionID = d.RecepcionID
+    WHERE d.DiagnosticoID = @DiagnosticoID;
+
+    DECLARE @EstadoPendiente INT =
+        (SELECT TOP 1 EstadoCotizacionID FROM dbo.EstadosCotizaciones WHERE LOWER(Nombre) = 'pendiente' ORDER BY EstadoCotizacionID);
+
+    IF @EstadoPendiente IS NULL
+    BEGIN
+        THROW 50906, 'Falta el estado ''Pendiente'' en el catálogo. Ejecute sp_Cotizaciones_SembrarCatalogos.', 1;
+    END
+
+    /*
+     * `FechaVencimiento`: el issue no dice cuántos días y `ConfiguracionesGenerales` no tiene un
+     * plazo de cotización (tiene `PlazoGarantiasDefault`, que es otra cosa). Se usan **15 días**
+     * como valor de arranque, y el parámetro es opcional para que la pantalla lo deje editar — que
+     * es mejor que esconder el número en el código.
+     */
+    SET @FechaVencimiento = ISNULL(@FechaVencimiento, DATEADD(DAY, 15, SYSDATETIME()));
+
+    BEGIN TRANSACTION;
+
+    /* El consecutivo, con el patrón del #49. Cuarto de cinco. */
+    DECLARE @Anio CHAR(4) = CAST(YEAR(SYSDATETIME()) AS CHAR(4));
+    DECLARE @Prefijo VARCHAR(12) = CONCAT('COT-', @Anio, '-');
+
+    DECLARE @Siguiente INT =
+        ISNULL((SELECT MAX(CAST(RIGHT(CodigoCotizacion, 4) AS INT))
+                FROM dbo.Cotizacion WITH (UPDLOCK, HOLDLOCK)
+                WHERE CodigoCotizacion LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
+
+    DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
+
+    /* La cabecera se inserta con totales en cero y se recalcula después de las líneas. */
+    INSERT INTO dbo.Cotizacion
+        (CodigoCotizacion, DiagnosticoID, ClienteID, VehiculoID, FechaEmision, FechaVencimiento,
+         Subtotal, Impuestos, Descuentos, Total, Condiciones, EstadoCotizacionID)
+    VALUES
+        (@Codigo, @DiagnosticoID, @ClienteID, @VehiculoID, SYSDATETIME(), @FechaVencimiento,
+         0, 0, @Descuentos, 0, @Condiciones, @EstadoPendiente);
+
+    DECLARE @CotizacionID INT = CAST(SCOPE_IDENTITY() AS INT);
+
+    /*
+     * Las líneas. El precio **viene del llamador** —que lo tomó de la precarga— y se guarda tal
+     * cual: es el momento en que el precio se congela. El `JOIN` con el catálogo es sólo para
+     * comprobar que el servicio o el producto exista y esté activo.
+     */
+    IF @Servicios IS NOT NULL
+    BEGIN
+        INSERT INTO dbo.ServiciosXCotizaciones (CotizacionID, ServicioID, HorasManoObra, CostoManoObra, Aprobado)
+        SELECT @CotizacionID, j.servicioId, j.horasManoObra, j.costoManoObra, 0
+        FROM OPENJSON(@Servicios) WITH (
+                servicioId    INT            '$.servicioId',
+                horasManoObra DECIMAL(18, 2) '$.horasManoObra',
+                costoManoObra DECIMAL(18, 2) '$.costoManoObra') j
+        INNER JOIN dbo.Servicios sv ON sv.ServicioID = j.servicioId AND sv.Estado = 1;
+    END
+
+    IF @Repuestos IS NOT NULL
+    BEGIN
+        INSERT INTO dbo.ProductosXCotizaciones (CotizacionID, ProductoID, Cantidad, PrecioUnitario, Aprobado)
+        SELECT @CotizacionID, j.productoId, j.cantidad, j.precioUnitario, 0
+        FROM OPENJSON(@Repuestos) WITH (
+                productoId     INT            '$.productoId',
+                cantidad       DECIMAL(18, 2) '$.cantidad',
+                precioUnitario DECIMAL(18, 2) '$.precioUnitario') j
+        INNER JOIN dbo.Productos pr ON pr.ProductoID = j.productoId AND pr.Estado = 1
+        WHERE ISNULL(j.cantidad, 0) > 0 AND ISNULL(j.precioUnitario, -1) >= 0;
+    END
+
+    /* Criterio 2 y criterio 3: los totales y el control del descuento. */
+    EXEC dbo.sp_Cotizaciones_Recalcular
+        @CotizacionID = @CotizacionID, @Descuentos = @Descuentos,
+        @DescuentoAutorizado = @DescuentoAutorizado;
+
+    COMMIT TRANSACTION;
+
+    EXEC dbo.sp_Cotizaciones_Listar @CotizacionID = @CotizacionID;
+END;
+GO

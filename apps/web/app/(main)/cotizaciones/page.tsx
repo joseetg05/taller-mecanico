@@ -1,0 +1,662 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from 'primereact/button';
+import { Column } from 'primereact/column';
+import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
+import { Dialog } from 'primereact/dialog';
+import { Divider } from 'primereact/divider';
+import { Dropdown } from 'primereact/dropdown';
+import { FilterMatchMode } from 'primereact/api';
+import { InputNumber } from 'primereact/inputnumber';
+import { InputText } from 'primereact/inputtext';
+import { InputTextarea } from 'primereact/inputtextarea';
+import { Calendar } from 'primereact/calendar';
+import { Message } from 'primereact/message';
+import { Tag } from 'primereact/tag';
+import { Toast } from 'primereact/toast';
+import { Cotizacion, Diagnostico, PrecargaDeCotizacion, RepuestoDeCotizacionNuevo, ServicioDeCotizacionNuevo } from '@/types';
+import { enColones } from '../../../data/clientes';
+import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
+import {
+    AVISO_PRECIOS_SE_CONGELAN,
+    CLAVE_APLICAR_DESCUENTO,
+    ESTADOS_DE_COTIZACION,
+    MENSAJE_ALTA_EXITOSA,
+    MENSAJE_ALTA_FALLIDA,
+    MENSAJE_CAMPOS_OBLIGATORIOS,
+    MENSAJE_CARGA_FALLIDA,
+    MENSAJE_NO_SE_PUDO_LEER,
+    MENSAJE_PRECARGA_FALLIDA,
+    MENSAJE_SIN_COINCIDENCIAS,
+    MENSAJE_SIN_COTIZACIONES,
+    MENSAJE_SIN_DIAGNOSTICOS_APROBADOS,
+    MENSAJE_SIN_LINEAS,
+    SIN_REPUESTOS,
+    SIN_SERVICIOS,
+    avisoDeLimite,
+    calcularTotales,
+    lineasCalculables,
+    porcentajeDeDescuento,
+    severidadDeEstado
+} from '../../../data/cotizaciones';
+import { ErrorDeNegocio, ErrorHttp, cotizacionesService, diagnosticosService } from '../../../services';
+import { usePermisos } from '../../../hooks/usePermisos';
+
+function detalleDelFallo(excepcion: unknown, respaldo: string): string {
+    if (excepcion instanceof ErrorHttp) {
+        return excepcion.estado < 500 ? excepcion.message : respaldo;
+    }
+
+    return excepcion instanceof ErrorDeNegocio ? excepcion.message : respaldo;
+}
+
+const enFecha = (iso: string | null): string => (iso ? new Date(iso).toLocaleDateString('es-CR') : '—');
+const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleString('es-CR') : '—');
+
+/**
+ * Cotizaciones (#60).
+ *
+ * La pantalla se abre **desde un diagnóstico aprobado**: el diálogo empieza pidiendo cuál, trae la
+ * precarga del criterio 1 y desde ahí todo es editable. Los totales se recalculan en vivo con el
+ * mismo cálculo que el procedimiento —impuesto por línea, descuento después de los impuestos— pero
+ * **no se mandan**: el número que vale es el que devuelve el servidor.
+ */
+const CotizacionesPage = () => {
+    const [cotizaciones, setCotizaciones] = useState<Cotizacion[]>([]);
+    const [cargando, setCargando] = useState(true);
+    const [filtro, setFiltro] = useState('');
+    const [estadoFiltrado, setEstadoFiltrado] = useState<number | null>(null);
+    const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
+
+    /** Los diagnósticos aprobados: los únicos que se pueden cotizar (criterio 5). */
+    const [aprobados, setAprobados] = useState<Diagnostico[]>([]);
+
+    const [dialogoVisible, setDialogoVisible] = useState(false);
+    const [diagnosticoId, setDiagnosticoId] = useState<number | null>(null);
+    const [precarga, setPrecarga] = useState<PrecargaDeCotizacion | null>(null);
+    const [precargando, setPrecargando] = useState(false);
+    const [errorDePrecarga, setErrorDePrecarga] = useState<string | null>(null);
+
+    const [servicios, setServicios] = useState<ServicioDeCotizacionNuevo[]>([]);
+    const [repuestos, setRepuestos] = useState<RepuestoDeCotizacionNuevo[]>([]);
+    const [descuentos, setDescuentos] = useState<number | null>(null);
+    const [condiciones, setCondiciones] = useState('');
+    const [fechaVencimiento, setFechaVencimiento] = useState<Date | null>(null);
+    const [errorDeLineas, setErrorDeLineas] = useState<string | null>(null);
+    const [guardando, setGuardando] = useState(false);
+
+    const [detalleDe, setDetalleDe] = useState<Cotizacion | null>(null);
+
+    const toast = useRef<Toast>(null);
+    const permisos = usePermisos('cotizaciones');
+    const soloLectura = !permisos.tiene('cotizaciones/registrar');
+    /**
+     * Criterio 3. **Esto no autoriza nada**: sólo cambia el aviso que la pantalla muestra. El rechazo
+     * lo hace el procedimiento con el permiso que la API lee de la sesión.
+     */
+    const puedeAutorizarDescuento = permisos.tiene(CLAVE_APLICAR_DESCUENTO);
+
+    const cargar = useCallback(async () => {
+        setCargando(true);
+
+        try {
+            const lista = await cotizacionesService.listar({ estadoCotizacionId: estadoFiltrado ?? undefined });
+            setCotizaciones(lista);
+            setErrorDeCarga(null);
+        } catch (excepcion) {
+            setCotizaciones([]);
+            setErrorDeCarga(detalleDelFallo(excepcion, MENSAJE_CARGA_FALLIDA));
+        } finally {
+            setCargando(false);
+        }
+    }, [estadoFiltrado]);
+
+    useEffect(() => {
+        void cargar();
+    }, [cargar]);
+
+    /**
+     * Los diagnósticos aprobados para el selector. Si esta lista falla, el diálogo igual sirve: el
+     * usuario no puede elegir, pero la grilla se ve. Por eso el fallo no bloquea la pantalla.
+     */
+    useEffect(() => {
+        let vivo = true;
+
+        const traer = async () => {
+            try {
+                const lista = await diagnosticosService.listar();
+
+                if (vivo) {
+                    setAprobados(lista.filter((item) => (item.estado ?? '').toLowerCase() === 'aprobado'));
+                }
+            } catch {
+                if (vivo) {
+                    setAprobados([]);
+                }
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, [dialogoVisible]);
+
+    const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
+
+    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_COTIZACIONES;
+
+    /** Los totales en vivo del criterio 2, con el mismo cálculo que `sp_Cotizaciones_Recalcular`. */
+    const totales = useMemo(() => calcularTotales(lineasCalculables(precarga, servicios, repuestos), descuentos ?? 0), [precarga, servicios, repuestos, descuentos]);
+
+    const base = totales.subtotal + totales.impuestos;
+    const limite = precarga?.limiteDescuentos ?? 0;
+    const porcentaje = porcentajeDeDescuento(descuentos ?? 0, base);
+    const superaElLimite = (descuentos ?? 0) > 0 && base > 0 && porcentaje > limite;
+
+    const cerrarDialogo = () => {
+        setDialogoVisible(false);
+        setDiagnosticoId(null);
+        setPrecarga(null);
+        setServicios([]);
+        setRepuestos([]);
+        setDescuentos(null);
+        setCondiciones('');
+        setFechaVencimiento(null);
+        setErrorDePrecarga(null);
+        setErrorDeLineas(null);
+    };
+
+    /**
+     * Criterio 1. Cargar la precarga es también **la primera vez que se aplica el criterio 5**: si el
+     * diagnóstico no está aprobado, el error llega acá y no después de que el usuario escribió las
+     * condiciones.
+     */
+    const elegirDiagnostico = async (id: number | null) => {
+        setDiagnosticoId(id);
+        setPrecarga(null);
+        setServicios([]);
+        setRepuestos([]);
+        setErrorDePrecarga(null);
+        setErrorDeLineas(null);
+
+        if (!id) {
+            return;
+        }
+
+        setPrecargando(true);
+
+        try {
+            const datos = await cotizacionesService.precargar(id);
+            setPrecarga(datos);
+            setServicios(
+                datos.servicios.map((servicio) => ({
+                    servicioId: servicio.servicioId,
+                    horasManoObra: servicio.horasSugeridas ?? 0,
+                    /* El costo arranca en el precio del catálogo; el usuario lo puede corregir. */
+                    costoManoObra: servicio.precioCatalogo ?? 0
+                }))
+            );
+            setRepuestos(
+                datos.repuestos.map((repuesto) => ({
+                    productoId: repuesto.productoId,
+                    cantidad: repuesto.cantidad ?? 1,
+                    precioUnitario: repuesto.precioCatalogo ?? 0
+                }))
+            );
+        } catch (excepcion) {
+            setErrorDePrecarga(detalleDelFallo(excepcion, MENSAJE_PRECARGA_FALLIDA));
+        } finally {
+            setPrecargando(false);
+        }
+    };
+
+    const guardar = async () => {
+        if (!diagnosticoId || !precarga) {
+            setErrorDePrecarga(MENSAJE_CAMPOS_OBLIGATORIOS);
+            return;
+        }
+
+        const conLineas = servicios.filter((linea) => linea.costoManoObra >= 0).length + repuestos.filter((linea) => linea.cantidad > 0).length;
+
+        if (conLineas === 0) {
+            setErrorDeLineas(MENSAJE_SIN_LINEAS);
+            return;
+        }
+
+        setErrorDeLineas(null);
+        setGuardando(true);
+
+        try {
+            /*
+             * **Sin totales en el cuerpo**: los calcula el procedimiento (criterio 2) y la API
+             * rechaza la petición con un 400 si vienen. Los de arriba son para que el usuario vea lo
+             * que va a guardar.
+             */
+            const creada = await cotizacionesService.crear({
+                diagnosticoId,
+                fechaVencimiento: fechaVencimiento ? fechaVencimiento.toISOString() : undefined,
+                condiciones: condiciones.trim() || undefined,
+                descuentos: descuentos ?? undefined,
+                servicios,
+                repuestos
+            });
+
+            toast.current?.show({ severity: 'success', summary: MENSAJE_ALTA_EXITOSA, detail: creada.codigo, life: 4000 });
+            cerrarDialogo();
+            await cargar();
+        } catch (excepcion) {
+            toast.current?.show({ severity: 'error', summary: MENSAJE_ALTA_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    const encabezado = (
+        <div className="flex flex-column gap-3">
+            <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
+                <h5 className="m-0">Cotizaciones</h5>
+                <div className="flex flex-wrap gap-2">
+                    <span className="p-input-icon-left">
+                        <i className="pi pi-search" />
+                        <InputText value={filtro} onChange={(evento) => setFiltro(evento.target.value)} placeholder="Buscar" />
+                    </span>
+                    <Dropdown
+                        value={estadoFiltrado}
+                        options={ESTADOS_DE_COTIZACION}
+                        optionLabel="nombre"
+                        optionValue="id"
+                        onChange={(evento) => setEstadoFiltrado(evento.value ?? null)}
+                        placeholder="Todos los estados"
+                        showClear
+                    />
+                    {!soloLectura && <Button label="Generar cotización" icon="pi pi-plus" onClick={() => setDialogoVisible(true)} />}
+                </div>
+            </div>
+            <span className="text-500 text-sm">
+                {cotizaciones.length} {cotizaciones.length === 1 ? 'cotización' : 'cotizaciones'}
+            </span>
+        </div>
+    );
+
+    const pieDelDialogo = (
+        <div className="flex justify-content-end gap-2">
+            <Button label="Cancelar" icon="pi pi-times" text onClick={cerrarDialogo} disabled={guardando} />
+            <Button label="Generar" icon="pi pi-check" onClick={guardar} loading={guardando} disabled={!precarga || precargando} />
+        </div>
+    );
+
+    return (
+        <div className="grid">
+            <div className="col-12">
+                <div className="card">
+                    <Toast ref={toast} />
+
+                    {errorDeCarga && (
+                        <Message
+                            severity="error"
+                            className="w-full mb-3"
+                            content={
+                                <div className="flex flex-wrap align-items-center justify-content-between gap-3 w-full">
+                                    <span>{errorDeCarga}</span>
+                                    <Button label="Reintentar" icon="pi pi-refresh" size="small" onClick={cargar} loading={cargando} />
+                                </div>
+                            }
+                        />
+                    )}
+
+                    <DataTable
+                        value={cotizaciones}
+                        loading={cargando || permisos.cargando}
+                        dataKey="id"
+                        header={encabezado}
+                        filters={filtros}
+                        globalFilterFields={['codigo', 'clienteNombre', 'placa', 'codigoRecepcion', 'estado']}
+                        paginator
+                        rows={10}
+                        rowsPerPageOptions={[10, 25, 50]}
+                        emptyMessage={mensajeDeGrillaVacia}
+                        responsiveLayout="scroll"
+                        selectionMode="single"
+                        onSelectionChange={(evento) => setDetalleDe(evento.value as Cotizacion)}
+                    >
+                        <Column field="codigo" header="Código" sortable />
+                        <Column field="clienteNombre" header="Cliente" sortable />
+                        <Column field="placa" header="Vehículo" body={(fila: Cotizacion) => `${fila.placa}${fila.marca ? ` · ${fila.marca}` : ''}`} />
+                        <Column field="fechaEmision" header="Emisión" body={(fila: Cotizacion) => enFecha(fila.fechaEmision)} sortable />
+                        <Column field="fechaVencimiento" header="Vence" body={(fila: Cotizacion) => enFecha(fila.fechaVencimiento)} sortable />
+                        <Column field="total" header="Total" body={(fila: Cotizacion) => enColones(fila.total)} sortable />
+                        <Column
+                            field="estado"
+                            header="Estado"
+                            body={(fila: Cotizacion) => (
+                                <div className="flex align-items-center gap-2">
+                                    <Tag value={fila.estado ?? '—'} severity={severidadDeEstado(fila.estado)} />
+                                    {/* Vencida **de hecho** aunque su estado no lo diga: lo calcula el servidor. */}
+                                    {fila.estaVencida && <Tag value="Vencida" severity="danger" icon="pi pi-clock" />}
+                                </div>
+                            )}
+                            sortable
+                        />
+                    </DataTable>
+                </div>
+            </div>
+
+            {/* --- El alta (criterios 1 a 4) --- */}
+            <Dialog header="Generar cotización" visible={dialogoVisible} style={{ width: '55rem' }} breakpoints={{ '960px': '95vw' }} modal onHide={cerrarDialogo} footer={pieDelDialogo}>
+                <div className="formgrid grid">
+                    <div className="field col-12">
+                        <label htmlFor="diagnostico">Diagnóstico aprobado *</label>
+                        <Dropdown
+                            id="diagnostico"
+                            value={diagnosticoId}
+                            options={aprobados}
+                            optionValue="id"
+                            optionLabel="codigoRecepcion"
+                            itemTemplate={(item: Diagnostico) => (
+                                <div className="flex flex-column">
+                                    <span>{item.codigoRecepcion}</span>
+                                    <small className="text-500">
+                                        {item.clienteNombre} · {item.placa}
+                                    </small>
+                                </div>
+                            )}
+                            onChange={(evento) => void elegirDiagnostico(evento.value ?? null)}
+                            placeholder={aprobados.length > 0 ? 'Seleccione el diagnóstico' : MENSAJE_SIN_DIAGNOSTICOS_APROBADOS}
+                            disabled={aprobados.length === 0 || precargando}
+                            className="w-full"
+                            filter
+                        />
+                        {errorDePrecarga && <small className="p-error block mt-1">{errorDePrecarga}</small>}
+                    </div>
+
+                    {precargando && (
+                        <div className="col-12 flex align-items-center gap-2 text-500">
+                            <i className="pi pi-spin pi-spinner" /> Precargando el diagnóstico…
+                        </div>
+                    )}
+
+                    {precarga && (
+                        <>
+                            {/* Criterio 1: cliente y vehículo, no editables — salen del diagnóstico. */}
+                            <div className="col-12">
+                                <Message severity="info" className="w-full" text={AVISO_PRECIOS_SE_CONGELAN} />
+                            </div>
+                            <div className="field col-12 md:col-6">
+                                <label>Cliente</label>
+                                <InputText value={precarga.clienteNombre} readOnly className="w-full" />
+                            </div>
+                            <div className="field col-12 md:col-6">
+                                <label>Vehículo</label>
+                                <InputText value={`${precarga.placa}${precarga.marca ? ` · ${precarga.marca}` : ''}${precarga.modelo ? ` ${precarga.modelo}` : ''}`} readOnly className="w-full" />
+                            </div>
+                            <div className="field col-12">
+                                <label>Problemas encontrados</label>
+                                <InputTextarea value={precarga.problemasEncontrados ?? ''} rows={2} readOnly className="w-full" autoResize />
+                            </div>
+
+                            <Divider />
+
+                            <div className="col-12">
+                                <h6>Mano de obra</h6>
+                                {servicios.length === 0 && <span className="text-500">{SIN_SERVICIOS}</span>}
+                                {servicios.map((linea, indice) => {
+                                    const catalogo = precarga.servicios.find((item) => item.servicioId === linea.servicioId);
+
+                                    return (
+                                        <div key={linea.servicioId} className="formgrid grid align-items-end mb-2">
+                                            <div className="field col-12 md:col-6 mb-0">
+                                                <label className="text-500 text-sm">{catalogo?.nombre ?? `Servicio ${linea.servicioId}`}</label>
+                                                <small className="block text-500">{catalogo?.codigoInterno}</small>
+                                            </div>
+                                            <div className="field col-6 md:col-2 mb-0">
+                                                <label htmlFor={`horas-${indice}`} className="text-sm">
+                                                    Horas
+                                                </label>
+                                                <InputNumber
+                                                    inputId={`horas-${indice}`}
+                                                    value={linea.horasManoObra}
+                                                    onValueChange={(evento) =>
+                                                        setServicios(servicios.map((item, i) => (i === indice ? { ...item, horasManoObra: evento.value ?? 0 } : item)))
+                                                    }
+                                                    minFractionDigits={0}
+                                                    maxFractionDigits={2}
+                                                    min={0}
+                                                    className="w-full"
+                                                />
+                                            </div>
+                                            <div className="field col-6 md:col-3 mb-0">
+                                                <label htmlFor={`costo-${indice}`} className="text-sm">
+                                                    Costo
+                                                </label>
+                                                <InputNumber
+                                                    inputId={`costo-${indice}`}
+                                                    value={linea.costoManoObra}
+                                                    onValueChange={(evento) =>
+                                                        setServicios(servicios.map((item, i) => (i === indice ? { ...item, costoManoObra: evento.value ?? 0 } : item)))
+                                                    }
+                                                    mode="currency"
+                                                    currency="CRC"
+                                                    locale="es-CR"
+                                                    min={0}
+                                                    className="w-full"
+                                                />
+                                            </div>
+                                            <div className="field col-12 md:col-1 mb-0">
+                                                <Button
+                                                    icon="pi pi-trash"
+                                                    text
+                                                    severity="danger"
+                                                    aria-label="Quitar el servicio"
+                                                    onClick={() => setServicios(servicios.filter((_, i) => i !== indice))}
+                                                />
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+
+                            <div className="col-12">
+                                <h6>Repuestos</h6>
+                                {repuestos.length === 0 && <span className="text-500">{SIN_REPUESTOS}</span>}
+                                {repuestos.map((linea, indice) => {
+                                    const catalogo = precarga.repuestos.find((item) => item.productoId === linea.productoId);
+                                    const insuficiente = (catalogo?.existenciaDisponible ?? 0) < linea.cantidad;
+
+                                    return (
+                                        <div key={linea.productoId} className="formgrid grid align-items-end mb-2">
+                                            <div className="field col-12 md:col-6 mb-0">
+                                                <label className="text-500 text-sm">{catalogo?.nombre ?? `Producto ${linea.productoId}`}</label>
+                                                <small className="block text-500">
+                                                    {catalogo?.codigoInterno}
+                                                    {/* Aviso, **no** bloqueo: cotizar algo que hay que pedir es normal. */}
+                                                    {insuficiente && ` · existencia ${catalogo?.existenciaDisponible ?? 0}`}
+                                                </small>
+                                            </div>
+                                            <div className="field col-6 md:col-2 mb-0">
+                                                <label htmlFor={`cantidad-${indice}`} className="text-sm">
+                                                    Cantidad
+                                                </label>
+                                                <InputNumber
+                                                    inputId={`cantidad-${indice}`}
+                                                    value={linea.cantidad}
+                                                    onValueChange={(evento) => setRepuestos(repuestos.map((item, i) => (i === indice ? { ...item, cantidad: evento.value ?? 0 } : item)))}
+                                                    minFractionDigits={0}
+                                                    maxFractionDigits={2}
+                                                    min={0}
+                                                    className={insuficiente ? 'w-full p-invalid' : 'w-full'}
+                                                />
+                                            </div>
+                                            <div className="field col-6 md:col-3 mb-0">
+                                                <label htmlFor={`precio-${indice}`} className="text-sm">
+                                                    Precio
+                                                </label>
+                                                <InputNumber
+                                                    inputId={`precio-${indice}`}
+                                                    value={linea.precioUnitario}
+                                                    onValueChange={(evento) =>
+                                                        setRepuestos(repuestos.map((item, i) => (i === indice ? { ...item, precioUnitario: evento.value ?? 0 } : item)))
+                                                    }
+                                                    mode="currency"
+                                                    currency="CRC"
+                                                    locale="es-CR"
+                                                    min={0}
+                                                    className="w-full"
+                                                />
+                                            </div>
+                                            <div className="field col-12 md:col-1 mb-0">
+                                                <Button
+                                                    icon="pi pi-trash"
+                                                    text
+                                                    severity="danger"
+                                                    aria-label="Quitar el repuesto"
+                                                    onClick={() => setRepuestos(repuestos.filter((_, i) => i !== indice))}
+                                                />
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                                {errorDeLineas && <small className="p-error block mt-1">{errorDeLineas}</small>}
+                            </div>
+
+                            <Divider />
+
+                            {/* Criterio 2: los siete datos del documento. */}
+                            <div className="field col-12 md:col-4">
+                                <label htmlFor="vencimiento">Vence el</label>
+                                <Calendar
+                                    inputId="vencimiento"
+                                    value={fechaVencimiento}
+                                    onChange={(evento) => setFechaVencimiento((evento.value as Date) ?? null)}
+                                    dateFormat="dd/mm/yy"
+                                    showIcon
+                                    className="w-full"
+                                    placeholder="15 días"
+                                />
+                            </div>
+                            <div className="field col-12 md:col-4">
+                                <label htmlFor="descuentos">Descuento</label>
+                                <InputNumber
+                                    inputId="descuentos"
+                                    value={descuentos}
+                                    onValueChange={(evento) => setDescuentos(evento.value ?? null)}
+                                    mode="currency"
+                                    currency="CRC"
+                                    locale="es-CR"
+                                    min={0}
+                                    className="w-full"
+                                />
+                            </div>
+                            <div className="field col-12 md:col-4">
+                                <label>Total estimado</label>
+                                <InputText value={enColones(totales.total)} readOnly className="w-full font-bold" />
+                            </div>
+
+                            {/* Criterio 3: el aviso antes de guardar. El rechazo real es del servidor. */}
+                            {superaElLimite && (
+                                <div className="col-12">
+                                    <Message severity={puedeAutorizarDescuento ? 'warn' : 'error'} className="w-full" text={avisoDeLimite(porcentaje, limite, puedeAutorizarDescuento)} />
+                                </div>
+                            )}
+
+                            <div className="field col-12">
+                                <label htmlFor="condiciones">Condiciones u observaciones</label>
+                                <InputTextarea id="condiciones" value={condiciones} onChange={(evento) => setCondiciones(evento.target.value)} rows={2} maxLength={500} className="w-full" autoResize />
+                            </div>
+
+                            <div className="col-12">
+                                <div className="flex flex-column gap-1 text-right">
+                                    <span>Subtotal: {enColones(totales.subtotal)}</span>
+                                    <span>Impuestos: {enColones(totales.impuestos)}</span>
+                                    <span>Descuentos: {enColones(totales.descuentos)}</span>
+                                    <span className="font-bold text-lg">Total: {enColones(totales.total)}</span>
+                                </div>
+                            </div>
+                        </>
+                    )}
+                </div>
+            </Dialog>
+
+            {/* --- El detalle --- */}
+            <Dialog header={detalleDe?.codigo ?? 'Cotización'} visible={Boolean(detalleDe)} style={{ width: '50rem' }} breakpoints={{ '960px': '95vw' }} modal onHide={() => setDetalleDe(null)}>
+                {detalleDe && (
+                    <div className="flex flex-column gap-3">
+                        <div className="flex flex-wrap gap-3">
+                            <Tag value={detalleDe.estado ?? '—'} severity={severidadDeEstado(detalleDe.estado)} />
+                            {detalleDe.estaVencida && <Tag value="Vencida" severity="danger" icon="pi pi-clock" />}
+                        </div>
+                        <div className="grid">
+                            <div className="col-12 md:col-6">
+                                <small className="text-500 block">Cliente</small>
+                                {detalleDe.clienteNombre}
+                            </div>
+                            <div className="col-12 md:col-6">
+                                <small className="text-500 block">Vehículo</small>
+                                {detalleDe.placa}
+                                {detalleDe.marca ? ` · ${detalleDe.marca}` : ''}
+                                {detalleDe.modelo ? ` ${detalleDe.modelo}` : ''}
+                            </div>
+                            <div className="col-12 md:col-6">
+                                <small className="text-500 block">Emitida</small>
+                                {enFechaHora(detalleDe.fechaEmision)}
+                            </div>
+                            <div className="col-12 md:col-6">
+                                <small className="text-500 block">Vence</small>
+                                {enFecha(detalleDe.fechaVencimiento)}
+                            </div>
+                            <div className="col-12">
+                                <small className="text-500 block">Diagnóstico</small>
+                                {detalleDe.codigoRecepcion}
+                            </div>
+                        </div>
+
+                        <Divider />
+
+                        <h6 className="m-0">Mano de obra</h6>
+                        {detalleDe.servicios.length === 0 ? (
+                            <span className="text-500">{SIN_SERVICIOS}</span>
+                        ) : (
+                            <DataTable value={detalleDe.servicios} dataKey="id" responsiveLayout="scroll">
+                                <Column field="nombre" header="Servicio" />
+                                <Column field="horasManoObra" header="Horas" />
+                                <Column header="Costo" body={(fila) => enColones(fila.costoManoObra)} />
+                            </DataTable>
+                        )}
+
+                        <h6 className="m-0">Repuestos</h6>
+                        {detalleDe.repuestos.length === 0 ? (
+                            <span className="text-500">{SIN_REPUESTOS}</span>
+                        ) : (
+                            <DataTable value={detalleDe.repuestos} dataKey="id" responsiveLayout="scroll">
+                                <Column field="nombre" header="Repuesto" />
+                                <Column field="cantidad" header="Cantidad" />
+                                <Column header="Precio" body={(fila) => enColones(fila.precioUnitario)} />
+                                <Column header="Importe" body={(fila) => enColones((fila.cantidad ?? 0) * (fila.precioUnitario ?? 0))} />
+                            </DataTable>
+                        )}
+
+                        <Divider />
+
+                        <div className="flex flex-column gap-1 text-right">
+                            <span>Subtotal: {enColones(detalleDe.subtotal)}</span>
+                            <span>Impuestos: {enColones(detalleDe.impuestos)}</span>
+                            <span>Descuentos: {enColones(detalleDe.descuentos)}</span>
+                            <span className="font-bold text-lg">Total: {enColones(detalleDe.total)}</span>
+                        </div>
+
+                        {detalleDe.condiciones && (
+                            <div>
+                                <small className="text-500 block">Condiciones</small>
+                                {detalleDe.condiciones}
+                            </div>
+                        )}
+                    </div>
+                )}
+            </Dialog>
+        </div>
+    );
+};
+
+export default CotizacionesPage;

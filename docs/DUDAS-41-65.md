@@ -1900,3 +1900,170 @@ las dos vías, el detalle sin N+1, el 404 y el 403.
 
 Del navegador: la barra de filtros dibujada, el orden y la paginación, el detalle completo, y el modo
 mock —que aplica los mismos filtros incluido el de mecánico con la misma regla—.
+
+---
+
+## #60 — Generar cotización
+
+### 60.a «Exigir autorización» se resolvió como **permiso del usuario que opera** `[decisión]`
+
+El criterio 3 dice «debe exigir autorización de un usuario con el permiso *Aplicar descuentos*». §2.c
+del documento ya había marcado que eso tiene **dos lecturas muy distintas**:
+
+1. **el usuario que está operando tiene el permiso** — se comprueba y se sigue;
+2. **un override**: el usuario sin permiso pide en pantalla las credenciales de un supervisor, que se
+   validan en el momento y autorizan *ese* descuento.
+
+Se implementó **la primera**, que es la conservadora. La segunda toca autenticación —una segunda
+validación de credenciales dentro de una petición ya autenticada, con su propia auditoría y su propio
+riesgo de que alguien se acostumbre a dictar la contraseña del jefe— y el §7 del documento estimaba
+que eso solo se sale del alcance del tiquete.
+
+**Qué significa en concreto:** la API mira los permisos de la sesión (los que el guard ya resolvió) y
+le pasa al procedimiento una bandera `@DescuentoAutorizado`. La bandera **no viaja en el cuerpo de la
+petición**: si viajara, cualquiera se autorizaría solo mandando un `true`.
+
+**Lo que un revisor no debe suponer:** el override **no existe**. Si el negocio lo quiere, es otro
+tiquete y toca el módulo de autenticación.
+
+### 60.b Las cuatro claves `cotizaciones/*` — la decisión T1 aplicada
+
+Primera vez que se aplica la decisión transversal T1: el catálogo de permisos **no tenía módulo
+`cotizaciones`**. Se agregaron cuatro claves en `sql/procedimientos/cotizaciones.sql` y en
+`apps/web/data/catalogo-permisos.ts`:
+
+| Clave | Para qué | Roles |
+| --- | --- | --- |
+| `cotizaciones/consultar` | leer (#60, #64) | Administrador, Mecánico |
+| `cotizaciones/registrar` | generar (#60) y modificar (#61) | Administrador, Mecánico |
+| `cotizaciones/resolver` | aprobar o rechazar (#62) | Administrador, Supervisor, Vendedor |
+| `cotizaciones/aplicar-descuento` | el criterio 3 | Administrador, Supervisor, Vendedor |
+
+Los roles se eligieron **copiando quién tiene ya la capacidad equivalente** en otro módulo, no a
+gusto: `resolver` va donde está `diagnosticos/aprobar` más el Vendedor —es quien habla del precio con
+el cliente—, y `registrar` donde está `diagnosticos/registrar`.
+
+`aplicar-descuento` es **una capacidad aparte de generar** a propósito: si fueran la misma clave,
+nadie podría generar una cotización sin poder además descontar por encima del límite.
+
+Y la lección del #44 aplicada sin tropezar: **cada clave se insertó en `Permisos` *y* se asignó en
+`PermisosXRoles`**. Verificado por consulta, no por suposición.
+
+### 60.c El descuento se resta **después** de los impuestos `[decisión]`
+
+`sp_Cotizaciones_Recalcular` calcula subtotal → impuestos por línea → total, y **resta el descuento
+del total**, no del subtotal.
+
+Es la opción conservadora: descontar antes de calcular el impuesto **reduce el impuesto**, y eso es
+una decisión fiscal, no técnica. Si en Costa Rica corresponde lo contrario para este tipo de
+documento, es un cambio de una línea en el procedimiento — pero que lo diga quien firma los
+impuestos, no el software.
+
+El **límite** (`ConfiguracionesGenerales.LimiteDescuentos`, que **sí existe**: 10) se interpretó como
+**porcentaje sobre subtotal + impuestos**, que es lo que un límite de descuento significa en un
+taller. La columna es un número sin unidad, así que la interpretación queda escrita acá.
+
+El impuesto se calcula **por línea**, con el porcentaje del `ImpuestoID` de cada servicio y de cada
+producto: un repuesto exento y uno gravado en la misma cotización dan impuestos distintos, y un
+porcentaje único sobre el subtotal los mezclaría.
+
+### 60.d El orden de los dos rechazos del descuento
+
+Un descuento **mayor que el total** se rechaza *antes* de comprobar el límite, con
+`'El descuento no puede ser mayor que el total del documento.'`. Es a propósito: un descuento de
+₡999.999 sobre un documento de ₡251.425 es un error de tipeo, y decirle a quien lo escribió que
+«requiere autorización de un supervisor» lo manda a buscar un permiso cuando lo que tiene que hacer
+es corregir el número.
+
+### 60.e `Aprobado` por línea nace en `0`, y eso **no alcanza** para el #62 `[bloqueado]`
+
+`ServiciosXCotizaciones.Aprobado` y `ProductosXCotizaciones.Aprobado` son `bit NOT NULL`. Nacen en
+`0`, que es lo único que la columna admite.
+
+**Consecuencia para el #62:** un `0` **no distingue** «línea rechazada» de «línea todavía sin
+resolver». Para saberlo hay que mirar **el estado de la cotización**: si está `'Pendiente'` o
+`'Enviada'`, ningún `0` es un rechazo. Queda anotado en el encabezado del archivo SQL y en el tipo
+del front para que el #62 no lo redescubra.
+
+Lo correcto sería que la columna fuera `bit NULL`. **Hay que pedírselo al dueño del esquema**, junto
+con lo de `OrdenesTrabajo.CotizacionID` (T2).
+
+### 60.f El plazo de vencimiento: 15 días, y de dónde sale
+
+El issue no dice cuántos días y `ConfiguracionesGenerales` **no tiene** un plazo de cotización (tiene
+`PlazoGarantiasDefault`, que es otra cosa). Se usan **15 días** como valor de arranque y el parámetro
+es **opcional y editable desde la pantalla**, que es mejor que esconder el número en el código.
+
+Si el negocio quiere un plazo configurable, la columna no existe: es un cambio de esquema.
+
+### 60.g Un total mandado a mano no se «ignora»: se **rechaza** con 400
+
+La checklist del documento pedía que un total mandado a mano se ignorara. Lo que pasa es más
+estricto: el `ValidationPipe` global tiene `forbidNonWhitelisted`, así que
+`{"diagnosticoId":4,"total":1}` responde **400 `property total should not exist`**.
+
+Se dejó así a propósito: ignorar en silencio un campo que el cliente mandó le hace creer que se
+guardó. Verificado.
+
+### 60.h Catálogos sembrados por este tiquete
+
+`sp_Cotizaciones_SembrarCatalogos` deja, con `NOT EXISTS` y de forma idempotente:
+
+- los **cinco** `EstadosCotizaciones`: Pendiente, Enviada, Aprobada, Rechazada, Vencida;
+- una fila en `ConfiguracionesGenerales` con `LimiteDescuentos = 10` si la tabla estaba vacía;
+- el **IVA del 13 %** en `Impuestos`, que estaba vacía — y sin ella el cálculo de impuestos daba
+  cero y nadie lo notaba (trampa 2 del documento).
+
+Es andamiaje, igual que en el #48 al #55: la pantalla de administración de esos catálogos es de otra
+fase. **No se creó ninguna tabla**: `sys.tables` sigue en **76**, medido al terminar.
+
+### 60.i `EstaVencida` se calcula, no se guarda
+
+`'Vencida'` es un estado del catálogo **y** una condición del reloj. Una cotización `'Enviada'` cuya
+fecha de vencimiento ya pasó **está vencida de hecho** aunque nadie haya cambiado su estado.
+
+`sp_Cotizaciones_Listar` la devuelve como bandera calculada, así que no hace falta un proceso que
+recorra la tabla cambiando estados. El #62 y el #64 la consumen.
+
+### 60.j El mock: el impuesto es uno solo, y se dice
+
+El mock impone **las mismas reglas** que la API: diagnóstico aprobado con los dos literales en el
+mismo orden, consecutivo `COT-<año>-<4 dígitos>`, totales con el mismo cálculo, límite de descuento
+con el mismo mensaje —y **mirando los permisos de la sesión del mock**, para lo que se agregó
+`permisosDeLaSesion()` en `services/local/almacen.ts`.
+
+La única diferencia, escrita en el código: el mock **no tiene catálogo de impuestos**, así que usa el
+único que la base trae sembrado (13 %) para todas las líneas. Contra la API cada línea trae el suyo.
+Es una limitación del mock, no una permisividad.
+
+### 60.k Lo verificado y lo que quedó sin verificar
+
+**Verificado, ejecutado:**
+
+- los cinco estados, el IVA y el límite sembrados (`5 · 1 · 10.00`);
+- criterio 1: la precarga trae cliente, vehículo, servicios con horas repartidas y precio de
+  catálogo, y repuestos con cantidad, precio y existencia;
+- criterio 5 por **las dos puertas** (el alta y la precarga), con el literal y el estado real; y el
+  literal del #58 con el diagnóstico rechazado;
+- criterio 2: subtotal 222 500, impuestos 28 925, total 250 425 con descuento de 1 000 — calculado
+  por el servidor;
+- criterio 3 **de punta a punta por HTTP**: el mismo descuento del 19,89 % **pasa** con el permiso y
+  responde **409 con el porcentaje y el límite medidos** sin él (se le quitó la clave al rol
+  Administrador, se probó, y se le devolvió); y un descuento bajo el límite pasa sin la clave;
+- criterio 4: consecutivo único con **cuatro altas simultáneas** → `COT-2026-0001` a `0004`, sin
+  repetidos ni huecos;
+- `ROLLBACK` completo: con el descuento rechazado y con una lista de líneas con JSON roto **después**
+  del INSERT de la cabecera, `Cotizacion` quedó en cero filas nuevas las dos veces;
+- el precio **congelado**: se subió el catálogo del repuesto a 99 999 y la cotización siguió
+  mostrando 32 000 y el mismo total;
+- el 400 por campos de más (`total`, `subtotal`);
+- `tsc` y `lint` limpios en los dos paquetes; `sys.tables` en 76; la ruta `/cotizaciones` responde
+  200.
+
+**Sin verificar `[no verificado]`:**
+
+- **el navegador.** No se abrió la pantalla: el diálogo de generación, el recálculo en vivo de los
+  totales, el aviso del límite en sus dos variantes (con permiso y sin él), el diálogo de detalle y
+  la entrada del menú están escritos y compilan, pero **no se vieron funcionando**;
+- **el modo mock**, por lo mismo: sus reglas están escritas espejando el procedimiento y compilan,
+  pero no se ejecutaron.

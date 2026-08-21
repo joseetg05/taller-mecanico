@@ -1,0 +1,409 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { CrearCotizacionDto } from './dto/crear-cotizacion.dto';
+import { BitacorasService } from '../bitacoras/bitacoras.service';
+import { ACCION_ALTA, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_COTIZACION_INEXISTENTE, MENSAJE_DESCUENTO_NO_AUTORIZADO, MODULO_BITACORA, PERMISO_APLICAR_DESCUENTO } from './mensajes';
+
+/** Una línea de mano de obra ya guardada. `aprobado` lo resuelve el #62. */
+export interface ServicioDeCotizacion {
+    id: number;
+    servicioId: number;
+    nombre: string | null;
+    codigoInterno: string | null;
+    horasManoObra: number | null;
+    costoManoObra: number | null;
+    aprobado: boolean;
+}
+
+export interface RepuestoDeCotizacion {
+    id: number;
+    productoId: number;
+    nombre: string | null;
+    codigoInterno: string | null;
+    cantidad: number | null;
+    precioUnitario: number | null;
+    aprobado: boolean;
+}
+
+/** Los campos del criterio 2, con el texto resuelto y las dos listas. */
+export interface CotizacionRespuesta {
+    id: number;
+    codigo: string;
+    diagnosticoId: number;
+    codigoRecepcion: string;
+    clienteId: number;
+    clienteNombre: string;
+    vehiculoId: number;
+    placa: string;
+    marca: string | null;
+    modelo: string | null;
+    fechaEmision: string | null;
+    fechaVencimiento: string | null;
+    subtotal: number | null;
+    impuestos: number | null;
+    descuentos: number | null;
+    total: number | null;
+    condiciones: string | null;
+    estadoCotizacionId: number;
+    estado: string | null;
+    usuarioResuelveId: number | null;
+    usuarioResuelveNombre: string | null;
+    fechaResolucion: string | null;
+    /**
+     * Vencida **de hecho**: la fecha ya pasó y el estado sigue en `'Pendiente'` o `'Enviada'`. Lo
+     * calcula el procedimiento para que no haga falta un proceso que recorra la tabla cambiando
+     * estados.
+     */
+    estaVencida: boolean;
+    servicios: ServicioDeCotizacion[];
+    repuestos: RepuestoDeCotizacion[];
+}
+
+/** Lo que la pantalla necesita para armar la cotización antes de guardarla (criterio 1). */
+export interface PrecargaDeCotizacion {
+    diagnosticoId: number;
+    clienteId: number;
+    clienteNombre: string;
+    vehiculoId: number;
+    placa: string;
+    marca: string | null;
+    modelo: string | null;
+    codigoRecepcion: string;
+    problemasEncontrados: string | null;
+    recomendaciones: string | null;
+    manoObraEstimadaHoras: number | null;
+    costoEstimado: number | null;
+    /** El límite vigente, para que la pantalla avise **antes** de mandar el descuento. */
+    limiteDescuentos: number | null;
+    servicios: {
+        servicioId: number;
+        nombre: string;
+        codigoInterno: string;
+        /** Las horas del diagnóstico repartidas entre sus servicios. Es una sugerencia editable. */
+        horasSugeridas: number | null;
+        precioCatalogo: number | null;
+        porcentajeImpuesto: number | null;
+    }[];
+    repuestos: {
+        productoId: number;
+        nombre: string;
+        codigoInterno: string;
+        cantidad: number | null;
+        precioCatalogo: number | null;
+        porcentajeImpuesto: number | null;
+        existenciaDisponible: number | null;
+    }[];
+}
+
+export interface FiltrosDeCotizaciones {
+    diagnosticoId?: number;
+    clienteId?: number;
+    vehiculoId?: number;
+    estadoCotizacionId?: number;
+    desde?: string;
+    hasta?: string;
+}
+
+interface FilaCotizacion {
+    CotizacionID: number;
+    CodigoCotizacion: string;
+    DiagnosticoID: number;
+    CodigoRecepcion: string;
+    ClienteID: number;
+    ClienteNombre: string;
+    VehiculoID: number;
+    Placa: string;
+    Marca: string | null;
+    Modelo: string | null;
+    FechaEmision: Date | null;
+    FechaVencimiento: Date | null;
+    Subtotal: number | string | null;
+    Impuestos: number | string | null;
+    Descuentos: number | string | null;
+    Total: number | string | null;
+    Condiciones: string | null;
+    EstadoCotizacionID: number;
+    Estado: string | null;
+    UsuarioResuelveID: number | null;
+    UsuarioResuelveNombre: string | null;
+    FechaResolucion: Date | null;
+    EstaVencida: boolean | number;
+    Servicios: string;
+    Repuestos: string;
+}
+
+interface FilaPrecarga {
+    DiagnosticoID: number;
+    ClienteID: number;
+    ClienteNombre: string;
+    VehiculoID: number;
+    Placa: string;
+    Marca: string | null;
+    Modelo: string | null;
+    CodigoRecepcion: string;
+    ProblemasEncontrados: string | null;
+    Recomendaciones: string | null;
+    ManoObraEstimadaHoras: number | string | null;
+    CostoEstimado: number | string | null;
+    LimiteDescuentos: number | string | null;
+    Servicios: string;
+    Repuestos: string;
+}
+
+function mensajeDelProcedimiento(error: unknown): string | undefined {
+    const { message, originalError } = error as { message?: string; originalError?: { message?: string } };
+
+    return originalError?.message ?? message?.replace(/^Error:\s*/, '');
+}
+
+const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+const numero = (valor: number | string | null | undefined): number | null => (valor === null || valor === undefined ? null : Number(valor));
+
+/**
+ * Cotizaciones (#60 a #64).
+ *
+ * Todo pasa por los procedimientos de `sql/procedimientos/cotizaciones.sql` (criterio 6). El alta
+ * toca **tres tablas** —la cabecera y las dos de líneas— y la transacción vive en el procedimiento,
+ * como en el #53 y el #55.
+ */
+@Injectable()
+export class CotizacionesService {
+    constructor(
+        private readonly dataSource: DataSource,
+        private readonly bitacoras: BitacorasService
+    ) {}
+
+    private deFila(fila: FilaCotizacion): CotizacionRespuesta {
+        /* `FOR JSON PATH` omite las claves nulas: `?? null` cierra el contrato (#47). */
+        const texto = (valor: string | null | undefined): string | null => valor ?? null;
+
+        return {
+            id: fila.CotizacionID,
+            codigo: fila.CodigoCotizacion,
+            diagnosticoId: fila.DiagnosticoID,
+            codigoRecepcion: fila.CodigoRecepcion,
+            clienteId: fila.ClienteID,
+            clienteNombre: fila.ClienteNombre,
+            vehiculoId: fila.VehiculoID,
+            placa: fila.Placa,
+            marca: texto(fila.Marca),
+            modelo: texto(fila.Modelo),
+            fechaEmision: enIso(fila.FechaEmision),
+            fechaVencimiento: enIso(fila.FechaVencimiento),
+            subtotal: numero(fila.Subtotal),
+            impuestos: numero(fila.Impuestos),
+            descuentos: numero(fila.Descuentos),
+            total: numero(fila.Total),
+            condiciones: texto(fila.Condiciones),
+            estadoCotizacionId: fila.EstadoCotizacionID,
+            estado: texto(fila.Estado),
+            usuarioResuelveId: fila.UsuarioResuelveID ?? null,
+            usuarioResuelveNombre: texto(fila.UsuarioResuelveNombre),
+            fechaResolucion: enIso(fila.FechaResolucion),
+            estaVencida: Boolean(fila.EstaVencida),
+            servicios: (JSON.parse(fila.Servicios ?? '[]') as ServicioDeCotizacion[]).map((item) => ({
+                id: item.id,
+                servicioId: item.servicioId,
+                nombre: item.nombre ?? null,
+                codigoInterno: item.codigoInterno ?? null,
+                horasManoObra: numero(item.horasManoObra),
+                costoManoObra: numero(item.costoManoObra),
+                aprobado: Boolean(item.aprobado)
+            })),
+            repuestos: (JSON.parse(fila.Repuestos ?? '[]') as RepuestoDeCotizacion[]).map((item) => ({
+                id: item.id,
+                productoId: item.productoId,
+                nombre: item.nombre ?? null,
+                codigoInterno: item.codigoInterno ?? null,
+                cantidad: numero(item.cantidad),
+                precioUnitario: numero(item.precioUnitario),
+                aprobado: Boolean(item.aprobado)
+            }))
+        };
+    }
+
+    /** La lista, con los filtros que el #64 necesita. Las dos listas vienen anidadas. */
+    async listar(filtros: FiltrosDeCotizaciones = {}): Promise<CotizacionRespuesta[]> {
+        const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_Listar @0, @1, @2, @3, @4, @5, @6', [
+            null,
+            filtros.diagnosticoId ?? null,
+            filtros.clienteId ?? null,
+            filtros.vehiculoId ?? null,
+            filtros.estadoCotizacionId ?? null,
+            filtros.desde ?? null,
+            filtros.hasta ?? null
+        ]);
+
+        return filas.map((fila) => this.deFila(fila));
+    }
+
+    async obtener(id: number): Promise<CotizacionRespuesta> {
+        const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_Listar @0', [id]);
+
+        if (filas.length === 0) {
+            throw new NotFoundException(MENSAJE_COTIZACION_INEXISTENTE);
+        }
+
+        return this.deFila(filas[0]);
+    }
+
+    /**
+     * La precarga del criterio 1, por `sp_Cotizaciones_PrecargarDesdeDiagnostico`.
+     *
+     * **Valida el criterio 5 antes de precargar**, no sólo al guardar: llenarle la pantalla a alguien
+     * con un diagnóstico que no se puede cotizar y rechazarlo cinco minutos después, cuando ya
+     * escribió las condiciones, es la peor de las dos formas de fallar.
+     *
+     * Los precios que devuelve son **del catálogo vigente** y todavía no están congelados: se
+     * congelan cuando la cotización se guarda con ellos.
+     */
+    async precargar(diagnosticoId: number): Promise<PrecargaDeCotizacion> {
+        const filas: FilaPrecarga[] = await this.ejecutar('EXEC sp_Cotizaciones_PrecargarDesdeDiagnostico @0', [diagnosticoId]);
+
+        if (filas.length === 0) {
+            throw new NotFoundException('El diagnóstico no existe.');
+        }
+
+        const fila = filas[0];
+
+        return {
+            diagnosticoId: fila.DiagnosticoID,
+            clienteId: fila.ClienteID,
+            clienteNombre: fila.ClienteNombre,
+            vehiculoId: fila.VehiculoID,
+            placa: fila.Placa,
+            marca: fila.Marca ?? null,
+            modelo: fila.Modelo ?? null,
+            codigoRecepcion: fila.CodigoRecepcion,
+            problemasEncontrados: fila.ProblemasEncontrados ?? null,
+            recomendaciones: fila.Recomendaciones ?? null,
+            manoObraEstimadaHoras: numero(fila.ManoObraEstimadaHoras),
+            costoEstimado: numero(fila.CostoEstimado),
+            limiteDescuentos: numero(fila.LimiteDescuentos),
+            servicios: (JSON.parse(fila.Servicios ?? '[]') as PrecargaDeCotizacion['servicios']).map((item) => ({
+                servicioId: item.servicioId,
+                nombre: item.nombre,
+                codigoInterno: item.codigoInterno,
+                horasSugeridas: numero(item.horasSugeridas),
+                precioCatalogo: numero(item.precioCatalogo),
+                porcentajeImpuesto: numero(item.porcentajeImpuesto)
+            })),
+            repuestos: (JSON.parse(fila.Repuestos ?? '[]') as PrecargaDeCotizacion['repuestos']).map((item) => ({
+                productoId: item.productoId,
+                nombre: item.nombre,
+                codigoInterno: item.codigoInterno,
+                cantidad: numero(item.cantidad),
+                precioCatalogo: numero(item.precioCatalogo),
+                porcentajeImpuesto: numero(item.porcentajeImpuesto),
+                existenciaDisponible: numero(item.existenciaDisponible)
+            }))
+        };
+    }
+
+    /**
+     * Alta por `sp_Cotizaciones_Insertar` (criterios 2 a 6).
+     *
+     * Las dos listas viajan como **JSON en un parámetro**, no en una llamada por renglón: así los
+     * tres `INSERT` y el recálculo quedan en la misma transacción del procedimiento. Es el patrón
+     * del #53 y del #55.
+     *
+     * **`descuentoAutorizado` lo decide la API, no el cuerpo de la petición** (criterio 3): sale de
+     * los permisos que el guard ya resolvió para esta sesión. Si viniera en el DTO, cualquiera se
+     * autorizaría su propio descuento mandando un `true`.
+     */
+    async crear(datos: CrearCotizacionDto, actual: { usuarioId: number; permisos: string[] }, direccionIp: string | null): Promise<CotizacionRespuesta> {
+        const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_Insertar @0, @1, @2, @3, @4, @5, @6', [
+            datos.diagnosticoId,
+            datos.fechaVencimiento ?? null,
+            datos.condiciones?.trim() || null,
+            datos.descuentos ?? 0,
+            datos.servicios && datos.servicios.length > 0 ? JSON.stringify(datos.servicios) : null,
+            datos.repuestos && datos.repuestos.length > 0 ? JSON.stringify(datos.repuestos) : null,
+            actual.permisos.includes(PERMISO_APLICAR_DESCUENTO) ? 1 : 0
+        ]);
+
+        const creada = this.deFila(filas[0]);
+
+        /*
+         * Auditoría best-effort, como el resto del proyecto salvo la aprobación del #57: acá el
+         * «quién y cuándo» de la resolución tiene columnas propias en `Cotizacion`
+         * (`UsuarioResuelveID`, `FechaResolucion`) y las escribe el #62, así que perder este registro
+         * no deja el documento sin responsable.
+         *
+         * Lo que sí queda anotado es **el descuento**: es el dato que el criterio 3 protege.
+         */
+        await this.bitacoras.registrar({
+            usuarioId: actual.usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_ALTA,
+            tipoOperacion: 'INSERT',
+            tablaAfectada: 'Cotizacion',
+            registroAfectadoId: creada.id,
+            valoresNuevos: JSON.stringify({ codigo: creada.codigo, total: creada.total, descuentos: creada.descuentos, servicios: creada.servicios.length, repuestos: creada.repuestos.length }),
+            descripcion: `Cotización ${creada.codigo} generada desde el diagnóstico ${creada.diagnosticoId}.`
+        });
+
+        return creada;
+    }
+
+    protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
+        try {
+            return (await this.dataSource.query(sentencia, parametros)) as T;
+        } catch (error) {
+            throw this.traducir(error);
+        }
+    }
+
+    /**
+     * Traduce los `THROW` de los procedimientos al error HTTP que corresponde.
+     *
+     * Separado de `ejecutar` por lo mismo que en el #57: el #62 corre su sentencia por el `manager`
+     * de una transacción y necesita la misma traducción.
+     */
+    protected traducir(error: unknown): unknown {
+        const { number: numero } = error as { number?: number };
+        const message = mensajeDelProcedimiento(error);
+
+        if (numero === 50901) {
+            return new BadRequestException(message ?? MENSAJE_CAMPOS_OBLIGATORIOS);
+        }
+
+        if (numero === 50902) {
+            return new NotFoundException(MENSAJE_COTIZACION_INEXISTENTE);
+        }
+
+        /*
+         * Criterio 3. **409 y no 400 ni 403**: el monto está bien formado, así que no es un error de
+         * validación; y no es un 403 porque **el endpoint sí le corresponde** a quien lo llamó —lo
+         * que falta es una autorización adicional sobre *este* descuento, no el acceso a generar
+         * cotizaciones. Un 403 haría que el front lo tratara como sesión sin permiso.
+         *
+         * El mensaje del procedimiento se pasa tal cual porque trae **el porcentaje y el límite
+         * medidos**: «supera el límite» sin decir cuánto obliga a adivinar cuánto bajar.
+         */
+        if (numero === 50905) {
+            return new ConflictException(message ?? MENSAJE_DESCUENTO_NO_AUTORIZADO);
+        }
+
+        if (numero === 50906) {
+            return new ConflictException(message ?? 'Falta configurar el catálogo de estados de cotización.');
+        }
+
+        /*
+         * Criterio 5 del #60 y criterio 3 del #58: el diagnóstico no está aprobado o está rechazado.
+         * Lo lanza `sp_Diagnosticos_ValidarCotizable`, que es del módulo de diagnósticos; el mapeo se
+         * repite acá porque el error llega por **este** endpoint y el servicio de diagnósticos no
+         * está en la cadena.
+         */
+        if (numero === 50811) {
+            return new ConflictException(message ?? 'Solo se puede cotizar un diagnóstico aprobado.');
+        }
+
+        if (numero === 50802) {
+            return new NotFoundException('El diagnóstico no existe.');
+        }
+
+        return error;
+    }
+}
