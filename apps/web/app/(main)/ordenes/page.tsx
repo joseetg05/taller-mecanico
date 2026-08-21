@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Column } from 'primereact/column';
+import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Divider } from 'primereact/divider';
@@ -21,7 +22,11 @@ import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_COTIZACION_OBLIGATORIA,
+    CONFIRMAR_APROBACION,
+    DETALLE_APROBACION,
     ESTADOS_DE_ORDEN,
+    MENSAJE_APROBACION_FALLIDA,
+    MENSAJE_APROBADA,
     MENSAJE_ALTA_EXITOSA,
     MENSAJE_ALTA_FALLIDA,
     MENSAJE_CAMPOS_OBLIGATORIOS,
@@ -36,6 +41,7 @@ import {
     SIN_REPUESTOS,
     SIN_SERVICIOS,
     lineaDeServicioParaOrden,
+    sePuedeAprobar,
     severidadDeEstado,
     severidadDePrioridad
 } from '../../../data/ordenes';
@@ -93,10 +99,21 @@ const OrdenesPage = () => {
     const [guardando, setGuardando] = useState(false);
 
     const [detalleDe, setDetalleDe] = useState<OrdenDeTrabajo | null>(null);
+    const [aprobando, setAprobando] = useState(false);
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('ordenes');
     const soloLectura = !permisos.tiene('ordenes/registrar');
+
+    /**
+     * Criterio 1 del #66. Esconder el botón es **comodidad, no seguridad**: la API pide
+     * `ordenes/aprobar` igual y responde 403. Y al revés — ofrecer la acción a quien no la tiene le
+     * daría un 403 sin explicación.
+     *
+     * `ordenes/aprobar` está asignado a Administrador y Supervisor, así que **el Mecánico no ve el
+     * botón en su propia orden**, que es lo que el criterio quiere.
+     */
+    const puedeAprobar = permisos.tiene('ordenes/aprobar');
 
     const cargar = useCallback(async () => {
         setCargando(true);
@@ -242,6 +259,55 @@ const OrdenesPage = () => {
         }
     };
 
+    /**
+     * Aprobación (#66, criterios 2 a 5).
+     *
+     * La confirmación lleva **el literal exacto** del criterio 2 y todo el trabajo va dentro de
+     * `accept`: cancelar no dispara nada. El `maxWidth` es la trampa §11.1 de la guía —`confirmDialog`
+     * no tiene tope de ancho y con la segunda línea se estiraría de borde a borde—.
+     *
+     * Criterio 4 sin recargar: la respuesta trae la orden con su historial ya actualizado, así que se
+     * reemplaza en la lista y en el detalle abierto. Criterio 5: el `catch` **no toca el estado
+     * local**, así que la orden se queda como estaba.
+     */
+    const confirmarAprobacion = (orden: OrdenDeTrabajo) => {
+        confirmDialog({
+            message: (
+                <div className="flex flex-column gap-2">
+                    <span>{CONFIRMAR_APROBACION}</span>
+                    <small className="text-500">{DETALLE_APROBACION}</small>
+                </div>
+            ),
+            header: 'Aprobar orden de trabajo',
+            icon: 'pi pi-check-circle',
+            acceptLabel: 'Aprobar',
+            rejectLabel: 'Cancelar',
+            style: { maxWidth: '32rem' },
+            accept: async () => {
+                setAprobando(true);
+
+                try {
+                    const aprobada = await ordenesService.aprobar(orden.id);
+
+                    setOrdenes((previas) => previas.map((item) => (item.id === aprobada.id ? aprobada : item)));
+                    setDetalleDe((previa) => (previa && previa.id === aprobada.id ? aprobada : previa));
+
+                    toast.current?.show({ severity: 'success', summary: MENSAJE_APROBADA, detail: aprobada.codigo, life: 4000 });
+                } catch (excepcion) {
+                    /* El rechazo del criterio 3 llega como 409 con su literal y se muestra tal cual. */
+                    toast.current?.show({
+                        severity: 'error',
+                        summary: MENSAJE_APROBACION_FALLIDA,
+                        detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                        life: 8000
+                    });
+                } finally {
+                    setAprobando(false);
+                }
+            }
+        });
+    };
+
     const encabezado = (
         <div className="flex flex-column gap-3">
             <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
@@ -283,6 +349,7 @@ const OrdenesPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
+                    <ConfirmDialog />
 
                     {errorDeCarga && (
                         <Message
@@ -322,6 +389,31 @@ const OrdenesPage = () => {
                         <Column field="prioridad" header="Prioridad" body={(fila: OrdenDeTrabajo) => <Tag value={fila.prioridad} severity={severidadDePrioridad(fila.prioridad)} />} sortable />
                         <Column field="estado" header="Estado" body={(fila: OrdenDeTrabajo) => <Tag value={fila.estado ?? '—'} severity={severidadDeEstado(fila.estado)} />} sortable />
                         <Column field="codigoCotizacion" header="Cotización" body={(fila: OrdenDeTrabajo) => fila.codigoCotizacion ?? '—'} />
+                        {/*
+                          * Criterio 1 del #66: el botón depende **del permiso y del estado**. Sin el
+                          * permiso la columna no se arma; con el permiso, sólo las órdenes que se
+                          * pueden aprobar muestran el botón (§2.a).
+                          */}
+                        <Column
+                            header="Acciones"
+                            headerStyle={{ width: '10rem' }}
+                            body={(fila: OrdenDeTrabajo) =>
+                                puedeAprobar && sePuedeAprobar(fila.estado) ? (
+                                    <Button
+                                        label="Aprobar"
+                                        icon="pi pi-check"
+                                        size="small"
+                                        outlined
+                                        loading={aprobando}
+                                        onClick={(evento) => {
+                                            /* La grilla tiene `selectionMode="single"`: sin esto el clic abriría también el detalle. */
+                                            evento.stopPropagation();
+                                            confirmarAprobacion(fila);
+                                        }}
+                                    />
+                                ) : null
+                            }
+                        />
                     </DataTable>
                 </div>
             </div>
@@ -441,9 +533,12 @@ const OrdenesPage = () => {
             <Dialog header={detalleDe?.codigo ?? 'Orden'} visible={Boolean(detalleDe)} style={{ width: '50rem' }} breakpoints={{ '960px': '95vw' }} modal onHide={() => setDetalleDe(null)}>
                 {detalleDe && (
                     <div className="flex flex-column gap-3">
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap align-items-center gap-2">
                             <Tag value={detalleDe.estado ?? '—'} severity={severidadDeEstado(detalleDe.estado)} />
                             <Tag value={detalleDe.prioridad} severity={severidadDePrioridad(detalleDe.prioridad)} />
+                            {puedeAprobar && sePuedeAprobar(detalleDe.estado) && (
+                                <Button label="Aprobar" icon="pi pi-check" size="small" loading={aprobando} onClick={() => confirmarAprobacion(detalleDe)} className="ml-auto" />
+                            )}
                         </div>
                         <div className="grid">
                             <div className="col-12 md:col-6">

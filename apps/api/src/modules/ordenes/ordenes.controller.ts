@@ -57,4 +57,20 @@ export class OrdenesController {
     crear(@Body() datos: CrearOrdenDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.ordenesService.crear(datos, actual.usuarioId, direccionIpDe(peticion));
     }
+
+    /**
+     * Aprobación (#66). `POST` y no `PATCH`: aprobar es **una acción de negocio**, como en el #57 y el
+     * #62, no la edición de un campo.
+     *
+     * `ordenes/aprobar` **ya estaba en el catálogo y asignado** a Administrador y Supervisor (§2.c del
+     * #66): es la excepción de la serie, no hay nada que sembrar. Y significa que **el Mecánico no
+     * puede aprobar su propia orden**, que es justo lo que el criterio 1 quiere.
+     *
+     * Sin cuerpo: la observación del historial la pone el procedimiento.
+     */
+    @RequierePermiso('ordenes/aprobar')
+    @Post(':id/aprobar')
+    aprobar(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.ordenesService.aprobar(id, actual.usuarioId, direccionIpDe(peticion));
+    }
 }

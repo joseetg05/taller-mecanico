@@ -5,12 +5,15 @@ import { almacenDeCotizaciones } from './cotizacionesLocal';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
 import {
     ESTADOS_DE_ORDEN,
+    ESTADO_APROBADA,
     ESTADO_INICIAL,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_COTIZACION_REQUERIDA_POR_ESQUEMA,
+    MENSAJE_ESTADO_NO_APROBABLE,
     MENSAJE_ORDEN_INEXISTENTE,
     MENSAJE_PRIORIDAD_INVALIDA,
     PRIORIDADES,
+    sePuedeAprobar,
     siguienteCodigo
 } from '../../data/ordenes';
 
@@ -157,6 +160,56 @@ export const ordenesLocal: OrdenesService = {
         ordenes = [...ordenes, nueva];
 
         return demora(nueva);
+    },
+
+    /**
+     * Aprobación (#66). **Las mismas reglas que `sp_OrdenesTrabajo_Aprobar`**, y el mock no es más
+     * permisivo:
+     *
+     *   - la orden tiene que existir;
+     *   - sólo se aprueba desde `'Registrada'` o `'Pendiente de aprobación'` (§2.a), con el literal
+     *     del criterio 3 para todo lo demás — **aprobar dos veces cae acá**;
+     *   - el estado pasa a `'Aprobada'` y **se agrega el registro del historial**, que es el dato del
+     *     criterio 4.
+     *
+     * Más pobre que la API en una cosa, y anotado: el mock no tiene bitácora ni usuario de sesión, así
+     * que el registro del historial va con `usuarioId: 0`, igual que el que escribe el alta.
+     */
+    async aprobar(id: number) {
+        const orden = ordenes.find((item) => item.id === id);
+
+        if (!orden) {
+            throw new ErrorDeNegocio(MENSAJE_ORDEN_INEXISTENTE);
+        }
+
+        if (!sePuedeAprobar(orden.estado)) {
+            throw new ErrorDeNegocio(MENSAJE_ESTADO_NO_APROBABLE);
+        }
+
+        const aprobado = ESTADOS_DE_ORDEN.find((estado) => estado.nombre === ESTADO_APROBADA);
+        const ahora = new Date();
+
+        const actualizada: OrdenDeTrabajo = {
+            ...orden,
+            estadoOrdenId: aprobado?.id ?? orden.estadoOrdenId,
+            estado: aprobado?.nombre ?? ESTADO_APROBADA,
+            historial: [
+                ...orden.historial,
+                {
+                    id: orden.historial.reduce((maximo, item) => Math.max(maximo, item.id), 0) + 1,
+                    estadoOrdenId: aprobado?.id ?? orden.estadoOrdenId,
+                    estado: aprobado?.nombre ?? ESTADO_APROBADA,
+                    usuarioId: 0,
+                    usuarioNombre: null,
+                    fechaHora: ahora.toISOString(),
+                    observaciones: 'Orden aprobada.'
+                }
+            ]
+        };
+
+        ordenes = ordenes.map((item) => (item.id === id ? actualizada : item));
+
+        return demora(actualizada);
     }
 };
 

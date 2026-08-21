@@ -55,8 +55,46 @@ export const ESTADOS_DE_ORDEN = [
     { id: 3, nombre: 'En espera de repuestos' },
     { id: 4, nombre: 'Finalizada' },
     { id: 5, nombre: 'Entregada' },
-    { id: 6, nombre: 'Cancelada' }
+    { id: 6, nombre: 'Cancelada' },
+    /*
+     * Los cuatro que agrega el #66 (§2.a): `'Pendiente de aprobación'` y `'Aprobada'` porque sus
+     * criterios 3 y 4 los nombran, y `'Suspendida'` y `'Facturada'` para no volver a sembrar.
+     *
+     * **Estos identificadores son del mock, no de la base.** La base los tiene en 1002 en adelante
+     * (§11.5 de la guía técnica), así que el filtro por estado de esta pantalla consulta un estado
+     * que no existe y devuelve la lista vacía sin error. Es un defecto del #65 anotado en
+     * `docs/DUDAS-66-90.md`; se arregla pidiendo el catálogo al servidor, que es lo que hace el #71.
+     */
+    { id: 7, nombre: 'Pendiente de aprobación' },
+    { id: 8, nombre: 'Aprobada' },
+    { id: 9, nombre: 'Suspendida' },
+    { id: 10, nombre: 'Facturada' }
 ];
+
+/* --- Aprobación (#66) --- */
+
+/** Criterio 2 del #66, literal exacto. */
+export const CONFIRMAR_APROBACION = '¿Desea aprobar esta orden de trabajo?';
+
+/** Lo que la confirmación explica: aprobar habilita el trabajo y no se deshace desde la pantalla. */
+export const DETALLE_APROBACION = 'La orden queda en estado Aprobada y el cambio se anota en su historial.';
+
+export const MENSAJE_APROBADA = 'Orden de trabajo aprobada.';
+
+/** Criterio 5 del #66, literal exacto. */
+export const MENSAJE_APROBACION_FALLIDA = 'No se pudo aprobar la orden, intente nuevamente.';
+
+/** Criterio 3 del #66, literal exacto. El mock lo usa; la API lo devuelve en un 409. */
+export const MENSAJE_ESTADO_NO_APROBABLE = 'Solo se puede aprobar una orden pendiente de aprobación.';
+
+/** §2.a del #66: `'Registrada'` está en la lista porque es donde el #65 deja las órdenes. */
+export const ESTADOS_APROBABLES = ['Registrada', 'Pendiente de aprobación'];
+
+export const ESTADO_APROBADA = 'Aprobada';
+
+/** El botón se muestra sólo cuando el estado admite la aprobación (criterio 1, la mitad de pantalla). */
+export const sePuedeAprobar = (estado: string | null): boolean =>
+    ESTADOS_APROBABLES.some((nombre) => nombre.toLowerCase() === (estado ?? '').toLowerCase());
 
 export const MENSAJE_SIN_ORDENES = 'Todavía no hay órdenes de trabajo registradas.';
 export const MENSAJE_SIN_COINCIDENCIAS = 'No se encontraron órdenes con ese criterio.';
@@ -72,11 +110,15 @@ export const severidadDeEstado = (estado: string | null): 'success' | 'info' | '
     switch ((estado ?? '').toLowerCase()) {
         case 'entregada':
         case 'finalizada':
+        case 'aprobada':
+        case 'facturada':
             return 'success';
         case 'en proceso':
             return 'info';
         case 'registrada':
         case 'en espera de repuestos':
+        case 'pendiente de aprobación':
+        case 'suspendida':
             return 'warning';
         case 'cancelada':
             return 'danger';

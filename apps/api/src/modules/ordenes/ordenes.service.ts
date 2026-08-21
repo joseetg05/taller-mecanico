@@ -5,8 +5,10 @@ import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
+    ACCION_APROBACION,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_COTIZACION_INVALIDA,
+    MENSAJE_ESTADO_NO_APROBABLE,
     MENSAJE_ORDEN_INEXISTENTE,
     MENSAJE_VEHICULO_INVALIDO,
     MODULO_BITACORA
@@ -258,6 +260,41 @@ export class OrdenesService {
         return creada;
     }
 
+    /**
+     * Aprobación (#66, criterios 3, 4 y 6).
+     *
+     * **Sin `dataSource.transaction` y con bitácora best-effort**, al contrario del #57. La diferencia
+     * está medida, no es un descuido: `HistorialEstadosOrdenesTrabajo` existe, así que el «quién y
+     * cuándo» del criterio 4 **es un dato con tabla propia** y lo escribe el procedimiento dentro de
+     * su transacción. En el #57 ese dato sólo vivía en `Bitacoras` y por eso allá la auditoría entra
+     * en la transacción. Es el mismo criterio que usó el #62 (§2.b del #66).
+     *
+     * El estado anterior se lee antes para dejarlo en `ValoresAnteriores`; si la orden no existe,
+     * `obtener` ya responde 404 con su literal.
+     */
+    async aprobar(id: number, usuarioId: number, direccionIp: string | null): Promise<OrdenRespuesta> {
+        const anterior = await this.obtener(id);
+
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_Aprobar @0, @1, @2', [id, usuarioId, null]);
+
+        const aprobada = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_APROBACION,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'OrdenesTrabajo',
+            registroAfectadoId: id,
+            valoresAnteriores: JSON.stringify({ estado: anterior.estado }),
+            valoresNuevos: JSON.stringify({ estado: aprobada.estado }),
+            descripcion: `Orden ${aprobada.codigo} aprobada.`
+        });
+
+        return aprobada;
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -298,6 +335,14 @@ export class OrdenesService {
 
         if (numero === 51005) {
             return new NotFoundException(MENSAJE_ORDEN_INEXISTENTE);
+        }
+
+        /*
+         * El 51006 es el criterio 3 del #66. **409 y no 400**: el cuerpo está bien —de hecho no hay
+         * cuerpo—; lo que no admite la operación es el estado en el que está la orden.
+         */
+        if (numero === 51006) {
+            return new ConflictException(message ?? MENSAJE_ESTADO_NO_APROBABLE);
         }
 
         return error;
