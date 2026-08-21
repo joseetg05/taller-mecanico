@@ -4,7 +4,7 @@ import { CATALOGOS, ClaveDeCatalogo, esClaveDeCatalogo } from './catalogos.confi
 import { ActualizarElementoDto, CambiarEstadoElementoDto, CrearElementoDto } from './dto/guardar-elemento.dto';
 import { MENSAJE_CATALOGO_DESCONOCIDO } from './mensajes';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags, ApiQuery } from '@nestjs/swagger';
 import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
 /**
@@ -48,6 +48,7 @@ export class CatalogosVehiculosController {
 
     @RequierePermiso('catalogos/consultar')
     @ApiOperation({ summary: 'Listar un catálogo', description: 'El nombre del catálogo se valida contra una lista blanca: uno inventado responde 404 y nunca llega a la consulta. Esta lectura no filtra por estado, porque la pantalla de administración necesita ver los inactivos para reactivarlos.' })
+    @ApiQuery({ name: 'marcaId', required: false, type: String })
     @Get(':catalogo')
     listar(@Param('catalogo') catalogo: string, @Query('marcaId') marcaId?: string) {
         return this.catalogosService.listar(this.clave(catalogo), marcaId ? Number(marcaId) : undefined);

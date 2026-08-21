@@ -7,7 +7,7 @@ import { CrearCitaDto } from './dto/crear-cita.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags, ApiQuery } from '@nestjs/swagger';
 import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
 @ApiTags('Citas')
@@ -23,6 +23,11 @@ export class CitasController {
      */
     @RequierePermiso('citas/consultar')
     @ApiOperation({ summary: 'Listar citas', description: 'Filtra por rango de fechas, mecánico, estado y cliente del lado del servidor: la agenda crece sin techo y traerla completa no escala.' })
+    @ApiQuery({ name: 'desde', required: false, type: String })
+    @ApiQuery({ name: 'hasta', required: false, type: String })
+    @ApiQuery({ name: 'empleadoId', required: false, type: String })
+    @ApiQuery({ name: 'estadoCitaId', required: false, type: String })
+    @ApiQuery({ name: 'clienteId', required: false, type: String })
     @Get()
     listar(
         @Query('desde') desde?: string,
@@ -52,6 +57,10 @@ export class CitasController {
      */
     @RequierePermiso('citas/consultar')
     @ApiOperation({ summary: 'Consultar los conflictos de un mecánico', description: 'Es una consulta, no la validación: sirve para avisar antes de guardar. La regla que no se puede evadir vive en el alta y en la reprogramación.' })
+    @ApiQuery({ name: 'empleadoId', required: true, type: String })
+    @ApiQuery({ name: 'fechaHora', required: true, type: String })
+    @ApiQuery({ name: 'duracionEstimadaMin', required: false, type: String })
+    @ApiQuery({ name: 'citaId', required: false, type: String })
     @Get('disponibilidad')
     consultarDisponibilidad(
         @Query('empleadoId') empleadoId: string,
@@ -70,6 +79,7 @@ export class CitasController {
     /** Va antes de `:id` para que `'catalogos'` no lo tome como identificador. */
     @RequierePermiso('citas/consultar')
     @ApiOperation({ summary: 'Catálogos para el alta de una cita', description: 'Servicios, mecánicos y estados. Los clientes y los vehículos los sirven sus propios módulos, para no tener dos listas que se desincronizan.' })
+    @ApiQuery({ name: 'citaId', required: false, type: String })
     @Get('catalogos')
     listarCatalogos(@Query('citaId') citaId?: string) {
         return this.citasService.listarCatalogos(citaId ? Number(citaId) : undefined);

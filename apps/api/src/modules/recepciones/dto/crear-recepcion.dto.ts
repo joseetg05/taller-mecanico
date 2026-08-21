@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsDefined, IsInt, IsOptional, IsPositive, IsString, MaxLength, Min, ValidateNested } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS } from '../mensajes';
@@ -13,6 +14,7 @@ export class AccesorioDto {
     @IsString()
     @MaxLength(200)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: true })
     descripcion: string;
 }
 
@@ -25,6 +27,7 @@ export class DanioDto {
     @IsString()
     @MaxLength(200)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: true })
     descripcion: string;
 
     @VacioEsAusente()
@@ -32,6 +35,7 @@ export class DanioDto {
     @IsString()
     @MaxLength(50)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     zona?: string;
 }
 
@@ -51,17 +55,20 @@ export class CrearRecepcionDto {
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     clienteId: number;
 
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     vehiculoId: number;
 
     /** «Persona que recibe» del criterio 3. */
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true, description: '«Persona que recibe» del criterio 3.' })
     empleadoRecibeId: number;
 
     /**
@@ -72,11 +79,13 @@ export class CrearRecepcionDto {
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @Min(0, { message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true, description: '`Min(0)` y no `IsPositive`: **un vehículo nuevo tiene 0 km**, y rechazarlo sería un error en el caso más simple. El criterio 4 se ocupa de cuando es *menor al último*, que es otra cosa.' })
     kilometrajeActual: number;
 
     /** Si no viene, el procedimiento usa `SYSDATETIME()`: el vehículo entró ahora. */
     @IsOptional()
     @IsDateString()
+    @ApiProperty({ type: String, required: false, description: 'Si no viene, el procedimiento usa `SYSDATETIME()`: el vehículo entró ahora.' })
     fechaHoraIngreso?: string;
 
     /** «Nivel aproximado», así que es texto: `'1/2'`, `'Reserva'`, `'Lleno'`. */
@@ -85,6 +94,7 @@ export class CrearRecepcionDto {
     @IsString()
     @MaxLength(20)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: '«Nivel aproximado», así que es texto: `\'1/2\'`, `\'Reserva\'`, `\'Lleno\'`.' })
     nivelCombustible?: string;
 
     @VacioEsAusente()
@@ -92,6 +102,7 @@ export class CrearRecepcionDto {
     @IsString()
     @MaxLength(200)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     motivoVisita?: string;
 
     @VacioEsAusente()
@@ -99,10 +110,12 @@ export class CrearRecepcionDto {
     @IsString()
     @MaxLength(500)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     descripcionProblema?: string;
 
     @IsOptional()
     @IsDateString()
+    @ApiProperty({ type: String, required: false })
     fechaEstimadaEntrega?: string;
 
     @VacioEsAusente()
@@ -110,6 +123,7 @@ export class CrearRecepcionDto {
     @IsString()
     @MaxLength(500)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     observaciones?: string;
 
     @IsOptional()
@@ -117,6 +131,7 @@ export class CrearRecepcionDto {
     @ArrayMaxSize(MAXIMO_RENGLONES)
     @ValidateNested({ each: true })
     @Type(() => AccesorioDto)
+    @ApiProperty({ type: () => AccesorioDto, isArray: true, required: false })
     accesorios?: AccesorioDto[];
 
     @IsOptional()
@@ -124,6 +139,7 @@ export class CrearRecepcionDto {
     @ArrayMaxSize(MAXIMO_RENGLONES)
     @ValidateNested({ each: true })
     @Type(() => DanioDto)
+    @ApiProperty({ type: () => DanioDto, isArray: true, required: false })
     danios?: DanioDto[];
 
     /**
@@ -135,5 +151,6 @@ export class CrearRecepcionDto {
      */
     @IsOptional()
     @IsBoolean()
+    @ApiProperty({ type: Boolean, required: false, description: 'La marca del criterio 4. `true` significa **«vi la advertencia y confirmo»**. Sin esto el criterio se cumpliría sólo si nadie llama a la API directo, y este proyecto ya aprendió tres veces que eso no alcanza (#33, #36, #51). Con esto, la diferencia entre «el usuario aceptó» y «el aviso no se mostró» queda en la petición.' })
     kilometrajeConfirmado?: boolean;
 }

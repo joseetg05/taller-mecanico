@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 
@@ -11,21 +12,25 @@ export class ConsultarPermisosDto {
     @IsOptional()
     @IsString()
     @MaxLength(100)
+    @ApiProperty({ type: String, required: false })
     busqueda?: string;
 
     @IsOptional()
     @Type(() => Number)
     @IsInt()
     @Min(1)
+    @ApiProperty({ type: Number, required: false })
     pagina?: number;
 
     @IsOptional()
     @Type(() => Number)
     @IsInt()
     @Min(1)
+    @ApiProperty({ type: Number, required: false })
     tamanioPagina?: number;
 
     @IsOptional()
     @IsIn(ORDENES)
+    @ApiProperty({ enum: ORDENES, required: false })
     orden?: Orden;
 }

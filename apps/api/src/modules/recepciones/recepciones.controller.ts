@@ -4,7 +4,7 @@ import { RecepcionesService } from './recepciones.service';
 import { CrearRecepcionDto } from './dto/crear-recepcion.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { ArchivoSubido } from './fotos.almacen';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags, ApiQuery } from '@nestjs/swagger';
 import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
 /**
@@ -25,6 +25,10 @@ export class RecepcionesController {
 
     @RequierePermiso('recepciones/consultar')
     @ApiOperation({ summary: 'Listar recepciones' })
+    @ApiQuery({ name: 'clienteId', required: false, type: String })
+    @ApiQuery({ name: 'vehiculoId', required: false, type: String })
+    @ApiQuery({ name: 'desde', required: false, type: String })
+    @ApiQuery({ name: 'hasta', required: false, type: String })
     @Get()
     listar(
         @Query('clienteId') clienteId?: string,

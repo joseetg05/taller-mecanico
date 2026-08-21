@@ -7,7 +7,7 @@ import { CrearDiagnosticoDto } from './dto/crear-diagnostico.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags, ApiQuery } from '@nestjs/swagger';
 import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
 /**
@@ -25,6 +25,12 @@ export class DiagnosticosController {
 
     @RequierePermiso('diagnosticos/consultar')
     @ApiOperation({ summary: 'Listar diagnósticos', description: 'El filtro por mecánico incluye a los asignados y no sólo al responsable: un diagnóstico puede tener varios.' })
+    @ApiQuery({ name: 'recepcionId', required: false, type: String })
+    @ApiQuery({ name: 'estadoDiagnosticoId', required: false, type: String })
+    @ApiQuery({ name: 'vehiculoId', required: false, type: String })
+    @ApiQuery({ name: 'desde', required: false, type: String })
+    @ApiQuery({ name: 'hasta', required: false, type: String })
+    @ApiQuery({ name: 'empleadoId', required: false, type: String })
     @Get()
     listar(
         @Query('recepcionId') recepcionId?: string,

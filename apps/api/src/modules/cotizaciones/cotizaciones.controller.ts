@@ -8,7 +8,7 @@ import { ConvertirCotizacionDto } from './dto/convertir-cotizacion.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags, ApiQuery } from '@nestjs/swagger';
 import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
 /**
@@ -32,6 +32,12 @@ export class CotizacionesController {
 
     @RequierePermiso('cotizaciones/consultar')
     @ApiOperation({ summary: 'Listar cotizaciones', description: 'Filtra por estado, cliente y rango de fechas. El rango se interpreta en hora del taller. Cada fila trae la marca de vencida calculada por el servidor: una cotización sin resolver cuya fecha ya pasó está vencida de hecho, aunque nadie haya cambiado su estado.' })
+    @ApiQuery({ name: 'diagnosticoId', required: false, type: String })
+    @ApiQuery({ name: 'clienteId', required: false, type: String })
+    @ApiQuery({ name: 'vehiculoId', required: false, type: String })
+    @ApiQuery({ name: 'estadoCotizacionId', required: false, type: String })
+    @ApiQuery({ name: 'desde', required: false, type: String })
+    @ApiQuery({ name: 'hasta', required: false, type: String })
     @Get()
     listar(
         @Query('diagnosticoId') diagnosticoId?: string,
@@ -155,6 +161,11 @@ export class CotizacionesController {
      * Devuelve **la orden**, para que el front redirija a su detalle (criterio 5).
      */
     @RequierePermiso('ordenes/registrar')
+    @ApiOperation({
+        summary: 'Convertir la cotización en orden de trabajo',
+        description:
+            'Copia a la orden **únicamente las líneas aprobadas** —el resto se conserva en la cotización marcado como no aprobado— y delega el alta en el procedimiento de órdenes, que es el único que inserta en esa tabla. Una cotización sin aprobar responde 409, y una que ya generó su orden también, diciendo el código de la existente para poder abrirla.'
+    })
     @Post(':id/convertir')
     convertirEnOrden(@Param('id', ParseIntPipe) id: number, @Body() datos: ConvertirCotizacionDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.cotizacionesService.convertirEnOrden(id, datos, actual.usuarioId, direccionIpDe(peticion));

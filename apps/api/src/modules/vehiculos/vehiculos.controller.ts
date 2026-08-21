@@ -4,7 +4,7 @@ import { ActualizarVehiculoDto } from './dto/actualizar-vehiculo.dto';
 import { CambiarEstadoVehiculoDto } from './dto/cambiar-estado-vehiculo.dto';
 import { CrearVehiculoDto } from './dto/crear-vehiculo.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags, ApiQuery } from '@nestjs/swagger';
 import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
 @ApiTags('Vehículos')
@@ -20,6 +20,7 @@ export class VehiculosController {
      */
     @RequierePermiso('vehiculos/consultar')
     @ApiOperation({ summary: 'Listar vehículos', description: 'Acepta clienteId para traer sólo los de un cliente, que es lo que necesitan las pantallas de citas y recepción.' })
+    @ApiQuery({ name: 'clienteId', required: false, type: String })
     @Get()
     listar(@Query('clienteId') clienteId?: string) {
         return this.vehiculosService.listar(clienteId ? Number(clienteId) : undefined);
@@ -36,6 +37,7 @@ export class VehiculosController {
      */
     @RequierePermiso('vehiculos/consultar')
     @ApiOperation({ summary: 'Catálogos para el alta de un vehículo', description: 'Devuelve sólo los activos, más el ya asignado cuando se pasa un vehiculoId: al editar uno viejo cuyo catálogo se desactivó, el formulario no puede abrirse en blanco.' })
+    @ApiQuery({ name: 'vehiculoId', required: false, type: String })
     @Get('catalogos')
     listarCatalogos(@Query('vehiculoId') vehiculoId?: string) {
         return this.vehiculosService.listarCatalogos(vehiculoId ? Number(vehiculoId) : undefined);
