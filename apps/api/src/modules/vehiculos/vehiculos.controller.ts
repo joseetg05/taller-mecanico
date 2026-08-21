@@ -4,7 +4,11 @@ import { ActualizarVehiculoDto } from './dto/actualizar-vehiculo.dto';
 import { CambiarEstadoVehiculoDto } from './dto/cambiar-estado-vehiculo.dto';
 import { CrearVehiculoDto } from './dto/crear-vehiculo.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
+@ApiTags('Vehículos')
+@ApiErroresDeSesion()
 @Controller('vehiculos')
 export class VehiculosController {
     constructor(private readonly vehiculosService: VehiculosService) {}
@@ -15,6 +19,7 @@ export class VehiculosController {
      * mismo procedimiento en vez de un endpoint aparte.
      */
     @RequierePermiso('vehiculos/consultar')
+    @ApiOperation({ summary: 'Listar vehículos', description: 'Acepta clienteId para traer sólo los de un cliente, que es lo que necesitan las pantallas de citas y recepción.' })
     @Get()
     listar(@Query('clienteId') clienteId?: string) {
         return this.vehiculosService.listar(clienteId ? Number(clienteId) : undefined);
@@ -30,12 +35,14 @@ export class VehiculosController {
      * con nombre se coma un 400 raro.
      */
     @RequierePermiso('vehiculos/consultar')
+    @ApiOperation({ summary: 'Catálogos para el alta de un vehículo', description: 'Devuelve sólo los activos, más el ya asignado cuando se pasa un vehiculoId: al editar uno viejo cuyo catálogo se desactivó, el formulario no puede abrirse en blanco.' })
     @Get('catalogos')
     listarCatalogos(@Query('vehiculoId') vehiculoId?: string) {
         return this.vehiculosService.listarCatalogos(vehiculoId ? Number(vehiculoId) : undefined);
     }
 
     @RequierePermiso('vehiculos/consultar')
+    @ApiOperation({ summary: 'Obtener un vehículo' })
     @Get(':id')
     obtener(@Param('id', ParseIntPipe) id: number) {
         return this.vehiculosService.obtener(id);
@@ -53,12 +60,14 @@ export class VehiculosController {
      * otra.
      */
     @RequierePermiso('ordenes/consultar')
+    @ApiOperation({ summary: 'Historial del vehículo', description: 'Reparaciones con su detalle, diagnósticos y la serie de kilometrajes. Los precios de los repuestos son los aplicados en cada orden, no los del catálogo de hoy. Exige el permiso de consultar órdenes.' })
     @Get(':id/historial')
     listarHistorial(@Param('id', ParseIntPipe) id: number) {
         return this.vehiculosService.listarHistorial(id);
     }
 
     @RequierePermiso('vehiculos/registrar')
+    @ApiOperation({ summary: 'Registrar un vehículo', description: 'Valida dos reglas que ninguna llave foránea impone: que el modelo sea de la marca elegida y que el cliente y los catálogos estén activos. Dos vehículos sin VIN no se consideran duplicados.' })
     @Post()
     crear(@Body() datos: CrearVehiculoDto) {
         return this.vehiculosService.crear(datos);
@@ -69,6 +78,7 @@ export class VehiculosController {
      * responde 400. Ver `ActualizarVehiculoDto` y el endpoint de abajo.
      */
     @RequierePermiso('vehiculos/modificar')
+    @ApiOperation({ summary: 'Modificar un vehículo', description: 'Para borrar el año o el kilometraje hay que mandar null explícito: un entero no tiene cadena vacía. La placa es obligatoria y no se puede vaciar.' })
     @Patch(':id')
     actualizar(@Param('id', ParseIntPipe) id: number, @Body() cambios: ActualizarVehiculoDto) {
         return this.vehiculosService.actualizar(id, cambios);
@@ -84,12 +94,14 @@ export class VehiculosController {
      * el catálogo** y la agregó el #44 (§2.d de su documento).
      */
     @RequierePermiso('vehiculos/desactivar')
+    @ApiOperation({ summary: 'Activar o desactivar un vehículo', description: 'Un vehículo inactivo deja de admitir citas, recepciones y órdenes nuevas, pero su historial se conserva.' })
     @Patch(':id/estado')
     cambiarEstado(@Param('id', ParseIntPipe) id: number, @Body() datos: CambiarEstadoVehiculoDto) {
         return this.vehiculosService.cambiarEstado(id, datos.activo);
     }
 
     @RequierePermiso('vehiculos/desactivar')
+    @ApiOperation({ summary: 'Eliminar un vehículo', description: 'Cuenta las cuatro tablas que lo referencian —citas, recepciones, órdenes y cotizaciones— y rechaza el borrado si hay algo asociado.' })
     @Delete(':id')
     @HttpCode(HttpStatus.NO_CONTENT)
     eliminar(@Param('id', ParseIntPipe) id: number) {

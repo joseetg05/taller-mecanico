@@ -4,6 +4,8 @@ import { RecepcionesService } from './recepciones.service';
 import { CrearRecepcionDto } from './dto/crear-recepcion.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { ArchivoSubido } from './fotos.almacen';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
 /**
  * Recepciones (#53 y #54).
@@ -15,11 +17,14 @@ import { ArchivoSubido } from './fotos.almacen';
  * **No hay `desactivar`**: una recepción no se desactiva ni se borra. Es un hecho que ocurrió —el
  * vehículo entró al taller— y ninguno de los dos tiquetes del módulo pide anularla.
  */
+@ApiTags('Recepciones')
+@ApiErroresDeSesion()
 @Controller('recepciones')
 export class RecepcionesController {
     constructor(private readonly recepcionesService: RecepcionesService) {}
 
     @RequierePermiso('recepciones/consultar')
+    @ApiOperation({ summary: 'Listar recepciones' })
     @Get()
     listar(
         @Query('clienteId') clienteId?: string,
@@ -44,12 +49,14 @@ export class RecepcionesController {
      * el #51 con la disponibilidad.
      */
     @RequierePermiso('recepciones/registrar')
+    @ApiOperation({ summary: 'Último kilometraje registrado del vehículo', description: 'Lo usa el formulario para avisar cuando el kilometraje nuevo es menor que el anterior.' })
     @Get('ultimo-kilometraje/:vehiculoId')
     ultimoKilometraje(@Param('vehiculoId', ParseIntPipe) vehiculoId: number) {
         return this.recepcionesService.ultimoKilometraje(vehiculoId);
     }
 
     @RequierePermiso('recepciones/consultar')
+    @ApiOperation({ summary: 'Obtener una recepción', description: 'Trae accesorios, daños y fotografías en una sola lectura.' })
     @Get(':id')
     obtener(@Param('id', ParseIntPipe) id: number) {
         return this.recepcionesService.obtener(id);
@@ -60,6 +67,7 @@ export class RecepcionesController {
      * que la pantalla muestra («mostrarlo en pantalla»).
      */
     @RequierePermiso('recepciones/registrar')
+    @ApiOperation({ summary: 'Registrar una recepción', description: 'Cabecera, accesorios, daños y el kilometraje del vehículo se escriben en una sola transacción con ROLLBACK completo. Un kilometraje menor al último registrado responde 409 hasta que la petición traiga la confirmación explícita: el criterio pide advertir y permitir continuar, no rechazar.' })
     @Post()
     crear(@Body() datos: CrearRecepcionDto) {
         return this.recepcionesService.crear(datos);
@@ -88,6 +96,7 @@ export class RecepcionesController {
      * primeros bytes**— están explícitas en `AlmacenDeFotos.guardar`.
      */
     @RequierePermiso('recepciones/registrar')
+    @ApiOperation({ summary: 'Subir una fotografía', description: 'Una foto por llamada, para que un fallo no arrastre a las ya cargadas. El tipo se verifica por los primeros bytes del archivo y no por la extensión ni el Content-Type, que los escribe quien sube. Máximo 5 MB.' })
     @Post(':id/fotos')
     @UseInterceptors(InterceptorDeFoto('archivo'))
     subirFoto(@Param('id', ParseIntPipe) id: number, @UploadedFile() archivo: ArchivoSubido) {
@@ -103,6 +112,7 @@ export class RecepcionesController {
      * registrar la recepción, no una capacidad aparte.
      */
     @RequierePermiso('recepciones/registrar')
+    @ApiOperation({ summary: 'Eliminar una fotografía', description: 'Borra primero la fila y después el archivo: al revés, un fallo dejaría una imagen rota en el detalle.' })
     @Delete('fotos/:fotoId')
     @HttpCode(HttpStatus.NO_CONTENT)
     eliminarFoto(@Param('fotoId', ParseIntPipe) fotoId: number) {
