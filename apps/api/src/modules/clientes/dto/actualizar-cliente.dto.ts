@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateIf } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CORREO_INVALIDO } from '../mensajes';
 import { TIPOS_DE_CLIENTE } from './crear-cliente.dto';
@@ -24,6 +25,7 @@ import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorato
 export class ActualizarClienteDto {
     @IsOptional()
     @IsIn(TIPOS_DE_CLIENTE, { message: 'El tipo de cliente debe ser Físico o Jurídico.' })
+    @ApiProperty({ enum: TIPOS_DE_CLIENTE, required: false })
     tipoCliente?: (typeof TIPOS_DE_CLIENTE)[number];
 
     /*
@@ -35,6 +37,7 @@ export class ActualizarClienteDto {
     @IsNotEmpty({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @MaxLength(20)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: 'Los tres obligatorios siguen siendo obligatorios cuando viajan: mandar `{"nombre": ""}` es querer dejar sin nombre a un cliente, no omitir el campo.' })
     identificacion?: string;
 
     @IsOptional()
@@ -42,12 +45,14 @@ export class ActualizarClienteDto {
     @IsNotEmpty({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @MaxLength(150)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     nombre?: string;
 
     @IsOptional()
     @IsString()
     @MaxLength(20)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     telefono?: string;
 
     /**
@@ -59,11 +64,13 @@ export class ActualizarClienteDto {
     @ValidateIf((_objeto, valor) => valor !== '')
     @IsEmail({}, { message: MENSAJE_CORREO_INVALIDO })
     @MaxLength(100)
+    @ApiProperty({ type: String, required: false, description: '`ValidateIf` en vez de `IsOptional` a secas: la cadena vacía es la forma de **borrar el correo, así que tiene que pasar la validación; cualquier otro texto sí se valida como correo.' })
     correo?: string;
 
     @IsOptional()
     @IsString()
     @MaxLength(200)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     direccion?: string;
 }

@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { IsNotEmpty, IsString, MinLength } from 'class-validator';
 import { LARGO_MINIMO_CONTRASENIA, MENSAJE_LARGO_MINIMO_CONTRASENIA } from '../../../common/contrasenia';
 
@@ -14,9 +15,11 @@ import { LARGO_MINIMO_CONTRASENIA, MENSAJE_LARGO_MINIMO_CONTRASENIA } from '../.
 export class CambiarContraseniaDto {
     @IsString()
     @IsNotEmpty({ message: 'Ingresá tu contraseña actual.' })
+    @ApiProperty({ type: String, required: true })
     contraseniaActual: string;
 
     @IsString()
     @MinLength(LARGO_MINIMO_CONTRASENIA, { message: MENSAJE_LARGO_MINIMO_CONTRASENIA })
+    @ApiProperty({ type: String, required: true })
     contraseniaNueva: string;
 }
