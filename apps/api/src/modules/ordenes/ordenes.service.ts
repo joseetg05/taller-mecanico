@@ -365,7 +365,7 @@ export class OrdenesService {
             registroAfectadoId: id,
             valoresAnteriores: JSON.stringify({ estado: anterior.estado }),
             valoresNuevos: JSON.stringify({ estado: orden.estado, observaciones: datos.observaciones.trim() }),
-            descripcion: `Orden ${orden.codigo}: ${anterior.estado} → ${orden.estado}.`
+            descripcion: `Orden ${orden.codigo}: ${anterior.estado} -> ${orden.estado}.`
         });
 
         return orden;
