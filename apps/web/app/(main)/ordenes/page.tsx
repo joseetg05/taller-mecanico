@@ -23,29 +23,38 @@ import { CatalogoDeLineasDeOrden, Cotizacion, OpcionDeProductoDeOrden, OpcionDeS
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
+    AVISO_COSTO_HORA_MANUAL,
     AVISO_COTIZACION_OBLIGATORIA,
     AVISO_NO_DESCUENTA_INVENTARIO,
     AVISO_SIN_DESCUENTO_POR_LINEA,
+    AVISO_UNA_ACTIVIDAD_POR_MECANICO,
     CONFIRMAR_APROBACION,
     CONFIRMAR_QUITAR_LINEA,
     CONFIRMAR_RETIRO,
     CONFIRMAR_RETIRO_CON_ACTIVIDAD,
+    costoDeManoObra,
     DETALLE_APROBACION,
     DETALLE_AUTORIZACION_REQUERIDA,
     DETALLE_RETIRO_CON_ACTIVIDAD,
     ESTADO_ACTIVIDAD_RETIRADO,
+    ESTADOS_DE_ACTIVIDAD,
     ESTADOS_DE_ORDEN,
+    MENSAJE_ACTIVIDAD_FALLIDA,
+    MENSAJE_ACTIVIDAD_REGISTRADA,
     MENSAJE_ACTUALIZACION_FALLIDA,
     MENSAJE_APROBACION_FALLIDA,
     MENSAJE_APROBADA,
     MENSAJE_ASIGNACION_FALLIDA,
     MENSAJE_EXISTENCIA_INSUFICIENTE,
+    MENSAJE_FECHAS_INVERTIDAS,
+    MENSAJE_HORAS_INVALIDAS,
     MENSAJE_MECANICO_RETIRADO,
     MENSAJE_MECANICOS_ASIGNADOS,
     MENSAJE_ORDEN_ACTUALIZADA,
     MENSAJE_ORDEN_NO_ASIGNABLE,
     MENSAJE_ORDEN_NO_EDITABLE,
     MENSAJE_RETIRO_FALLIDO,
+    SIN_ACTIVIDAD,
     SIN_MECANICOS,
     MENSAJE_ALTA_EXITOSA,
     MENSAJE_ALTA_FALLIDA,
@@ -137,6 +146,18 @@ const OrdenesPage = () => {
     const [productoElegido, setProductoElegido] = useState<number | null>(null);
     const [cantidadRepuesto, setCantidadRepuesto] = useState<number | null>(1);
     const [guardandoLinea, setGuardandoLinea] = useState(false);
+
+    /* #69: la actividad que se está registrando, y de qué asignación. */
+    const [actividadDe, setActividadDe] = useState<MecanicoDeOrden | null>(null);
+    const [actividadRealizada, setActividadRealizada] = useState('');
+    const [fechaInicio, setFechaInicio] = useState<Date | null>(null);
+    const [fechaFin, setFechaFin] = useState<Date | null>(null);
+    const [horasTrabajadas, setHorasTrabajadas] = useState<number | null>(null);
+    const [costoHora, setCostoHora] = useState<number | null>(null);
+    const [estadoActividad, setEstadoActividad] = useState<string | null>(null);
+    const [observacionesActividad, setObservacionesActividad] = useState('');
+    const [erroresActividad, setErroresActividad] = useState<{ actividadRealizada?: string; horasTrabajadas?: string; fechaFin?: string }>({});
+    const [registrandoActividad, setRegistrandoActividad] = useState(false);
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('ordenes');
@@ -592,6 +613,85 @@ const OrdenesPage = () => {
         });
     };
 
+    /**
+     * Abre el diálogo de actividad **con lo que la asignación ya tiene** (#69).
+     *
+     * §2.a: una actividad por mecánico y por orden, así que volver a registrar es **corregir**. Precargar
+     * lo anterior es lo que hace que corregir sólo las horas no borre la fecha de inicio.
+     */
+    const abrirActividad = (mecanico: MecanicoDeOrden) => {
+        setActividadDe(mecanico);
+        setActividadRealizada(mecanico.actividad ?? '');
+        setFechaInicio(mecanico.fechaInicio ? new Date(mecanico.fechaInicio) : null);
+        setFechaFin(mecanico.fechaFin ? new Date(mecanico.fechaFin) : null);
+        setHorasTrabajadas(mecanico.horasTrabajadas);
+        setCostoHora(mecanico.costoHora);
+        setEstadoActividad(mecanico.estadoActividad);
+        setObservacionesActividad(mecanico.observaciones ?? '');
+        setErroresActividad({});
+    };
+
+    const cerrarActividad = () => setActividadDe(null);
+
+    /** Criterios 1 a 4 del #69. Las validaciones son **espejo** de las del procedimiento. */
+    const guardarActividad = async () => {
+        if (!detalleDe || !actividadDe) {
+            return;
+        }
+
+        const nuevos: typeof erroresActividad = {};
+
+        if (!actividadRealizada.trim()) {
+            nuevos.actividadRealizada = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        /* Criterio 3: el literal exacto, y **antes** de llamar a la API. */
+        if (!horasTrabajadas || horasTrabajadas <= 0) {
+            nuevos.horasTrabajadas = MENSAJE_HORAS_INVALIDAS;
+        }
+
+        /* Criterio 2: sólo se compara cuando vienen las dos —una actividad sin cerrar es normal—. */
+        if (fechaInicio && fechaFin && fechaFin < fechaInicio) {
+            nuevos.fechaFin = MENSAJE_FECHAS_INVERTIDAS;
+        }
+
+        setErroresActividad(nuevos);
+
+        if (Object.keys(nuevos).length > 0 || !horasTrabajadas) {
+            return;
+        }
+
+        setRegistrandoActividad(true);
+
+        try {
+            const actualizada = await ordenesService.registrarActividad(detalleDe.id, {
+                empleadoId: actividadDe.empleadoId,
+                actividadRealizada: actividadRealizada.trim(),
+                fechaInicio: fechaInicio ? fechaInicio.toISOString() : undefined,
+                fechaFin: fechaFin ? fechaFin.toISOString() : undefined,
+                horasTrabajadas,
+                costoHora: costoHora ?? 0,
+                estadoActividad: estadoActividad ?? undefined,
+                observaciones: observacionesActividad.trim() || undefined
+            });
+
+            /* Criterio 4: la respuesta trae el total ya recalculado, así que el detalle no recarga. */
+            setOrdenes((previas) => previas.map((item) => (item.id === actualizada.id ? actualizada : item)));
+            setDetalleDe((previa) => (previa && previa.id === actualizada.id ? actualizada : previa));
+
+            toast.current?.show({ severity: 'success', summary: MENSAJE_ACTIVIDAD_REGISTRADA, life: 4000 });
+            cerrarActividad();
+        } catch (excepcion) {
+            /*
+             * El 403 del criterio 5 llega con su literal y se muestra tal cual: la pantalla no puede
+             * saber si el usuario está asignado —eso lo resuelve la API con la sesión—, así que no
+             * intenta adivinarlo y muestra lo que el servidor contestó.
+             */
+            toast.current?.show({ severity: 'error', summary: MENSAJE_ACTIVIDAD_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+        } finally {
+            setRegistrandoActividad(false);
+        }
+    };
     const encabezado = (
         <div className="flex flex-column gap-3">
             <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
@@ -1077,6 +1177,54 @@ const OrdenesPage = () => {
 
                         <Divider />
 
+                        {/* --- Mecánicos y su actividad (#67 asigna, #69 registra) --- */}
+                        <div className="flex flex-wrap align-items-center justify-content-between gap-2">
+                            <h6 className="m-0">Mecánicos y actividad</h6>
+                            {/* §2.a del #69: volver a registrar **corrige**, no agrega una jornada. */}
+                            <small className="text-500">{AVISO_UNA_ACTIVIDAD_POR_MECANICO}</small>
+                        </div>
+
+                        {detalleDe.mecanicos.length === 0 ? (
+                            <span className="text-500">{SIN_MECANICOS}</span>
+                        ) : (
+                            <DataTable value={detalleDe.mecanicos} dataKey="id" responsiveLayout="scroll">
+                                <Column field="nombre" header="Mecánico" />
+                                <Column header="Actividad" body={(fila: MecanicoDeOrden) => fila.actividad ?? <span className="text-500">{SIN_ACTIVIDAD}</span>} />
+                                <Column header="Horas" body={(fila: MecanicoDeOrden) => fila.horasTrabajadas ?? '—'} />
+                                <Column header="Costo por hora" body={(fila: MecanicoDeOrden) => enColones(fila.costoHora)} />
+                                {/* Criterio 4: el costo que entra en el total, línea por línea. */}
+                                <Column header="Mano de obra" body={(fila: MecanicoDeOrden) => enColones(costoDeManoObra(fila))} />
+                                <Column header="Estado" body={(fila: MecanicoDeOrden) => (fila.estadoActividad ? <Tag value={fila.estadoActividad} /> : '—')} />
+                                <Column
+                                    header=""
+                                    headerStyle={{ width: '10rem' }}
+                                    body={(fila: MecanicoDeOrden) =>
+                                        soloLectura ? null : (
+                                            <Button
+                                                label={fila.actividad ? 'Corregir' : 'Registrar'}
+                                                icon="pi pi-clock"
+                                                size="small"
+                                                outlined
+                                                onClick={() => abrirActividad(fila)}
+                                            />
+                                        )
+                                    }
+                                />
+                            </DataTable>
+                        )}
+
+                        {/*
+                          * Criterio 4 del #69: el total **incluye la mano de obra**, y el mismo número
+                          * sale en el historial del cliente (#43) y del vehículo (#47). El desglose está
+                          * al lado porque un total que sube sin explicación es un total que nadie cree.
+                          */}
+                        <div className="flex flex-column align-items-end gap-1">
+                            <span className="text-xl font-medium">Total del trabajo: {enColones(detalleDe.total)}</span>
+                            {Number(detalleDe.totalManoObra ?? 0) > 0 && <small className="text-500">Incluye mano de obra: {enColones(detalleDe.totalManoObra)}</small>}
+                        </div>
+
+                        <Divider />
+
                         {/* Criterio 4: el historial, que acá **sí** tiene tabla propia. */}
                         <h6 className="m-0">Historial de estados</h6>
                         {detalleDe.historial.length === 0 ? (
@@ -1098,6 +1246,98 @@ const OrdenesPage = () => {
                         )}
                     </div>
                 )}
+            </Dialog>
+
+            {/* --- Actividad y horas (#69, criterio 1) --- */}
+            <Dialog
+                header={`Actividad de ${actividadDe?.nombre ?? ''}`}
+                visible={Boolean(actividadDe)}
+                style={{ width: '40rem' }}
+                breakpoints={{ '960px': '95vw' }}
+                modal
+                onHide={cerrarActividad}
+                footer={
+                    <div className="flex justify-content-end gap-2">
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={cerrarActividad} disabled={registrandoActividad} />
+                        <Button label="Guardar" icon="pi pi-check" onClick={guardarActividad} loading={registrandoActividad} />
+                    </div>
+                }
+            >
+                <div className="formgrid grid">
+                    <div className="field col-12">
+                        <label htmlFor="actividad">Actividad realizada *</label>
+                        {/* `maxLength` = el largo real de la columna (`varchar(200)`), no un número redondo. */}
+                        <InputTextarea
+                            id="actividad"
+                            value={actividadRealizada}
+                            onChange={(evento) => setActividadRealizada(evento.target.value)}
+                            rows={2}
+                            maxLength={200}
+                            className="w-full"
+                            autoResize
+                        />
+                        {erroresActividad.actividadRealizada && <small className="p-error block mt-1">{erroresActividad.actividadRealizada}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="inicio">Inicio</label>
+                        <Calendar inputId="inicio" value={fechaInicio} onChange={(evento) => setFechaInicio((evento.value as Date) ?? null)} showTime showIcon dateFormat="dd/mm/yy" className="w-full" />
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="fin">Finalización</label>
+                        {/* Opcional a propósito: una actividad empezada y sin cerrar es un caso normal. */}
+                        <Calendar inputId="fin" value={fechaFin} onChange={(evento) => setFechaFin((evento.value as Date) ?? null)} showTime showIcon dateFormat="dd/mm/yy" className="w-full" />
+                        {erroresActividad.fechaFin && <small className="p-error block mt-1">{erroresActividad.fechaFin}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="horas">Horas trabajadas *</label>
+                        {/*
+                          * §11.1 de la guía: `InputNumber` **confirma al perder el foco**. Con
+                          * `onValueChange` el estado sigue al valor, así que guardar con el campo
+                          * enfocado manda lo que el usuario ve y no lo anterior.
+                          */}
+                        <InputNumber inputId="horas" value={horasTrabajadas} onValueChange={(evento) => setHorasTrabajadas(evento.value ?? null)} min={0.01} maxFractionDigits={2} className="w-full" />
+                        {erroresActividad.horasTrabajadas && <small className="p-error block mt-1">{erroresActividad.horasTrabajadas}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="costo">Costo por hora</label>
+                        <InputNumber inputId="costo" value={costoHora} onValueChange={(evento) => setCostoHora(evento.value ?? null)} min={0} mode="currency" currency="CRC" locale="es-CR" className="w-full" />
+                        {/* No hay tarifa de referencia en `Empleados`: se escribe a mano. */}
+                        <small className="text-500 block mt-1">{AVISO_COSTO_HORA_MANUAL}</small>
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="estadoActividad">Estado de la actividad</label>
+                        {/* §2.d: la columna es `varchar(20)` sin CHECK; la lista la sostiene el código. */}
+                        <Dropdown
+                            inputId="estadoActividad"
+                            value={estadoActividad}
+                            options={ESTADOS_DE_ACTIVIDAD}
+                            optionLabel="etiqueta"
+                            optionValue="valor"
+                            onChange={(evento) => setEstadoActividad(evento.value ?? null)}
+                            placeholder="Sin definir"
+                            showClear
+                            className="w-full"
+                        />
+                    </div>
+
+                    <div className="field col-12">
+                        <label htmlFor="obsActividad">Observaciones</label>
+                        <InputTextarea
+                            id="obsActividad"
+                            value={observacionesActividad}
+                            onChange={(evento) => setObservacionesActividad(evento.target.value)}
+                            rows={2}
+                            maxLength={300}
+                            className="w-full"
+                            autoResize
+                        />
+                    </div>
+                </div>
             </Dialog>
         </div>
     );

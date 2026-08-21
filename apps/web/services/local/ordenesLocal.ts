@@ -1,4 +1,4 @@
-import { MecanicoDeOrden, OrdenDeTrabajo, OrdenDeTrabajoNueva, LineaDeRepuestoNueva, LineaDeServicioNueva, RepuestoDeOrden, ServicioDeOrden } from '@/types';
+import { ActividadDeOrden, MecanicoDeOrden, OrdenDeTrabajo, OrdenDeTrabajoNueva, LineaDeRepuestoNueva, LineaDeServicioNueva, RepuestoDeOrden, ServicioDeOrden } from '@/types';
 import { ErrorDeNegocio, OrdenesService } from '../contratos';
 import { demora, leerEmpleados } from './almacen';
 import { almacenDeCotizaciones } from './cotizacionesLocal';
@@ -18,6 +18,11 @@ import {
     MENSAJE_EXISTENCIA_INSUFICIENTE,
     MENSAJE_LINEA_INVALIDA,
     MENSAJE_MECANICO_NO_ASIGNADO,
+    MENSAJE_FECHAS_INVERTIDAS,
+    MENSAJE_HORAS_INVALIDAS,
+    MENSAJE_NO_ASIGNADO,
+    ESTADOS_DE_ACTIVIDAD,
+    MENSAJE_ESTADO_ACTIVIDAD_INVALIDO,
     MENSAJE_ORDEN_INEXISTENTE,
     MENSAJE_ORDEN_NO_ASIGNABLE,
     MENSAJE_ORDEN_NO_EDITABLE,
@@ -28,6 +33,7 @@ import {
     sePuedenCambiarAsignaciones,
     siguienteCodigo,
     tieneActividad,
+    costoDeManoObra,
     totalDeOrden
 } from '../../data/ordenes';
 
@@ -306,7 +312,8 @@ export const ordenesLocal: OrdenesService = {
                 horasTrabajadas: null,
                 costoHora: null,
                 estadoActividad: null,
-                observaciones: null
+                observaciones: null,
+                costoManoObra: null
             });
         }
 
@@ -351,6 +358,75 @@ export const ordenesLocal: OrdenesService = {
             : orden.mecanicos.filter((item) => item.id !== asignacion.id);
 
         const actualizada: OrdenDeTrabajo = { ...orden, mecanicos };
+        ordenes = ordenes.map((item) => (item.id === id ? actualizada : item));
+
+        return demora(actualizada);
+    },
+
+    /**
+     * Registro de actividad (#69, criterios 1 a 5). **Las mismas reglas que
+     * `sp_EmpleadosXOrdenTrabajo_RegistrarActividad`**, y el mock no es más permisivo:
+     *
+     *   - la orden existe;
+     *   - el mecánico **está asignado**, con el literal del criterio 5;
+     *   - fin no anterior al inicio, y sólo cuando vienen las dos fechas;
+     *   - horas mayores que cero;
+     *   - `estadoActividad` dentro de la lista;
+     *   - **actualiza** la asignación (§2.a) y **recalcula el total**.
+     *
+     * **Más pobre que la API y anotado**: el mock no tiene sesión con permisos, así que no puede
+     * distinguir al mecánico del supervisor. Exige sólo que el mecánico esté asignado, que es la mitad
+     * de la regla que sí puede sostener — y la que no depende de quién opera.
+     */
+    async registrarActividad(id: number, datos: ActividadDeOrden) {
+        const orden = ordenes.find((item) => item.id === id);
+
+        if (!orden) {
+            throw new ErrorDeNegocio(MENSAJE_ORDEN_INEXISTENTE);
+        }
+
+        const asignacion = orden.mecanicos.find((item) => item.empleadoId === datos.empleadoId);
+
+        if (!asignacion) {
+            throw new ErrorDeNegocio(MENSAJE_NO_ASIGNADO);
+        }
+
+        if (datos.fechaInicio && datos.fechaFin && datos.fechaFin < datos.fechaInicio) {
+            throw new ErrorDeNegocio(MENSAJE_FECHAS_INVERTIDAS);
+        }
+
+        if (!(datos.horasTrabajadas > 0)) {
+            throw new ErrorDeNegocio(MENSAJE_HORAS_INVALIDAS);
+        }
+
+        if (datos.estadoActividad && !ESTADOS_DE_ACTIVIDAD.some((item) => item.valor === datos.estadoActividad)) {
+            throw new ErrorDeNegocio(MENSAJE_ESTADO_ACTIVIDAD_INVALIDO);
+        }
+
+        const mecanicos = orden.mecanicos.map((item) =>
+            item.empleadoId === datos.empleadoId
+                ? {
+                      ...item,
+                      actividad: datos.actividadRealizada.trim(),
+                      /* `?? item.x`: una corrección de horas no borra la fecha que ya estaba. */
+                      fechaInicio: datos.fechaInicio ?? item.fechaInicio,
+                      fechaFin: datos.fechaFin ?? item.fechaFin,
+                      horasTrabajadas: datos.horasTrabajadas,
+                      costoHora: datos.costoHora,
+                      estadoActividad: datos.estadoActividad ?? item.estadoActividad,
+                      observaciones: datos.observaciones?.trim() || item.observaciones,
+                      costoManoObra: datos.horasTrabajadas * datos.costoHora
+                  }
+                : item
+        );
+
+        const actualizada: OrdenDeTrabajo = {
+            ...orden,
+            mecanicos,
+            total: totalDeOrden(orden.servicios, orden.repuestos, mecanicos),
+            totalManoObra: mecanicos.reduce((suma, item) => suma + Number(item.horasTrabajadas ?? 0) * Number(item.costoHora ?? 0), 0) || null
+        };
+
         ordenes = ordenes.map((item) => (item.id === id ? actualizada : item));
 
         return demora(actualizada);
@@ -490,8 +566,17 @@ export const ordenesLocal: OrdenesService = {
     }
 };
 
-/** El total recalculado, con la misma fórmula que la API (#68, criterio 5). */
-const conTotal = (orden: OrdenDeTrabajo): OrdenDeTrabajo => ({ ...orden, total: totalDeOrden(orden.servicios, orden.repuestos) });
+/**
+ * El total recalculado, con la misma fórmula que la API.
+ *
+ * Desde el #69 **incluye la mano de obra**: si el mock sumara sólo líneas, mostraría un número
+ * distinto al de la API en la misma orden.
+ */
+const conTotal = (orden: OrdenDeTrabajo): OrdenDeTrabajo => ({
+    ...orden,
+    total: totalDeOrden(orden.servicios, orden.repuestos, orden.mecanicos),
+    totalManoObra: orden.mecanicos.reduce((suma, item) => suma + costoDeManoObra(item), 0) || null
+});
 
 /** La orden que existe y admite cambios de línea, o el error que corresponde. */
 function ordenEditable(id: number): OrdenDeTrabajo {

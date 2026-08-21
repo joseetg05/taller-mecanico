@@ -4,6 +4,8 @@ import { OrdenesService } from './ordenes.service';
 import { CrearOrdenDto } from './dto/crear-orden.dto';
 import { AsignarMecanicosDto } from './dto/asignar-mecanicos.dto';
 import { AgregarRepuestoDto, AgregarServicioDto } from './dto/agregar-linea.dto';
+
+import { RegistrarActividadDto } from './dto/registrar-actividad.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -283,5 +285,33 @@ export class OrdenesController {
         @Req() peticion: Request
     ) {
         return this.ordenesService.quitarRepuesto(id, lineaId, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Registro de actividad y horas (#69).
+     *
+     * Pide `ordenes/registrar` —la capacidad— y **la pertenencia va aparte**: el criterio 5 no es un
+     * permiso, es una relación entre el usuario y el registro, y la resuelve el procedimiento. Un
+     * mecánico con la clave puede registrar horas, pero **sólo en sus órdenes**.
+     *
+     * `POST` y no `PATCH` aunque adentro sea un `UPDATE`: para el usuario es «registrar mi actividad»,
+     * no «editar un campo de una fila».
+     */
+    @RequierePermiso('ordenes/registrar')
+    @ApiOperation({
+        summary: 'Registrar la actividad y las horas de un mecánico',
+        description:
+            '**Actualiza la fila de la asignación** (#67) en vez de insertar otra: el esquema puso la asignación y la actividad en la misma fila, así que un mecánico tiene una actividad por orden. Un mecánico sólo puede registrar **la suya y en órdenes que tiene asignadas**; con `ordenes/aprobar` se puede registrar la de otro. El costo de la mano de obra entra en el total de la orden, que **se calcula** —no hay columna—.'
+    })
+    @ApiErrorDeValidacion('Fechas invertidas, horas menores o iguales a cero, o estado de actividad fuera de la lista.')
+    @ApiErrorNoEncontrado('La orden de trabajo no existe.')
+    @Post(':id/actividad')
+    registrarActividad(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: RegistrarActividadDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.ordenesService.registrarActividad(id, datos, actual, direccionIpDe(peticion));
     }
 }

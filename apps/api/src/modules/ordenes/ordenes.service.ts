@@ -1,12 +1,15 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { CrearOrdenDto } from './dto/crear-orden.dto';
 import { AsignarMecanicosDto } from './dto/asignar-mecanicos.dto';
 
 import { AgregarRepuestoDto, AgregarServicioDto } from './dto/agregar-linea.dto';
+
+import { RegistrarActividadDto } from './dto/registrar-actividad.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
+    ACCION_ACTIVIDAD,
     ACCION_ALTA,
     ACCION_APROBACION,
     ACCION_ASIGNACION_MECANICOS,
@@ -17,16 +20,21 @@ import {
     MENSAJE_CANTIDAD_INVALIDA,
     MENSAJE_COTIZACION_INVALIDA,
     MENSAJE_EMPLEADO_INACTIVO,
+    MENSAJE_ESTADO_ACTIVIDAD_INVALIDO,
     MENSAJE_ESTADO_NO_APROBABLE,
     MENSAJE_EXISTENCIA_INSUFICIENTE,
+    MENSAJE_FECHAS_INVERTIDAS,
+    MENSAJE_HORAS_INVALIDAS,
     MENSAJE_LINEA_INVALIDA,
     MENSAJE_MECANICO_CON_ACTIVIDAD,
     MENSAJE_MECANICO_NO_ASIGNADO,
+    MENSAJE_NO_ASIGNADO,
     MENSAJE_ORDEN_INEXISTENTE,
     MENSAJE_ORDEN_NO_ASIGNABLE,
     MENSAJE_ORDEN_NO_EDITABLE,
     MENSAJE_VEHICULO_INVALIDO,
     PERMISO_AUTORIZAR_NEGATIVO,
+    PERMISO_SUPERVISION,
     MODULO_BITACORA
 } from './mensajes';
 
@@ -106,6 +114,26 @@ export interface MecanicoDisponible {
 }
 
 /**
+ * La asignación del #67 **y su actividad** (#69): el esquema puso las dos mitades en la misma fila, así
+ * que registrar actividad actualiza esta fila en vez de agregar otra (§2.a del #69).
+ */
+export interface MecanicoDeOrden {
+    id: number;
+    empleadoId: number;
+    nombre: string;
+    especialidad: string | null;
+    actividad: string | null;
+    fechaInicio: string | null;
+    fechaFin: string | null;
+    horasTrabajadas: number | null;
+    costoHora: number | null;
+    estadoActividad: string | null;
+    observaciones: string | null;
+    /** `horasTrabajadas * costoHora`, ya resuelto por la base: es lo que entra en el total. */
+    costoManoObra: number | null;
+}
+
+/**
  * Un evento del historial de estados (criterio 4).
  *
  * **Sale de `HistorialEstadosOrdenesTrabajo`, no de `Bitacoras`**: a diferencia de `Diagnosticos`
@@ -141,15 +169,14 @@ export interface OrdenRespuesta {
     estado: string | null;
     observaciones: string | null;
     /**
-     * Criterio 5 del #68. **No es una columna**: se calcula con la misma fórmula que
-     * `sp_Clientes_ListarReparaciones` (#43) para que las tres pantallas que lo muestran no se
-     * contradigan. `null` cuando la orden todavía no tiene líneas.
+     * Criterio 4 del #69. **No es una columna**: se calcula sumando servicios, repuestos **y la mano de
+     * obra**. La misma fórmula está en `sp_Clientes_ListarReparaciones` (#43) y
+     * `sp_Vehiculos_ListarHistorial` (#47): las tres cambian juntas o se contradicen.
+     *
+     * `null` cuando no hay nada que sumar. `null` no es `0`.
      */
     total: number | null;
-    /**
-     * La mano de obra de `EmpleadosXOrdenTrabajo`, **aparte del total** porque el #43 no la suma. El
-     * #69 decide si los consolida — y si lo hace, en las tres pantallas a la vez.
-     */
+    /** El desglose de la mano de obra, que es lo que hace revisable el total. */
     totalManoObra: number | null;
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
@@ -203,6 +230,18 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
  * hora local corría el valor seis horas. Ver `common/fechas.ts`.
  */
 const enIso = enIsoUtc;
+
+/**
+ * La fecha que **entra** se normaliza a UTC antes de llegar al procedimiento.
+ *
+ * §11.3 de la guía: SQL Server **descarta el desplazamiento** en vez de aplicarlo al convertir a
+ * `datetime2`, así que `'2026-09-01T14:00:00-06:00'` se guardaría como las 14:00 UTC —seis horas
+ * antes de lo que el usuario quiso decir—. `toISOString()` lo resuelve una vez, acá.
+ *
+ * Es el mismo helper local que `citas.service.ts` (#49). Está repetido y no compartido a propósito:
+ * moverlo a `common/fechas.ts` toca un archivo de otro módulo y no es de este tiquete.
+ */
+const aUtc = (valor: string): string => new Date(valor).toISOString();
 const numero = (valor: number | string | null | undefined): number | null => (valor === null || valor === undefined ? null : Number(valor));
 
 /**
@@ -264,11 +303,7 @@ export class OrdenesService {
                 precioUnitario: numero(item.precioUnitario),
                 existencia: numero(item.existencia)
             })),
-            /*
-             * §11.2 de la guía: `FOR JSON PATH` **omite las claves nulas**, así que cada campo
-             * opcional necesita su `?? null` o el contrato prometería `string | null` y entregaría
-             * `undefined`.
-             */
+            /* §11.2: `FOR JSON PATH` omite las claves nulas, así que cada opcional necesita su `?? null`. */
             mecanicos: (JSON.parse(fila.Mecanicos ?? '[]') as MecanicoDeOrden[]).map((item) => ({
                 id: item.id,
                 empleadoId: item.empleadoId,
@@ -280,7 +315,8 @@ export class OrdenesService {
                 horasTrabajadas: numero(item.horasTrabajadas),
                 costoHora: numero(item.costoHora),
                 estadoActividad: item.estadoActividad ?? null,
-                observaciones: item.observaciones ?? null
+                observaciones: item.observaciones ?? null,
+                costoManoObra: numero(item.costoManoObra)
             })),
             historial: (JSON.parse(fila.Historial ?? '[]') as EventoDeOrden[]).map((item) => ({
                 id: item.id,
@@ -567,6 +603,64 @@ export class OrdenesService {
         return orden;
     }
 
+    /**
+     * Registro de actividad (#69, criterios 1 a 6).
+     *
+     * **`aUtc` antes del procedimiento**: SQL Server **descarta el desplazamiento** al convertir a
+     * `datetime2` en vez de aplicarlo, así que una fecha con `-06:00` se guardaría con la hora local
+     * como si fuera UTC. Es el defecto del §11.3 de la guía.
+     *
+     * **La pertenencia del criterio 5 se resuelve en la base**, no acá: lo único que el servicio aporta
+     * es si el usuario supervisa —`ordenes/aprobar`—, porque eso lo sabe el guard y no la tabla. Un
+     * `curl` con la cookie de un mecánico pasa por el mismo procedimiento y recibe el mismo rechazo.
+     */
+    async registrarActividad(
+        id: number,
+        datos: RegistrarActividadDto,
+        actual: { usuarioId: number; permisos: string[] },
+        direccionIp: string | null
+    ): Promise<OrdenRespuesta> {
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_EmpleadosXOrdenTrabajo_RegistrarActividad @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10', [
+            id,
+            datos.empleadoId,
+            actual.usuarioId,
+            datos.actividadRealizada.trim(),
+            datos.fechaInicio ? aUtc(datos.fechaInicio) : null,
+            datos.fechaFin ? aUtc(datos.fechaFin) : null,
+            datos.horasTrabajadas,
+            datos.costoHora,
+            datos.estadoActividad ?? null,
+            datos.observaciones?.trim() || null,
+            actual.permisos.includes(PERMISO_SUPERVISION) ? 1 : 0
+        ]);
+
+        const orden = this.deFila(filas[0]);
+
+        /*
+         * Best-effort: la actividad tiene su fila en `EmpleadosXOrdenTrabajo`, así que el «quién y
+         * cuándo» no vive sólo en la bitácora (§7.4 de la guía). Lo que se anota es **quién registró
+         * horas de quién**, que es el dato que alguien va a querer auditar cuando el total no cuadre.
+         */
+        await this.bitacoras.registrar({
+            usuarioId: actual.usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_ACTIVIDAD,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'EmpleadosXOrdenTrabajo',
+            registroAfectadoId: id,
+            valoresNuevos: JSON.stringify({
+                empleadoId: datos.empleadoId,
+                horasTrabajadas: datos.horasTrabajadas,
+                costoHora: datos.costoHora,
+                totalResultante: orden.total
+            }),
+            descripcion: `Actividad del empleado ${datos.empleadoId} en la orden ${orden.codigo}. Total ${orden.total ?? 0}.`
+        });
+
+        return orden;
+    }
+
     async quitarServicio(id: number, lineaId: number, usuarioId: number, direccionIp: string | null): Promise<OrdenRespuesta> {
         const filas: FilaOrden[] = await this.ejecutar('EXEC sp_ServiciosXOrdenTrabajo_Eliminar @0, @1', [id, lineaId]);
 
@@ -710,6 +804,28 @@ export class OrdenesService {
 
         if (numero === 51014) {
             return new NotFoundException(message ?? MENSAJE_LINEA_INVALIDA);
+        }
+
+        /* Criterios 2 y 3 del #69. **400**: el dato está mal y hay que corregirlo. */
+        if (numero === 51015) {
+            return new BadRequestException(message ?? MENSAJE_FECHAS_INVERTIDAS);
+        }
+
+        if (numero === 51016) {
+            return new BadRequestException(message ?? MENSAJE_HORAS_INVALIDAS);
+        }
+
+        /*
+         * Criterio 5 del #69. **403 y no 409**: no es que el sistema no admita la operación ahora, es
+         * que **este usuario** no tiene nada que hacer en esta orden. Es la primera autorización por
+         * pertenencia del proyecto, y merece el código de una negativa de permiso.
+         */
+        if (numero === 51017) {
+            return new ForbiddenException(message ?? MENSAJE_NO_ASIGNADO);
+        }
+
+        if (numero === 51018) {
+            return new BadRequestException(message ?? MENSAJE_ESTADO_ACTIVIDAD_INVALIDO);
         }
 
         return error;

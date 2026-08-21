@@ -210,7 +210,9 @@ BEGIN
                    exo.ActividadRealizada AS actividad, exo.FechaInicio AS fechaInicio,
                    exo.FechaFin AS fechaFin, exo.HorasTrabajadas AS horasTrabajadas,
                    exo.CostoHora AS costoHora, exo.EstadoActividad AS estadoActividad,
-                   exo.Observaciones AS observaciones
+                   exo.Observaciones AS observaciones,
+                   /* #69: el costo ya resuelto, para no recalcularlo en el front. */
+                   costoManoObra = ISNULL(exo.HorasTrabajadas, 0) * ISNULL(exo.CostoHora, 0)
             FROM dbo.EmpleadosXOrdenTrabajo exo
             INNER JOIN dbo.Empleados em ON em.EmpleadoID = exo.EmpleadoID
             WHERE exo.OrdenTrabajoID = ot.OrdenTrabajoID
@@ -218,22 +220,31 @@ BEGIN
             FOR JSON PATH
         ), '[]'),
         /*
-         * El total del criterio 5 del #68. **`OrdenesTrabajo` no tiene columna de total** —lo encontró
-         * el #43—, así que se calcula, y **con la misma fórmula que `sp_Clientes_ListarReparaciones`**:
-         * `SUM(Cantidad * PrecioUnitario)` de las dos tablas de detalle, y `NULL` cuando no hay
-         * ninguna línea. Si acá se sumara distinto, el historial del cliente (#43), el del vehículo
-         * (#47) y el detalle de la orden mostrarían tres números para lo mismo.
+         * El total del criterio 4 del #69. **No hay columna de total** —lo encontró el #43—, así que
+         * «sumar el costo al total de la orden» significa **entrar en la fórmula**: no hay ningún
+         * `UPDATE` de cabecera que hacer.
          *
-         * **La mano de obra de `EmpleadosXOrdenTrabajo` no entra en `Total`**, justamente porque el #43
-         * no la suma. Viaja aparte en `TotalManoObra` para que el #69 y el #72 decidan si consolidan
-         * los dos números —y si lo hacen, tienen que hacerlo en las tres pantallas a la vez—.
+         * Y esto **cambia el número que devuelven tres pantallas**. Antes de este tiquete el «Total del
+         * trabajo» era servicios + repuestos; ahora incluye la mano de obra. Por eso este mismo tiquete
+         * toca las tres fórmulas:
+         *
+         *     sp_OrdenesTrabajo_Listar        (acá)
+         *     sp_Clientes_ListarReparaciones  (#43)
+         *     sp_Vehiculos_ListarHistorial    (#47)
+         *
+         * Si se toca una sola, la misma orden muestra dos totales distintos según la pantalla.
+         *
+         * `NULL` cuando no hay **nada** —ni líneas ni horas—: `NULL` no es `0`, y esa distinción ya
+         * estaba en el #43.
          */
-        Total = (SELECT CASE WHEN t.Repuestos IS NULL AND t.Servicios IS NULL
-                             THEN NULL ELSE ISNULL(t.Repuestos, 0) + ISNULL(t.Servicios, 0) END
+        Total = (SELECT CASE WHEN t.Repuestos IS NULL AND t.Servicios IS NULL AND t.ManoObra IS NULL
+                             THEN NULL ELSE ISNULL(t.Repuestos, 0) + ISNULL(t.Servicios, 0) + ISNULL(t.ManoObra, 0) END
                  FROM (SELECT
                           (SELECT SUM(r.Cantidad * r.PrecioUnitario) FROM dbo.RepuestosXOrdenTrabajo r WHERE r.OrdenTrabajoID = ot.OrdenTrabajoID) AS Repuestos,
-                          (SELECT SUM(sx.Cantidad * sx.PrecioUnitario) FROM dbo.ServiciosXOrdenTrabajo sx WHERE sx.OrdenTrabajoID = ot.OrdenTrabajoID) AS Servicios) t),
-        TotalManoObra = (SELECT SUM(ISNULL(e.HorasTrabajadas, 0) * ISNULL(e.CostoHora, 0))
+                          (SELECT SUM(sx.Cantidad * sx.PrecioUnitario) FROM dbo.ServiciosXOrdenTrabajo sx WHERE sx.OrdenTrabajoID = ot.OrdenTrabajoID) AS Servicios,
+                          (SELECT SUM(e.HorasTrabajadas * e.CostoHora) FROM dbo.EmpleadosXOrdenTrabajo e WHERE e.OrdenTrabajoID = ot.OrdenTrabajoID) AS ManoObra) t),
+        /* Desglosado, además del total: es lo que hace revisable el número de arriba. */
+        TotalManoObra = (SELECT SUM(e.HorasTrabajadas * e.CostoHora)
                          FROM dbo.EmpleadosXOrdenTrabajo e WHERE e.OrdenTrabajoID = ot.OrdenTrabajoID),
         /* El historial del criterio 4, para que el detalle lo muestre sin una segunda llamada. */
         Historial = ISNULL((
@@ -1256,6 +1267,176 @@ BEGIN
             ORDER BY pr.Nombre ASC
             FOR JSON PATH
         ), '[]');
+END;
+GO
+
+/* ============================================================
+   Actividad y horas del empleado — #69
+   ============================================================
+
+   La **segunda mitad de `EmpleadosXOrdenTrabajo`**: el #67 pone
+   quién trabaja en la orden; este tiquete pone qué hizo y cuántas
+   horas. Las dos mitades **viven en la misma fila**, así que
+   registrar actividad **actualiza** la asignación (§2.a):
+
+     - un mecánico tiene **una** actividad por orden;
+     - el #67 sigue viendo un solo mecánico por asignación;
+     - varias jornadas por mecánico pedirían una tabla de detalle,
+       y eso es una petición de esquema, no un `INSERT` extra acá.
+
+   Un revisor que esperara un `INSERT` va a encontrar un `UPDATE`:
+   es deliberado.
+
+   ------------------------------------------------------------
+   LA PRIMERA AUTORIZACIÓN «POR PERTENENCIA» DEL PROYECTO
+   ------------------------------------------------------------
+
+   Hasta acá todos los permisos eran **por capacidad**: tenés la
+   clave o no la tenés. El criterio 5 es distinto —depende de
+   **quién es el usuario respecto del registro**— y por eso la regla
+   va acá adentro y no sólo en la pantalla: un `curl` con la cookie
+   de un mecánico tiene que recibir el mismo rechazo.
+
+   Dos detalles que la hacen posible:
+
+   **El puente de usuario a empleado es `Usuarios.EmpleadoID`**, que
+   existe y **no tiene índice único** —medido—, así que dos usuarios
+   podrían apuntar al mismo empleado. Hoy no cambia el resultado
+   (los dos serían «el mismo mecánico»), pero está anotado.
+
+   **La regla no encierra al supervisor.** El criterio nombra al
+   Mecánico; un Supervisor que corrige las horas de otro no debería
+   quedar bloqueado. Así que la pertenencia se exige **salvo que el
+   usuario tenga `ordenes/aprobar`**, que es la clave de supervisión
+   que ya existe y ya está asignada a Administrador y Supervisor.
+   El servicio la resuelve y la manda como `@EsSupervisor`.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_EmpleadosXOrdenTrabajo_RegistrarActividad
+     (#69, criterios 1 a 6)
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_EmpleadosXOrdenTrabajo_RegistrarActividad', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_EmpleadosXOrdenTrabajo_RegistrarActividad;
+GO
+
+CREATE PROCEDURE dbo.sp_EmpleadosXOrdenTrabajo_RegistrarActividad
+    @OrdenTrabajoID     INT,
+    /** De quién es la actividad. El mecánico sólo puede mandar el suyo; el supervisor, cualquiera. */
+    @EmpleadoID         INT,
+    /** El usuario de la sesión, para resolver la pertenencia del criterio 5. */
+    @UsuarioID          INT,
+    @ActividadRealizada VARCHAR(200),
+    @FechaInicio        DATETIME2      = NULL,
+    @FechaFin           DATETIME2      = NULL,
+    @HorasTrabajadas    DECIMAL(18, 2) = NULL,
+    @CostoHora          DECIMAL(18, 2) = NULL,
+    /** `varchar(20)` en la columna: `'Pendiente'`, `'En proceso'` o `'Finalizada'`. */
+    @EstadoActividad    VARCHAR(20)    = NULL,
+    @Observaciones      VARCHAR(300)   = NULL,
+    /** `1` cuando el usuario tiene `ordenes/aprobar`: entonces la pertenencia no se exige (§2.c). */
+    @EsSupervisor       BIT            = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @ActividadRealizada = NULLIF(LTRIM(RTRIM(ISNULL(@ActividadRealizada, ''))), '');
+    SET @EstadoActividad    = NULLIF(LTRIM(RTRIM(ISNULL(@EstadoActividad, ''))), '');
+    SET @Observaciones      = NULLIF(LTRIM(RTRIM(ISNULL(@Observaciones, ''))), '');
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.OrdenesTrabajo WHERE OrdenTrabajoID = @OrdenTrabajoID)
+    BEGIN
+        THROW 51005, 'La orden de trabajo no existe.', 1;
+    END
+
+    IF @ActividadRealizada IS NULL
+    BEGIN
+        THROW 51001, 'Debe completar los campos obligatorios.', 1;
+    END
+
+    /*
+     * Criterio 5, con el literal exacto. **La pertenencia se mira primero**: si el usuario no tiene
+     * nada que hacer en esta orden, no tiene sentido contarle qué más está mal de su petición.
+     *
+     * `@EsSupervisor = 1` la saltea (§2.c), pero **la asignación se sigue exigiendo abajo**: nadie
+     * registra horas de un mecánico que no está en la orden, ni siquiera un supervisor.
+     */
+    IF ISNULL(@EsSupervisor, 0) = 0
+    BEGIN
+        DECLARE @EmpleadoDelUsuario INT = (SELECT EmpleadoID FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID);
+
+        IF @EmpleadoDelUsuario IS NULL OR @EmpleadoDelUsuario <> @EmpleadoID
+        BEGIN
+            THROW 51017, 'No está asignado a esta orden de trabajo.', 1;
+        END
+    END
+
+    DECLARE @AsignacionID INT =
+        (SELECT TOP 1 exo.EmpleadoXOrdenTrabajoID
+         FROM dbo.EmpleadosXOrdenTrabajo exo
+         WHERE exo.OrdenTrabajoID = @OrdenTrabajoID AND exo.EmpleadoID = @EmpleadoID
+         ORDER BY exo.EmpleadoXOrdenTrabajoID ASC);
+
+    IF @AsignacionID IS NULL
+    BEGIN
+        THROW 51017, 'No está asignado a esta orden de trabajo.', 1;
+    END
+
+    /*
+     * Criterio 2, con el literal exacto. Se compara **sólo si las dos fechas vinieron**: una actividad
+     * empezada y sin cerrar es un caso normal —`FechaFin` es nullable— y rechazarla obligaría a
+     * inventar una fecha de fin.
+     */
+    IF @FechaInicio IS NOT NULL AND @FechaFin IS NOT NULL AND @FechaFin < @FechaInicio
+    BEGIN
+        THROW 51015, 'La fecha de finalización no puede ser anterior a la de inicio.', 1;
+    END
+
+    /* Criterio 3, con el literal exacto. `NULL` cae acá también: no hay actividad sin horas. */
+    IF ISNULL(@HorasTrabajadas, 0) <= 0
+    BEGIN
+        THROW 51016, 'Las horas trabajadas deben ser mayores a cero.', 1;
+    END
+
+    IF ISNULL(@CostoHora, -1) < 0
+    BEGIN
+        THROW 51016, 'El costo de la hora no puede ser negativo.', 1;
+    END
+
+    /*
+     * §2.d: `EstadoActividad` es `varchar(20)` **sin CHECK y sin catálogo**, así que la lista la
+     * sostiene el código —acá y en el DTO— igual que hizo el #65 con `Prioridad`. Sin esto, un `curl`
+     * dejaría cualquier texto de 20 caracteres en la columna.
+     */
+    IF @EstadoActividad IS NOT NULL AND @EstadoActividad NOT IN ('Pendiente', 'En proceso', 'Finalizada')
+    BEGIN
+        THROW 51018, 'El estado de la actividad debe ser Pendiente, En proceso o Finalizada.', 1;
+    END
+
+    /*
+     * **`UPDATE` y no `INSERT`** (§2.a): la asignación y la actividad son la misma fila.
+     *
+     * Los campos opcionales se escriben con `ISNULL(@x, columna)` **sólo donde tiene sentido
+     * conservar** lo anterior: la actividad, las horas y el costo se reemplazan porque son el dato que
+     * el usuario acaba de mandar; las fechas y las observaciones conservan lo que había si no vinieron,
+     * para que una corrección de horas no borre la fecha de inicio que ya estaba.
+     */
+    UPDATE dbo.EmpleadosXOrdenTrabajo
+    SET ActividadRealizada = @ActividadRealizada,
+        FechaInicio        = ISNULL(@FechaInicio, FechaInicio),
+        FechaFin           = ISNULL(@FechaFin, FechaFin),
+        HorasTrabajadas    = @HorasTrabajadas,
+        CostoHora          = @CostoHora,
+        EstadoActividad    = ISNULL(@EstadoActividad, EstadoActividad),
+        Observaciones      = ISNULL(@Observaciones, Observaciones)
+    WHERE EmpleadoXOrdenTrabajoID = @AsignacionID;
+
+    /*
+     * Criterio 4: **no hay nada que sumar**. El costo entra en la fórmula del total, que vive en la
+     * lectura; devolver la orden completa es lo que hace visible el número nuevo.
+     */
+    EXEC dbo.sp_OrdenesTrabajo_Listar @OrdenTrabajoID = @OrdenTrabajoID;
 END;
 GO
 

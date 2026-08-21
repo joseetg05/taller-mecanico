@@ -466,9 +466,17 @@ BEGIN
         ma.Nombre AS Marca,
         mo.Nombre AS Modelo,
         eo.Nombre AS Estado,
+        /*
+         * #69, §2.b: **la mano de obra entra en el total.** Antes de ese tiquete esta columna era
+         * repuestos + servicios, y sumar las horas acá sin sumarlas en
+         * `sp_OrdenesTrabajo_Listar` y `sp_Vehiculos_ListarHistorial` haría que la misma orden
+         * mostrara dos totales distintos según la pantalla. Las tres fórmulas cambian juntas.
+         *
+         * `NULL` sigue significando «sin nada que sumar», que no es lo mismo que `0`.
+         */
         CASE
-            WHEN d.TotalRepuestos IS NULL AND d.TotalServicios IS NULL THEN NULL
-            ELSE ISNULL(d.TotalRepuestos, 0) + ISNULL(d.TotalServicios, 0)
+            WHEN d.TotalRepuestos IS NULL AND d.TotalServicios IS NULL AND d.TotalManoObra IS NULL THEN NULL
+            ELSE ISNULL(d.TotalRepuestos, 0) + ISNULL(d.TotalServicios, 0) + ISNULL(d.TotalManoObra, 0)
         END AS Total
     FROM dbo.OrdenesTrabajo o
     INNER JOIN dbo.Vehiculos            v  ON v.VehiculoID          = o.VehiculoID
@@ -480,7 +488,9 @@ BEGIN
             (SELECT SUM(r.Cantidad * r.PrecioUnitario)
              FROM dbo.RepuestosXOrdenTrabajo r WHERE r.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalRepuestos,
             (SELECT SUM(s.Cantidad * s.PrecioUnitario)
-             FROM dbo.ServiciosXOrdenTrabajo s WHERE s.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalServicios
+             FROM dbo.ServiciosXOrdenTrabajo s WHERE s.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalServicios,
+            (SELECT SUM(e.HorasTrabajadas * e.CostoHora)
+             FROM dbo.EmpleadosXOrdenTrabajo e WHERE e.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalManoObra
     ) d
     WHERE o.ClienteID = @ClienteID
     ORDER BY o.FechaApertura DESC, o.OrdenTrabajoID DESC;

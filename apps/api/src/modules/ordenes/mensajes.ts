@@ -106,3 +106,35 @@ export const MENSAJE_ORDEN_ACTUALIZADA = 'Orden actualizada correctamente.';
 
 export const ACCION_LINEA_AGREGADA = 'Línea agregada a la orden';
 export const ACCION_LINEA_QUITADA = 'Línea quitada de la orden';
+
+/* --- Actividad y horas del empleado (#69) --- */
+
+/** Criterio 2 del #69, literal exacto. */
+export const MENSAJE_FECHAS_INVERTIDAS = 'La fecha de finalización no puede ser anterior a la de inicio.';
+
+/** Criterio 3 del #69, literal exacto. */
+export const MENSAJE_HORAS_INVALIDAS = 'Las horas trabajadas deben ser mayores a cero.';
+
+/** Criterio 5 del #69, literal exacto. La primera autorización «por pertenencia» del proyecto. */
+export const MENSAJE_NO_ASIGNADO = 'No está asignado a esta orden de trabajo.';
+
+/** Criterio 4 del #69, literal exacto. */
+export const MENSAJE_ACTIVIDAD_REGISTRADA = 'Actividad registrada correctamente.';
+
+/**
+ * §2.d del #69: `EstadoActividad` es `varchar(20)` **sin CHECK y sin catálogo**, así que la lista la
+ * sostiene el código. Los tres valores caben en 20 caracteres, que es el tope real de la columna.
+ */
+export const ESTADOS_DE_ACTIVIDAD = ['Pendiente', 'En proceso', 'Finalizada'] as const;
+export const MENSAJE_ESTADO_ACTIVIDAD_INVALIDO = 'El estado de la actividad debe ser Pendiente, En proceso o Finalizada.';
+
+/**
+ * §2.c del #69: la clave que **exime** de la regla de pertenencia.
+ *
+ * El criterio 5 nombra al Mecánico; un Supervisor que corrige las horas de otro no debería quedar
+ * bloqueado. `ordenes/aprobar` ya existe y ya está asignada a Administrador y Supervisor, así que no
+ * hace falta una clave nueva —que además habría que asignar a mano—.
+ */
+export const PERMISO_SUPERVISION = 'ordenes/aprobar';
+
+export const ACCION_ACTIVIDAD = 'Registro de actividad en la orden';

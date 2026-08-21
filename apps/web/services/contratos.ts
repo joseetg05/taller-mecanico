@@ -1,4 +1,4 @@
-import { ConversionEnOrden, FiltrosDeOrdenes, MecanicoAsignable, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo, CatalogoDeLineasDeOrden, LineaDeRepuestoNueva, LineaDeServicioNueva } from '@/types';
+import { ConversionEnOrden, FiltrosDeOrdenes, MecanicoAsignable, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo, CatalogoDeLineasDeOrden, LineaDeRepuestoNueva, LineaDeServicioNueva, ActividadDeOrden } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -519,4 +519,15 @@ export interface OrdenesService {
     /** El id es el de la **línea**, no el del servicio o el producto. */
     quitarServicio(id: number, lineaId: number): Promise<OrdenDeTrabajo>;
     quitarRepuesto(id: number, lineaId: number): Promise<OrdenDeTrabajo>;
+
+    /**
+     * Registro de actividad y horas (#69).
+     *
+     * **Actualiza** la asignación del #67, no agrega una fila. Devuelve la orden completa con el total
+     * ya recalculado, para que el detalle muestre el número nuevo sin recargar (criterio 4).
+     *
+     * Un mecánico sólo puede registrar **la suya y en órdenes que tiene asignadas** (criterio 5); con
+     * `ordenes/aprobar` se puede registrar la de otro. **La regla la impone la API**, no la pantalla.
+     */
+    registrarActividad(id: number, datos: ActividadDeOrden): Promise<OrdenDeTrabajo>;
 }

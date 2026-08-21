@@ -46,5 +46,8 @@ export const ordenesApi: OrdenesService = {
     agregarServicio: (id, linea) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/servicios`, { method: 'POST', body: JSON.stringify(linea) }),
     agregarRepuesto: (id, linea) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/repuestos`, { method: 'POST', body: JSON.stringify(linea) }),
     quitarServicio: (id, lineaId) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/servicios/${lineaId}`, { method: 'DELETE' }),
-    quitarRepuesto: (id, lineaId) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/repuestos/${lineaId}`, { method: 'DELETE' })
+    quitarRepuesto: (id, lineaId) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/repuestos/${lineaId}`, { method: 'DELETE' }),
+
+    /* #69. `POST` aunque adentro sea un `UPDATE`: para el usuario es «registrar mi actividad». */
+    registrarActividad: (id, datos) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/actividad`, { method: 'POST', body: JSON.stringify(datos) })
 };
