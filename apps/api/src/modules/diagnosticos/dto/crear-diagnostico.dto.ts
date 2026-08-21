@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsDateString, IsDefined, IsInt, IsNumber, IsOptional, IsPositive, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS } from '../mensajes';
@@ -20,6 +21,7 @@ const MAXIMO_LINEAS = 50;
 export class ServicioDelDiagnosticoDto {
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: true })
     servicioId: number;
 }
 
@@ -30,6 +32,7 @@ export class ServicioDelDiagnosticoDto {
 export class RepuestoDelDiagnosticoDto {
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: true })
     productoId: number;
 
     /**
@@ -39,6 +42,7 @@ export class RepuestoDelDiagnosticoDto {
     @IsNumber()
     @Min(0.01)
     @Max(100000)
+    @ApiProperty({ type: Number, required: true, description: '`Cantidad` es `decimal` en la tabla: hay repuestos que se miden en litros. `Min` con un valor pequeño y no `IsPositive` para no rechazar medio litro.' })
     cantidad: number;
 }
 
@@ -46,6 +50,7 @@ export class RepuestoDelDiagnosticoDto {
 export class MecanicoDelDiagnosticoDto {
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: true })
     empleadoId: number;
 }
 
@@ -62,22 +67,26 @@ export class CrearDiagnosticoDto {
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     recepcionId: number;
 
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     empleadoResponsableId: number;
 
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsString({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @MaxLength(1000)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: true })
     problemasEncontrados: string;
 
     /** Si no viene, el procedimiento usa `SYSDATETIME()`. */
     @IsOptional()
     @IsDateString()
+    @ApiProperty({ type: String, required: false, description: 'Si no viene, el procedimiento usa `SYSDATETIME()`.' })
     fechaHora?: string;
 
     @VacioEsAusente()
@@ -85,6 +94,7 @@ export class CrearDiagnosticoDto {
     @IsString()
     @MaxLength(1000)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     pruebasRealizadas?: string;
 
     @VacioEsAusente()
@@ -92,6 +102,7 @@ export class CrearDiagnosticoDto {
     @IsString()
     @MaxLength(1000)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     posiblesCausas?: string;
 
     @VacioEsAusente()
@@ -99,12 +110,14 @@ export class CrearDiagnosticoDto {
     @IsString()
     @MaxLength(1000)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     recomendaciones?: string;
 
     @IsOptional()
     @IsNumber()
     @Min(0)
     @Max(9999)
+    @ApiProperty({ type: Number, required: false })
     manoObraEstimadaHoras?: number;
 
     /** Texto en la tabla: `'1 día'`, `'2 a 3 horas'`. No un número de minutos. */
@@ -113,6 +126,7 @@ export class CrearDiagnosticoDto {
     @IsString()
     @MaxLength(50)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: 'Texto en la tabla: `\'1 día\'`, `\'2 a 3 horas\'`. No un número de minutos.' })
     tiempoEstimadoReparacion?: string;
 
     /**
@@ -123,6 +137,7 @@ export class CrearDiagnosticoDto {
     @IsOptional()
     @IsNumber()
     @Min(0)
+    @ApiProperty({ type: Number, required: false, description: 'La columna que **sí** existe para el dinero del diagnóstico. La pantalla la propone sumando los precios vigentes del catálogo, y el usuario puede corregirla: es un **estimado**, no el precio congelado — ése lo pone la cotización (#60).' })
     costoEstimado?: number;
 
     @IsOptional()
@@ -130,6 +145,7 @@ export class CrearDiagnosticoDto {
     @ArrayMaxSize(MAXIMO_LINEAS)
     @ValidateNested({ each: true })
     @Type(() => ServicioDelDiagnosticoDto)
+    @ApiProperty({ type: () => ServicioDelDiagnosticoDto, isArray: true, required: false })
     servicios?: ServicioDelDiagnosticoDto[];
 
     @IsOptional()
@@ -137,6 +153,7 @@ export class CrearDiagnosticoDto {
     @ArrayMaxSize(MAXIMO_LINEAS)
     @ValidateNested({ each: true })
     @Type(() => RepuestoDelDiagnosticoDto)
+    @ApiProperty({ type: () => RepuestoDelDiagnosticoDto, isArray: true, required: false })
     repuestos?: RepuestoDelDiagnosticoDto[];
 
     @IsOptional()
@@ -144,5 +161,6 @@ export class CrearDiagnosticoDto {
     @ArrayMaxSize(MAXIMO_LINEAS)
     @ValidateNested({ each: true })
     @Type(() => MecanicoDelDiagnosticoDto)
+    @ApiProperty({ type: () => MecanicoDelDiagnosticoDto, isArray: true, required: false })
     mecanicos?: MecanicoDelDiagnosticoDto[];
 }

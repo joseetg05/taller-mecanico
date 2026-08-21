@@ -1,8 +1,30 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { CrearCotizacionDto } from './dto/crear-cotizacion.dto';
+import { ActualizarCotizacionDto } from './dto/actualizar-cotizacion.dto';
+import { ResolverCotizacionDto } from './dto/resolver-cotizacion.dto';
+import { ConvertirCotizacionDto } from './dto/convertir-cotizacion.dto';
+import { OrdenRespuesta, OrdenesService } from '../ordenes/ordenes.service';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
-import { ACCION_ALTA, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_COTIZACION_INEXISTENTE, MENSAJE_DESCUENTO_NO_AUTORIZADO, MODULO_BITACORA, PERMISO_APLICAR_DESCUENTO } from './mensajes';
+import {
+    ACCION_ALTA,
+    ACCION_CONVERSION,
+    ACCION_ENVIO,
+    ACCION_MODIFICACION,
+    ACCION_RESOLUCION,
+    MENSAJE_SOLO_APROBADA,
+    MENSAJE_YA_TIENE_ORDEN,
+    MENSAJE_MOTIVO_REQUERIDO,
+    MENSAJE_TIPO_INVALIDO,
+    MENSAJE_VENCIDA,
+    MENSAJE_NO_MODIFICABLE,
+    MENSAJE_CAMPOS_OBLIGATORIOS,
+    MENSAJE_COTIZACION_INEXISTENTE,
+    MENSAJE_DESCUENTO_NO_AUTORIZADO,
+    MODULO_BITACORA,
+    PERMISO_APLICAR_DESCUENTO
+} from './mensajes';
+import { enIsoUtc } from '../../common/fechas';
 
 /** Una línea de mano de obra ya guardada. `aprobado` lo resuelve el #62. */
 export interface ServicioDeCotizacion {
@@ -156,7 +178,11 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
     return originalError?.message ?? message?.replace(/^Error:\s*/, '');
 }
 
-const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+/*
+ * Las fechas que viajan dentro de un `FOR JSON PATH` llegan **sin zona**, y tomarlas como
+ * hora local corría el valor seis horas. Ver `common/fechas.ts`.
+ */
+const enIso = enIsoUtc;
 const numero = (valor: number | string | null | undefined): number | null => (valor === null || valor === undefined ? null : Number(valor));
 
 /**
@@ -170,7 +196,14 @@ const numero = (valor: number | string | null | undefined): number | null => (va
 export class CotizacionesService {
     constructor(
         private readonly dataSource: DataSource,
-        private readonly bitacoras: BitacorasService
+        private readonly bitacoras: BitacorasService,
+        /**
+         * Se inyecta **sólo para reusar su traductor de errores y su tipo de respuesta**: la
+         * conversión del #63 devuelve una orden, y los `THROW` de `sp_OrdenesTrabajo_Insertar`
+         * —prioridad inválida, vehículo inactivo— tienen que llegar con el mismo mensaje que por la
+         * otra puerta.
+         */
+        private readonly ordenes: OrdenesService
     ) {}
 
     private deFila(fila: FilaCotizacion): CotizacionRespuesta {
@@ -237,8 +270,24 @@ export class CotizacionesService {
         return filas.map((fila) => this.deFila(fila));
     }
 
+    /**
+     * El detalle (#64, criterios 4 y 6), por `sp_Cotizaciones_Obtener` — que **delega** en
+     * `sp_Cotizaciones_Listar`: una sola consulta con el desglose completo y sus dos listas.
+     */
+    /**
+     * El catálogo de estados con **los ids de la base** (#64).
+     *
+     * La pantalla lo necesita para el filtro por estado. Tomarlo de una constante del front hacía
+     * que el filtro consultara un id que no existe.
+     */
+    async listarEstados(): Promise<{ id: number; nombre: string; activo: boolean }[]> {
+        const filas: { Id: number; Nombre: string; Estado: boolean }[] = await this.ejecutar('EXEC sp_Cotizaciones_ListarEstados', []);
+
+        return filas.map((fila) => ({ id: fila.Id, nombre: fila.Nombre, activo: Boolean(fila.Estado) }));
+    }
+
     async obtener(id: number): Promise<CotizacionRespuesta> {
-        const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_Listar @0', [id]);
+        const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_Obtener @0', [id]);
 
         if (filas.length === 0) {
             throw new NotFoundException(MENSAJE_COTIZACION_INEXISTENTE);
@@ -347,6 +396,222 @@ export class CotizacionesService {
         return creada;
     }
 
+    /**
+     * Edición por `sp_Cotizaciones_Actualizar` (#61, criterios 1, 2, 4 y 6).
+     *
+     * El procedimiento valida **primero el estado**: una cotización resuelta no se modifica, y ese
+     * rechazo llega como 409 con el literal del criterio 4.
+     *
+     * Las dos listas se mandan **completas o no se mandan**: `undefined` las deja como están y `[]`
+     * las vacía. Y los precios que van en ellas se guardan **tal cual**: el procedimiento no vuelve
+     * a leer el catálogo, o editar una cantidad «refrescaría» de paso el precio y rompería la
+     * trazabilidad que el #47 verifica.
+     *
+     * La modificación se audita porque una cotización es el documento que el cliente firma: saber
+     * que alguien le cambió el descuento después de que la vio importa.
+     */
+    async actualizar(id: number, cambios: ActualizarCotizacionDto, actual: { usuarioId: number; permisos: string[] }, direccionIp: string | null): Promise<CotizacionRespuesta> {
+        const anterior = await this.obtener(id);
+
+        /** `undefined` → NULL (no tocar la lista); un arreglo → JSON, incluido `[]` (vaciarla). */
+        const lista = (valor: unknown[] | undefined): string | null => (valor === undefined ? null : JSON.stringify(valor));
+
+        const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_Actualizar @0, @1, @2, @3, @4, @5, @6', [
+            id,
+            cambios.fechaVencimiento ?? null,
+            cambios.condiciones === undefined ? null : cambios.condiciones.trim(),
+            cambios.descuentos ?? null,
+            lista(cambios.servicios),
+            lista(cambios.repuestos),
+            actual.permisos.includes(PERMISO_APLICAR_DESCUENTO) ? 1 : 0
+        ]);
+
+        const actualizada = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId: actual.usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_MODIFICACION,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Cotizacion',
+            registroAfectadoId: id,
+            valoresAnteriores: JSON.stringify({ total: anterior.total, descuentos: anterior.descuentos, servicios: anterior.servicios.length, repuestos: anterior.repuestos.length }),
+            valoresNuevos: JSON.stringify({ total: actualizada.total, descuentos: actualizada.descuentos, servicios: actualizada.servicios.length, repuestos: actualizada.repuestos.length }),
+            descripcion: `Cotización ${actualizada.codigo} modificada.`
+        });
+
+        return actualizada;
+    }
+
+    /**
+     * Envío al cliente (#61, criterios 3, 5 y 6), por `sp_Cotizaciones_RegistrarEnvio`.
+     *
+     * **La bitácora va en la misma transacción que el cambio de estado**, y con
+     * `registrarObligatorio` en vez de `registrar`. Es la excepción a la regla del proyecto, por el
+     * mismo motivo que el #57: la **fecha de envío que el criterio 3 pide registrar sólo existe
+     * ahí**, porque `Cotizacion` no tiene columna `FechaEnvio`.
+     *
+     * Si el registro se perdiera, quedaría una cotización «enviada» sin saber cuándo ni por quién —
+     * y el criterio 5 pide que un envío fallido **mantenga el estado anterior**, que es exactamente
+     * lo que hace el `ROLLBACK` de esta transacción.
+     *
+     * **No manda ningún correo.** Ver `mensajes.ts` y `docs/DUDAS-41-65.md`.
+     */
+    async registrarEnvio(id: number, usuarioId: number, direccionIp: string | null): Promise<CotizacionRespuesta> {
+        const anterior = await this.obtener(id);
+
+        return this.dataSource.transaction(async (manager) => {
+            let filas: FilaCotizacion[];
+
+            try {
+                filas = (await manager.query('EXEC sp_Cotizaciones_RegistrarEnvio @0', [id])) as FilaCotizacion[];
+            } catch (error) {
+                /* Por el `manager` y no por `ejecutar`, o el `UPDATE` quedaría fuera de la transacción. */
+                throw this.traducir(error);
+            }
+
+            const enviada = this.deFila(filas[0]);
+
+            await this.bitacoras.registrarObligatorio(
+                {
+                    usuarioId,
+                    direccionIp,
+                    modulo: MODULO_BITACORA,
+                    accion: ACCION_ENVIO,
+                    tipoOperacion: 'UPDATE',
+                    tablaAfectada: 'Cotizacion',
+                    registroAfectadoId: id,
+                    valoresAnteriores: JSON.stringify({ estado: anterior.estado }),
+                    valoresNuevos: JSON.stringify({ estado: enviada.estado }),
+                    descripcion: `Cotización ${enviada.codigo} enviada al cliente. Total: ${enviada.total ?? 'sin definir'}.`
+                },
+                manager
+            );
+
+            return enviada;
+        });
+    }
+
+    /**
+     * Resolución (#62, criterios 1 a 6), por `sp_Cotizaciones_RegistrarResolucion` — **uno para las
+     * tres operaciones**, que es lo que el criterio 6 nombra.
+     *
+     * **La bitácora es best-effort acá**, al contrario del #57 y del envío del #61: `Cotizacion`
+     * tiene `UsuarioResuelveID` y `FechaResolucion`, así que el «quién y cuándo» del criterio 2
+     * queda **en la tabla** y perder el registro no deja la resolución sin responsable. La bitácora
+     * es auditoría *además* del dato.
+     *
+     * El `usuarioId` viaja al procedimiento porque es él quien escribe `UsuarioResuelveID`: el ORM no
+     * emite `UPDATE` (criterio 6).
+     */
+    async resolver(id: number, datos: ResolverCotizacionDto, actual: { usuarioId: number }, direccionIp: string | null): Promise<CotizacionRespuesta> {
+        const anterior = await this.obtener(id);
+
+        const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_RegistrarResolucion @0, @1, @2, @3, @4, @5, @6', [
+            id,
+            datos.tipo,
+            actual.usuarioId,
+            /* Sólo se leen en `'parcial'`; se mandan igual para no ramificar la llamada. */
+            datos.servicios && datos.servicios.length > 0 ? JSON.stringify(datos.servicios) : null,
+            datos.repuestos && datos.repuestos.length > 0 ? JSON.stringify(datos.repuestos) : null,
+            datos.motivo?.trim() || null,
+            datos.confirmaVencida ? 1 : 0
+        ]);
+
+        const resuelta = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId: actual.usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_RESOLUCION,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Cotizacion',
+            registroAfectadoId: id,
+            valoresAnteriores: JSON.stringify({ estado: anterior.estado }),
+            valoresNuevos: JSON.stringify({
+                estado: resuelta.estado,
+                serviciosAprobados: resuelta.servicios.filter((linea) => linea.aprobado).length,
+                repuestosAprobados: resuelta.repuestos.filter((linea) => linea.aprobado).length
+            }),
+            /* El motivo del rechazo **sólo queda acá**: `Cotizacion` no tiene columna para él. */
+            descripcion:
+                datos.tipo === 'rechazo'
+                    ? `Cotización ${resuelta.codigo} rechazada. Motivo: ${datos.motivo?.trim() ?? 'sin indicar'}`
+                    : `Cotización ${resuelta.codigo}: ${resuelta.estado}.`
+        });
+
+        return resuelta;
+    }
+
+    /**
+     * Conversión en orden de trabajo (#63, criterios 1 a 6), por
+     * `sp_Cotizaciones_ConvertirEnOrden`.
+     *
+     * **Devuelve la orden creada**, no la cotización: el criterio 5 redirige a su detalle.
+     *
+     * El procedimiento **no inserta**: llama a `sp_OrdenesTrabajo_Insertar` (#65), que es el único
+     * que escribe en `OrdenesTrabajo`. Por eso los errores se traducen con **los dos traductores**:
+     * los `509xx` son de este módulo y los `510xx` del de órdenes.
+     */
+    async convertirEnOrden(id: number, datos: ConvertirCotizacionDto, usuarioId: number, direccionIp: string | null): Promise<OrdenRespuesta> {
+        const cotizacion = await this.obtener(id);
+
+        let filas: unknown[];
+
+        try {
+            filas = (await this.dataSource.query('EXEC sp_Cotizaciones_ConvertirEnOrden @0, @1, @2, @3, @4', [
+                id,
+                usuarioId,
+                datos.prioridad ?? 'Media',
+                datos.fechaEstimadaEntrega,
+                datos.observaciones?.trim() || null
+            ])) as unknown[];
+        } catch (error) {
+            /*
+             * Primero el traductor de órdenes —los `510xx`—: si no lo reconoce devuelve el error tal
+             * cual y el de cotizaciones se encarga de los `509xx`. Al revés, un `51001` caería en el
+             * `return error` de este módulo y llegaría como 500 con el texto crudo del motor.
+             */
+            const deOrdenes = this.traducirDeOrdenes(error);
+
+            throw deOrdenes === error ? this.traducir(error) : deOrdenes;
+        }
+
+        /* El procedimiento devuelve la fila de la orden, con la misma forma que `sp_OrdenesTrabajo_Listar`. */
+        const orden = this.deFilaDeOrden(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_CONVERSION,
+            tipoOperacion: 'INSERT',
+            tablaAfectada: 'OrdenesTrabajo',
+            registroAfectadoId: orden.id,
+            valoresAnteriores: JSON.stringify({ cotizacion: cotizacion.codigo, estado: cotizacion.estado }),
+            valoresNuevos: JSON.stringify({ orden: orden.codigo, servicios: orden.servicios.length, repuestos: orden.repuestos.length }),
+            descripcion: `Cotización ${cotizacion.codigo} convertida en la orden ${orden.codigo}.`
+        });
+
+        return orden;
+    }
+
+    /** El traductor del módulo de órdenes, para los `THROW` de `sp_OrdenesTrabajo_Insertar`. */
+    private traducirDeOrdenes(error: unknown): unknown {
+        return (this.ordenes as unknown as { traducir(error: unknown): unknown }).traducir(error);
+    }
+
+    /**
+     * La fila de orden que devuelve el procedimiento de conversión, mapeada con el **mismo** código
+     * que usa el módulo de órdenes: si se duplicara el mapeo, la misma orden se vería distinta según
+     * por dónde se pidió.
+     */
+    private deFilaDeOrden(fila: unknown): OrdenRespuesta {
+        return (this.ordenes as unknown as { deFila(fila: unknown): OrdenRespuesta }).deFila(fila);
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -384,6 +649,42 @@ export class CotizacionesService {
          */
         if (numero === 50905) {
             return new ConflictException(message ?? MENSAJE_DESCUENTO_NO_AUTORIZADO);
+        }
+
+        /*
+         * Criterio 4 del #61. **409 y no 400**: el dato está bien formado, el conflicto es con la
+         * situación de la cotización. El mensaje del procedimiento se pasa tal cual porque distingue
+         * «ya resuelta» de «vencida», que no son lo mismo.
+         */
+        if (numero === 50903) {
+            return new ConflictException(message ?? MENSAJE_NO_MODIFICABLE);
+        }
+
+        /* El envío de una cotización cuyo vencimiento ya pasó. */
+        if (numero === 50904) {
+            return new ConflictException(message ?? 'La cotización ya venció.');
+        }
+
+        /*
+         * Criterio 4 del #62. **409 y no 400**: no es un dato mal formado, es una advertencia que
+         * espera confirmación. El front la reconoce por el literal y vuelve a llamar con
+         * `confirmaVencida`.
+         */
+        /* Criterio 3 del #63. **409**: el documento está bien, lo que falta es que esté aprobado. */
+        if (numero === 50908) {
+            return new ConflictException(message ?? MENSAJE_SOLO_APROBADA);
+        }
+
+        /*
+         * Criterio 4 del #63. El mensaje del procedimiento se pasa tal cual porque **trae el código
+         * de la orden existente**, que es lo que la pantalla necesita para ofrecer abrirla.
+         */
+        if (numero === 50909) {
+            return new ConflictException(message ?? MENSAJE_YA_TIENE_ORDEN);
+        }
+
+        if (numero === 50907) {
+            return new ConflictException(message ?? MENSAJE_VENCIDA);
         }
 
         if (numero === 50906) {
