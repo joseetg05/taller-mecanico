@@ -636,3 +636,108 @@ derecho de usar. Los catálogos siguen siendo sólo para el diálogo.
 La API y el filtro por cliente, ejecutados con dos clientes reales. El buscador, ejecutado contra
 `FilterService` con los cinco campos. Del navegador: escribir en el buscador, usar el selector, ordenar,
 paginar (hay 3 vehículos, no se ve la segunda página), el clic en Reintentar, y el modo mock.
+
+---
+
+## #47 — Historial del vehículo
+
+### 47.a «Kilometrajes registrados»: la serie sale de las recepciones **[decisión]**
+
+El criterio 1 pide kilometrajes en plural, y **el esquema no guarda una serie**:
+`Vehiculos.KilometrajeActual` es un solo valor que se sobrescribe, y no hay tabla de historial de
+odómetro.
+
+§2.b daba tres salidas y recomendaba **revisar `Recepciones` primero**. Lo hice, y **tiene
+`KilometrajeActual`**: se anota el kilometraje en cada ingreso del vehículo. Ahí está la serie.
+
+→ La serie se deriva de `Recepciones`, ordenada de más reciente a más antigua, y el kilometraje de la
+ficha se muestra aparte como «actual». No hubo que pedir una tabla nueva ni mentir sobre el criterio.
+
+Dos precisiones que quedaron en el código y en la pantalla:
+
+- **Una recepción sin kilometraje no es un punto de la serie**, es un dato que no se tomó — el
+  procedimiento filtra `IS NOT NULL`. Verificado con una tercera recepción sin el dato: no aparece.
+- **La pantalla dice de dónde sale la serie** («se toma de los kilometrajes anotados al recibir el
+  vehículo; el esquema no guarda un historial de odómetro aparte»), para que nadie la lea como un
+  registro completo.
+
+La limitación real que queda: **si un vehículo nunca pasó por recepción, no hay serie** — sólo el
+actual. Eso es lo que la base permite hoy.
+
+### 47.b Todo el detalle viaja en la lectura inicial **[decisión]**
+
+El criterio 2 pide ver el detalle de una orden «sin salir del contexto», y el criterio 6 nombra **un
+solo procedimiento**. §2.c daba dos caminos y recomendaba el primero: **traer todo**.
+
+Aplicado. Cada orden viene con sus servicios, sus repuestos y sus cambios de estado anidados
+(`FOR JSON PATH`), así que expandir una fila **no va al servidor** y el criterio 2 sale sin un segundo
+procedimiento que contradiga el 6.
+
+El riesgo que el documento anticipaba —traer mucho de más para un vehículo con años de historia— sigue
+en pie. Si aparece, **paginar el historial es un tiquete propio**: no lo resolví por adelantado.
+
+### 47.c El criterio 4 sale gratis, y la trampa es «mejorarlo»
+
+`RepuestosXOrdenTrabajo.PrecioUnitario` **ya guarda el precio aplicado**. El criterio 4 no pide
+construir nada: pide **no** hacer `JOIN` con `Productos` para traer `PrecioVenta`.
+
+El `JOIN` con `Productos` está, pero **sólo para el nombre y el código**. Y lo verifiqué de la única
+forma que sirve: subí el precio del producto de 15.000 a **99.999** y el historial siguió devolviendo
+15.000. Después lo devolví.
+
+En la pantalla la columna se rotula **«Precio aplicado»** y no «Precio», con una nota al pie: son dos
+números distintos y el criterio pide el histórico. Sin el rótulo, el próximo que lea la pantalla va a
+pensar que está viendo el precio del catálogo y «arreglarlo».
+
+### 47.d Servicios, reparaciones y repuestos **no** son tres pestañas **[decisión]**
+
+El criterio 1 enumera cinco cosas, y la lectura fácil es hacer cinco pestañas. No lo hice, porque
+**tres de esas cinco no son paralelas**: una reparación **es** una orden de trabajo, y sus servicios y
+repuestos son su detalle.
+
+Con tres pestañas separadas, el mismo servicio aparecería dos veces y se perdería de qué orden es. Van
+como la **fila expandible de su orden**, que además es exactamente lo que el criterio 2 pide. Quedan
+tres pestañas: Reparaciones (con el detalle adentro), Diagnósticos y Kilometrajes.
+
+Los cinco bloques están; lo que no hice es partirlos donde el dominio no se parte.
+
+### 47.e El permiso: `ordenes/consultar`, igual que el #43
+
+§4 pedía que los dos módulos respondieran igual, y el #43 ya había decidido: **cada bloque exige el
+permiso de su módulo**. El historial del vehículo devuelve órdenes, diagnósticos y precios, así que
+pide **`ordenes/consultar`** y no `vehiculos/consultar`.
+
+Si pidiera sólo el de vehículos, un usuario sin `ordenes/consultar` vería por esta ventana exactamente
+lo que el #43 le niega por la otra. Verificado: `qa_mecanico` (que lo tiene) 200, `qa_operador` (que
+no) **403**.
+
+### 47.f El fixture se extendió, no se duplicó
+
+El #43 dejó `sql/pruebas/historial-cliente-43.sql`. En vez de escribir otro, lo **extendí** y lo
+renombré a **`sql/pruebas/historial-43-47.sql`** (con su `-limpiar`): agrega dos recepciones con
+kilometraje, una sin, y el historial de estados de la orden. Sigue siendo idempotente, sigue sin crear
+tablas, y **quedó borrado al terminar**.
+
+```bash
+docker cp sql/pruebas/historial-43-47.sql taller-sqlserver:/tmp/fix.sql
+docker exec taller-sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa \
+  -P 'Taller_2026!' -C -d tiusr23pl_TallerMecanicoDB -i /tmp/fix.sql
+# imprime el ClienteID, el VehiculoID y los totales esperados
+```
+
+### 47.g Un detalle de `FOR JSON` que muerde
+
+**`FOR JSON PATH` omite las claves nulas.** Un diagnóstico sin `PruebasRealizadas` no trae la clave, así
+que al parsear queda `undefined` y no `null` — y el JSON de la API tendría campos **ausentes** donde el
+contrato promete `string | null`, obligando al front a manejar los dos casos.
+
+Resuelto con un `?? null` en el mapeo. Vale para todo procedimiento que devuelva JSON: **los tres del
+#43 tienen la misma característica**, aunque ahí los campos anulables eran menos.
+
+### 47.h Lo que quedó sin verificar **[no verificado]**
+
+La API completa, con datos reales: los cuatro órdenes de ordenamiento, el detalle anidado, el precio
+histórico contra un producto reprecidado, el vehículo sin historial, el 404 y los dos permisos.
+
+Del navegador: el diálogo, expandir una orden, las tres pestañas, el clic en Reintentar, y el modo mock
+—que replica la misma forma, incluido el repuesto cuyo precio aplicado difiere del de hoy—.

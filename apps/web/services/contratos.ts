@@ -1,4 +1,4 @@
-import { CatalogosDeVehiculos, Cliente, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -166,6 +166,17 @@ export interface VehiculosService {
      * que lo referencian: citas, recepciones, órdenes y cotizaciones.
      */
     eliminar(id: number): Promise<void>;
+
+    /**
+     * Historial del vehículo (#47). **Una sola llamada** para los cinco bloques del criterio
+     * 1, con el detalle completo de cada orden ya incluido — eso hace que el criterio 2 (ver
+     * el detalle sin salir del contexto) no necesite una segunda petición.
+     *
+     * Exige **`ordenes/consultar`**, no `vehiculos/consultar`: lo que devuelve son órdenes,
+     * diagnósticos y precios. Es la misma respuesta que dio el #43 para el historial del
+     * cliente, y el documento del #47 pedía que los dos módulos respondieran igual.
+     */
+    listarHistorial(id: number): Promise<HistorialDelVehiculo>;
 }
 
 /**

@@ -1,5 +1,5 @@
 /* ============================================================
-   Datos de prueba del historial del cliente (#43)
+   Datos de prueba de los dos historiales (#43 y #47)
 
    **Esto NO es la semilla de datos de prueba del proyecto.** Esa
    es el criterio 4 del #38 y la escribe la otra persona; escribir
@@ -21,9 +21,9 @@
 
    Uso:
      -- fabricar (imprime el ClienteID y los totales esperados):
-     sqlcmd ... -i sql/pruebas/historial-cliente-43.sql
+     sqlcmd ... -i sql/pruebas/historial-43-47.sql
      -- borrar:
-     sqlcmd ... -i sql/pruebas/historial-cliente-43-limpiar.sql
+     sqlcmd ... -i sql/pruebas/historial-43-47-limpiar.sql
 
    Son dos archivos y no uno con un parámetro porque `sqlcmd` no
    deja darle un valor por omisión a una variable de script: sin
@@ -44,6 +44,9 @@ DELETE p FROM dbo.PagosFacturas p
     WHERE f.CodigoFactura LIKE 'QA43%';
 DELETE FROM dbo.Facturas       WHERE CodigoFactura      LIKE 'QA43%';
 DELETE FROM dbo.Ventas         WHERE CodigoVenta        LIKE 'QA43%';
+DELETE h FROM dbo.HistorialEstadosOrdenesTrabajo h
+    INNER JOIN dbo.OrdenesTrabajo o ON o.OrdenTrabajoID = h.OrdenTrabajoID
+    WHERE o.CodigoOrdenTrabajo LIKE 'QA43%';
 DELETE r FROM dbo.RepuestosXOrdenTrabajo r
     INNER JOIN dbo.OrdenesTrabajo o ON o.OrdenTrabajoID = r.OrdenTrabajoID
     WHERE o.CodigoOrdenTrabajo LIKE 'QA43%';
@@ -204,9 +207,23 @@ SET @EstadoCotiz = CAST(SCOPE_IDENTITY() AS INT);
 DECLARE @EstadoDiag INT, @Recepcion INT;
 DECLARE @Empleado INT = (SELECT MIN(EmpleadoID) FROM dbo.Empleados);
 
-INSERT INTO dbo.Recepciones (CodigoRecepcion, ClienteID, VehiculoID, FechaHoraIngreso, MotivoVisita, EmpleadoRecibeID)
-VALUES ('QA43-REC-001', @Cliente, @Vehiculo1, DATEADD(DAY, -35, SYSDATETIME()), 'QA43 revisión general', @Empleado);
+/*
+ * `KilometrajeActual` va poblado: el #47 **deriva de acá** la serie de kilometrajes del
+ * criterio 1, porque no hay tabla de historial de kilometraje en el esquema.
+ */
+INSERT INTO dbo.Recepciones (CodigoRecepcion, ClienteID, VehiculoID, FechaHoraIngreso, KilometrajeActual, MotivoVisita, EmpleadoRecibeID)
+VALUES ('QA43-REC-001', @Cliente, @Vehiculo1, DATEADD(DAY, -35, SYSDATETIME()), 78000, 'QA43 revisión general', @Empleado);
 SET @Recepcion = CAST(SCOPE_IDENTITY() AS INT);
+
+/*
+ * Una segunda recepción, más nueva y con más kilómetros: con una sola no se puede ver que la
+ * serie del #47 esté ordenada de más reciente a más antiguo. Y una **tercera sin
+ * kilometraje**, que NO debe aparecer en la serie — una recepción sin el dato no es un punto
+ * de la serie, es un dato que no se tomó.
+ */
+INSERT INTO dbo.Recepciones (CodigoRecepcion, ClienteID, VehiculoID, FechaHoraIngreso, KilometrajeActual, MotivoVisita, EmpleadoRecibeID)
+VALUES ('QA43-REC-002', @Cliente, @Vehiculo1, DATEADD(DAY, -6, SYSDATETIME()), 84500, 'QA43 ruido en frenos', @Empleado),
+       ('QA43-REC-003', @Cliente, @Vehiculo1, DATEADD(DAY, -3, SYSDATETIME()), NULL,  'QA43 sin kilometraje', @Empleado);
 
 INSERT INTO dbo.EstadosDiagnosticos (Nombre, Estado) VALUES ('QA43 Aprobado', 1);
 SET @EstadoDiag = CAST(SCOPE_IDENTITY() AS INT);
@@ -241,6 +258,14 @@ VALUES (@Orden1, @Servicio, 2, 25000);
 INSERT INTO dbo.RepuestosXOrdenTrabajo (OrdenTrabajoID, ProductoID, Cantidad, PrecioUnitario)
 VALUES (@Orden1, @Producto, 3, 15000);
 
+/*
+ * Los cambios de estado de la primera orden: es lo que el criterio 2 del #47 muestra al abrir
+ * el detalle. Dos, para poder ver que vienen de más reciente a más antiguo.
+ */
+INSERT INTO dbo.HistorialEstadosOrdenesTrabajo (OrdenTrabajoID, EstadoOrdenTrabajoID, UsuarioID, FechaHora, Observaciones)
+VALUES (@Orden1, @EstadoOrdenAbierta, (SELECT MIN(UsuarioID) FROM dbo.Usuarios), DATEADD(DAY, -30, SYSDATETIME()), 'QA43 orden abierta'),
+       (@Orden1, @EstadoOrdenCerrada, (SELECT MIN(UsuarioID) FROM dbo.Usuarios), DATEADD(DAY, -27, SYSDATETIME()), 'QA43 trabajo entregado');
+
 /* ------------------------------------------------------------
    Facturas, un pago parcial y una venta.
    Saldo esperado del cliente: 33000 + 20000 = 53000
@@ -273,6 +298,7 @@ IF @Empleado IS NOT NULL
    ------------------------------------------------------------ */
 SELECT
     ClienteID          = @Cliente,
+    VehiculoID         = @Vehiculo1,   -- el que tiene el historial del #47
     Vehiculos          = 2,
     Ordenes            = 2,
     TotalOrden1Esperado = (SELECT CASE WHEN SUM(x.T) IS NULL THEN NULL ELSE SUM(x.T) END FROM (

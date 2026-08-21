@@ -1,5 +1,5 @@
 /* ============================================================
-   Borra el fixture del #43 (`sql/pruebas/historial-cliente-43.sql`).
+   Borra el fixture de los historiales (`sql/pruebas/historial-43-47.sql`).
 
    Todo lo que ese script inserta lleva el prefijo `QA43` en su
    nombre o su código, y esto es exactamente el mismo bloque de
@@ -23,6 +23,9 @@ DELETE p FROM dbo.PagosFacturas p
     WHERE f.CodigoFactura LIKE 'QA43%';
 DELETE FROM dbo.Facturas       WHERE CodigoFactura      LIKE 'QA43%';
 DELETE FROM dbo.Ventas         WHERE CodigoVenta        LIKE 'QA43%';
+DELETE h FROM dbo.HistorialEstadosOrdenesTrabajo h
+    INNER JOIN dbo.OrdenesTrabajo o ON o.OrdenTrabajoID = h.OrdenTrabajoID
+    WHERE o.CodigoOrdenTrabajo LIKE 'QA43%';
 DELETE r FROM dbo.RepuestosXOrdenTrabajo r
     INNER JOIN dbo.OrdenesTrabajo o ON o.OrdenTrabajoID = r.OrdenTrabajoID
     WHERE o.CodigoOrdenTrabajo LIKE 'QA43%';
@@ -67,5 +70,5 @@ DELETE FROM dbo.CategoriasVehiculos WHERE Nombre LIKE 'QA43%';
 GO
 
 
-PRINT 'Fixture del #43 borrado.';
+PRINT 'Fixture de los historiales borrado.';
 GO

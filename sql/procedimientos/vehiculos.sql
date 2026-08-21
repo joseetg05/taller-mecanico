@@ -789,3 +789,190 @@ BEGIN
     EXEC dbo.sp_Vehiculos_Listar @VehiculoID = @VehiculoID;
 END;
 GO
+
+/* ------------------------------------------------------------
+   sp_Vehiculos_ListarHistorial  (#47, criterio 6)
+
+   **Un solo procedimiento para los cinco bloques** del criterio 1:
+   servicios, diagnósticos, reparaciones, repuestos y kilometrajes.
+   Devuelve **una fila con tres columnas JSON**, por lo mismo que el
+   #43: `query()` del driver entrega sólo el primer recordset, así
+   que varios `SELECT` se perderían en silencio (lección del #34).
+
+     Ordenes       — una por orden de trabajo, con sus servicios,
+                     repuestos y cambios de estado anidados
+     Diagnosticos  — los del vehículo, que llegan por `Recepciones`
+     Kilometrajes  — la serie, derivada de `Recepciones`
+
+   Y trae **el detalle completo en la lectura inicial**, no un
+   resumen: eso hace que el criterio 2 —«ver el detalle sin salir
+   del contexto»— salga gratis, sin un segundo procedimiento que
+   contradiga el criterio 6. Si algún día un vehículo con años de
+   historia trae demasiado, paginar el historial es un tiquete
+   propio.
+
+   Todo ordenado de **más reciente a más antiguo** (criterio 1).
+
+   Tres cosas medidas en el schema que deciden el diseño:
+
+   - **`RepuestosXOrdenTrabajo.PrecioUnitario` está en la línea.**
+     El criterio 4 pide «el precio aplicado en ese momento, aunque
+     hoy el producto tenga otro precio», y eso **ya está guardado**:
+     se lee de la línea y punto. Lo importante es **no** hacer
+     `JOIN` con `Productos` para traer `PrecioVenta` — eso mostraría
+     el precio de hoy y rompería el criterio en silencio. El `JOIN`
+     con `Productos` está sólo para el **nombre** del repuesto.
+     Idem `ServiciosXOrdenTrabajo`.
+   - **Los diagnósticos no cuelgan del vehículo ni de la orden**:
+     `Diagnosticos.RecepcionID -> Recepciones.VehiculoID`. Se llega
+     por ahí, no por `OrdenesTrabajo`.
+   - **No hay tabla de historial de kilometraje.**
+     `Vehiculos.KilometrajeActual` es un solo valor que se
+     sobrescribe. Pero `Recepciones.KilometrajeActual` sí guarda el
+     de cada ingreso, así que **la serie se deriva de las
+     recepciones** — que es lo que §2.b del documento proponía
+     revisar primero. No es una tabla dedicada, pero es el dato
+     real y no un invento.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Vehiculos_ListarHistorial', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Vehiculos_ListarHistorial;
+GO
+
+CREATE PROCEDURE dbo.sp_Vehiculos_ListarHistorial
+    @VehiculoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Vehiculos WHERE VehiculoID = @VehiculoID)
+    BEGIN
+        THROW 50403, 'El vehículo no existe.', 1;
+    END
+
+    SELECT
+        /* --- Órdenes de trabajo, con todo su detalle anidado --- */
+        Ordenes = ISNULL((
+            SELECT
+                o.OrdenTrabajoID,
+                o.CodigoOrdenTrabajo,
+                o.FechaApertura,
+                o.FechaEstimadaEntrega,
+                o.Prioridad,
+                o.Observaciones,
+                eo.Nombre AS Estado,
+                /*
+                 * El total de la orden, con el mismo criterio que el #43: la suma del
+                 * detalle —repuestos + servicios—, y NULL cuando no hay ninguno de los
+                 * dos. `NULL` no es `0`.
+                 */
+                Total = (
+                    SELECT CASE
+                        WHEN r.T IS NULL AND s.T IS NULL THEN NULL
+                        ELSE ISNULL(r.T, 0) + ISNULL(s.T, 0)
+                    END
+                    FROM (SELECT SUM(Cantidad * PrecioUnitario) AS T
+                          FROM dbo.RepuestosXOrdenTrabajo WHERE OrdenTrabajoID = o.OrdenTrabajoID) r
+                    CROSS JOIN (SELECT SUM(Cantidad * PrecioUnitario) AS T
+                          FROM dbo.ServiciosXOrdenTrabajo WHERE OrdenTrabajoID = o.OrdenTrabajoID) s
+                ),
+                /* Servicios: el precio también es el de la línea, no el `PrecioBase` de hoy. */
+                Servicios = ISNULL((
+                    SELECT
+                        sxo.ServicioXOrdenTrabajoID,
+                        sv.Nombre AS Servicio,
+                        sxo.Cantidad,
+                        sxo.PrecioUnitario,
+                        Subtotal = sxo.Cantidad * sxo.PrecioUnitario
+                    FROM dbo.ServiciosXOrdenTrabajo sxo
+                    LEFT JOIN dbo.Servicios sv ON sv.ServicioID = sxo.ServicioID
+                    WHERE sxo.OrdenTrabajoID = o.OrdenTrabajoID
+                    ORDER BY sxo.ServicioXOrdenTrabajoID ASC
+                    FOR JSON PATH
+                ), '[]'),
+                /*
+                 * Criterio 4: `PrecioUnitario` sale de **la línea**. El `JOIN` con
+                 * `Productos` es para el nombre y nada más — traer `PrecioVenta` de ahí
+                 * mostraría el precio de hoy y rompería el criterio sin que nadie lo note.
+                 */
+                Repuestos = ISNULL((
+                    SELECT
+                        rxo.RepuestoXOrdenTrabajoID,
+                        pr.Nombre AS Repuesto,
+                        pr.CodigoInterno,
+                        rxo.Cantidad,
+                        rxo.PrecioUnitario,
+                        Subtotal = rxo.Cantidad * rxo.PrecioUnitario
+                    FROM dbo.RepuestosXOrdenTrabajo rxo
+                    LEFT JOIN dbo.Productos pr ON pr.ProductoID = rxo.ProductoID
+                    WHERE rxo.OrdenTrabajoID = o.OrdenTrabajoID
+                    ORDER BY rxo.RepuestoXOrdenTrabajoID ASC
+                    FOR JSON PATH
+                ), '[]'),
+                /* Los cambios de estado, para el detalle del criterio 2. */
+                Estados = ISNULL((
+                    SELECT
+                        h.HistorialEstadoOTID,
+                        he.Nombre AS Estado,
+                        h.FechaHora,
+                        h.Observaciones
+                    FROM dbo.HistorialEstadosOrdenesTrabajo h
+                    LEFT JOIN dbo.EstadosOrdenTrabajo he ON he.EstadoOrdenTrabajoID = h.EstadoOrdenTrabajoID
+                    WHERE h.OrdenTrabajoID = o.OrdenTrabajoID
+                    ORDER BY h.FechaHora DESC, h.HistorialEstadoOTID DESC
+                    FOR JSON PATH
+                ), '[]')
+            FROM dbo.OrdenesTrabajo o
+            LEFT JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = o.EstadoOrdenID
+            WHERE o.VehiculoID = @VehiculoID
+            ORDER BY o.FechaApertura DESC, o.OrdenTrabajoID DESC
+            FOR JSON PATH
+        ), '[]'),
+
+        /* --- Diagnósticos: llegan por `Recepciones`, no por la orden --- */
+        Diagnosticos = ISNULL((
+            SELECT
+                d.DiagnosticoID,
+                d.FechaHora,
+                d.ProblemasEncontrados,
+                d.PruebasRealizadas,
+                d.PosiblesCausas,
+                d.Recomendaciones,
+                d.ManoObraEstimadaHoras,
+                d.TiempoEstimadoReparacion,
+                d.CostoEstimado,
+                ed.Nombre AS Estado,
+                em.Nombre AS Responsable,
+                re.CodigoRecepcion
+            FROM dbo.Diagnosticos d
+            INNER JOIN dbo.Recepciones re ON re.RecepcionID = d.RecepcionID
+            LEFT  JOIN dbo.EstadosDiagnosticos ed ON ed.EstadoDiagnosticoID = d.EstadoDiagnosticoID
+            LEFT  JOIN dbo.Empleados em ON em.EmpleadoID = d.EmpleadoResponsableID
+            WHERE re.VehiculoID = @VehiculoID
+            ORDER BY d.FechaHora DESC, d.DiagnosticoID DESC
+            FOR JSON PATH
+        ), '[]'),
+
+        /*
+         * --- Kilometrajes: la serie derivada de las recepciones ---
+         *
+         * No hay tabla de historial: `Vehiculos.KilometrajeActual` se sobrescribe. Esto es
+         * lo que la base **sí** guarda, y sólo las recepciones que anotaron el dato —una
+         * recepción sin kilometraje no es un punto de la serie, es un dato que no se tomó—.
+         */
+        Kilometrajes = ISNULL((
+            SELECT
+                re.RecepcionID,
+                re.CodigoRecepcion,
+                re.FechaHoraIngreso AS Fecha,
+                re.KilometrajeActual AS Kilometraje
+            FROM dbo.Recepciones re
+            WHERE re.VehiculoID = @VehiculoID
+              AND re.KilometrajeActual IS NOT NULL
+            ORDER BY re.FechaHoraIngreso DESC, re.RecepcionID DESC
+            FOR JSON PATH
+        ), '[]'),
+
+        /* El actual de la ficha, que es el único que existe sin recepciones. */
+        KilometrajeActual = (SELECT KilometrajeActual FROM dbo.Vehiculos WHERE VehiculoID = @VehiculoID);
+END;
+GO

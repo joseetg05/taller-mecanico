@@ -60,6 +60,84 @@ export interface CatalogosDeVehiculos {
     categorias: OpcionDeCatalogo[];
 }
 
+/* --- Historial del vehículo (#47). Sólo lectura. --- */
+
+/**
+ * Una línea de servicio o de repuesto. `precioUnitario` es **el de la línea**, no el del
+ * catálogo de hoy: es lo que pide el criterio 4 del #47, y ya está guardado así en la base.
+ */
+export interface LineaDeOrden {
+    id: number;
+    /** Nombre del servicio o del repuesto, resuelto por el `JOIN`. */
+    descripcion: string | null;
+    /** Sólo los repuestos lo traen. */
+    codigoInterno?: string | null;
+    cantidad: number;
+    /** **El precio aplicado en ese momento.** Ver el criterio 4. */
+    precioUnitario: number;
+    subtotal: number;
+}
+
+export interface CambioDeEstado {
+    id: number;
+    estado: string | null;
+    fecha: string | null;
+    observaciones: string | null;
+}
+
+/** Una orden del historial, **con su detalle completo** ya cargado (criterio 2). */
+export interface OrdenDelHistorial {
+    id: number;
+    codigo: string;
+    fechaApertura: string | null;
+    fechaEstimadaEntrega: string | null;
+    prioridad: string;
+    observaciones: string | null;
+    estado: string | null;
+    /** Suma del detalle. `null` cuando la orden no tiene ninguno — no es `0`. */
+    total: number | null;
+    servicios: LineaDeOrden[];
+    repuestos: LineaDeOrden[];
+    estados: CambioDeEstado[];
+}
+
+export interface DiagnosticoDelHistorial {
+    id: number;
+    fecha: string | null;
+    problemasEncontrados: string | null;
+    pruebasRealizadas: string | null;
+    posiblesCausas: string | null;
+    recomendaciones: string | null;
+    manoObraEstimadaHoras: number | null;
+    tiempoEstimadoReparacion: string | null;
+    costoEstimado: number | null;
+    estado: string | null;
+    responsable: string | null;
+    codigoRecepcion: string;
+}
+
+/**
+ * Un punto de la serie de kilometraje. **Derivado de `Recepciones`**: no hay tabla de
+ * historial de kilometraje en el esquema, y `Vehiculos.KilometrajeActual` se sobrescribe.
+ */
+export interface KilometrajeRegistrado {
+    recepcionId: number;
+    codigoRecepcion: string;
+    fecha: string | null;
+    kilometraje: number;
+}
+
+/** Los cinco bloques del criterio 1, todos de más reciente a más antiguo. */
+export interface HistorialDelVehiculo {
+    /** Órdenes con sus servicios, repuestos y cambios de estado. */
+    ordenes: OrdenDelHistorial[];
+    diagnosticos: DiagnosticoDelHistorial[];
+    /** La serie derivada de las recepciones. Vacía si ninguna anotó el dato. */
+    kilometrajes: KilometrajeRegistrado[];
+    /** El de la ficha del vehículo: el único que existe sin recepciones. */
+    kilometrajeActual: number | null;
+}
+
 /** Fila de `Vehiculos` tal cual la devuelve `sp_Vehiculos_Listar`. */
 interface FilaVehiculo {
     VehiculoID: number;
@@ -85,6 +163,76 @@ interface FilaVehiculo {
     FechaIngresoRegistro: Date | null;
     Estado: boolean;
 }
+
+/* --- Las filas crudas del historial, tal cual salen del procedimiento. --- */
+
+interface FilaLineaJson {
+    ServicioXOrdenTrabajoID?: number;
+    RepuestoXOrdenTrabajoID?: number;
+    Servicio?: string | null;
+    Repuesto?: string | null;
+    CodigoInterno?: string | null;
+    Cantidad: number | string;
+    PrecioUnitario: number | string;
+    Subtotal: number | string;
+}
+
+interface FilaCambioEstadoJson {
+    HistorialEstadoOTID: number;
+    Estado: string | null;
+    FechaHora: string | null;
+    Observaciones: string | null;
+}
+
+interface FilaOrdenJson {
+    OrdenTrabajoID: number;
+    CodigoOrdenTrabajo: string;
+    FechaApertura: string | null;
+    FechaEstimadaEntrega: string | null;
+    Prioridad: string;
+    Observaciones: string | null;
+    Estado: string | null;
+    Total: number | string | null;
+    Servicios: FilaLineaJson[];
+    Repuestos: FilaLineaJson[];
+    Estados: FilaCambioEstadoJson[];
+}
+
+interface FilaDiagnosticoJson {
+    DiagnosticoID: number;
+    FechaHora: string | null;
+    ProblemasEncontrados: string | null;
+    PruebasRealizadas: string | null;
+    PosiblesCausas: string | null;
+    Recomendaciones: string | null;
+    ManoObraEstimadaHoras: number | string | null;
+    TiempoEstimadoReparacion: string | null;
+    CostoEstimado: number | string | null;
+    Estado: string | null;
+    Responsable: string | null;
+    CodigoRecepcion: string;
+}
+
+interface FilaKilometrajeJson {
+    RecepcionID: number;
+    CodigoRecepcion: string;
+    Fecha: string | null;
+    Kilometraje: number | string;
+}
+
+interface FilaHistorial {
+    Ordenes: string;
+    Diagnosticos: string;
+    Kilometrajes: string;
+    KilometrajeActual: number | null;
+}
+
+/**
+ * ISO 8601 con `Z`, o `null`. Un solo lugar para la conversión, por lo que costó el #31: la
+ * base guarda en UTC, la conexión lleva `useUTC: true`, y el navegador formatea con
+ * `toLocaleString()`.
+ */
+const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
 
 /**
  * El texto que redactó el `THROW` del procedimiento, para los errores cuyo mensaje es el
@@ -302,6 +450,88 @@ export class VehiculosService {
      */
     async eliminar(id: number): Promise<void> {
         await this.ejecutar('EXEC sp_Vehiculos_Eliminar @0', [id]);
+    }
+
+    /**
+     * Historial del vehículo (#47), por `sp_Vehiculos_ListarHistorial`.
+     *
+     * **Un solo procedimiento y una sola llamada** para los cinco bloques del criterio 1, y
+     * con el **detalle completo** de cada orden ya incluido: eso hace que el criterio 2 —ver
+     * el detalle sin salir del contexto— salga sin un segundo procedimiento que contradiga el
+     * criterio 6.
+     *
+     * El procedimiento devuelve una fila con tres columnas JSON, porque varios recordsets se
+     * perderían: `query()` entrega sólo el primero.
+     *
+     * El 404 lo produce el `THROW 50403` del procedimiento, traducido por `ejecutar`.
+     */
+    async listarHistorial(id: number): Promise<HistorialDelVehiculo> {
+        const filas: FilaHistorial[] = await this.ejecutar('EXEC sp_Vehiculos_ListarHistorial @0', [id]);
+        const fila = filas[0];
+
+        const leer = <T>(json: string | undefined): T[] => JSON.parse(json ?? '[]') as T[];
+
+        /** `decimal` puede llegar como cadena; `null` tiene que sobrevivir como `null`. */
+        const numero = (valor: number | string | null | undefined): number | null => (valor === null || valor === undefined ? null : Number(valor));
+
+        /*
+         * `FOR JSON PATH` **omite las claves nulas**: un diagnóstico sin `PruebasRealizadas`
+         * no trae la clave, así que al parsear queda `undefined` y no `null`. Sin este
+         * `?? null` el JSON de la API tendría campos ausentes donde el contrato promete
+         * `string | null`, y el front tendría que manejar los dos casos.
+         */
+        const texto = (valor: string | null | undefined): string | null => valor ?? null;
+
+        const linea = (fila: FilaLineaJson): LineaDeOrden => ({
+            id: fila.ServicioXOrdenTrabajoID ?? fila.RepuestoXOrdenTrabajoID ?? 0,
+            descripcion: fila.Servicio ?? fila.Repuesto ?? null,
+            codigoInterno: fila.CodigoInterno ?? null,
+            cantidad: Number(fila.Cantidad),
+            precioUnitario: Number(fila.PrecioUnitario),
+            subtotal: Number(fila.Subtotal)
+        });
+
+        return {
+            ordenes: leer<FilaOrdenJson>(fila?.Ordenes).map((orden) => ({
+                id: orden.OrdenTrabajoID,
+                codigo: orden.CodigoOrdenTrabajo,
+                fechaApertura: enIso(orden.FechaApertura),
+                fechaEstimadaEntrega: enIso(orden.FechaEstimadaEntrega),
+                prioridad: orden.Prioridad,
+                observaciones: texto(orden.Observaciones),
+                estado: texto(orden.Estado),
+                total: numero(orden.Total),
+                servicios: (orden.Servicios ?? []).map(linea),
+                repuestos: (orden.Repuestos ?? []).map(linea),
+                estados: (orden.Estados ?? []).map((cambio) => ({
+                    id: cambio.HistorialEstadoOTID,
+                    estado: texto(cambio.Estado),
+                    fecha: enIso(cambio.FechaHora),
+                    observaciones: texto(cambio.Observaciones)
+                }))
+            })),
+            diagnosticos: leer<FilaDiagnosticoJson>(fila?.Diagnosticos).map((diagnostico) => ({
+                id: diagnostico.DiagnosticoID,
+                fecha: enIso(diagnostico.FechaHora),
+                problemasEncontrados: texto(diagnostico.ProblemasEncontrados),
+                pruebasRealizadas: texto(diagnostico.PruebasRealizadas),
+                posiblesCausas: texto(diagnostico.PosiblesCausas),
+                recomendaciones: texto(diagnostico.Recomendaciones),
+                manoObraEstimadaHoras: numero(diagnostico.ManoObraEstimadaHoras),
+                tiempoEstimadoReparacion: texto(diagnostico.TiempoEstimadoReparacion),
+                costoEstimado: numero(diagnostico.CostoEstimado),
+                estado: texto(diagnostico.Estado),
+                responsable: texto(diagnostico.Responsable),
+                codigoRecepcion: diagnostico.CodigoRecepcion
+            })),
+            kilometrajes: leer<FilaKilometrajeJson>(fila?.Kilometrajes).map((punto) => ({
+                recepcionId: punto.RecepcionID,
+                codigoRecepcion: punto.CodigoRecepcion,
+                fecha: enIso(punto.Fecha),
+                kilometraje: Number(punto.Kilometraje)
+            })),
+            kilometrajeActual: numero(fila?.KilometrajeActual)
+        };
     }
 
     /**

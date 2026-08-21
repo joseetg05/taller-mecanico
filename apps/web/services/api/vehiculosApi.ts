@@ -1,4 +1,4 @@
-import { CatalogosDeVehiculos, Vehiculo } from '@/types';
+import { CatalogosDeVehiculos, HistorialDelVehiculo, Vehiculo } from '@/types';
 import { VehiculosService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -21,5 +21,8 @@ export const vehiculosApi: VehiculosService = {
     actualizar: (id, cambios) => pedir<Vehiculo>(`/vehiculos/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
     cambiarEstado: (id, activo) => pedir<Vehiculo>(`/vehiculos/${id}/estado`, { method: 'PATCH', body: JSON.stringify({ activo }) }),
     // 204 sin cuerpo: `pedir` ya devuelve undefined en ese caso.
-    eliminar: (id) => pedir<void>(`/vehiculos/${id}`, { method: 'DELETE' })
+    eliminar: (id) => pedir<void>(`/vehiculos/${id}`, { method: 'DELETE' }),
+
+    // #47. Un 403 acá es «falta `ordenes/consultar`», no un fallo: la pantalla lo distingue.
+    listarHistorial: (id) => pedir<HistorialDelVehiculo>(`/vehiculos/${id}/historial`)
 };

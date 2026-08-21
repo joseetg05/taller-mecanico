@@ -1,6 +1,7 @@
 import { CatalogosDeVehiculos, Vehiculo, VehiculoNuevo } from '@/types';
 import { CambiosDeVehiculo, ErrorDeNegocio, VehiculosService } from '../contratos';
 import { demora, escribirVehiculos, leerClientes, leerVehiculos, siguienteId } from './almacen';
+import { diagnosticosDelVehiculo, kilometrajesDelVehiculo, ordenesDelVehiculo } from '../../data/historial-vehiculo';
 import { CATALOGOS_DE_VEHICULOS, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CLIENTE_INVALIDO, MENSAJE_PLACA_O_VIN_REPETIDO, MENSAJE_VEHICULO_CON_INFORMACION, MENSAJE_VEHICULO_INEXISTENTE, nombreDeCatalogo } from '../../data/vehiculos';
 
 const normalizar = (texto: string) => texto.trim().toLowerCase();
@@ -253,6 +254,30 @@ export const vehiculosLocal: VehiculosService = {
         escribirVehiculos(vehiculos.filter((vehiculo) => vehiculo.id !== id));
 
         await demora(undefined);
+    },
+
+    /**
+     * Historial (#47). Sale de `data/historial-vehiculo.ts`, con la misma forma que el fixture
+     * de la API, y **verifica que el vehículo exista primero**: contra la API el 404 lo lanza
+     * el `THROW 50403` del procedimiento, y devolver un historial vacío en vez de fallar
+     * dejaría el mock más permisivo.
+     *
+     * Lo que el mock **no** puede replicar es el 403 por falta de `ordenes/consultar`: eso lo
+     * resuelve el guard de la API.
+     */
+    async listarHistorial(id) {
+        const vehiculo = leerVehiculos().find((item) => item.id === id);
+
+        if (!vehiculo) {
+            throw vehiculoInexistente();
+        }
+
+        return demora({
+            ordenes: ordenesDelVehiculo(id),
+            diagnosticos: diagnosticosDelVehiculo(id),
+            kilometrajes: kilometrajesDelVehiculo(id),
+            kilometrajeActual: vehiculo.kilometrajeActual
+        });
     }
 };
 
