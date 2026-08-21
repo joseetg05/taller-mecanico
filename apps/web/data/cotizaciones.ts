@@ -184,3 +184,36 @@ export const severidadDeEstado = (estado: string | null): 'success' | 'info' | '
             return null;
     }
 };
+
+/* --- #61: modificar y enviar --- */
+
+/** Criterio 4 del #61, literal exacto. */
+export const MENSAJE_NO_MODIFICABLE = 'No se puede modificar una cotización ya resuelta.';
+
+export const MENSAJE_ACTUALIZACION_EXITOSA = 'Cotización actualizada correctamente.';
+export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar la cotización, intente nuevamente.';
+
+/** Criterio 3 del #61, literal exacto. */
+export const MENSAJE_ENVIADA = 'Cotización enviada al cliente.';
+
+/** Criterio 5 del #61, literal exacto. */
+export const MENSAJE_ENVIO_FALLIDO = 'No se pudo enviar la cotización, intente nuevamente.';
+
+export const CONFIRMAR_ENVIO = '¿Enviar la cotización al cliente?';
+/**
+ * El detalle de la confirmación **dice lo que el sistema hace y lo que no**: cambia el estado y deja
+ * el registro. No manda un correo, y hacer creer lo contrario sería peor que no tener el botón.
+ */
+export const DETALLE_ENVIO = 'Queda en estado Enviada y se registra la fecha de envío. El sistema no envía correos: la cotización se le hace llegar al cliente por el medio de siempre.';
+
+/**
+ * Los estados en los que la cotización se puede editar y enviar (criterio 1).
+ *
+ * `'Pendiente'` **es el borrador**: el #60 sembró el catálogo con ese nombre y el documento del #61
+ * hablaba de `'Borrador'`. Ver `docs/DUDAS-41-65.md`.
+ */
+const ESTADOS_EDITABLES = ['pendiente', 'enviada'];
+
+/** La misma regla que `sp_Cotizaciones_ValidarEditable`. El botón es cortesía; el servidor decide. */
+export const esEditable = (estado: string | null, usuarioResuelveId: number | null): boolean =>
+    usuarioResuelveId === null && ESTADOS_EDITABLES.includes((estado ?? '').toLowerCase());

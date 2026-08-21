@@ -1,4 +1,4 @@
-import { Cotizacion, CotizacionNueva, PrecargaDeCotizacion } from '@/types';
+import { CambiosDeCotizacion, Cotizacion, CotizacionNueva, PrecargaDeCotizacion } from '@/types';
 import { CotizacionesService, ErrorDeNegocio } from '../contratos';
 import { demora, permisosDeLaSesion } from './almacen';
 import { almacenDeDiagnosticos } from './diagnosticosLocal';
@@ -11,6 +11,9 @@ import {
     MENSAJE_COTIZACION_INEXISTENTE,
     MENSAJE_DESCUENTO_MAYOR_QUE_TOTAL,
     MENSAJE_NO_COTIZABLE,
+    MENSAJE_NO_MODIFICABLE,
+    ESTADOS_DE_COTIZACION as ESTADOS,
+    esEditable,
     MENSAJE_SOLO_APROBADO,
     PORCENTAJE_IMPUESTO_MOCK,
     calcularTotales,
@@ -224,6 +227,110 @@ export const cotizacionesLocal: CotizacionesService = {
         cotizaciones = [...cotizaciones, nueva];
 
         return demora(nueva);
+    },
+
+    /**
+     * Criterios 1, 2 y 4 del #61. **Las mismas reglas que el procedimiento**: valida el estado con el
+     * literal exacto, reemplaza las listas que vengan, conserva las que no, y **recalcula** los
+     * totales.
+     *
+     * Y como en la API, **los precios no se refrescan contra el catálogo**: se guarda lo que viene.
+     */
+    async actualizar(id: number, cambios: CambiosDeCotizacion) {
+        const actual = cotizaciones.find((item) => item.id === id);
+
+        if (!actual) {
+            throw cotizacionInexistente();
+        }
+
+        if (!esEditable(actual.estado, actual.usuarioResuelveId)) {
+            /* Vencida no es «resuelta»: le toca otro texto, igual que en el procedimiento. */
+            const resuelta = actual.usuarioResuelveId !== null || ['aprobada', 'rechazada'].includes((actual.estado ?? '').toLowerCase());
+
+            throw new ErrorDeNegocio(resuelta ? MENSAJE_NO_MODIFICABLE : `Solo se puede modificar una cotización pendiente o enviada. Esta está en '${actual.estado}'.`);
+        }
+
+        const servicios = cambios.servicios === undefined ? actual.servicios.map((linea) => ({ servicioId: linea.servicioId, horasManoObra: linea.horasManoObra ?? 0, costoManoObra: linea.costoManoObra ?? 0 })) : cambios.servicios;
+        const repuestos = cambios.repuestos === undefined ? actual.repuestos.map((linea) => ({ productoId: linea.productoId, cantidad: linea.cantidad ?? 0, precioUnitario: linea.precioUnitario ?? 0 })) : cambios.repuestos;
+
+        const lineas = [
+            ...servicios.map((linea) => ({ monto: Number(linea.costoManoObra) || 0, porcentajeImpuesto: PORCENTAJE_IMPUESTO_MOCK })),
+            ...repuestos.map((linea) => ({ monto: (Number(linea.cantidad) || 0) * (Number(linea.precioUnitario) || 0), porcentajeImpuesto: PORCENTAJE_IMPUESTO_MOCK }))
+        ];
+
+        const descuentos = cambios.descuentos ?? actual.descuentos ?? 0;
+        const totales = calcularTotales(lineas, descuentos);
+        const base = totales.subtotal + totales.impuestos;
+
+        if (descuentos > base) {
+            throw new ErrorDeNegocio(MENSAJE_DESCUENTO_MAYOR_QUE_TOTAL);
+        }
+
+        if (descuentos > 0 && base > 0) {
+            const porcentaje = porcentajeDeDescuento(descuentos, base);
+
+            if (porcentaje > LIMITE_DESCUENTOS && !permisosDeLaSesion().includes(CLAVE_APLICAR_DESCUENTO)) {
+                throw new ErrorDeNegocio(mensajeDescuentoNoAutorizado(porcentaje, LIMITE_DESCUENTOS));
+            }
+        }
+
+        const actualizada: Cotizacion = {
+            ...actual,
+            fechaVencimiento: cambios.fechaVencimiento ?? actual.fechaVencimiento,
+            condiciones: cambios.condiciones === undefined ? actual.condiciones : cambios.condiciones.trim() || null,
+            ...totales,
+            servicios: servicios.map((linea, indice) => ({
+                id: indice + 1,
+                servicioId: linea.servicioId,
+                nombre: CATALOGOS_DE_DIAGNOSTICOS.servicios.find((item) => item.id === linea.servicioId)?.nombre ?? null,
+                codigoInterno: CATALOGOS_DE_DIAGNOSTICOS.servicios.find((item) => item.id === linea.servicioId)?.codigoInterno ?? null,
+                horasManoObra: linea.horasManoObra,
+                costoManoObra: linea.costoManoObra,
+                /* Se pierde el `Aprobado` del #62 — y está bien: una resuelta no se edita (§2.d). */
+                aprobado: false
+            })),
+            repuestos: repuestos.map((linea, indice) => ({
+                id: indice + 1,
+                productoId: linea.productoId,
+                nombre: CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === linea.productoId)?.nombre ?? null,
+                codigoInterno: CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === linea.productoId)?.codigoInterno ?? null,
+                cantidad: linea.cantidad,
+                precioUnitario: linea.precioUnitario,
+                aprobado: false
+            }))
+        };
+
+        cotizaciones = cotizaciones.map((item) => (item.id === id ? actualizada : item));
+
+        return demora(actualizada);
+    },
+
+    /**
+     * Criterio 3 del #61. Cambia el estado a `'Enviada'`. **No manda ningún correo**, igual que la
+     * API: la fecha de envío contra la API vive en la bitácora, y en el mock no hay bitácora — así
+     * que la única señal es el estado. Queda dicho.
+     */
+    async registrarEnvio(id: number) {
+        const actual = cotizaciones.find((item) => item.id === id);
+
+        if (!actual) {
+            throw cotizacionInexistente();
+        }
+
+        if (!esEditable(actual.estado, actual.usuarioResuelveId)) {
+            throw new ErrorDeNegocio(MENSAJE_NO_MODIFICABLE);
+        }
+
+        if (actual.fechaVencimiento && new Date(actual.fechaVencimiento) < new Date()) {
+            throw new ErrorDeNegocio('La cotización ya venció. Actualice la fecha de vencimiento antes de enviarla.');
+        }
+
+        const enviada = ESTADOS.find((estado) => estado.nombre === 'Enviada');
+        const actualizada: Cotizacion = { ...actual, estadoCotizacionId: enviada?.id ?? 2, estado: enviada?.nombre ?? 'Enviada' };
+
+        cotizaciones = cotizaciones.map((item) => (item.id === id ? actualizada : item));
+
+        return demora(actualizada);
     }
 };
 

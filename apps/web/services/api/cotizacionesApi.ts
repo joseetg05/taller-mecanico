@@ -25,5 +25,17 @@ export const cotizacionesApi: CotizacionesService = {
      * rechaza el cuerpo con un 400 si vienen. La bandera de autorización del descuento tampoco
      * viaja: la pone la API leyendo los permisos de la sesión, o cualquiera se autorizaría solo.
      */
-    crear: (datos) => pedir<Cotizacion>('/cotizaciones', { method: 'POST', body: JSON.stringify(datos) })
+    crear: (datos) => pedir<Cotizacion>('/cotizaciones', { method: 'POST', body: JSON.stringify(datos) }),
+
+    /*
+     * #61, criterios 1, 2 y 4. **Sin totales en el cuerpo**: los recalcula el procedimiento. Las
+     * listas ausentes se conservan; `[]` las vacía.
+     */
+    actualizar: (id, cambios) => pedir<Cotizacion>(`/cotizaciones/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
+
+    /*
+     * #61, criterio 3. `POST` y no `PATCH`: es una acción de negocio con su regla, su auditoría
+     * obligatoria y su literal. **No manda ningún correo**: registra la fecha y cambia el estado.
+     */
+    registrarEnvio: (id) => pedir<Cotizacion>(`/cotizaciones/${id}/envio`, { method: 'POST' })
 };
