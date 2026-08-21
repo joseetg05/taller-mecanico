@@ -75,3 +75,50 @@ export const severidadDeEstado = (estado: string | null): 'success' | 'info' | '
  */
 export const costoEstimadoSugerido = (servicios: { precioVigente: number }[], repuestos: { precioVigente: number; cantidad: number }[]): number =>
     servicios.reduce((total, servicio) => total + servicio.precioVigente, 0) + repuestos.reduce((total, repuesto) => total + repuesto.precioVigente * repuesto.cantidad, 0);
+
+/* --- #56: modificar y cambiar estado --- */
+
+/** Criterio 2 del #56, **literal exacto**. */
+export const MENSAJE_NO_MODIFICABLE = 'No se puede modificar un diagnóstico aprobado o rechazado.';
+
+/** Criterio 4 del #56: el literal del cambio correcto. */
+export const MENSAJE_ESTADO_ACTUALIZADO = 'Estado del diagnóstico actualizado.';
+
+/** Criterio 5 del #56: el fallo de la edición, conservando los datos en pantalla. */
+export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar el diagnóstico, intente nuevamente.';
+
+export const MENSAJE_ESTADO_FALLIDO = 'No se pudo cambiar el estado del diagnóstico, intente nuevamente.';
+
+export const SIN_HISTORIAL = 'Todavía no hay cambios registrados.';
+
+/**
+ * Los estados en los que **se puede editar** (criterio 1).
+ *
+ * La regla la impone el servidor —`sp_Diagnosticos_ValidarEditable` rechaza con 409— y esto sólo
+ * decide si se ofrece el botón: ofrecer una acción que va a fallar es peor que no ofrecerla, pero
+ * esconderla no es la seguridad.
+ */
+export const ESTADOS_EDITABLES = ['pendiente', 'en revisión'];
+
+export const esEditable = (estado: string | null): boolean => ESTADOS_EDITABLES.includes((estado ?? '').toLowerCase());
+
+/**
+ * Las transiciones que **este tiquete** ofrece, espejo del `CASE` de
+ * `sp_Diagnosticos_CambiarEstado`.
+ *
+ * `'Aprobado'` y `'Rechazado por el cliente'` **no están**, y no es un olvido: la aprobación es el
+ * #57 y el rechazo el #58, cada uno con su propio proceso y su propio permiso. El procedimiento
+ * rechaza el intento por acá con un mensaje que dice por dónde va cada uno.
+ *
+ * `'Finalizado'` puede volver a `'En revisión'` pero **no a `'Pendiente'`**: retroceder dos pasos
+ * borraría el rastro de que el diagnóstico estuvo completo.
+ */
+export const TRANSICIONES_DE_DIAGNOSTICO: Record<string, string[]> = {
+    pendiente: ['En revisión', 'Finalizado'],
+    'en revisión': ['Pendiente', 'Finalizado'],
+    finalizado: ['En revisión'],
+    aprobado: [],
+    'rechazado por el cliente': []
+};
+
+export const transicionesDe = (estado: string | null): string[] => TRANSICIONES_DE_DIAGNOSTICO[(estado ?? '').toLowerCase()] ?? [];

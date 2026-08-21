@@ -1,8 +1,8 @@
-import { Diagnostico, DiagnosticoNuevo } from '@/types';
+import { Diagnostico, DiagnosticoNuevo, EventoDeDiagnostico } from '@/types';
 import { DiagnosticosService, ErrorDeNegocio } from '../contratos';
 import { demora } from './almacen';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
-import { ESTADO_INICIAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_DIAGNOSTICO_INEXISTENTE } from '../../data/diagnosticos';
+import { ESTADO_INICIAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_DIAGNOSTICO_INEXISTENTE, MENSAJE_NO_MODIFICABLE, esEditable, transicionesDe } from '../../data/diagnosticos';
 import { almacenDeRecepciones } from './recepcionesLocal';
 
 /**
@@ -136,7 +136,171 @@ export const diagnosticosLocal: DiagnosticosService = {
         diagnosticos = [...diagnosticos, nuevo];
 
         return demora(nuevo);
+    },
+
+    /**
+     * Edición (#56). Replica la regla de los criterios 1 y 2: **el estado decide si se puede
+     * editar**, y un diagnóstico aprobado o rechazado se rechaza con el literal exacto.
+     *
+     * Las tres listas: `undefined` las deja, un arreglo las **reemplaza entero** —incluido `[]`—.
+     * Y el responsable siempre queda en la lista de mecánicos, igual que el procedimiento.
+     */
+    async actualizar(id, cambios) {
+        const actual = diagnosticos.find((item) => item.id === id);
+
+        if (!actual) {
+            throw diagnosticoInexistente();
+        }
+
+        if (!esEditable(actual.estado)) {
+            throw new ErrorDeNegocio(MENSAJE_NO_MODIFICABLE);
+        }
+
+        const texto = (nuevo: string | undefined, previo: string | null): string | null => (nuevo === undefined ? previo : nuevo.trim() || null);
+
+        const servicios =
+            cambios.servicios === undefined
+                ? actual.servicios
+                : Array.from(new Set(cambios.servicios.map((item) => item.servicioId)))
+                      .map((servicioId) => CATALOGOS_DE_DIAGNOSTICOS.servicios.find((servicio) => servicio.id === servicioId))
+                      .filter((servicio): servicio is (typeof CATALOGOS_DE_DIAGNOSTICOS.servicios)[number] => Boolean(servicio))
+                      .map((servicio) => ({ id: servicio.id, nombre: servicio.nombre, codigoInterno: servicio.codigoInterno, precioVigente: servicio.precioBase }));
+
+        let repuestos = actual.repuestos;
+
+        if (cambios.repuestos !== undefined) {
+            const cantidades = new Map<number, number>();
+
+            for (const linea of cambios.repuestos) {
+                if (linea.cantidad > 0) {
+                    cantidades.set(linea.productoId, (cantidades.get(linea.productoId) ?? 0) + linea.cantidad);
+                }
+            }
+
+            repuestos = Array.from(cantidades.entries())
+                .map(([productoId, cantidad]) => {
+                    const producto = CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === productoId);
+
+                    return producto
+                        ? {
+                              id: producto.id,
+                              nombre: producto.nombre,
+                              codigoInterno: producto.codigoInterno,
+                              cantidad,
+                              precioVigente: producto.precioVenta,
+                              existenciaDisponible: producto.existenciaDisponible
+                          }
+                        : null;
+                })
+                .filter((item): item is NonNullable<typeof item> => item !== null);
+        }
+
+        const responsableId = cambios.empleadoResponsableId ?? actual.empleadoResponsableId;
+
+        const mecanicos =
+            cambios.mecanicos === undefined
+                ? actual.mecanicos
+                : Array.from(new Set([responsableId, ...cambios.mecanicos.map((item) => item.empleadoId)]))
+                      .map((empleadoId) => CATALOGOS_DE_DIAGNOSTICOS.mecanicos.find((mecanico) => mecanico.id === empleadoId))
+                      .filter((mecanico): mecanico is (typeof CATALOGOS_DE_DIAGNOSTICOS.mecanicos)[number] => Boolean(mecanico))
+                      .map((mecanico) => ({ id: mecanico.id, nombre: mecanico.nombre, especialidad: mecanico.especialidad }));
+
+        const fusionado: Diagnostico = {
+            ...actual,
+            empleadoResponsableId: responsableId,
+            empleadoResponsableNombre: mecanicos.find((mecanico) => mecanico.id === responsableId)?.nombre ?? actual.empleadoResponsableNombre,
+            problemasEncontrados: cambios.problemasEncontrados?.trim() ?? actual.problemasEncontrados,
+            pruebasRealizadas: texto(cambios.pruebasRealizadas, actual.pruebasRealizadas),
+            posiblesCausas: texto(cambios.posiblesCausas, actual.posiblesCausas),
+            recomendaciones: texto(cambios.recomendaciones, actual.recomendaciones),
+            manoObraEstimadaHoras: cambios.manoObraEstimadaHoras ?? actual.manoObraEstimadaHoras,
+            tiempoEstimadoReparacion: texto(cambios.tiempoEstimadoReparacion, actual.tiempoEstimadoReparacion),
+            costoEstimado: cambios.costoEstimado ?? actual.costoEstimado,
+            servicios,
+            repuestos,
+            mecanicos
+        };
+
+        diagnosticos = diagnosticos.map((item) => (item.id === id ? fusionado : item));
+        registrar(id, 'Modificación de diagnóstico', `Diagnóstico de ${fusionado.codigoRecepcion} modificado.`);
+
+        return demora(fusionado);
+    },
+
+    /**
+     * Cambio de estado (#56, criterios 3 y 4). Replica la máquina completa, **incluido el rechazo de
+     * `'Aprobado'` y `'Rechazado por el cliente'`**: esos dos tienen su propio proceso (#57 y #58).
+     */
+    async cambiarEstado(id, estadoDiagnosticoId) {
+        const actual = diagnosticos.find((item) => item.id === id);
+
+        if (!actual) {
+            throw diagnosticoInexistente();
+        }
+
+        const nuevo = CATALOGOS_DE_DIAGNOSTICOS.estados.find((estado) => estado.id === estadoDiagnosticoId);
+
+        if (!nuevo) {
+            throw new ErrorDeNegocio('El estado de diagnóstico seleccionado no existe.');
+        }
+
+        const destino = nuevo.nombre.toLowerCase();
+
+        if (destino === 'aprobado') {
+            throw new ErrorDeNegocio('La aprobación del diagnóstico tiene su propio proceso: use la acción de aprobar.');
+        }
+
+        if (destino === 'rechazado por el cliente') {
+            throw new ErrorDeNegocio('El rechazo del cliente tiene su propio proceso: use la acción de registrar el rechazo.');
+        }
+
+        if (!esEditable(actual.estado) && (actual.estado ?? '').toLowerCase() !== 'finalizado') {
+            throw new ErrorDeNegocio(MENSAJE_NO_MODIFICABLE);
+        }
+
+        if (actual.estado !== nuevo.nombre && !transicionesDe(actual.estado).includes(nuevo.nombre)) {
+            throw new ErrorDeNegocio(`No se puede pasar un diagnóstico de '${actual.estado}' a '${nuevo.nombre}'.`);
+        }
+
+        const cambiado: Diagnostico = { ...actual, estadoDiagnosticoId: nuevo.id, estado: nuevo.nombre };
+
+        diagnosticos = diagnosticos.map((item) => (item.id === id ? cambiado : item));
+        registrar(id, 'Cambio de estado de diagnóstico', `Diagnóstico de ${cambiado.codigoRecepcion}: ${actual.estado} -> ${cambiado.estado}`);
+
+        return demora(cambiado);
+    },
+
+    async listarHistorial(id) {
+        if (!diagnosticos.some((item) => item.id === id)) {
+            throw diagnosticoInexistente();
+        }
+
+        return demora(historial.filter((evento) => evento.diagnosticoId === id).map(({ diagnosticoId: _sin, ...evento }) => evento));
     }
+};
+
+/**
+ * El historial del criterio 4, en memoria.
+ *
+ * Contra la API sale de `Bitacoras` con usuario e IP reales; acá no hay usuario ni IP de los que
+ * hablar, así que se registra el evento con un nombre fijo. **Es la limitación del mock**, no una
+ * simplificación del criterio: la API sí guarda quién.
+ */
+let historial: (EventoDeDiagnostico & { diagnosticoId: number })[] = [];
+
+const registrar = (diagnosticoId: number, accion: string, descripcion: string) => {
+    historial = [
+        {
+            diagnosticoId,
+            id: historial.reduce((max, evento) => Math.max(max, evento.id), 0) + 1,
+            fecha: new Date().toISOString(),
+            accion,
+            descripcion,
+            usuarioId: 0,
+            usuarioNombre: 'Modo local'
+        },
+        ...historial
+    ];
 };
 
 /** El 50802 del procedimiento, para que el #56 al #58 lo compartan. */

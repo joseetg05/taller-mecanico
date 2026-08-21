@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
 import { ConfirmDialog } from 'primereact/confirmdialog';
+import { Timeline } from 'primereact/timeline';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Divider } from 'primereact/divider';
@@ -17,7 +18,7 @@ import { MultiSelect } from 'primereact/multiselect';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
-import { Diagnostico, DiagnosticoNuevo, OpcionDeCita, Recepcion } from '@/types';
+import { CambiosDeDiagnostico, Diagnostico, DiagnosticoNuevo, EventoDeDiagnostico, OpcionDeCita, Recepcion } from '@/types';
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
@@ -31,9 +32,15 @@ import {
     MENSAJE_CARGA_FALLIDA,
     MENSAJE_NO_SE_PUDO_LEER,
     MENSAJE_SIN_COINCIDENCIAS,
+    MENSAJE_ACTUALIZACION_FALLIDA,
+    MENSAJE_ESTADO_ACTUALIZADO,
+    MENSAJE_ESTADO_FALLIDO,
     MENSAJE_SIN_DIAGNOSTICOS,
+    SIN_HISTORIAL,
     SIN_REPUESTOS,
     SIN_SERVICIOS,
+    esEditable,
+    transicionesDe,
     costoEstimadoSugerido,
     severidadDeEstado
 } from '../../../data/diagnosticos';
@@ -86,10 +93,24 @@ const DiagnosticosPage = () => {
     const [guardando, setGuardando] = useState(false);
 
     const [detalleDe, setDetalleDe] = useState<Diagnostico | null>(null);
+    /**
+     * #56. El diagnóstico en edición, o `null` cuando el diálogo es un alta. Sólo se puede editar en
+     * `'Pendiente'` o `'En revisión'` — la regla la impone el servidor y esto sólo decide el botón.
+     */
+    const [editando, setEditando] = useState<Diagnostico | null>(null);
+    /** #56, criterio 4: el «quién y cuándo», leído de la bitácora. */
+    const [historial, setHistorial] = useState<EventoDeDiagnostico[]>([]);
+    const [cargandoHistorial, setCargandoHistorial] = useState(false);
+    const [cambiandoEstado, setCambiandoEstado] = useState(false);
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('diagnosticos');
     const soloLectura = !permisos.tiene('diagnosticos/registrar');
+    /**
+     * `diagnosticos/modificar` **no existía en el catálogo**: la agregó el #55 (§2.d) justamente para
+     * que el #56 la tuviera. Es la que habilita la edición y el cambio de estado.
+     */
+    const puedeModificar = permisos.tiene('diagnosticos/modificar');
 
     const mostrarError = (error: unknown, respaldo = MENSAJE_ERROR_INESPERADO) => {
         toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error, respaldo), life: 5000 });
@@ -184,6 +205,7 @@ const DiagnosticosPage = () => {
     /* --- diálogo --- */
 
     const abrirNuevo = () => {
+        setEditando(null);
         setRecepcionId(null);
         setEmpleadoResponsableId(null);
         setProblemasEncontrados('');
@@ -200,8 +222,31 @@ const DiagnosticosPage = () => {
         setDialogoVisible(true);
     };
 
+    /**
+     * #56, criterio 1: precarga todo para editar. La recepción **no se puede cambiar** —un
+     * diagnóstico pertenece a la recepción que lo originó— así que el campo queda deshabilitado.
+     */
+    const abrirEdicion = (diagnostico: Diagnostico) => {
+        setEditando(diagnostico);
+        setRecepcionId(diagnostico.recepcionId);
+        setEmpleadoResponsableId(diagnostico.empleadoResponsableId);
+        setProblemasEncontrados(diagnostico.problemasEncontrados ?? '');
+        setPruebasRealizadas(diagnostico.pruebasRealizadas ?? '');
+        setPosiblesCausas(diagnostico.posiblesCausas ?? '');
+        setRecomendaciones(diagnostico.recomendaciones ?? '');
+        setManoObraEstimadaHoras(diagnostico.manoObraEstimadaHoras);
+        setTiempoEstimadoReparacion(diagnostico.tiempoEstimadoReparacion ?? '');
+        setCostoEstimado(diagnostico.costoEstimado);
+        setServiciosElegidos(diagnostico.servicios.map((servicio) => servicio.id));
+        setRepuestosElegidos(diagnostico.repuestos.map((repuesto) => ({ productoId: repuesto.id, cantidad: repuesto.cantidad })));
+        setMecanicosElegidos(diagnostico.mecanicos.filter((mecanico) => mecanico.id !== diagnostico.empleadoResponsableId).map((mecanico) => mecanico.id));
+        setErrores({});
+        setDialogoVisible(true);
+    };
+
     const cerrarDialogo = () => {
         setDialogoVisible(false);
+        setEditando(null);
         setErrores({});
     };
 
@@ -255,17 +300,103 @@ const DiagnosticosPage = () => {
                 mecanicos: mecanicosElegidos.filter((id) => id !== empleadoResponsableId).map((empleadoId) => ({ empleadoId }))
             };
 
+            if (editando) {
+                /*
+                 * Las tres listas **se mandan completas**: la API las reemplaza enteras y `[]` las
+                 * vacía. Mandarlas siempre es lo correcto acá porque el formulario tiene el estado
+                 * completo — lo que no se puede es mandarlas a medias.
+                 *
+                 * Sin `recepcionId`: un diagnóstico pertenece a la recepción que lo originó.
+                 */
+                const { recepcionId: _sinRecepcion, ...resto } = datos;
+                const cambios: CambiosDeDiagnostico = {
+                    ...resto,
+                    problemasEncontrados: datos.problemasEncontrados,
+                    pruebasRealizadas: pruebasRealizadas.trim(),
+                    posiblesCausas: posiblesCausas.trim(),
+                    recomendaciones: recomendaciones.trim(),
+                    tiempoEstimadoReparacion: tiempoEstimadoReparacion.trim(),
+                    manoObraEstimadaHoras: manoObraEstimadaHoras ?? undefined,
+                    costoEstimado: (costoEstimado ?? (sugerido > 0 ? sugerido : null)) ?? undefined,
+                    servicios: datos.servicios,
+                    repuestos: datos.repuestos,
+                    mecanicos: datos.mecanicos
+                };
+
+                const actualizado = await diagnosticosService.actualizar(editando.id, cambios);
+                setDiagnosticos((previos) => previos.map((item) => (item.id === actualizado.id ? actualizado : item)));
+
+                toast.current?.show({ severity: 'success', summary: 'Diagnóstico actualizado', detail: `Recepción ${actualizado.codigoRecepcion}`, life: 3000 });
+                cerrarDialogo();
+                return;
+            }
+
             const creado = await diagnosticosService.crear(datos);
             setDiagnosticos((previos) => [creado, ...previos]);
 
             toast.current?.show({ severity: 'success', summary: MENSAJE_ALTA_EXITOSA, detail: `Recepción ${creado.codigoRecepcion}`, life: 3000 });
             cerrarDialogo();
-            setDetalleDe(creado);
+            abrirDetalle(creado);
         } catch (error) {
-            mostrarError(error, MENSAJE_ALTA_FALLIDA);
+            // Criterio 5 del #56 contra el del #55: **son dos literales**, elegidos según si se edita.
+            mostrarError(error, editando ? MENSAJE_ACTUALIZACION_FALLIDA : MENSAJE_ALTA_FALLIDA);
         } finally {
             setGuardando(false);
         }
+    };
+
+    /* --- #56: el cambio de estado y el historial --- */
+
+    /**
+     * Criterio 4. Devuelve la fila actualizada, así que el cambio se refleja **sin recargar**; y el
+     * historial se relee, porque acaba de tener un evento nuevo.
+     */
+    const cambiarEstado = async (diagnostico: Diagnostico, nombreDelEstado: string) => {
+        const estado = CATALOGOS_DE_DIAGNOSTICOS.estados.find((item) => item.nombre === nombreDelEstado);
+
+        if (!estado) {
+            return;
+        }
+
+        setCambiandoEstado(true);
+
+        try {
+            const actualizado = await diagnosticosService.cambiarEstado(diagnostico.id, estado.id);
+            setDiagnosticos((previos) => previos.map((item) => (item.id === actualizado.id ? actualizado : item)));
+            setDetalleDe((previo) => (previo && previo.id === actualizado.id ? actualizado : previo));
+
+            toast.current?.show({ severity: 'success', summary: MENSAJE_ESTADO_ACTUALIZADO, detail: actualizado.estado ?? '', life: 3000 });
+
+            await cargarHistorial(actualizado.id);
+        } catch (error) {
+            /*
+             * El rechazo de la transición y el «no se puede modificar un diagnóstico aprobado o
+             * rechazado» llegan como 409 con su literal, así que se muestran tal cual.
+             */
+            mostrarError(error, MENSAJE_ESTADO_FALLIDO);
+        } finally {
+            setCambiandoEstado(false);
+        }
+    };
+
+    const cargarHistorial = async (id: number) => {
+        setCargandoHistorial(true);
+
+        try {
+            setHistorial(await diagnosticosService.listarHistorial(id));
+        } catch {
+            // El historial es información de apoyo: si falla, el detalle sigue siendo útil.
+            setHistorial([]);
+        } finally {
+            setCargandoHistorial(false);
+        }
+    };
+
+    /** Abre el detalle y trae su historial. */
+    const abrirDetalle = (diagnostico: Diagnostico) => {
+        setDetalleDe(diagnostico);
+        setHistorial([]);
+        cargarHistorial(diagnostico.id);
     };
 
     /* --- los dos sub-formularios de líneas --- */
@@ -343,7 +474,7 @@ const DiagnosticosPage = () => {
                         emptyMessage={mensajeDeGrillaVacia}
                         responsiveLayout="scroll"
                         selectionMode="single"
-                        onSelectionChange={(e) => setDetalleDe(e.value as Diagnostico)}
+                        onSelectionChange={(e) => abrirDetalle(e.value as Diagnostico)}
                     >
                         <Column field="fechaHora" header="Fecha" sortable style={{ width: '13rem' }} body={(d: Diagnostico) => enFechaHora(d.fechaHora)} />
                         <Column field="codigoRecepcion" header="Recepción" sortable style={{ width: '11rem' }} />
@@ -372,11 +503,11 @@ const DiagnosticosPage = () => {
                     <Dialog
                         visible={dialogoVisible}
                         onHide={cerrarDialogo}
-                        header="Nuevo diagnóstico"
+                        header={editando ? 'Editar diagnóstico' : 'Nuevo diagnóstico'}
                         footer={
                             <div className="flex justify-content-end gap-2">
                                 <Button label="Cancelar" severity="secondary" outlined onClick={cerrarDialogo} disabled={guardando} />
-                                <Button label="Registrar" icon="pi pi-check" onClick={guardar} loading={guardando} />
+                                <Button label={editando ? 'Actualizar' : 'Registrar'} icon="pi pi-check" onClick={guardar} loading={guardando} />
                             </div>
                         }
                         modal
@@ -400,6 +531,7 @@ const DiagnosticosPage = () => {
                                     optionValue="id"
                                     filter
                                     placeholder={recepciones.length === 0 ? 'Sin recepciones registradas' : 'Seleccione'}
+                                    disabled={Boolean(editando)}
                                     onChange={(e) => setRecepcionId(e.value as number)}
                                     itemTemplate={(recepcion: Recepcion) => (
                                         <span>
@@ -413,6 +545,7 @@ const DiagnosticosPage = () => {
                                     className={classNames('w-full', { 'p-invalid': errores.recepcionId })}
                                 />
                                 {error('recepcionId')}
+                                {editando && <small className="text-500">Un diagnóstico pertenece a la recepción que lo originó.</small>}
                             </div>
 
                             <div className="field col-12 md:col-5">
@@ -624,8 +757,10 @@ const DiagnosticosPage = () => {
                             <div className="field col-12">
                                 <label className="block">Estado</label>
                                 <div className="flex align-items-center gap-2">
-                                    <Tag value={ESTADO_INICIAL} severity={severidadDeEstado(ESTADO_INICIAL)} />
-                                    <small className="text-500">Todo diagnóstico nuevo se registra en este estado.</small>
+                                    <Tag value={editando?.estado ?? ESTADO_INICIAL} severity={severidadDeEstado(editando?.estado ?? ESTADO_INICIAL)} />
+                                    <small className="text-500">
+                                        {editando ? 'Se cambia desde el detalle.' : 'Todo diagnóstico nuevo se registra en este estado.'}
+                                    </small>
                                 </div>
                             </div>
                         </div>
@@ -744,6 +879,100 @@ const DiagnosticosPage = () => {
                                 </div>
 
                                 <Message severity="info" className="w-full" text={AVISO_PRECIOS_VIGENTES} />
+
+                                <Divider className="my-1" />
+
+                                {/* --- #56: las acciones y el historial --- */}
+                                <div>
+                                    <span className="text-500 text-sm block mb-2">Acciones</span>
+
+                                    {!puedeModificar && <small className="text-500">No tiene permiso para modificar diagnósticos.</small>}
+
+                                    {puedeModificar && (
+                                        <div className="flex flex-wrap gap-2">
+                                            {/*
+                                              * Criterio 1: editar sólo en `'Pendiente'` o `'En
+                                              * revisión'`. La regla la impone el servidor —409 con el
+                                              * literal del criterio 2— y esto sólo evita ofrecer una
+                                              * acción que va a fallar.
+                                              */}
+                                            {esEditable(detalleDe.estado) && (
+                                                <Button
+                                                    label="Editar"
+                                                    icon="pi pi-pencil"
+                                                    size="small"
+                                                    outlined
+                                                    onClick={() => {
+                                                        const diagnostico = detalleDe;
+                                                        setDetalleDe(null);
+                                                        abrirEdicion(diagnostico);
+                                                    }}
+                                                />
+                                            )}
+
+                                            {/*
+                                              * Criterio 3: sólo los tres estados de este tiquete.
+                                              * `'Aprobado'` y `'Rechazado por el cliente'` no están —
+                                              * la aprobación es el #57 y el rechazo el #58, cada uno
+                                              * con su proceso y su permiso.
+                                              */}
+                                            {transicionesDe(detalleDe.estado).map((nombre) => (
+                                                <Button
+                                                    key={nombre}
+                                                    label={nombre}
+                                                    size="small"
+                                                    text
+                                                    severity="secondary"
+                                                    loading={cambiandoEstado}
+                                                    onClick={() => cambiarEstado(detalleDe, nombre)}
+                                                />
+                                            ))}
+
+                                            {transicionesDe(detalleDe.estado).length === 0 && !esEditable(detalleDe.estado) && (
+                                                <small className="text-500">Este diagnóstico ya está resuelto y no admite más cambios.</small>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/*
+                                  * Criterio 4: el «quién y cuándo». **Sale de `Bitacoras`**, porque
+                                  * `Diagnosticos` no tiene esas columnas —`Cotizacion` sí las tiene,
+                                  * así que el esquema lo previó para una y no para la otra—. Si el
+                                  * histórico no se mostrara acá, el criterio se cumpliría «en algún
+                                  * lugar del sistema» y no donde el usuario mira.
+                                  */}
+                                <div>
+                                    <span className="text-500 text-sm block mb-2">Historial de cambios</span>
+
+                                    {cargandoHistorial && <small className="text-500">Cargando el historial...</small>}
+
+                                    {!cargandoHistorial && historial.length === 0 && <small className="text-500">{SIN_HISTORIAL}</small>}
+
+                                    {!cargandoHistorial && historial.length > 0 && (
+                                        <Timeline
+                                            value={historial}
+                                            /*
+                                             * `Timeline` reserva la mitad del ancho para el contenido
+                                             * «opuesto» aunque no se use, así que el historial salía
+                                             * empujado a la derecha con media columna en blanco. La
+                                             * clase anula ese hueco (ver `styles/layout/_content.scss`);
+                                             * `opposite` vacío no alcanza, el hueco lo hace el `flex`.
+                                             */
+                                            align="left"
+                                            className="historial-de-estados"
+                                            content={(evento: EventoDeDiagnostico) => (
+                                                <div className="mb-3">
+                                                    <span className="block font-medium">{evento.accion}</span>
+                                                    <small className="text-500 block">
+                                                        {evento.usuarioNombre ?? '—'} · {enFechaHora(evento.fecha)}
+                                                    </small>
+                                                    {evento.descripcion && <small className="block">{evento.descripcion}</small>}
+                                                </div>
+                                            )}
+                                        />
+                                    )}
+                                </div>
                             </div>
                         )}
                     </Dialog>

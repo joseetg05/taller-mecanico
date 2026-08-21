@@ -1,4 +1,4 @@
-import { Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -331,6 +331,28 @@ export interface DiagnosticosService {
      * teniendo uno.
      */
     crear(datos: DiagnosticoNuevo): Promise<Diagnostico>;
+
+    /* --- #56 --- */
+
+    /**
+     * Los datos del diagnóstico. **No** el estado.
+     *
+     * Sólo se puede en `'Pendiente'` o `'En revisión'`: la API rechaza con 409 y el literal del
+     * criterio 2 si el diagnóstico ya está aprobado o rechazado. **Es la primera edición del
+     * proyecto que se rechaza por la situación del registro y no por sus datos.**
+     */
+    actualizar(id: number, cambios: CambiosDeDiagnostico): Promise<Diagnostico>;
+    /**
+     * El estado. **Sólo entre `Pendiente`, `En revisión` y `Finalizado`**: la aprobación (#57) y el
+     * rechazo (#58) tienen su propio proceso, y el intento por acá se rechaza con un mensaje que dice
+     * por dónde van.
+     */
+    cambiarEstado(id: number, estadoDiagnosticoId: number): Promise<Diagnostico>;
+    /**
+     * El «quién y cuándo» del criterio 4, leído de `Bitacoras` — `Diagnosticos` no tiene esas
+     * columnas.
+     */
+    listarHistorial(id: number): Promise<EventoDeDiagnostico[]>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */

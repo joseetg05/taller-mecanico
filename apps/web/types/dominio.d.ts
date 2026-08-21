@@ -799,3 +799,41 @@ export interface FiltrosDeDiagnosticos {
     desde?: string;
     hasta?: string;
 }
+
+/**
+ * Lo que acepta el PATCH general de un diagnóstico (#56). **Sin `estadoDiagnosticoId`**: el estado
+ * tiene su propio método, que es el que valida la máquina de estados.
+ *
+ * **Las tres listas son `undefined` o completas**, no incrementales: mandarlas reemplaza la lista
+ * entera y `[]` la vacía. Ausentes las dejan como están — sin esa distinción no habría forma de
+ * quitar el último repuesto.
+ */
+export interface CambiosDeDiagnostico {
+    empleadoResponsableId?: number;
+    problemasEncontrados?: string;
+    pruebasRealizadas?: string;
+    posiblesCausas?: string;
+    recomendaciones?: string;
+    manoObraEstimadaHoras?: number;
+    tiempoEstimadoReparacion?: string;
+    costoEstimado?: number;
+    servicios?: { servicioId: number }[];
+    repuestos?: { productoId: number; cantidad: number }[];
+    mecanicos?: { empleadoId: number }[];
+}
+
+/**
+ * Un evento del historial de un diagnóstico (#56, criterio 4).
+ *
+ * **Sale de `Bitacoras`, no de `Diagnosticos`**: la tabla no tiene columnas de «quién cambió el
+ * estado» ni «cuándo». `Cotizacion` sí las tiene, así que el esquema lo previó para una y no para la
+ * otra.
+ */
+export interface EventoDeDiagnostico {
+    id: number;
+    fecha: string | null;
+    accion: string | null;
+    descripcion: string | null;
+    usuarioId: number;
+    usuarioNombre: string | null;
+}
