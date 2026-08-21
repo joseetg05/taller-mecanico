@@ -1,4 +1,9 @@
-import { OmitType, PartialType } from '@nestjs/mapped-types';
+/*
+ * `OmitType` y `PartialType` de **@nestjs/swagger**: hacen lo mismo que los de
+ * `@nestjs/mapped-types` con los validadores **y además heredan la documentación** del DTO de
+ * alta. Con los otros, este DTO aparecía en la página de la API como un objeto sin campos.
+ */
+import { OmitType, PartialType } from '@nestjs/swagger';
 import { CrearRolDto } from './crear-rol.dto';
 
 /**
