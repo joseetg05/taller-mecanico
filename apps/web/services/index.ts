@@ -1,7 +1,8 @@
-import { BodegasService, OrdenesService, CotizacionesService, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
+import { BodegasService, MovimientosService, OrdenesService, CotizacionesService, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
 import { cotizacionesApi } from './api/cotizacionesApi';
 import { ordenesApi } from './api/ordenesApi';
 import { bodegasApi } from './api/bodegasApi';
+import { movimientosApi } from './api/movimientosApi';
 import { catalogosVehiculosApi } from './api/catalogosVehiculosApi';
 import { citasApi } from './api/citasApi';
 import { diagnosticosApi } from './api/diagnosticosApi';
@@ -15,6 +16,7 @@ import { vehiculosApi } from './api/vehiculosApi';
 import { cotizacionesLocal } from './local/cotizacionesLocal';
 import { ordenesLocal } from './local/ordenesLocal';
 import { bodegasLocal } from './local/bodegasLocal';
+import { movimientosLocal } from './local/movimientosLocal';
 import { catalogosVehiculosLocal } from './local/catalogosVehiculosLocal';
 import { citasLocal } from './local/citasLocal';
 import { diagnosticosLocal } from './local/diagnosticosLocal';
@@ -50,6 +52,9 @@ export const ordenesService: OrdenesService = usaApi ? ordenesApi : ordenesLocal
 
 /** Inventario — bodegas (#86). Sin borrado: las bodegas se desactivan. */
 export const bodegasService: BodegasService = usaApi ? bodegasApi : bodegasLocal;
+
+/** Movimientos de inventario (#87). **El único camino a las existencias.** */
+export const movimientosService: MovimientosService = usaApi ? movimientosApi : movimientosLocal;
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';

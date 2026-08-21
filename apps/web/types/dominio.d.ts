@@ -81,6 +81,74 @@ export interface CambiosDeBodega {
     ubicacion?: string | null;
 }
 
+/** Un tipo de movimiento de inventario (#87). **El id es el signo** (§2.a): sale del servidor. */
+export interface TipoDeMovimiento {
+    tipoMovimientoId: number;
+    nombre: string;
+    /** `+1` entrada, `-1` salida, `0` el traslado —que son dos movimientos y va por el #89—. */
+    signo: number;
+    disponibleEnAltaGeneral: boolean;
+}
+
+/** Un movimiento registrado (#87, criterio 1: los once datos). */
+export interface MovimientoDeInventario {
+    id: number;
+    productoId: number;
+    producto: string;
+    codigoProducto: string;
+    bodegaId: number;
+    bodega: string;
+    tipoMovimientoId: number;
+    tipoMovimiento: string;
+    signo: number;
+    cantidad: number | null;
+    fechaHora: string | null;
+    usuarioId: number;
+    usuario: string | null;
+    documentoReferencia: string | null;
+    /** Siempre llenas: son la trazabilidad por la que existe la tabla. */
+    existenciaAnterior: number | null;
+    existenciaPosterior: number | null;
+    observaciones: string | null;
+}
+
+/** La existencia de un producto en una bodega (#87, criterio 5). Incluye los pares **sin fila**. */
+export interface ExistenciaDeProducto {
+    productoId: number;
+    producto: string;
+    codigoProducto: string;
+    existenciaMinima: number | null;
+    bodegaId: number;
+    bodega: string;
+    existenciaActual: number;
+    bajoMinimo: boolean;
+}
+
+/**
+ * Lo que la pantalla manda para registrar un movimiento (#87).
+ *
+ * **Sin marca de «permitir negativo»**: la autorización del criterio 4 la resuelve el servidor con los
+ * permisos de la sesión. Una bandera que manda el cliente no autoriza nada.
+ */
+export interface MovimientoNuevo {
+    productoId: number;
+    bodegaId: number;
+    tipoMovimientoId: number;
+    /** **Siempre positiva**: el signo lo pone el tipo (§2.e). */
+    cantidad: number;
+    documentoReferencia?: string;
+    observaciones?: string;
+}
+
+export interface FiltrosDeMovimientos {
+    productoId?: number;
+    bodegaId?: number;
+    tipoMovimientoId?: number;
+    /** Días del taller (`2026-08-20`): la API traduce el borde a UTC. */
+    desde?: string;
+    hasta?: string;
+}
+
 export interface Empleado {
     id: number;
     identificacion: string;

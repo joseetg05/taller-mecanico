@@ -1,7 +1,8 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { Request } from 'express';
 import { InventarioService } from './inventario.service';
 import { ActualizarBodegaDto, CambiarEstadoBodegaDto, CrearBodegaDto } from './dto/bodega.dto';
+import { RegistrarMovimientoDto } from './dto/movimiento.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -17,30 +18,92 @@ import { direccionIpDe } from '../../common/direccion-ip';
  * catálogos —los desactiva— y borrar una bodega con movimientos rompería la trazabilidad que el #87
  * existe para dar. La lista devuelve `tieneMovimientos` para que la pantalla lo explique.
  */
-@Controller('inventario/bodegas')
+@Controller('inventario')
 export class InventarioController {
     constructor(private readonly inventarioService: InventarioService) {}
 
     @RequierePermiso('inventario/consultar')
-    @Get()
+    @Get('bodegas')
     listar() {
         return this.inventarioService.listarBodegas();
     }
 
+    /**
+     * Los nueve tipos (#87, criterio 2). **Antes de `bodegas/:id`** no hace falta —son rutas distintas—
+     * pero sí antes de cualquier `:id` suelto: por eso el controlador no tiene ninguno.
+     */
     @RequierePermiso('inventario/consultar')
-    @Get(':id')
+    @Get('tipos-movimiento')
+    listarTiposDeMovimiento() {
+        return this.inventarioService.listarTiposDeMovimiento();
+    }
+
+    /**
+     * Los movimientos con sus filtros (#87).
+     *
+     * `desde` y `hasta` son **días del taller**, no instantes: el procedimiento traduce el borde a UTC.
+     * Mandar un instante local los correría seis horas — el defecto que el #64 pagó.
+     */
+    @RequierePermiso('inventario/consultar')
+    @Get('movimientos')
+    listarMovimientos(
+        @Query('productoId') productoId?: string,
+        @Query('bodegaId') bodegaId?: string,
+        @Query('tipoMovimientoId') tipoMovimientoId?: string,
+        @Query('desde') desde?: string,
+        @Query('hasta') hasta?: string
+    ) {
+        return this.inventarioService.listarMovimientos({
+            productoId: productoId ? Number(productoId) : undefined,
+            bodegaId: bodegaId ? Number(bodegaId) : undefined,
+            tipoMovimientoId: tipoMovimientoId ? Number(tipoMovimientoId) : undefined,
+            desde,
+            hasta
+        });
+    }
+
+    /**
+     * La existencia por producto y bodega (#87, criterio 5).
+     *
+     * Es lo que el diálogo de alta muestra **antes** de confirmar, y lo que hay que poder ver después.
+     * Incluye los pares sin fila —existencia `0`— porque el producto que nunca estuvo en esa bodega es
+     * justo el que hay que poder elegir para una entrada (§2.b).
+     */
+    @RequierePermiso('inventario/consultar')
+    @Get('existencias')
+    listarExistencias(@Query('productoId') productoId?: string, @Query('bodegaId') bodegaId?: string) {
+        return this.inventarioService.listarExistencias(productoId ? Number(productoId) : undefined, bodegaId ? Number(bodegaId) : undefined);
+    }
+
+    /**
+     * Registro de un movimiento (#87, criterios 1, 3 y 4).
+     *
+     * Pide `inventario/ajustar` —la clave de escritura del módulo, que ya existía— y **la autorización
+     * del negativo la resuelve el servicio con los permisos de la sesión**: una bandera del cuerpo no
+     * autoriza nada.
+     *
+     * El **traslado se rechaza** acá: toca dos bodegas y son dos movimientos (#89).
+     */
+    @RequierePermiso('inventario/ajustar')
+    @Post('movimientos')
+    registrarMovimiento(@Body() datos: RegistrarMovimientoDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.inventarioService.registrarMovimiento(datos, actual, direccionIpDe(peticion));
+    }
+
+    @RequierePermiso('inventario/consultar')
+    @Get('bodegas/:id')
     obtener(@Param('id', ParseIntPipe) id: number) {
         return this.inventarioService.obtenerBodega(id);
     }
 
     @RequierePermiso('inventario/bodegas')
-    @Post()
+    @Post('bodegas')
     crear(@Body() datos: CrearBodegaDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.inventarioService.crearBodega(datos, actual.usuarioId, direccionIpDe(peticion));
     }
 
     @RequierePermiso('inventario/bodegas')
-    @Patch(':id')
+    @Patch('bodegas/:id')
     actualizar(
         @Param('id', ParseIntPipe) id: number,
         @Body() cambios: ActualizarBodegaDto,
@@ -56,7 +119,7 @@ export class InventarioController {
      * general no declara el campo, así que mandarlo ahí responde 400.
      */
     @RequierePermiso('inventario/bodegas')
-    @Patch(':id/estado')
+    @Patch('bodegas/:id/estado')
     cambiarEstado(
         @Param('id', ParseIntPipe) id: number,
         @Body() datos: CambiarEstadoBodegaDto,
