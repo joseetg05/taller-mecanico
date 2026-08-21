@@ -1,17 +1,25 @@
-import { OrdenDeTrabajo, OrdenDeTrabajoNueva } from '@/types';
+import { MecanicoDeOrden, OrdenDeTrabajo, OrdenDeTrabajoNueva } from '@/types';
 import { ErrorDeNegocio, OrdenesService } from '../contratos';
-import { demora } from './almacen';
+import { demora, leerEmpleados } from './almacen';
 import { almacenDeCotizaciones } from './cotizacionesLocal';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
 import {
     ESTADOS_DE_ORDEN,
+    ESTADO_ACTIVIDAD_RETIRADO,
     ESTADO_INICIAL,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_COTIZACION_REQUERIDA_POR_ESQUEMA,
+    MENSAJE_EMPLEADO_INACTIVO,
+    CONFIRMAR_RETIRO_CON_ACTIVIDAD,
+    MENSAJE_MECANICO_NO_ASIGNADO,
     MENSAJE_ORDEN_INEXISTENTE,
+    MENSAJE_ORDEN_NO_ASIGNABLE,
     MENSAJE_PRIORIDAD_INVALIDA,
     PRIORIDADES,
-    siguienteCodigo
+    esAsignacionVigente,
+    sePuedenCambiarAsignaciones,
+    siguienteCodigo,
+    tieneActividad
 } from '../../data/ordenes';
 
 /**
@@ -140,6 +148,8 @@ export const ordenesLocal: OrdenesService = {
                 cantidad: linea.cantidad,
                 precioUnitario: linea.precioUnitario
             })),
+            /* #67: una orden nace sin mecánicos; se asignan después, desde el detalle. */
+            mecanicos: [],
             /* Criterio 4: el primer registro del historial, que acá **sí** tiene tabla propia. */
             historial: [
                 {
@@ -157,6 +167,129 @@ export const ordenesLocal: OrdenesService = {
         ordenes = [...ordenes, nueva];
 
         return demora(nueva);
+    },
+
+    /**
+     * El desplegable del criterio 1 del #67.
+     *
+     * **Más pobre que la API y a propósito**: `Empleado` en el front no tiene `especialidad`, así que
+     * el mock no puede reproducir el filtro «activo y con especialidad» que usa la base. Filtra por
+     * `puesto === 'Mecánico'`, que sobre la semilla del mock es **más estricto** —deja fuera al
+     * Administrador— y nunca más permisivo, que es la regla del mock (§6.2 de la guía).
+     */
+    async listarMecanicosAsignables(ordenTrabajoId?: number) {
+        const asignados = new Set(
+            (ordenes.find((item) => item.id === ordenTrabajoId)?.mecanicos ?? []).filter((item) => esAsignacionVigente(item.estadoActividad)).map((item) => item.empleadoId)
+        );
+
+        return demora(
+            leerEmpleados()
+                .filter((empleado) => empleado.activo && (empleado.puesto ?? '').toLowerCase() === 'mecánico')
+                .map((empleado) => ({
+                    empleadoId: empleado.id,
+                    nombre: empleado.nombre,
+                    puesto: empleado.puesto ?? null,
+                    especialidad: null,
+                    asignado: asignados.has(empleado.id)
+                }))
+        );
+    },
+
+    /**
+     * Asignación (#67, criterios 1, 2 y 4). **Aditiva y sin duplicar**, como
+     * `sp_EmpleadosXOrdenTrabajo_Asignar`: un empleado inactivo rechaza toda la petición, y una
+     * asignación retirada se **reactiva** en vez de agregar una segunda fila del mismo mecánico.
+     */
+    async asignarMecanicos(id: number, empleadoIds: number[]) {
+        const orden = ordenes.find((item) => item.id === id);
+
+        if (!orden) {
+            throw new ErrorDeNegocio(MENSAJE_ORDEN_INEXISTENTE);
+        }
+
+        if (!sePuedenCambiarAsignaciones(orden.estado)) {
+            throw new ErrorDeNegocio(MENSAJE_ORDEN_NO_ASIGNABLE);
+        }
+
+        const empleados = leerEmpleados();
+        const pedidos = Array.from(new Set(empleadoIds));
+
+        if (pedidos.some((empleadoId) => !empleados.some((empleado) => empleado.id === empleadoId && empleado.activo))) {
+            throw new ErrorDeNegocio(MENSAJE_EMPLEADO_INACTIVO);
+        }
+
+        let siguienteId = orden.mecanicos.reduce((maximo, item) => Math.max(maximo, item.id), 0);
+
+        const mecanicos: MecanicoDeOrden[] = orden.mecanicos.map((item) =>
+            pedidos.includes(item.empleadoId) && !esAsignacionVigente(item.estadoActividad) ? { ...item, estadoActividad: null } : item
+        );
+
+        for (const empleadoId of pedidos) {
+            if (mecanicos.some((item) => item.empleadoId === empleadoId)) {
+                continue;
+            }
+
+            siguienteId += 1;
+
+            mecanicos.push({
+                id: siguienteId,
+                empleadoId,
+                nombre: empleados.find((empleado) => empleado.id === empleadoId)?.nombre ?? '',
+                especialidad: null,
+                actividad: null,
+                fechaInicio: null,
+                fechaFin: null,
+                horasTrabajadas: null,
+                costoHora: null,
+                estadoActividad: null,
+                observaciones: null
+            });
+        }
+
+        const actualizada: OrdenDeTrabajo = { ...orden, mecanicos };
+        ordenes = ordenes.map((item) => (item.id === id ? actualizada : item));
+
+        return demora(actualizada);
+    },
+
+    /**
+     * Retiro (#67, criterios 3 y 4). La confirmación **es un parámetro**, no una decisión de la
+     * pantalla: sin ella, una asignación con actividad se rechaza con el literal del criterio.
+     *
+     * Y con ella **no borra**: marca `'Retirado'`, porque las horas y su costo son plata que el #69
+     * suma al total de la orden (§2.c).
+     */
+    async quitarMecanico(id: number, empleadoId: number, confirmado = false) {
+        const orden = ordenes.find((item) => item.id === id);
+
+        if (!orden) {
+            throw new ErrorDeNegocio(MENSAJE_ORDEN_INEXISTENTE);
+        }
+
+        if (!sePuedenCambiarAsignaciones(orden.estado)) {
+            throw new ErrorDeNegocio(MENSAJE_ORDEN_NO_ASIGNABLE);
+        }
+
+        const asignacion = orden.mecanicos.find((item) => item.empleadoId === empleadoId && esAsignacionVigente(item.estadoActividad));
+
+        if (!asignacion) {
+            throw new ErrorDeNegocio(MENSAJE_MECANICO_NO_ASIGNADO);
+        }
+
+        const conActividad = tieneActividad(asignacion);
+
+        if (conActividad && !confirmado) {
+            throw new ErrorDeNegocio(CONFIRMAR_RETIRO_CON_ACTIVIDAD);
+        }
+
+        const mecanicos = conActividad
+            ? orden.mecanicos.map((item) => (item.id === asignacion.id ? { ...item, estadoActividad: ESTADO_ACTIVIDAD_RETIRADO } : item))
+            : orden.mecanicos.filter((item) => item.id !== asignacion.id);
+
+        const actualizada: OrdenDeTrabajo = { ...orden, mecanicos };
+        ordenes = ordenes.map((item) => (item.id === id ? actualizada : item));
+
+        return demora(actualizada);
     }
 };
 

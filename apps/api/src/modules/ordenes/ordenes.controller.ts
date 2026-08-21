@@ -1,12 +1,13 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { Request } from 'express';
 import { OrdenesService } from './ordenes.service';
 import { CrearOrdenDto } from './dto/crear-orden.dto';
+import { AsignarMecanicosDto } from './dto/asignar-mecanicos.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
 import { ApiOperation, ApiTags, ApiQuery } from '@nestjs/swagger';
-import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
+import { ApiErrorDeConflicto, ApiErrorDeValidacion, ApiErrorNoEncontrado, ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
 /**
  * Órdenes de trabajo (#65).
@@ -52,6 +53,25 @@ export class OrdenesController {
         });
     }
 
+    /**
+     * El desplegable del criterio 1 del #67.
+     *
+     * **`catalogos/mecanicos` y no `mecanicos`**: una ruta de un solo segmento competiría con
+     * `GET /ordenes/:id` y `ParseIntPipe` rebotaría con un 400 según el orden de declaración. El
+     * prefijo la saca del camino para siempre.
+     */
+    @RequierePermiso('ordenes/consultar')
+    @ApiOperation({
+        summary: 'Listar los mecánicos asignables',
+        description:
+            'Empleados activos con especialidad — **el mismo filtro que usa la agenda de citas (#49)**, porque «mecánico» no es un dato del esquema sino una convención. `asignado` marca los que ya están en la orden que se pase en `ordenTrabajoId`.'
+    })
+    @ApiQuery({ name: 'ordenTrabajoId', required: false, type: String })
+    @Get('catalogos/mecanicos')
+    listarMecanicos(@Query('ordenTrabajoId') ordenTrabajoId?: string) {
+        return this.ordenesService.listarMecanicos(ordenTrabajoId ? Number(ordenTrabajoId) : undefined);
+    }
+
     @RequierePermiso('ordenes/consultar')
     @ApiOperation({ summary: 'Obtener una orden de trabajo', description: 'Con el trabajo autorizado y la línea de tiempo de sus cambios de estado.' })
     @Get(':id')
@@ -70,5 +90,65 @@ export class OrdenesController {
     @Post()
     crear(@Body() datos: CrearOrdenDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.ordenesService.crear(datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Asignación de mecánicos (#67, criterios 1, 2, 4 y 5).
+     *
+     * **`PATCH` y aditivo**: la lista agrega mecánicos, no reemplaza la asignación completa. La misma
+     * tabla guarda las horas trabajadas, así que un reemplazo borraría actividad que nadie pidió
+     * borrar — quitar es el `DELETE` de abajo, y tiene su propia confirmación.
+     *
+     * Pide `ordenes/registrar` y no una clave nueva: asignar mecánicos es parte de administrar la
+     * orden, y agregar una clave al catálogo sin asignarla a un rol da 403 hasta al administrador
+     * (§7.2 de la guía).
+     */
+    @RequierePermiso('ordenes/registrar')
+    @ApiOperation({
+        summary: 'Asignar mecánicos a una orden',
+        description:
+            'Aditivo: agrega los empleados que falten y **no duplica** los que ya están. Un solo empleado inactivo rechaza toda la petición, para que la pantalla nunca diga «asignados» sobre gente que no quedó asignada.'
+    })
+    @ApiErrorDeValidacion()
+    @ApiErrorNoEncontrado('La orden de trabajo no existe.')
+    @ApiErrorDeConflicto('El empleado está inactivo, o la orden está finalizada, facturada, entregada o cancelada.')
+    @Patch(':id/mecanicos')
+    asignarMecanicos(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: AsignarMecanicosDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.ordenesService.asignarMecanicos(id, datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Retiro de un mecánico (#67, criterios 3 y 4).
+     *
+     * `?confirmar=true` es **la advertencia del criterio 3 convertida en regla**: sin ella, una
+     * asignación con actividad responde 409 con el literal en vez de tocar la fila. Una advertencia
+     * que sólo vive en la pantalla la evade un `curl`.
+     *
+     * Con la confirmación la fila **no se borra**: se marca `'Retirado'` y conserva las horas, que el
+     * #69 suma al costo de la orden.
+     */
+    @RequierePermiso('ordenes/registrar')
+    @ApiOperation({
+        summary: 'Quitar un mecánico de una orden',
+        description:
+            'Sin actividad registrada, la asignación se borra. Con actividad exige `confirmar=true` y entonces **marca la fila como retirada en vez de borrarla**, para no perder las horas trabajadas ni su costo.'
+    })
+    @ApiQuery({ name: 'confirmar', required: false, type: String, description: 'La confirmación del criterio 3. `true` para continuar cuando el mecánico ya registró actividad.' })
+    @ApiErrorNoEncontrado('La orden no existe, o el mecánico no está asignado a ella.')
+    @ApiErrorDeConflicto('El mecánico ya registró actividad y falta la confirmación, o la orden está en un estado final.')
+    @Delete(':id/mecanicos/:empleadoId')
+    quitarMecanico(
+        @Param('id', ParseIntPipe) id: number,
+        @Param('empleadoId', ParseIntPipe) empleadoId: number,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request,
+        @Query('confirmar') confirmar?: string
+    ) {
+        return this.ordenesService.quitarMecanico(id, empleadoId, confirmar === 'true', actual.usuarioId, direccionIpDe(peticion));
     }
 }

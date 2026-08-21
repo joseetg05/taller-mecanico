@@ -178,6 +178,28 @@ BEGIN
             ORDER BY rxo.RepuestoXOrdenTrabajoID ASC
             FOR JSON PATH
         ), '[]'),
+        /*
+         * Los mecánicos asignados (#67). Van acá y no en un endpoint aparte por lo mismo que las
+         * otras dos listas: el detalle los tiene que mostrar sin una segunda llamada, y el criterio 5
+         * del #67 pide que el cambio se refleje.
+         *
+         * **Incluye las filas retiradas** (`EstadoActividad = 'Retirado'`), con su marca: son las que
+         * ya tenían horas cuando se quitó al mecánico y **el #69 les suma el costo al total de la
+         * orden**. Borrarlas habría perdido plata (§2.c del #67).
+         */
+        Mecanicos = ISNULL((
+            SELECT exo.EmpleadoXOrdenTrabajoID AS id, exo.EmpleadoID AS empleadoId,
+                   em.Nombre AS nombre, em.Especialidad AS especialidad,
+                   exo.ActividadRealizada AS actividad, exo.FechaInicio AS fechaInicio,
+                   exo.FechaFin AS fechaFin, exo.HorasTrabajadas AS horasTrabajadas,
+                   exo.CostoHora AS costoHora, exo.EstadoActividad AS estadoActividad,
+                   exo.Observaciones AS observaciones
+            FROM dbo.EmpleadosXOrdenTrabajo exo
+            INNER JOIN dbo.Empleados em ON em.EmpleadoID = exo.EmpleadoID
+            WHERE exo.OrdenTrabajoID = ot.OrdenTrabajoID
+            ORDER BY exo.EmpleadoXOrdenTrabajoID ASC
+            FOR JSON PATH
+        ), '[]'),
         /* El historial del criterio 4, para que el detalle lo muestre sin una segunda llamada. */
         Historial = ISNULL((
             SELECT h.HistorialEstadoOTID AS id, h.EstadoOrdenTrabajoID AS estadoOrdenId,
@@ -399,6 +421,296 @@ BEGIN
     VALUES
         (@OrdenTrabajoID, @Registrada, @UsuarioID, SYSDATETIME(),
          ISNULL(NULLIF(LTRIM(RTRIM(@ObservacionHistorial)), ''), 'Orden registrada.'));
+
+    COMMIT TRANSACTION;
+
+    EXEC dbo.sp_OrdenesTrabajo_Listar @OrdenTrabajoID = @OrdenTrabajoID;
+END;
+GO
+
+/* ============================================================
+   Mecánicos de la orden — #67
+   ============================================================
+
+   ------------------------------------------------------------
+   TRES COSAS QUE EL ESQUEMA NO DICE Y HUBO QUE DECIDIR
+   ------------------------------------------------------------
+
+   **1. «Mecánico» no es un dato, es una convención** (§2.a del
+   #67). `Empleados.Especialidad` es `varchar(100) NULL` sin CHECK
+   y sin catálogo, así que hoy «es mecánico» significa **«tiene
+   especialidad y está activo»**. Es exactamente el filtro que usa
+   `sp_Citas_ListarCatalogos` (#49), y se reusa tal cual —con su
+   cláusula de respaldo incluida— para que los dos desplegables del
+   sistema no muestren gente distinta.
+
+   Si el negocio quiere especialidades de verdad, es un tiquete
+   propio y toca el DDL.
+
+   **2. `EstadoLaboral` es `bit` y el criterio 2 nombra tres
+   estados** (§2.b). Con dos valores no hay «suspendido»: se trata
+   el `0` como «no disponible» y **los dos casos se rechazan con el
+   mismo literal**, que es lo único que este criterio necesita. El
+   sistema **no promete distinguir suspendido**; la columna que
+   haría falta se pide en el #74.
+
+   **3. Qué pasa con la actividad del mecánico que se quita**
+   (§2.c). El issue no lo define y la decisión cuesta dinero: el
+   #69 suma `HorasTrabajadas * CostoHora` al total de la orden.
+
+     - una asignación **sin actividad** se **borra**;
+     - una asignación **con actividad** no se borra nunca: se marca
+       `EstadoActividad = 'Retirado'`, y sólo si el llamador
+       confirma.
+
+   Así el mecánico deja de estar asignado, el criterio 3 se cumple
+   —advertir y permitir continuar— y **las horas trabajadas no se
+   pierden**. El #69 y el #72 tienen que **excluir las retiradas al
+   listar asignaciones e incluirlas al sumar costos**.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_EmpleadosXOrdenTrabajo_ListarMecanicos  (#67, criterio 1)
+
+   El desplegable de la pantalla. **El mismo filtro que el #49**,
+   copiado a propósito y no reinventado (§2.a).
+
+   `@OrdenTrabajoID` marca los que ya están asignados, para que la
+   pantalla no ofrezca duplicar una asignación que existe.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_EmpleadosXOrdenTrabajo_ListarMecanicos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_EmpleadosXOrdenTrabajo_ListarMecanicos;
+GO
+
+CREATE PROCEDURE dbo.sp_EmpleadosXOrdenTrabajo_ListarMecanicos
+    @OrdenTrabajoID INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        em.EmpleadoID,
+        em.Nombre,
+        em.Puesto,
+        em.Especialidad,
+        em.EstadoLaboral,
+        Asignado = CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenTrabajo x
+                                          WHERE x.OrdenTrabajoID = @OrdenTrabajoID
+                                            AND x.EmpleadoID = em.EmpleadoID
+                                            AND ISNULL(x.EstadoActividad, '') <> 'Retirado')
+                             THEN 1 ELSE 0 END AS BIT)
+    FROM dbo.Empleados em
+    /*
+     * La cláusula de respaldo es la del #49: si **nadie** tiene especialidad, el desplegable no puede
+     * quedar vacío o la pantalla sería inusable en una base recién sembrada.
+     */
+    WHERE em.EstadoLaboral = 1
+      AND (em.Especialidad IS NOT NULL
+           OR NOT EXISTS (SELECT 1 FROM dbo.Empleados WHERE Especialidad IS NOT NULL AND EstadoLaboral = 1))
+    ORDER BY em.Nombre ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_OrdenesTrabajo_ValidarAsignable  (#67, criterio 4)
+
+   La máquina de estados del criterio 4, en un solo lugar: los
+   cuatro estados finales **por nombre y no por id** (§2.d), porque
+   los ids de este catálogo arrancan en 1002 y `'Facturada'` recién
+   se sembró en el #66. Si un nombre no existiera todavía, la
+   comparación simplemente no lo encuentra y no rompe nada.
+
+   Es la misma forma que `sp_Citas_ValidarTransicion` (#50): la
+   regla vive en un procedimiento, no en un `if` del servicio.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_OrdenesTrabajo_ValidarAsignable', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_OrdenesTrabajo_ValidarAsignable;
+GO
+
+CREATE PROCEDURE dbo.sp_OrdenesTrabajo_ValidarAsignable
+    @OrdenTrabajoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Estado VARCHAR(50);
+
+    SELECT @Estado = eo.Nombre
+    FROM dbo.OrdenesTrabajo ot
+    LEFT JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenID
+    WHERE ot.OrdenTrabajoID = @OrdenTrabajoID;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.OrdenesTrabajo WHERE OrdenTrabajoID = @OrdenTrabajoID)
+    BEGIN
+        THROW 51005, 'La orden de trabajo no existe.', 1;
+    END
+
+    IF LOWER(ISNULL(@Estado, '')) IN ('finalizada', 'facturada', 'entregada', 'cancelada')
+    BEGIN
+        THROW 51007, 'No se pueden cambiar las asignaciones de una orden finalizada, facturada, entregada o cancelada.', 1;
+    END
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_EmpleadosXOrdenTrabajo_Asignar  (#67, criterios 1, 2, 4 y 6)
+
+   **Aditivo, no reemplaza.** La tabla guarda también las horas
+   trabajadas, así que un «reemplazar la lista» borraría actividad
+   sin que nadie lo pidiera. Quitar es la otra operación, y tiene
+   su propia confirmación.
+
+   `EmpleadosXOrdenTrabajo` **no tiene clave única sobre el par**
+   (OrdenTrabajoID, EmpleadoID) — medido—, así que la duplicación
+   la evita este procedimiento con un `NOT EXISTS`. Es la misma
+   situación que los consecutivos: la garantía es el código, no el
+   esquema. Índice único pedido en el documento de dudas.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_EmpleadosXOrdenTrabajo_Asignar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_EmpleadosXOrdenTrabajo_Asignar;
+GO
+
+CREATE PROCEDURE dbo.sp_EmpleadosXOrdenTrabajo_Asignar
+    @OrdenTrabajoID INT,
+    /** `[{"empleadoId":2003},{"empleadoId":2004}]` */
+    @Mecanicos      NVARCHAR(MAX)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    EXEC dbo.sp_OrdenesTrabajo_ValidarAsignable @OrdenTrabajoID = @OrdenTrabajoID;
+
+    /*
+     * La lista se materializa una vez: se recorre tres veces —validar, deduplicar, insertar— y
+     * `OPENJSON` sobre el mismo texto en cada una haría el trabajo tres veces.
+     *
+     * `DISTINCT` es lo que hace que mandar el mismo empleado dos veces en la misma petición no
+     * duplique la fila.
+     */
+    DECLARE @Pedidos TABLE (EmpleadoID INT PRIMARY KEY);
+
+    INSERT INTO @Pedidos (EmpleadoID)
+    SELECT DISTINCT j.empleadoId
+    FROM OPENJSON(ISNULL(@Mecanicos, '[]')) WITH (empleadoId INT '$.empleadoId') j
+    WHERE j.empleadoId IS NOT NULL;
+
+    IF EXISTS (SELECT 1 FROM @Pedidos p WHERE NOT EXISTS (SELECT 1 FROM dbo.Empleados e WHERE e.EmpleadoID = p.EmpleadoID))
+    BEGIN
+        THROW 51008, 'El empleado indicado no existe.', 1;
+    END
+
+    /*
+     * Criterio 2, con el literal exacto. **Un solo empleado inactivo rechaza toda la petición**: si se
+     * guardaran los válidos y se ignorara el resto, la pantalla mostraría «asignados correctamente»
+     * con gente que no quedó asignada. Es la lección de la trampa §11.6 de la guía.
+     *
+     * §2.b: `EstadoLaboral` es `bit`, así que inactivo y suspendido caen los dos acá y el mensaje no
+     * promete distinguirlos.
+     */
+    IF EXISTS (SELECT 1 FROM @Pedidos p INNER JOIN dbo.Empleados e ON e.EmpleadoID = p.EmpleadoID WHERE e.EstadoLaboral = 0)
+    BEGIN
+        THROW 51008, 'No se puede asignar un empleado inactivo.', 1;
+    END
+
+    BEGIN TRANSACTION;
+
+    /*
+     * Reactivar en vez de insertar cuando la fila existe pero está retirada: si se insertara otra, la
+     * orden tendría dos filas del mismo mecánico y el #69 sumaría su costo dos veces.
+     */
+    UPDATE exo
+    SET EstadoActividad = NULL
+    FROM dbo.EmpleadosXOrdenTrabajo exo
+    INNER JOIN @Pedidos p ON p.EmpleadoID = exo.EmpleadoID
+    WHERE exo.OrdenTrabajoID = @OrdenTrabajoID AND ISNULL(exo.EstadoActividad, '') = 'Retirado';
+
+    INSERT INTO dbo.EmpleadosXOrdenTrabajo (OrdenTrabajoID, EmpleadoID)
+    SELECT @OrdenTrabajoID, p.EmpleadoID
+    FROM @Pedidos p
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenTrabajo x
+                      WHERE x.OrdenTrabajoID = @OrdenTrabajoID AND x.EmpleadoID = p.EmpleadoID);
+
+    COMMIT TRANSACTION;
+
+    EXEC dbo.sp_OrdenesTrabajo_Listar @OrdenTrabajoID = @OrdenTrabajoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_EmpleadosXOrdenTrabajo_Quitar  (#67, criterios 3, 4 y 6)
+
+   **El criterio 3 advierte, no rechaza** (§2.c), y una advertencia
+   que sólo vive en la pantalla no es una regla: un `curl` la
+   evade. Así que la confirmación **viaja en la petición** —igual
+   que el kilometraje menor del #53 y la cotización vencida del
+   #62— y sin ella, con actividad registrada, el procedimiento
+   responde con el literal del criterio.
+
+   Y con la confirmación **no borra**: marca. Ver el encabezado de
+   este bloque.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_EmpleadosXOrdenTrabajo_Quitar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_EmpleadosXOrdenTrabajo_Quitar;
+GO
+
+CREATE PROCEDURE dbo.sp_EmpleadosXOrdenTrabajo_Quitar
+    @OrdenTrabajoID INT,
+    @EmpleadoID     INT,
+    /** La marca explícita del criterio 3. Sin ella, una asignación con actividad no se toca. */
+    @Confirmado     BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    EXEC dbo.sp_OrdenesTrabajo_ValidarAsignable @OrdenTrabajoID = @OrdenTrabajoID;
+
+    DECLARE @AsignacionID INT, @ConActividad BIT;
+
+    SELECT TOP 1
+        @AsignacionID = exo.EmpleadoXOrdenTrabajoID,
+        /*
+         * «Ya registró actividad» es más que horas: una actividad descrita o una fecha de inicio
+         * también son trabajo hecho, y el #69 los escribe juntos. Preguntar sólo por
+         * `HorasTrabajadas` dejaría pasar el caso «empezó y no cerró».
+         */
+        @ConActividad = CAST(CASE WHEN ISNULL(exo.HorasTrabajadas, 0) > 0
+                                    OR exo.FechaInicio IS NOT NULL
+                                    OR exo.ActividadRealizada IS NOT NULL
+                                  THEN 1 ELSE 0 END AS BIT)
+    FROM dbo.EmpleadosXOrdenTrabajo exo
+    WHERE exo.OrdenTrabajoID = @OrdenTrabajoID
+      AND exo.EmpleadoID = @EmpleadoID
+      AND ISNULL(exo.EstadoActividad, '') <> 'Retirado'
+    ORDER BY exo.EmpleadoXOrdenTrabajoID ASC;
+
+    IF @AsignacionID IS NULL
+    BEGIN
+        THROW 51009, 'El mecánico no está asignado a esta orden.', 1;
+    END
+
+    /* Criterio 3, con el literal exacto —signos de interrogación incluidos—. */
+    IF @ConActividad = 1 AND ISNULL(@Confirmado, 0) = 0
+    BEGIN
+        THROW 51010, 'Este mecánico ya registró actividad. ¿Desea quitarlo de todos modos?', 1;
+    END
+
+    BEGIN TRANSACTION;
+
+    IF @ConActividad = 1
+    BEGIN
+        /* Se marca, no se borra: las horas y su costo son plata que el #69 suma (§2.c). */
+        UPDATE dbo.EmpleadosXOrdenTrabajo
+        SET EstadoActividad = 'Retirado'
+        WHERE EmpleadoXOrdenTrabajoID = @AsignacionID;
+    END
+    ELSE
+    BEGIN
+        /* Sin actividad no hay nada que conservar: la fila se va y la orden queda limpia. */
+        DELETE FROM dbo.EmpleadosXOrdenTrabajo
+        WHERE EmpleadoXOrdenTrabajoID = @AsignacionID;
+    END
 
     COMMIT TRANSACTION;
 

@@ -58,6 +58,53 @@ export const ESTADOS_DE_ORDEN = [
     { id: 6, nombre: 'Cancelada' }
 ];
 
+/* --- Mecánicos de la orden (#67) --- */
+
+/** Criterio 5 del #67, literal exacto. */
+export const MENSAJE_MECANICOS_ASIGNADOS = 'Mecánicos asignados correctamente.';
+
+export const MENSAJE_ASIGNACION_FALLIDA = 'No se pudieron asignar los mecánicos, intente nuevamente.';
+
+/** Criterio 2 del #67, literal exacto. §2.b: `EstadoLaboral` es `bit`, así que «suspendido» cae acá. */
+export const MENSAJE_EMPLEADO_INACTIVO = 'No se puede asignar un empleado inactivo.';
+
+/** Criterio 3 del #67, literal exacto —los signos de interrogación son parte del texto—. */
+export const CONFIRMAR_RETIRO_CON_ACTIVIDAD = 'Este mecánico ya registró actividad. ¿Desea quitarlo de todos modos?';
+
+/** Lo que la confirmación explica: la fila no se borra, se marca (§2.c). */
+export const DETALLE_RETIRO_CON_ACTIVIDAD = 'Las horas trabajadas y su costo se conservan: la asignación queda marcada como retirada.';
+
+export const CONFIRMAR_RETIRO = '¿Desea quitar este mecánico de la orden?';
+
+export const MENSAJE_MECANICO_NO_ASIGNADO = 'El mecánico no está asignado a esta orden.';
+
+export const MENSAJE_MECANICO_RETIRADO = 'Mecánico retirado de la orden.';
+export const MENSAJE_RETIRO_FALLIDO = 'No se pudo quitar el mecánico, intente nuevamente.';
+
+/** Criterio 4 del #67: los cuatro estados finales, **por nombre y no por id** (§2.d). */
+export const ESTADOS_SIN_CAMBIO_DE_ASIGNACION = ['Finalizada', 'Facturada', 'Entregada', 'Cancelada'];
+
+export const MENSAJE_ORDEN_NO_ASIGNABLE = 'No se pueden cambiar las asignaciones de una orden finalizada, facturada, entregada o cancelada.';
+
+/** §2.c: la marca de la asignación retirada. No es una asignación vigente, pero su costo es de la orden. */
+export const ESTADO_ACTIVIDAD_RETIRADO = 'Retirado';
+
+export const SIN_MECANICOS = 'Sin mecánicos asignados.';
+
+export const sePuedenCambiarAsignaciones = (estado: string | null): boolean =>
+    !ESTADOS_SIN_CAMBIO_DE_ASIGNACION.some((nombre) => nombre.toLowerCase() === (estado ?? '').toLowerCase());
+
+/** Una asignación vigente: las retiradas se muestran aparte, no se ofrecen para quitar otra vez. */
+export const esAsignacionVigente = (estadoActividad: string | null): boolean => (estadoActividad ?? '') !== ESTADO_ACTIVIDAD_RETIRADO;
+
+/**
+ * «Ya registró actividad» es más que horas: una actividad descrita o una fecha de inicio también son
+ * trabajo hecho. La misma condición que `sp_EmpleadosXOrdenTrabajo_Quitar`, para que la pantalla
+ * pregunte exactamente cuando la API va a exigir la confirmación.
+ */
+export const tieneActividad = (mecanico: { horasTrabajadas: number | null; fechaInicio: string | null; actividad: string | null }): boolean =>
+    Number(mecanico.horasTrabajadas ?? 0) > 0 || Boolean(mecanico.fechaInicio) || Boolean(mecanico.actividad);
+
 export const MENSAJE_SIN_ORDENES = 'Todavía no hay órdenes de trabajo registradas.';
 export const MENSAJE_SIN_COINCIDENCIAS = 'No se encontraron órdenes con ese criterio.';
 export const MENSAJE_CARGA_FALLIDA = 'No se pudieron cargar las órdenes, intente nuevamente.';
