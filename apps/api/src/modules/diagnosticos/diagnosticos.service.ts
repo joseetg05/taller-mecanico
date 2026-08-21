@@ -4,6 +4,7 @@ import { ActualizarDiagnosticoDto, CambiarEstadoDiagnosticoDto } from './dto/act
 import { RechazarDiagnosticoDto } from './dto/rechazar-diagnostico.dto';
 import { CrearDiagnosticoDto } from './dto/crear-diagnostico.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
+import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_APROBACION,
     ACCION_RECHAZO,
@@ -153,7 +154,11 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
     return originalError?.message ?? message?.replace(/^Error:\s*/, '');
 }
 
-const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+/*
+ * Las fechas que viajan dentro de un `FOR JSON PATH` llegan **sin zona**, y tomarlas como
+ * hora local corría el valor seis horas. Ver `common/fechas.ts`.
+ */
+const enIso = enIsoUtc;
 const numero = (valor: number | string | null | undefined): number | null => (valor === null || valor === undefined ? null : Number(valor));
 
 /**

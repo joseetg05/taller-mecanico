@@ -1,4 +1,4 @@
-import { ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -442,4 +442,20 @@ export interface CotizacionesService {
      * la confirmación.
      */
     resolver(id: number, resolucion: ResolucionDeCotizacion): Promise<Cotizacion>;
+}
+
+/**
+ * Órdenes de trabajo (#65).
+ *
+ * **`crear` es el único camino a `OrdenesTrabajo`**: el #63 —convertir una cotización en orden— pasa
+ * por el mismo procedimiento en el servidor, no por otro insert.
+ *
+ * Ojo con `cotizacionId`: es **opcional en el contrato** porque el requerimiento habla de «Nueva
+ * orden», pero **la API la exige hoy** porque `OrdenesTrabajo.CotizacionID` es `NOT NULL`. Cuando eso
+ * cambie, este contrato no cambia. Ver `docs/DUDAS-41-65.md`.
+ */
+export interface OrdenesService {
+    listar(filtros?: FiltrosDeOrdenes): Promise<OrdenDeTrabajo[]>;
+    obtener(id: number): Promise<OrdenDeTrabajo | null>;
+    crear(datos: OrdenDeTrabajoNueva): Promise<OrdenDeTrabajo>;
 }
