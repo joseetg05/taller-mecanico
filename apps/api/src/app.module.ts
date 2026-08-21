@@ -16,6 +16,7 @@ import { ClientesModule } from './modules/clientes/clientes.module';
 import { DiagnosticosModule } from './modules/diagnosticos/diagnosticos.module';
 import { CotizacionesModule } from './modules/cotizaciones/cotizaciones.module';
 import { OrdenesModule } from './modules/ordenes/ordenes.module';
+import { EntregasModule } from './modules/entregas/entregas.module';
 import { EmpleadosModule } from './modules/empleados/empleados.module';
 import { PermisosModule } from './modules/permisos/permisos.module';
 import { RecepcionesModule } from './modules/recepciones/recepciones.module';
@@ -63,6 +64,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         DiagnosticosModule,
         CotizacionesModule,
         OrdenesModule,
+        EntregasModule,
         UsuariosModule,
         RolesModule,
         PermisosModule,

@@ -4,19 +4,22 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation';
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
+import { Checkbox } from 'primereact/checkbox';
 import { Column } from 'primereact/column';
+import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Divider } from 'primereact/divider';
 import { Dropdown } from 'primereact/dropdown';
 import { FilterMatchMode } from 'primereact/api';
+import { InputNumber } from 'primereact/inputnumber';
 import { InputText } from 'primereact/inputtext';
 import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Timeline } from 'primereact/timeline';
 import { Toast } from 'primereact/toast';
-import { Cotizacion, OrdenDeTrabajo } from '@/types';
+import { ContextoDeEntrega, Cotizacion, EntregaDeVehiculo, OrdenDeTrabajo } from '@/types';
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
@@ -39,7 +42,20 @@ import {
     severidadDeEstado,
     severidadDePrioridad
 } from '../../../data/ordenes';
-import { ErrorDeNegocio, ErrorHttp, cotizacionesService, ordenesService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, cotizacionesService, entregasService, ordenesService } from '../../../services';
+import {
+    AVISO_CONFIRMACION_SIN_REGISTRO,
+    CONFIRMAR_ENTREGA,
+    DETALLE_ENTREGA,
+    ETIQUETA_ACEPTACION_CLIENTE,
+    ETIQUETA_TRABAJOS_CONFIRMADOS,
+    MENSAJE_ENTREGA_FALLIDA,
+    MENSAJE_ENTREGA_REGISTRADA,
+    MENSAJE_FALTAN_CONFIRMACIONES,
+    MENSAJE_KILOMETRAJE_MENOR,
+    SIN_ENTREGA,
+    avisoDeGarantia
+} from '../../../data/entregas';
 import { usePermisos } from '../../../hooks/usePermisos';
 
 function detalleDelFallo(excepcion: unknown, respaldo: string): string {
@@ -94,9 +110,29 @@ const OrdenesPage = () => {
 
     const [detalleDe, setDetalleDe] = useState<OrdenDeTrabajo | null>(null);
 
+    /* #76: la entrega de la orden abierta, y el formulario. */
+    const [entrega, setEntrega] = useState<EntregaDeVehiculo | null>(null);
+    const [contextoEntrega, setContextoEntrega] = useState<ContextoDeEntrega | null>(null);
+    const [entregaVisible, setEntregaVisible] = useState(false);
+    const [kilometrajeSalida, setKilometrajeSalida] = useState<number | null>(null);
+    const [personaRecibe, setPersonaRecibe] = useState('');
+    const [estadoPagoId, setEstadoPagoId] = useState<number | null>(null);
+    const [trabajosConfirmados, setTrabajosConfirmados] = useState(false);
+    const [aceptacionCliente, setAceptacionCliente] = useState(false);
+    const [observacionesEntrega, setObservacionesEntrega] = useState('');
+    const [recomendaciones, setRecomendaciones] = useState('');
+    const [proximaFechaServicio, setProximaFechaServicio] = useState<Date | null>(null);
+    const [erroresEntrega, setErroresEntrega] = useState<{ kilometrajeSalida?: string; personaRecibe?: string; estadoPagoId?: string; confirmaciones?: string }>({});
+    const [registrandoEntrega, setRegistrandoEntrega] = useState(false);
+
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('ordenes');
     const soloLectura = !permisos.tiene('ordenes/registrar');
+    /*
+     * #76: la entrega pide `ordenes/cerrar` —cerrar el trabajo y entregar el vehículo son la misma
+     * responsabilidad—, no `ordenes/registrar`.
+     */
+    const puedeEntregar = permisos.tiene('ordenes/cerrar');
 
     const cargar = useCallback(async () => {
         setCargando(true);
@@ -242,6 +278,137 @@ const OrdenesPage = () => {
         }
     };
 
+    /**
+     * La entrega de la orden abierta (#76).
+     *
+     * Se piden **las dos cosas** —la entrega registrada y el contexto del formulario— porque la pantalla
+     * necesita saber si ya se entregó **y**, si no, contra qué kilometraje va a validar. Sin el
+     * contexto, el campo quedaría libre y el usuario descubriría el rechazo después de llenar once
+     * campos.
+     */
+    useEffect(() => {
+        if (!detalleDe) {
+            setEntrega(null);
+            setContextoEntrega(null);
+            return;
+        }
+
+        let vivo = true;
+
+        const traer = async () => {
+            const [registrada, contexto] = await Promise.all([
+                entregasService.obtenerPorOrden(detalleDe.id).catch(() => null),
+                puedeEntregar ? entregasService.obtenerContexto(detalleDe.id).catch(() => null) : Promise.resolve(null)
+            ]);
+
+            if (vivo) {
+                setEntrega(registrada);
+                setContextoEntrega(contexto);
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, [detalleDe, puedeEntregar]);
+
+    const abrirEntrega = () => {
+        /* El mínimo del campo sale del contexto, así que se precarga con el kilometraje de ingreso. */
+        setKilometrajeSalida(contextoEntrega?.kilometrajeIngreso ?? null);
+        setPersonaRecibe('');
+        setEstadoPagoId(contextoEntrega?.estadosPago[0]?.estadoPagoId ?? null);
+        setTrabajosConfirmados(false);
+        setAceptacionCliente(false);
+        setObservacionesEntrega('');
+        setRecomendaciones('');
+        setProximaFechaServicio(null);
+        setErroresEntrega({});
+        setEntregaVisible(true);
+    };
+
+    /** Criterios 1 a 5 del #76. Las validaciones son **espejo** de las del procedimiento. */
+    const guardarEntrega = () => {
+        if (!detalleDe) {
+            return;
+        }
+
+        const nuevos: typeof erroresEntrega = {};
+
+        if (kilometrajeSalida === null) {
+            nuevos.kilometrajeSalida = MENSAJE_CAMPOS_OBLIGATORIOS;
+        } else if (contextoEntrega?.kilometrajeIngreso !== null && contextoEntrega?.kilometrajeIngreso !== undefined && kilometrajeSalida < contextoEntrega.kilometrajeIngreso) {
+            /* Criterio 2: **rechaza**. No hay marca de confirmación, al contrario del #53. */
+            nuevos.kilometrajeSalida = MENSAJE_KILOMETRAJE_MENOR;
+        }
+
+        if (!personaRecibe.trim()) {
+            nuevos.personaRecibe = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!estadoPagoId) {
+            nuevos.estadoPagoId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        /* Criterio 3: los dos juntos, con el literal que el criterio nombra en una sola frase. */
+        if (!trabajosConfirmados || !aceptacionCliente) {
+            nuevos.confirmaciones = MENSAJE_FALTAN_CONFIRMACIONES;
+        }
+
+        setErroresEntrega(nuevos);
+
+        if (Object.keys(nuevos).length > 0 || kilometrajeSalida === null || !estadoPagoId) {
+            return;
+        }
+
+        confirmDialog({
+            message: (
+                <div className="flex flex-column gap-2">
+                    <span>{CONFIRMAR_ENTREGA}</span>
+                    <small className="text-500">{DETALLE_ENTREGA}</small>
+                </div>
+            ),
+            header: 'Registrar entrega',
+            icon: 'pi pi-check-circle',
+            acceptLabel: 'Registrar',
+            rejectLabel: 'Cancelar',
+            /* §11.1: `confirmDialog` no tiene tope de ancho propio. */
+            style: { maxWidth: '32rem' },
+            accept: async () => {
+                setRegistrandoEntrega(true);
+
+                try {
+                    const registrada = await entregasService.registrar(detalleDe.id, {
+                        kilometrajeSalida,
+                        personaRecibe: personaRecibe.trim(),
+                        estadoPagoId,
+                        aceptacionCliente,
+                        trabajosConfirmados,
+                        observaciones: observacionesEntrega.trim() || undefined,
+                        recomendaciones: recomendaciones.trim() || undefined,
+                        proximaFechaServicio: proximaFechaServicio ? proximaFechaServicio.toISOString().slice(0, 10) : undefined
+                    });
+
+                    setEntrega(registrada);
+                    setEntregaVisible(false);
+                    toast.current?.show({ severity: 'success', summary: MENSAJE_ENTREGA_REGISTRADA, detail: registrada.codigoOrden, life: 4000 });
+
+                    /* Criterio 4: la orden quedó `'Entregada'`, así que la lista se refresca. */
+                    await cargar();
+                } catch (excepcion) {
+                    /*
+                     * Criterio 5: el literal **y los datos intactos** — el diálogo no se cierra, que es
+                     * lo que el #53 y el #60 ya hacen.
+                     */
+                    toast.current?.show({ severity: 'error', summary: MENSAJE_ENTREGA_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+                } finally {
+                    setRegistrandoEntrega(false);
+                }
+            }
+        });
+    };
+
     const encabezado = (
         <div className="flex flex-column gap-3">
             <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
@@ -283,6 +450,7 @@ const OrdenesPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
+                    <ConfirmDialog />
 
                     {errorDeCarga && (
                         <Message
@@ -504,6 +672,60 @@ const OrdenesPage = () => {
 
                         <Divider />
 
+                        {/* --- Entrega del vehículo (#76) --- */}
+                        <div className="flex flex-wrap align-items-center justify-content-between gap-2">
+                            <h6 className="m-0">Entrega</h6>
+                            {/*
+                              * El botón sólo con `ordenes/cerrar` y **sólo si no hay entrega**: una
+                              * segunda entrega de la misma orden se rechaza (§2.e), así que ofrecerla
+                              * sería ofrecer un 409.
+                              */}
+                            {puedeEntregar && !entrega && <Button label="Registrar entrega" icon="pi pi-flag" size="small" onClick={abrirEntrega} />}
+                        </div>
+
+                        {entrega ? (
+                            <div className="grid">
+                                <div className="col-12 md:col-6">
+                                    <small className="text-500 block">Entregado a</small>
+                                    {entrega.personaRecibe ?? '—'}
+                                </div>
+                                <div className="col-12 md:col-6">
+                                    <small className="text-500 block">Fecha y hora</small>
+                                    {enFechaHora(entrega.fechaHoraEntrega)}
+                                </div>
+                                <div className="col-12 md:col-6">
+                                    <small className="text-500 block">Kilometraje de salida</small>
+                                    {entrega.kilometrajeSalida ?? '—'}
+                                </div>
+                                <div className="col-12 md:col-6">
+                                    <small className="text-500 block">Estado de pago</small>
+                                    {entrega.estadoPago ?? '—'}
+                                </div>
+                                {entrega.recomendaciones && (
+                                    <div className="col-12">
+                                        <small className="text-500 block">Recomendaciones</small>
+                                        {entrega.recomendaciones}
+                                    </div>
+                                )}
+                                {entrega.proximaFechaServicio && (
+                                    <div className="col-12 md:col-6">
+                                        <small className="text-500 block">Próximo servicio sugerido</small>
+                                        {enFecha(entrega.proximaFechaServicio)}
+                                    </div>
+                                )}
+                                {entrega.observaciones && (
+                                    <div className="col-12">
+                                        <small className="text-500 block">Observaciones finales</small>
+                                        {entrega.observaciones}
+                                    </div>
+                                )}
+                            </div>
+                        ) : (
+                            <span className="text-500">{SIN_ENTREGA}</span>
+                        )}
+
+                        <Divider />
+
                         {/* Criterio 4: el historial, que acá **sí** tiene tabla propia. */}
                         <h6 className="m-0">Historial de estados</h6>
                         {detalleDe.historial.length === 0 ? (
@@ -525,6 +747,136 @@ const OrdenesPage = () => {
                         )}
                     </div>
                 )}
+            </Dialog>
+
+            {/* --- El registro de la entrega (#76, criterios 1 a 5) --- */}
+            <Dialog
+                header={`Entrega de ${detalleDe?.codigo ?? ''}`}
+                visible={entregaVisible}
+                style={{ width: '45rem' }}
+                breakpoints={{ '960px': '95vw' }}
+                modal
+                onHide={() => setEntregaVisible(false)}
+                footer={
+                    <div className="flex justify-content-end gap-2">
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setEntregaVisible(false)} disabled={registrandoEntrega} />
+                        <Button label="Registrar entrega" icon="pi pi-check" onClick={guardarEntrega} loading={registrandoEntrega} />
+                    </div>
+                }
+            >
+                <div className="formgrid grid">
+                    {/*
+                      * §2.d: la garantía **se muestra y no se registra**. El criterio 1 la pide entre los
+                      * once datos; su alta es otro módulo, y crearla acá dejaría dos caminos al mismo
+                      * registro.
+                      */}
+                    <div className="col-12">
+                        <Message severity="info" className="w-full" text={avisoDeGarantia(contextoEntrega?.plazoGarantiaDias ?? null)} />
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="kmSalida">Kilometraje de salida *</label>
+                        {/*
+                          * `min` es el de ingreso: la validación dura del criterio 2 se anticipa en el
+                          * campo en vez de esperar el rechazo. §11.1: `onValueChange` y no `onChange`,
+                          * porque `InputNumber` confirma al perder el foco.
+                          */}
+                        <InputNumber
+                            inputId="kmSalida"
+                            value={kilometrajeSalida}
+                            onValueChange={(evento) => setKilometrajeSalida(evento.value ?? null)}
+                            min={contextoEntrega?.kilometrajeIngreso ?? 0}
+                            useGrouping={false}
+                            className="w-full"
+                        />
+                        {contextoEntrega?.kilometrajeIngreso !== null && contextoEntrega?.kilometrajeIngreso !== undefined && (
+                            <small className="text-500 block mt-1">
+                                Ingresó con {contextoEntrega.kilometrajeIngreso} km
+                                {contextoEntrega.origenKilometraje === 'vehiculo' ? ' (último dato del vehículo)' : ' (recepción de esta orden)'}
+                            </small>
+                        )}
+                        {erroresEntrega.kilometrajeSalida && <small className="p-error block mt-1">{erroresEntrega.kilometrajeSalida}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="recibe">Persona que recibe *</label>
+                        <InputText id="recibe" value={personaRecibe} onChange={(evento) => setPersonaRecibe(evento.target.value)} maxLength={150} className="w-full" />
+                        {erroresEntrega.personaRecibe && <small className="p-error block mt-1">{erroresEntrega.personaRecibe}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="estadoPago">Estado de pago *</label>
+                        {/* Del catálogo del servidor: los ids no se inventan en el front (§11.5). */}
+                        <Dropdown
+                            inputId="estadoPago"
+                            value={estadoPagoId}
+                            options={contextoEntrega?.estadosPago ?? []}
+                            optionLabel="nombre"
+                            optionValue="estadoPagoId"
+                            onChange={(evento) => setEstadoPagoId(evento.value ?? null)}
+                            placeholder="Estado de pago"
+                            className="w-full"
+                        />
+                        {erroresEntrega.estadoPagoId && <small className="p-error block mt-1">{erroresEntrega.estadoPagoId}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="proximoServicio">Próximo servicio sugerido</label>
+                        <Calendar
+                            inputId="proximoServicio"
+                            value={proximaFechaServicio}
+                            onChange={(evento) => setProximaFechaServicio((evento.value as Date) ?? null)}
+                            dateFormat="dd/mm/yy"
+                            showIcon
+                            className="w-full"
+                        />
+                    </div>
+
+                    <div className="field col-12">
+                        <label htmlFor="recomendaciones">Recomendaciones de mantenimiento</label>
+                        <InputTextarea
+                            id="recomendaciones"
+                            value={recomendaciones}
+                            onChange={(evento) => setRecomendaciones(evento.target.value)}
+                            rows={2}
+                            maxLength={300}
+                            className="w-full"
+                            autoResize
+                        />
+                    </div>
+
+                    <div className="field col-12">
+                        <label htmlFor="obsEntrega">Observaciones finales</label>
+                        <InputTextarea
+                            id="obsEntrega"
+                            value={observacionesEntrega}
+                            onChange={(evento) => setObservacionesEntrega(evento.target.value)}
+                            rows={2}
+                            maxLength={300}
+                            className="w-full"
+                            autoResize
+                        />
+                    </div>
+
+                    {/* Criterio 3: las dos confirmaciones, **sin las cuales no se guarda**. */}
+                    <div className="field col-12 flex flex-column gap-2">
+                        <div className="flex align-items-center gap-2">
+                            <Checkbox inputId="trabajos" checked={trabajosConfirmados} onChange={(evento) => setTrabajosConfirmados(Boolean(evento.checked))} />
+                            <label htmlFor="trabajos" className="m-0">
+                                {ETIQUETA_TRABAJOS_CONFIRMADOS} *
+                            </label>
+                        </div>
+                        <div className="flex align-items-center gap-2">
+                            <Checkbox inputId="aceptacion" checked={aceptacionCliente} onChange={(evento) => setAceptacionCliente(Boolean(evento.checked))} />
+                            <label htmlFor="aceptacion" className="m-0">
+                                {ETIQUETA_ACEPTACION_CLIENTE} *
+                            </label>
+                        </div>
+                        {/* §2.a: la confirmación de trabajos **no tiene columna**; se dice. */}
+                        <small className="text-500">{AVISO_CONFIRMACION_SIN_REGISTRO}</small>
+                        {erroresEntrega.confirmaciones && <small className="p-error block">{erroresEntrega.confirmaciones}</small>}
+                    </div>
+                </div>
             </Dialog>
         </div>
     );

@@ -1127,6 +1127,63 @@ export interface OrdenDeTrabajoNueva {
     repuestos?: { productoId: number; cantidad: number; precioUnitario: number }[];
 }
 
+/** Una entrega registrada (#76). */
+export interface EntregaDeVehiculo {
+    id: number;
+    ordenTrabajoId: number;
+    codigoOrden: string;
+    clienteNombre: string;
+    placa: string;
+    kilometrajeSalida: number | null;
+    fechaHoraEntrega: string | null;
+    personaRecibe: string | null;
+    observaciones: string | null;
+    recomendaciones: string | null;
+    proximaFechaServicio: string | null;
+    estadoPagoId: number;
+    estadoPago: string | null;
+    aceptacionCliente: boolean;
+}
+
+/**
+ * Lo que el formulario de entrega necesita **antes** de abrirse (#76, criterio 1).
+ *
+ * `kilometrajeIngreso` es contra lo que el criterio 2 valida: con el campo libre, el usuario descubriría
+ * el rechazo después de llenar once campos.
+ *
+ * `plazoGarantiaDias` **se muestra y no se registra**: la garantía es el #114.
+ */
+export interface ContextoDeEntrega {
+    ordenTrabajoId: number;
+    codigoOrden: string;
+    estado: string | null;
+    placa: string;
+    kilometrajeIngreso: number | null;
+    /** `'recepcion'` o `'vehiculo'`: la pantalla dice de dónde salió el número. */
+    origenKilometraje: string;
+    plazoGarantiaDias: number | null;
+    yaTieneEntrega: boolean;
+    estadosPago: { estadoPagoId: number; nombre: string }[];
+}
+
+/**
+ * Lo que la pantalla manda para registrar la entrega (#76).
+ *
+ * `trabajosConfirmados` **no es un dato que se guarde**: no hay columna. Es una condición de la
+ * operación, como el `kilometrajeConfirmado` del #53.
+ */
+export interface EntregaNueva {
+    kilometrajeSalida: number;
+    personaRecibe: string;
+    estadoPagoId: number;
+    aceptacionCliente: boolean;
+    trabajosConfirmados: boolean;
+    fechaHoraEntrega?: string;
+    observaciones?: string;
+    recomendaciones?: string;
+    proximaFechaServicio?: string;
+}
+
 export interface FiltrosDeOrdenes {
     clienteId?: number;
     vehiculoId?: number;
