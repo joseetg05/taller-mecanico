@@ -7,30 +7,38 @@ import { ActualizarUsuarioDto } from './dto/actualizar-usuario.dto';
 import { CambiarEstadoUsuarioDto } from './dto/cambiar-estado-usuario.dto';
 import { CrearUsuarioDto } from './dto/crear-usuario.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
+@ApiTags('Usuarios')
+@ApiErroresDeSesion()
 @Controller('usuarios')
 export class UsuariosController {
     constructor(private readonly usuariosService: UsuariosService) {}
 
     @RequierePermiso('usuarios/consultar')
+    @ApiOperation({ summary: 'Listar usuarios' })
     @Get()
     listar() {
         return this.usuariosService.listar();
     }
 
     @RequierePermiso('usuarios/consultar')
+    @ApiOperation({ summary: 'Obtener un usuario' })
     @Get(':id')
     obtener(@Param('id', ParseIntPipe) id: number) {
         return this.usuariosService.obtener(id);
     }
 
     @RequierePermiso('usuarios/registrar')
+    @ApiOperation({ summary: 'Registrar un usuario', description: 'La contraseña se guarda con bcrypt y nunca vuelve en la respuesta.' })
     @Post()
     crear(@Body() datos: CrearUsuarioDto) {
         return this.usuariosService.crear(datos);
     }
 
     @RequierePermiso('usuarios/modificar')
+    @ApiOperation({ summary: 'Modificar un usuario', description: 'No acepta el estado: eso va por su propio endpoint. Si la contraseña viaja, el usuario queda desbloqueado en la misma transacción.' })
     @Patch(':id')
     actualizar(@Param('id', ParseIntPipe) id: number, @Body() cambios: ActualizarUsuarioDto) {
         return this.usuariosService.actualizar(id, cambios);
@@ -52,6 +60,7 @@ export class UsuariosController {
      * un administrador se desactivara a sí mismo y se quedara afuera del sistema.
      */
     @RequierePermiso('usuarios/desactivar')
+    @ApiOperation({ summary: 'Activar o desactivar un usuario', description: 'Rechaza desactivarse a sí mismo.' })
     @Patch(':id/estado')
     cambiarEstado(@Param('id', ParseIntPipe) id: number, @Body() datos: CambiarEstadoUsuarioDto, @UsuarioActual() actual: UsuarioDeLaPeticion) {
         return this.usuariosService.cambiarEstado(id, datos.activo, actual.usuarioId);
@@ -68,6 +77,7 @@ export class UsuariosController {
      * muestra: no se guarda en ningún lado y no hay endpoint para volver a leerla.
      */
     @RequierePermiso('usuarios/modificar')
+    @ApiOperation({ summary: 'Restablecer la contraseña de otro usuario', description: 'La contraseña y su registro en la bitácora se escriben en una sola transacción: si la auditoría falla, la contraseña no cambia.' })
     @Post(':id/contrasenia')
     @HttpCode(HttpStatus.OK)
     restablecerContrasenia(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
@@ -76,6 +86,7 @@ export class UsuariosController {
 
     /** `@UsuarioActual()` por el criterio 4 de la #33, igual que el cambio de estado. */
     @RequierePermiso('usuarios/desactivar')
+    @ApiOperation({ summary: 'Eliminar un usuario', description: 'Rechaza el borrado si el usuario tiene información asociada y ofrece desactivarlo.' })
     @Delete(':id')
     @HttpCode(HttpStatus.NO_CONTENT)
     eliminar(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion) {
