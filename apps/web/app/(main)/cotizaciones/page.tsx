@@ -5,6 +5,7 @@ import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
+import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { Divider } from 'primereact/divider';
 import { Dropdown } from 'primereact/dropdown';
 import { FilterMatchMode } from 'primereact/api';
@@ -14,12 +15,34 @@ import { InputTextarea } from 'primereact/inputtextarea';
 import { Calendar } from 'primereact/calendar';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
+import { SelectButton } from 'primereact/selectbutton';
+import { Checkbox } from 'primereact/checkbox';
 import { Toast } from 'primereact/toast';
-import { Cotizacion, Diagnostico, PrecargaDeCotizacion, RepuestoDeCotizacionNuevo, ServicioDeCotizacionNuevo } from '@/types';
+import { Cliente, Cotizacion, Diagnostico, PrecargaDeCotizacion, RepuestoDeCotizacionNuevo, ServicioDeCotizacionNuevo, TipoDeResolucion } from '@/types';
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_PRECIOS_SE_CONGELAN,
+    CONFIRMAR_ENVIO,
+    DETALLE_ENVIO,
+    LEYENDA_VENCIDAS,
+    MENSAJE_ACTUALIZACION_EXITOSA,
+    MENSAJE_ACTUALIZACION_FALLIDA,
+    MENSAJE_APROBADA,
+    MENSAJE_MOTIVO_REQUERIDO,
+    MENSAJE_RECHAZADA,
+    MENSAJE_RESOLUCION_FALLIDA,
+    MENSAJE_SIN_LINEAS_APROBADAS,
+    MENSAJE_VENCIDA,
+    claseDeFila,
+    esResolvible,
+    soloFecha,
+    estaResuelta,
+    estaVencida,
+    etiquetaDeLinea,
+    MENSAJE_ENVIADA,
+    MENSAJE_ENVIO_FALLIDO,
+    esEditable,
     CLAVE_APLICAR_DESCUENTO,
     ESTADOS_DE_COTIZACION,
     MENSAJE_ALTA_EXITOSA,
@@ -40,7 +63,7 @@ import {
     porcentajeDeDescuento,
     severidadDeEstado
 } from '../../../data/cotizaciones';
-import { ErrorDeNegocio, ErrorHttp, cotizacionesService, diagnosticosService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, clientesService, cotizacionesService, diagnosticosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
 function detalleDelFallo(excepcion: unknown, respaldo: string): string {
@@ -67,6 +90,18 @@ const CotizacionesPage = () => {
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
     const [estadoFiltrado, setEstadoFiltrado] = useState<number | null>(null);
+    /* #64, criterio 2: los otros dos filtros del criterio, que también van al servidor. */
+    const [clienteFiltrado, setClienteFiltrado] = useState<number | null>(null);
+    const [desde, setDesde] = useState<Date | null>(null);
+    const [hasta, setHasta] = useState<Date | null>(null);
+    const [clientes, setClientes] = useState<Cliente[]>([]);
+    /**
+     * Los estados **con los ids de la base**, no los de la constante del front.
+     *
+     * La constante los numera 1..5 y la base los tiene en 4..8 más el sexto que agregó el #62, así
+     * que el filtro del criterio 2 consultaba un id inexistente y la lista salía vacía sin error.
+     */
+    const [estados, setEstados] = useState<{ id: number; nombre: string; activo: boolean }[]>([]);
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
 
     /** Los diagnósticos aprobados: los únicos que se pueden cotizar (criterio 5). */
@@ -86,6 +121,19 @@ const CotizacionesPage = () => {
     const [errorDeLineas, setErrorDeLineas] = useState<string | null>(null);
     const [guardando, setGuardando] = useState(false);
 
+    /** #61: el id que se está editando. `null` = alta. */
+    const [editandoId, setEditandoId] = useState<number | null>(null);
+    const [enviandoId, setEnviandoId] = useState<number | null>(null);
+
+    /* --- #62: la resolución --- */
+    const [resolviendo, setResolviendo] = useState<Cotizacion | null>(null);
+    const [tipoDeResolucion, setTipoDeResolucion] = useState<TipoDeResolucion>('total');
+    const [serviciosAprobados, setServiciosAprobados] = useState<number[]>([]);
+    const [repuestosAprobados, setRepuestosAprobados] = useState<number[]>([]);
+    const [motivo, setMotivo] = useState('');
+    const [errorDeResolucion, setErrorDeResolucion] = useState<string | null>(null);
+    const [registrandoResolucion, setRegistrandoResolucion] = useState(false);
+
     const [detalleDe, setDetalleDe] = useState<Cotizacion | null>(null);
 
     const toast = useRef<Toast>(null);
@@ -101,7 +149,13 @@ const CotizacionesPage = () => {
         setCargando(true);
 
         try {
-            const lista = await cotizacionesService.listar({ estadoCotizacionId: estadoFiltrado ?? undefined });
+            const lista = await cotizacionesService.listar({
+                estadoCotizacionId: estadoFiltrado ?? undefined,
+                clienteId: clienteFiltrado ?? undefined,
+                desde: desde ? soloFecha(desde) : undefined,
+                /* El día `hasta` es **inclusivo**: lo cierra el procedimiento (§2.b del #64). */
+                hasta: hasta ? soloFecha(hasta) : undefined
+            });
             setCotizaciones(lista);
             setErrorDeCarga(null);
         } catch (excepcion) {
@@ -110,10 +164,15 @@ const CotizacionesPage = () => {
         } finally {
             setCargando(false);
         }
-    }, [estadoFiltrado]);
+    }, [estadoFiltrado, clienteFiltrado, desde, hasta]);
 
     useEffect(() => {
         void cargar();
+
+        cotizacionesService
+            .listarEstadosDeCotizacion()
+            .then(setEstados)
+            .catch(() => setEstados([]));
     }, [cargar]);
 
     /**
@@ -144,6 +203,34 @@ const CotizacionesPage = () => {
         };
     }, [dialogoVisible]);
 
+    /**
+     * Los clientes para el filtro del criterio 2. Si falla, la pantalla sigue sirviendo: se pierde un
+     * filtro, no la lista. Por eso el fallo no toca `errorDeCarga`.
+     */
+    useEffect(() => {
+        let vivo = true;
+
+        const traer = async () => {
+            try {
+                const lista = await clientesService.listar();
+
+                if (vivo) {
+                    setClientes(lista);
+                }
+            } catch {
+                if (vivo) {
+                    setClientes([]);
+                }
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, []);
+
     const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
 
     const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_COTIZACIONES;
@@ -158,6 +245,7 @@ const CotizacionesPage = () => {
 
     const cerrarDialogo = () => {
         setDialogoVisible(false);
+        setEditandoId(null);
         setDiagnosticoId(null);
         setPrecarga(null);
         setServicios([]);
@@ -213,6 +301,65 @@ const CotizacionesPage = () => {
         }
     };
 
+    /**
+     * #61, criterio 1. La edición **reusa la precarga** para conocer los porcentajes de impuesto —el
+     * detalle guardado no los trae, porque la base no los guarda por línea— pero **las líneas se
+     * cargan de la cotización, no del catálogo**: son los precios congelados, y refrescarlos acá
+     * rompería la trazabilidad que el #47 verifica.
+     */
+    const abrirEdicion = async (cotizacion: Cotizacion) => {
+        setEditandoId(cotizacion.id);
+        setDialogoVisible(true);
+        setDiagnosticoId(cotizacion.diagnosticoId);
+        setDescuentos(cotizacion.descuentos ?? null);
+        setCondiciones(cotizacion.condiciones ?? '');
+        setFechaVencimiento(cotizacion.fechaVencimiento ? new Date(cotizacion.fechaVencimiento) : null);
+        setErrorDePrecarga(null);
+        setErrorDeLineas(null);
+        setPrecargando(true);
+
+        try {
+            const datos = await cotizacionesService.precargar(cotizacion.diagnosticoId);
+            setPrecarga(datos);
+        } catch (excepcion) {
+            setErrorDePrecarga(detalleDelFallo(excepcion, MENSAJE_PRECARGA_FALLIDA));
+        } finally {
+            setPrecargando(false);
+        }
+
+        setServicios(cotizacion.servicios.map((linea) => ({ servicioId: linea.servicioId, horasManoObra: linea.horasManoObra ?? 0, costoManoObra: linea.costoManoObra ?? 0 })));
+        setRepuestos(cotizacion.repuestos.map((linea) => ({ productoId: linea.productoId, cantidad: linea.cantidad ?? 0, precioUnitario: linea.precioUnitario ?? 0 })));
+    };
+
+    /**
+     * #61, criterios 3 y 5. La confirmación **dice que el sistema no manda correos**: el criterio
+     * pide registrar la fecha y cambiar el estado, y hacer creer lo contrario sería peor que no
+     * tener el botón.
+     */
+    const enviar = (cotizacion: Cotizacion) => {
+        confirmDialog({
+            message: DETALLE_ENVIO,
+            header: CONFIRMAR_ENVIO,
+            icon: 'pi pi-send',
+            acceptLabel: 'Enviar',
+            rejectLabel: 'Cancelar',
+            accept: async () => {
+                setEnviandoId(cotizacion.id);
+
+                try {
+                    const enviada = await cotizacionesService.registrarEnvio(cotizacion.id);
+                    toast.current?.show({ severity: 'success', summary: MENSAJE_ENVIADA, detail: enviada.codigo, life: 4000 });
+                    await cargar();
+                } catch (excepcion) {
+                    /* Criterio 5: el literal, y **el estado anterior intacto** — lo garantiza el ROLLBACK. */
+                    toast.current?.show({ severity: 'error', summary: MENSAJE_ENVIO_FALLIDO, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+                } finally {
+                    setEnviandoId(null);
+                }
+            }
+        });
+    };
+
     const guardar = async () => {
         if (!diagnosticoId || !precarga) {
             setErrorDePrecarga(MENSAJE_CAMPOS_OBLIGATORIOS);
@@ -231,10 +378,26 @@ const CotizacionesPage = () => {
 
         try {
             /*
-             * **Sin totales en el cuerpo**: los calcula el procedimiento (criterio 2) y la API
-             * rechaza la petición con un 400 si vienen. Los de arriba son para que el usuario vea lo
-             * que va a guardar.
+             * **Sin totales en el cuerpo**: los calcula el procedimiento (criterio 2 del #60 y del
+             * #61) y la API rechaza la petición con un 400 si vienen. Los de arriba son para que el
+             * usuario vea lo que va a guardar.
              */
+            if (editandoId) {
+                const actualizada = await cotizacionesService.actualizar(editandoId, {
+                    fechaVencimiento: fechaVencimiento ? fechaVencimiento.toISOString() : undefined,
+                    condiciones,
+                    descuentos: descuentos ?? 0,
+                    servicios,
+                    repuestos
+                });
+
+                toast.current?.show({ severity: 'success', summary: MENSAJE_ACTUALIZACION_EXITOSA, detail: actualizada.codigo, life: 4000 });
+                cerrarDialogo();
+                await cargar();
+
+                return;
+            }
+
             const creada = await cotizacionesService.crear({
                 diagnosticoId,
                 fechaVencimiento: fechaVencimiento ? fechaVencimiento.toISOString() : undefined,
@@ -248,10 +411,95 @@ const CotizacionesPage = () => {
             cerrarDialogo();
             await cargar();
         } catch (excepcion) {
-            toast.current?.show({ severity: 'error', summary: MENSAJE_ALTA_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+            toast.current?.show({
+                severity: 'error',
+                summary: editandoId ? MENSAJE_ACTUALIZACION_FALLIDA : MENSAJE_ALTA_FALLIDA,
+                detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                life: 8000
+            });
         } finally {
             setGuardando(false);
         }
+    };
+
+    const abrirResolucion = (cotizacion: Cotizacion) => {
+        setResolviendo(cotizacion);
+        setTipoDeResolucion('total');
+        /* La parcial arranca con **todo marcado**: desmarcar lo que el cliente no quiso es menos trabajo. */
+        setServiciosAprobados(cotizacion.servicios.map((linea) => linea.id));
+        setRepuestosAprobados(cotizacion.repuestos.map((linea) => linea.id));
+        setMotivo('');
+        setErrorDeResolucion(null);
+    };
+
+    const cerrarResolucion = () => {
+        setResolviendo(null);
+        setErrorDeResolucion(null);
+    };
+
+    /**
+     * #62, criterios 1 a 5.
+     *
+     * `confirmaVencida` se manda **cuando el usuario ya aceptó la advertencia**, no siempre: la
+     * pantalla pregunta primero (criterio 4) y la API vuelve a exigirlo por su cuenta, porque el
+     * criterio se cumpliría sólo de un lado si alguien llamara a la API directo.
+     */
+    const registrarResolucion = async (cotizacion: Cotizacion, confirmaVencida: boolean) => {
+        if (tipoDeResolucion === 'rechazo' && !motivo.trim()) {
+            setErrorDeResolucion(MENSAJE_MOTIVO_REQUERIDO);
+            return;
+        }
+
+        if (tipoDeResolucion === 'parcial' && serviciosAprobados.length + repuestosAprobados.length === 0) {
+            setErrorDeResolucion(MENSAJE_SIN_LINEAS_APROBADAS);
+            return;
+        }
+
+        setErrorDeResolucion(null);
+        setRegistrandoResolucion(true);
+
+        try {
+            const resuelta = await cotizacionesService.resolver(cotizacion.id, {
+                tipo: tipoDeResolucion,
+                servicios: tipoDeResolucion === 'parcial' ? serviciosAprobados : undefined,
+                repuestos: tipoDeResolucion === 'parcial' ? repuestosAprobados : undefined,
+                motivo: tipoDeResolucion === 'rechazo' ? motivo.trim() : undefined,
+                confirmaVencida: confirmaVencida || undefined
+            });
+
+            toast.current?.show({
+                severity: 'success',
+                summary: tipoDeResolucion === 'rechazo' ? MENSAJE_RECHAZADA : MENSAJE_APROBADA,
+                detail: `${resuelta.codigo} · ${resuelta.estado}`,
+                life: 4000
+            });
+            cerrarResolucion();
+            await cargar();
+        } catch (excepcion) {
+            toast.current?.show({ severity: 'error', summary: MENSAJE_RESOLUCION_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+        } finally {
+            setRegistrandoResolucion(false);
+        }
+    };
+
+    /**
+     * Criterio 4: **advertir y permitir continuar**. Si la cotización está vencida se pregunta y, si
+     * el usuario acepta, se llama con la confirmación explícita.
+     */
+    const resolver = (cotizacion: Cotizacion) => {
+        if (!estaVencida(cotizacion.fechaVencimiento, cotizacion.estado) && !cotizacion.estaVencida) {
+            void registrarResolucion(cotizacion, false);
+            return;
+        }
+
+        confirmDialog({
+            message: MENSAJE_VENCIDA,
+            header: 'Cotización vencida',
+            icon: 'pi pi-exclamation-triangle',
+            acceptLabel: 'Registrar de todos modos',
+            rejectLabel: 'Cancelar',
+            accept: () => void registrarResolucion(cotizacion, true)
+        });
     };
 
     const encabezado = (
@@ -265,7 +513,7 @@ const CotizacionesPage = () => {
                     </span>
                     <Dropdown
                         value={estadoFiltrado}
-                        options={ESTADOS_DE_COTIZACION}
+                        options={estados}
                         optionLabel="nombre"
                         optionValue="id"
                         onChange={(evento) => setEstadoFiltrado(evento.value ?? null)}
@@ -275,16 +523,50 @@ const CotizacionesPage = () => {
                     {!soloLectura && <Button label="Generar cotización" icon="pi pi-plus" onClick={() => setDialogoVisible(true)} />}
                 </div>
             </div>
-            <span className="text-500 text-sm">
-                {cotizaciones.length} {cotizaciones.length === 1 ? 'cotización' : 'cotizaciones'}
-            </span>
+            {/* #64, criterio 2: cliente y rango de fechas. Van al servidor, como en el #52 y el #59. */}
+            <div className="flex flex-wrap gap-2 align-items-center">
+                <Dropdown
+                    value={clienteFiltrado}
+                    options={clientes}
+                    optionLabel="nombre"
+                    optionValue="id"
+                    onChange={(evento) => setClienteFiltrado(evento.value ?? null)}
+                    placeholder="Todos los clientes"
+                    showClear
+                    filter
+                    className="w-full sm:w-14rem"
+                />
+                <Calendar value={desde} onChange={(evento) => setDesde((evento.value as Date) ?? null)} dateFormat="dd/mm/yy" showIcon placeholder="Emitidas desde" className="w-full sm:w-12rem" />
+                <Calendar value={hasta} onChange={(evento) => setHasta((evento.value as Date) ?? null)} dateFormat="dd/mm/yy" showIcon placeholder="hasta" className="w-full sm:w-12rem" />
+                {(clienteFiltrado || desde || hasta || estadoFiltrado) && (
+                    <Button
+                        label="Limpiar"
+                        icon="pi pi-filter-slash"
+                        text
+                        size="small"
+                        onClick={() => {
+                            setClienteFiltrado(null);
+                            setDesde(null);
+                            setHasta(null);
+                            setEstadoFiltrado(null);
+                        }}
+                    />
+                )}
+            </div>
+            <div className="flex flex-wrap gap-3 align-items-center">
+                <span className="text-500 text-sm">
+                    {cotizaciones.length} {cotizaciones.length === 1 ? 'cotización' : 'cotizaciones'}
+                </span>
+                {/* Criterio 3: la leyenda del resaltado, para que el color signifique algo. */}
+                {cotizaciones.some((item) => item.estaVencida) && <span className="text-500 text-sm">{LEYENDA_VENCIDAS}</span>}
+            </div>
         </div>
     );
 
     const pieDelDialogo = (
         <div className="flex justify-content-end gap-2">
             <Button label="Cancelar" icon="pi pi-times" text onClick={cerrarDialogo} disabled={guardando} />
-            <Button label="Generar" icon="pi pi-check" onClick={guardar} loading={guardando} disabled={!precarga || precargando} />
+            <Button label={editandoId ? 'Guardar' : 'Generar'} icon="pi pi-check" onClick={guardar} loading={guardando} disabled={!precarga || precargando} />
         </div>
     );
 
@@ -293,6 +575,7 @@ const CotizacionesPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
+                    <ConfirmDialog />
 
                     {errorDeCarga && (
                         <Message
@@ -321,6 +604,10 @@ const CotizacionesPage = () => {
                         responsiveLayout="scroll"
                         selectionMode="single"
                         onSelectionChange={(evento) => setDetalleDe(evento.value as Cotizacion)}
+                        /* Criterio 3: la clase la decide la bandera que calcula el servidor. */
+                        rowClassName={claseDeFila}
+                        sortField="fechaEmision"
+                        sortOrder={-1}
                     >
                         <Column field="codigo" header="Código" sortable />
                         <Column field="clienteNombre" header="Cliente" sortable />
@@ -340,12 +627,60 @@ const CotizacionesPage = () => {
                             )}
                             sortable
                         />
+                        {!soloLectura && (
+                            <Column
+                                header="Acciones"
+                                body={(fila: Cotizacion) => (
+                                    <div className="flex gap-1">
+                                        {/* #61: los botones sólo cuando el estado lo permite. La regla real está en el procedimiento. */}
+                                        <Button
+                                            icon="pi pi-pencil"
+                                            text
+                                            rounded
+                                            aria-label="Modificar la cotización"
+                                            tooltip="Modificar"
+                                            disabled={!esEditable(fila.estado, fila.usuarioResuelveId)}
+                                            onClick={(evento) => {
+                                                evento.stopPropagation();
+                                                void abrirEdicion(fila);
+                                            }}
+                                        />
+                                        <Button
+                                            icon="pi pi-check-square"
+                                            text
+                                            rounded
+                                            aria-label="Resolver la cotización"
+                                            tooltip="Aprobar o rechazar"
+                                            disabled={!esResolvible(fila.estado, fila.usuarioResuelveId)}
+                                            onClick={(evento) => {
+                                                evento.stopPropagation();
+                                                abrirResolucion(fila);
+                                            }}
+                                        />
+                                        <Button
+                                            icon="pi pi-send"
+                                            text
+                                            rounded
+                                            aria-label="Enviar la cotización al cliente"
+                                            tooltip="Enviar al cliente"
+                                            loading={enviandoId === fila.id}
+                                            disabled={!esEditable(fila.estado, fila.usuarioResuelveId)}
+                                            onClick={(evento) => {
+                                                evento.stopPropagation();
+                                                enviar(fila);
+                                            }}
+                                        />
+                                    </div>
+                                )}
+                                style={{ width: '11rem' }}
+                            />
+                        )}
                     </DataTable>
                 </div>
             </div>
 
             {/* --- El alta (criterios 1 a 4) --- */}
-            <Dialog header="Generar cotización" visible={dialogoVisible} style={{ width: '55rem' }} breakpoints={{ '960px': '95vw' }} modal onHide={cerrarDialogo} footer={pieDelDialogo}>
+            <Dialog header={editandoId ? 'Modificar cotización' : 'Generar cotización'} visible={dialogoVisible} style={{ width: '55rem' }} breakpoints={{ '960px': '95vw' }} modal onHide={cerrarDialogo} footer={pieDelDialogo}>
                 <div className="formgrid grid">
                     <div className="field col-12">
                         <label htmlFor="diagnostico">Diagnóstico aprobado *</label>
@@ -365,7 +700,8 @@ const CotizacionesPage = () => {
                             )}
                             onChange={(evento) => void elegirDiagnostico(evento.value ?? null)}
                             placeholder={aprobados.length > 0 ? 'Seleccione el diagnóstico' : MENSAJE_SIN_DIAGNOSTICOS_APROBADOS}
-                            disabled={aprobados.length === 0 || precargando}
+                            /* En edición el diagnóstico no se cambia: eso sería otra cotización. */
+                            disabled={Boolean(editandoId) || aprobados.length === 0 || precargando}
                             className="w-full"
                             filter
                         />
@@ -579,6 +915,97 @@ const CotizacionesPage = () => {
                 </div>
             </Dialog>
 
+            {/* --- La resolución (#62, criterios 1 a 5) --- */}
+            <Dialog
+                header={`Resolver ${resolviendo?.codigo ?? ''}`}
+                visible={Boolean(resolviendo)}
+                style={{ width: '45rem' }}
+                breakpoints={{ '960px': '95vw' }}
+                modal
+                onHide={cerrarResolucion}
+                footer={
+                    <div className="flex justify-content-end gap-2">
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={cerrarResolucion} disabled={registrandoResolucion} />
+                        <Button
+                            label={tipoDeResolucion === 'rechazo' ? 'Rechazar' : 'Aprobar'}
+                            icon={tipoDeResolucion === 'rechazo' ? 'pi pi-times-circle' : 'pi pi-check'}
+                            severity={tipoDeResolucion === 'rechazo' ? 'danger' : undefined}
+                            loading={registrandoResolucion}
+                            onClick={() => resolviendo && resolver(resolviendo)}
+                        />
+                    </div>
+                }
+            >
+                {resolviendo && (
+                    <div className="flex flex-column gap-3">
+                        {(resolviendo.estaVencida || estaVencida(resolviendo.fechaVencimiento, resolviendo.estado)) && <Message severity="warn" className="w-full" text={MENSAJE_VENCIDA} />}
+
+                        <SelectButton
+                            value={tipoDeResolucion}
+                            options={[
+                                { label: 'Aprobar todo', value: 'total' },
+                                { label: 'Aprobar parte', value: 'parcial' },
+                                { label: 'Rechazar', value: 'rechazo' }
+                            ]}
+                            onChange={(evento) => evento.value && setTipoDeResolucion(evento.value as TipoDeResolucion)}
+                            allowEmpty={false}
+                        />
+
+                        {/* Criterio 1: qué líneas quedan autorizadas. Sólo en la parcial. */}
+                        {tipoDeResolucion === 'parcial' && (
+                            <div className="flex flex-column gap-2">
+                                {resolviendo.servicios.length > 0 && <h6 className="m-0">Mano de obra</h6>}
+                                {resolviendo.servicios.map((linea) => (
+                                    <div key={`s-${linea.id}`} className="flex align-items-center gap-2">
+                                        <Checkbox
+                                            inputId={`s-${linea.id}`}
+                                            checked={serviciosAprobados.includes(linea.id)}
+                                            onChange={(evento) =>
+                                                setServiciosAprobados(evento.checked ? [...serviciosAprobados, linea.id] : serviciosAprobados.filter((id) => id !== linea.id))
+                                            }
+                                        />
+                                        <label htmlFor={`s-${linea.id}`} className="flex-1">
+                                            {linea.nombre ?? `Servicio ${linea.servicioId}`}
+                                        </label>
+                                        <span className="text-500">{enColones(linea.costoManoObra)}</span>
+                                    </div>
+                                ))}
+
+                                {resolviendo.repuestos.length > 0 && <h6 className="m-0">Repuestos</h6>}
+                                {resolviendo.repuestos.map((linea) => (
+                                    <div key={`r-${linea.id}`} className="flex align-items-center gap-2">
+                                        <Checkbox
+                                            inputId={`r-${linea.id}`}
+                                            checked={repuestosAprobados.includes(linea.id)}
+                                            onChange={(evento) =>
+                                                setRepuestosAprobados(evento.checked ? [...repuestosAprobados, linea.id] : repuestosAprobados.filter((id) => id !== linea.id))
+                                            }
+                                        />
+                                        <label htmlFor={`r-${linea.id}`} className="flex-1">
+                                            {linea.nombre ?? `Repuesto ${linea.productoId}`} × {linea.cantidad}
+                                        </label>
+                                        <span className="text-500">{enColones((linea.cantidad ?? 0) * (linea.precioUnitario ?? 0))}</span>
+                                    </div>
+                                ))}
+
+                                {/* Lo no aprobado **queda en el documento** marcado como tal (§2.e), no se borra. */}
+                                <small className="text-500">Las líneas que queden sin marcar se conservan en la cotización como no aprobadas.</small>
+                            </div>
+                        )}
+
+                        {/* Criterio 3: el motivo, obligatorio al rechazar. */}
+                        {tipoDeResolucion === 'rechazo' && (
+                            <div className="field">
+                                <label htmlFor="motivo">Motivo del rechazo *</label>
+                                <InputTextarea id="motivo" value={motivo} onChange={(evento) => setMotivo(evento.target.value)} rows={3} maxLength={500} className="w-full" autoResize />
+                            </div>
+                        )}
+
+                        {errorDeResolucion && <small className="p-error">{errorDeResolucion}</small>}
+                    </div>
+                )}
+            </Dialog>
+
             {/* --- El detalle --- */}
             <Dialog header={detalleDe?.codigo ?? 'Cotización'} visible={Boolean(detalleDe)} style={{ width: '50rem' }} breakpoints={{ '960px': '95vw' }} modal onHide={() => setDetalleDe(null)}>
                 {detalleDe && (
@@ -622,6 +1049,15 @@ const CotizacionesPage = () => {
                                 <Column field="nombre" header="Servicio" />
                                 <Column field="horasManoObra" header="Horas" />
                                 <Column header="Costo" body={(fila) => enColones(fila.costoManoObra)} />
+                                {/* #62, §2.a: un `false` significa «sin resolver» o «no aprobada» según la cabecera. */}
+                                <Column
+                                    header="Estado"
+                                    body={(fila) => {
+                                        const etiqueta = etiquetaDeLinea(fila.aprobado, estaResuelta(detalleDe.estado, detalleDe.usuarioResuelveId));
+
+                                        return <Tag value={etiqueta.texto} severity={etiqueta.severidad} />;
+                                    }}
+                                />
                             </DataTable>
                         )}
 
@@ -634,6 +1070,14 @@ const CotizacionesPage = () => {
                                 <Column field="cantidad" header="Cantidad" />
                                 <Column header="Precio" body={(fila) => enColones(fila.precioUnitario)} />
                                 <Column header="Importe" body={(fila) => enColones((fila.cantidad ?? 0) * (fila.precioUnitario ?? 0))} />
+                                <Column
+                                    header="Estado"
+                                    body={(fila) => {
+                                        const etiqueta = etiquetaDeLinea(fila.aprobado, estaResuelta(detalleDe.estado, detalleDe.usuarioResuelveId));
+
+                                        return <Tag value={etiqueta.texto} severity={etiqueta.severidad} />;
+                                    }}
+                                />
                             </DataTable>
                         )}
 

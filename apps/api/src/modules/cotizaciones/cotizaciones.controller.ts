@@ -1,7 +1,9 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { Request } from 'express';
 import { CotizacionesService } from './cotizaciones.service';
 import { CrearCotizacionDto } from './dto/crear-cotizacion.dto';
+import { ActualizarCotizacionDto } from './dto/actualizar-cotizacion.dto';
+import { ResolverCotizacionDto } from './dto/resolver-cotizacion.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -57,6 +59,16 @@ export class CotizacionesController {
         return this.cotizacionesService.precargar(diagnosticoId);
     }
 
+    /**
+     * El catálogo de estados. **Antes de `:id`**: al revés, Nest tomaría `estados` como un id y el
+     * `ParseIntPipe` respondería 400.
+     */
+    @RequierePermiso('cotizaciones/consultar')
+    @Get('estados')
+    listarEstados() {
+        return this.cotizacionesService.listarEstados();
+    }
+
     @RequierePermiso('cotizaciones/consultar')
     @Get(':id')
     obtener(@Param('id', ParseIntPipe) id: number) {
@@ -75,5 +87,48 @@ export class CotizacionesController {
     @Post()
     crear(@Body() datos: CrearCotizacionDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.cotizacionesService.crear(datos, actual, direccionIpDe(peticion));
+    }
+
+    /**
+     * Edición (#61, criterios 1, 2 y 4). **No** el estado.
+     *
+     * Pide `cotizaciones/registrar`, la misma clave que el alta: generar y corregir una cotización
+     * son la misma capacidad, y el criterio no distingue.
+     */
+    @RequierePermiso('cotizaciones/registrar')
+    @Patch(':id')
+    actualizar(@Param('id', ParseIntPipe) id: number, @Body() cambios: ActualizarCotizacionDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.cotizacionesService.actualizar(id, cambios, actual, direccionIpDe(peticion));
+    }
+
+    /**
+     * Envío al cliente (#61, criterio 3).
+     *
+     * `POST` y no `PATCH`, por lo mismo que la aprobación del #57: enviar no es editar un campo, es
+     * ejecutar una acción de negocio con su regla, su auditoría obligatoria y su literal.
+     *
+     * **No manda ningún correo**: registra la fecha y cambia el estado. Ver `docs/DUDAS-41-65.md`.
+     */
+    @RequierePermiso('cotizaciones/registrar')
+    @Post(':id/envio')
+    registrarEnvio(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.cotizacionesService.registrarEnvio(id, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Resolución (#62): aprobar total, aprobar parcial o rechazar.
+     *
+     * Pide **`cotizaciones/resolver`**, una de las cuatro claves que el #60 agregó al catálogo. No se
+     * reusó `cotizaciones/registrar`: **generar una cotización y decidir si el cliente la acepta no
+     * son la misma capacidad** — la historia pone lo primero en el mecánico y lo segundo en quien
+     * atiende al cliente. Está asignada a Administrador, Supervisor y Vendedor.
+     *
+     * `POST` y no `PATCH`, por lo mismo que la aprobación del #57 y el envío del #61: es una acción
+     * de negocio con su regla, su auditoría y su literal.
+     */
+    @RequierePermiso('cotizaciones/resolver')
+    @Post(':id/resolucion')
+    resolver(@Param('id', ParseIntPipe) id: number, @Body() datos: ResolverCotizacionDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.cotizacionesService.resolver(id, datos, actual, direccionIpDe(peticion));
     }
 }

@@ -184,3 +184,119 @@ export const severidadDeEstado = (estado: string | null): 'success' | 'info' | '
             return null;
     }
 };
+
+/* --- #61: modificar y enviar --- */
+
+/** Criterio 4 del #61, literal exacto. */
+export const MENSAJE_NO_MODIFICABLE = 'No se puede modificar una cotización ya resuelta.';
+
+export const MENSAJE_ACTUALIZACION_EXITOSA = 'Cotización actualizada correctamente.';
+export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar la cotización, intente nuevamente.';
+
+/** Criterio 3 del #61, literal exacto. */
+export const MENSAJE_ENVIADA = 'Cotización enviada al cliente.';
+
+/** Criterio 5 del #61, literal exacto. */
+export const MENSAJE_ENVIO_FALLIDO = 'No se pudo enviar la cotización, intente nuevamente.';
+
+export const CONFIRMAR_ENVIO = '¿Enviar la cotización al cliente?';
+/**
+ * El detalle de la confirmación **dice lo que el sistema hace y lo que no**: cambia el estado y deja
+ * el registro. No manda un correo, y hacer creer lo contrario sería peor que no tener el botón.
+ */
+export const DETALLE_ENVIO = 'Queda en estado Enviada y se registra la fecha de envío. El sistema no envía correos: la cotización se le hace llegar al cliente por el medio de siempre.';
+
+/**
+ * Los estados en los que la cotización se puede editar y enviar (criterio 1).
+ *
+ * `'Pendiente'` **es el borrador**: el #60 sembró el catálogo con ese nombre y el documento del #61
+ * hablaba de `'Borrador'`. Ver `docs/DUDAS-41-65.md`.
+ */
+const ESTADOS_EDITABLES = ['pendiente', 'enviada'];
+
+/** La misma regla que `sp_Cotizaciones_ValidarEditable`. El botón es cortesía; el servidor decide. */
+export const esEditable = (estado: string | null, usuarioResuelveId: number | null): boolean =>
+    usuarioResuelveId === null && ESTADOS_EDITABLES.includes((estado ?? '').toLowerCase());
+
+/* --- #62: resolver --- */
+
+/** Criterio 5 del #62, literales exactos. */
+export const MENSAJE_APROBADA = 'Cotización aprobada correctamente.';
+export const MENSAJE_RECHAZADA = 'Cotización rechazada correctamente.';
+
+export const MENSAJE_RESOLUCION_FALLIDA = 'No se pudo registrar la resolución, intente nuevamente.';
+
+/** Criterio 3 del #62. */
+export const MENSAJE_MOTIVO_REQUERIDO = 'Debe indicar el motivo del rechazo.';
+
+export const MENSAJE_SIN_LINEAS_APROBADAS = 'Seleccione al menos una línea para aprobar parcialmente. Si no se aprueba nada, registre un rechazo.';
+
+/**
+ * Criterio 4 del #62, **literal exacto, con el signo de pregunta**: es una pregunta, no un aviso.
+ *
+ * La pantalla la muestra como confirmación **antes** de llamar, y la API vuelve a exigirla por su
+ * cuenta si no llega la marca — porque el criterio sólo se cumpliría de un lado si nadie llamara a
+ * la API directo. Misma solución que el kilometraje del #53.
+ */
+export const MENSAJE_VENCIDA = 'La cotización está vencida. ¿Desea registrar la resolución de todos modos?';
+
+/** Los estados en los que la cotización todavía se puede resolver. */
+const ESTADOS_RESOLVIBLES = ['pendiente', 'enviada', 'vencida'];
+
+/**
+ * La misma regla que el procedimiento: no resuelta y en un estado que lo permita.
+ *
+ * **Una vencida sí se puede resolver** —con confirmación—: el criterio 4 pide advertir y permitir
+ * continuar, no bloquear.
+ */
+export const esResolvible = (estado: string | null, usuarioResuelveId: number | null): boolean =>
+    usuarioResuelveId === null && ESTADOS_RESOLVIBLES.includes((estado ?? '').toLowerCase());
+
+/** Una cotización resuelta: `Aprobado = 0` en sus líneas significa **no aprobada**, no pendiente. */
+export const estaResuelta = (estado: string | null, usuarioResuelveId: number | null): boolean =>
+    usuarioResuelveId !== null || ['aprobada', 'aprobada parcialmente', 'rechazada'].includes((estado ?? '').toLowerCase());
+
+/**
+ * Cómo se lee el `aprobado` de una línea (§2.a del #62).
+ *
+ * `Aprobado` es `bit NOT NULL`, así que un `0` significa **dos cosas distintas** según la cabecera:
+ * mientras la cotización no está resuelta es «sin resolver»; una vez resuelta es «no aprobada». Sin
+ * esta función, la pantalla mostraría «rechazada» en cada línea de una cotización recién generada.
+ */
+export const etiquetaDeLinea = (aprobado: boolean, resuelta: boolean): { texto: string; severidad: 'success' | 'danger' | null } =>
+    aprobado ? { texto: 'Aprobada', severidad: 'success' } : resuelta ? { texto: 'No aprobada', severidad: 'danger' } : { texto: 'Sin resolver', severidad: null };
+
+/* --- #64: la lista --- */
+
+/**
+ * El día `hasta` de los filtros es **inclusivo**.
+ *
+ * `FechaEmision` es `datetime2`, así que comparar `< hasta` con la fecha a medianoche dejaría fuera
+ * todo el último día — la trampa 2 del documento del #64. El procedimiento cierra el rango con
+ * `DATEADD(DAY, 1, CAST(@Hasta AS DATE))`, y esto es lo mismo para el mock.
+ *
+ * Difiere de la convención cerrado-abierto del #52 y del #59, donde el front mandaba el límite
+ * exclusivo. Es deliberado: acá el usuario elige un día en un calendario, y «hasta el 31» incluye el
+ * 31. Anotado en `docs/DUDAS-41-65.md`.
+ */
+export function finDelDia(fecha: string): string {
+    const limite = new Date(fecha);
+    limite.setHours(0, 0, 0, 0);
+    limite.setDate(limite.getDate() + 1);
+
+    return limite.toISOString();
+}
+
+/** Sólo la parte de fecha, que es lo que el filtro necesita mandar. */
+export const soloFecha = (fecha: Date): string => `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`;
+
+/**
+ * Criterio 3 del #64: **vencida sin resolución**.
+ *
+ * La bandera la calcula el servidor (`EstaVencida`) con `UsuarioResuelveID IS NULL` y su propio
+ * reloj; esto es sólo la clase de la fila. Una vencida **ya resuelta no se destaca**: el criterio
+ * dice *sin resolución*.
+ */
+export const claseDeFila = (cotizacion: { estaVencida: boolean }): string | undefined => (cotizacion.estaVencida ? 'fila-vencida' : undefined);
+
+export const LEYENDA_VENCIDAS = 'Las filas destacadas están vencidas y todavía sin resolver.';

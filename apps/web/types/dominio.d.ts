@@ -988,3 +988,151 @@ export interface FiltrosDeCotizaciones {
     desde?: string;
     hasta?: string;
 }
+
+/**
+ * Los cambios del #61. **Todos opcionales**: `undefined` conserva lo que está.
+ *
+ * Las dos listas siguen la convención del #56: ausente deja la lista como está y `[]` la vacía.
+ * Sin esa distinción, mandar sólo el descuento borraría el detalle.
+ *
+ * **Sin totales** —los recalcula el servidor— y **sin estado**: el envío tiene su propio endpoint y
+ * la resolución es del #62.
+ */
+export interface CambiosDeCotizacion {
+    fechaVencimiento?: string;
+    /** `''` limpia las condiciones; ausente las conserva. */
+    condiciones?: string;
+    descuentos?: number;
+    servicios?: ServicioDeCotizacionNuevo[];
+    repuestos?: RepuestoDeCotizacionNuevo[];
+}
+
+/** Las tres operaciones del #62. */
+export type TipoDeResolucion = 'total' | 'parcial' | 'rechazo';
+
+/**
+ * La resolución del #62.
+ *
+ * **Las listas son identificadores de línea** (`ServicioDeCotizacion.id`), no de servicio ni de
+ * producto: la misma cotización puede tener dos líneas del mismo repuesto.
+ */
+export interface ResolucionDeCotizacion {
+    tipo: TipoDeResolucion;
+    /** Sólo se leen en `'parcial'`. */
+    servicios?: number[];
+    repuestos?: number[];
+    /** Obligatorio en `'rechazo'` (criterio 3). */
+    motivo?: string;
+    /**
+     * Criterio 4: `true` cuando el usuario ya vio la advertencia de vencimiento y decidió seguir.
+     * **La advertencia no rechaza**; sin esta marca la API se niega, y con ella continúa.
+     */
+    confirmaVencida?: boolean;
+}
+
+/* ------------------------------------------------------------------
+   Órdenes de trabajo (#65 y #63)
+   ------------------------------------------------------------------ */
+
+/**
+ * Una línea de mano de obra de la orden.
+ *
+ * **`cantidad` y `precioUnitario`**, no «horas» y «costo»: así se llaman las columnas de
+ * `ServiciosXOrdenTrabajo`. La diferencia con `ServiciosXCotizaciones` —que guarda `HorasManoObra` y
+ * `CostoManoObra`— es la que obliga al #63 a mapear en vez de copiar.
+ */
+export interface ServicioDeOrden {
+    id: number;
+    servicioId: number;
+    nombre: string | null;
+    codigoInterno: string | null;
+    cantidad: number | null;
+    precioUnitario: number | null;
+}
+
+export interface RepuestoDeOrden {
+    id: number;
+    productoId: number;
+    nombre: string | null;
+    codigoInterno: string | null;
+    cantidad: number | null;
+    precioUnitario: number | null;
+}
+
+/**
+ * Un evento del historial de estados (criterio 4 del #65).
+ *
+ * **Sale de `HistorialEstadosOrdenesTrabajo`**, una tabla propia — a diferencia de los diagnósticos
+ * (#56) y las cotizaciones (#61), donde el «quién y cuándo» hay que leerlo de `Bitacoras` porque el
+ * esquema no previó columnas.
+ */
+export interface EventoDeOrden {
+    id: number;
+    estadoOrdenId: number;
+    estado: string | null;
+    usuarioId: number;
+    usuarioNombre: string | null;
+    fechaHora: string | null;
+    observaciones: string | null;
+}
+
+/** Los ocho campos del criterio 1 del #65, con el texto resuelto y las tres listas. */
+export interface OrdenDeTrabajo {
+    id: number;
+    codigo: string;
+    /** Nullable en el tipo **por diseño**, aunque la columna sea `NOT NULL` hoy (§2.a del #65). */
+    cotizacionId: number | null;
+    codigoCotizacion: string | null;
+    clienteId: number;
+    clienteNombre: string;
+    vehiculoId: number;
+    placa: string;
+    marca: string | null;
+    modelo: string | null;
+    fechaApertura: string | null;
+    fechaEstimadaEntrega: string | null;
+    prioridad: string;
+    estadoOrdenId: number;
+    estado: string | null;
+    observaciones: string | null;
+    servicios: ServicioDeOrden[];
+    repuestos: RepuestoDeOrden[];
+    historial: EventoDeOrden[];
+}
+
+export interface LineaDeOrdenNueva {
+    /** Uno de los dos según la lista. */
+    servicioId?: number;
+    productoId?: number;
+    cantidad: number;
+    precioUnitario: number;
+}
+
+/**
+ * El alta del #65.
+ *
+ * **Sin cliente** —se deriva del vehículo—, **sin estado** —nace en `'Registrada'`— y **sin código**
+ * —el consecutivo lo genera el procedimiento—.
+ */
+export interface OrdenDeTrabajoNueva {
+    vehiculoId: number;
+    /** Obligatoria por criterio 3, **nullable en la base**: la regla es de aplicación. */
+    fechaEstimadaEntrega: string;
+    /** `'Baja'`, `'Media'` o `'Alta'`, exactos: la columna tiene un CHECK. */
+    prioridad: string;
+    /** Opcional por diseño; hoy la API la exige porque la columna es `NOT NULL`. */
+    cotizacionId?: number;
+    observaciones?: string;
+    servicios?: { servicioId: number; cantidad: number; precioUnitario: number }[];
+    repuestos?: { productoId: number; cantidad: number; precioUnitario: number }[];
+}
+
+export interface FiltrosDeOrdenes {
+    clienteId?: number;
+    vehiculoId?: number;
+    cotizacionId?: number;
+    estadoOrdenId?: number;
+    prioridad?: string;
+    desde?: string;
+    hasta?: string;
+}

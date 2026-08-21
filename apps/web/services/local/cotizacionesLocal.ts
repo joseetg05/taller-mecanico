@@ -1,6 +1,7 @@
-import { Cotizacion, CotizacionNueva, PrecargaDeCotizacion } from '@/types';
+import { ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, PrecargaDeCotizacion } from '@/types';
 import { CotizacionesService, ErrorDeNegocio } from '../contratos';
 import { demora, permisosDeLaSesion } from './almacen';
+import { sesionGuardada } from './sesionGuardada';
 import { almacenDeDiagnosticos } from './diagnosticosLocal';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
 import {
@@ -11,10 +12,18 @@ import {
     MENSAJE_COTIZACION_INEXISTENTE,
     MENSAJE_DESCUENTO_MAYOR_QUE_TOTAL,
     MENSAJE_NO_COTIZABLE,
+    MENSAJE_NO_MODIFICABLE,
+    MENSAJE_MOTIVO_REQUERIDO,
+    MENSAJE_SIN_LINEAS_APROBADAS,
+    MENSAJE_VENCIDA,
+    esResolvible,
+    ESTADOS_DE_COTIZACION as ESTADOS,
+    esEditable,
     MENSAJE_SOLO_APROBADO,
     PORCENTAJE_IMPUESTO_MOCK,
     calcularTotales,
     estaVencida,
+    finDelDia,
     mensajeDescuentoNoAutorizado,
     porcentajeDeDescuento,
     siguienteCodigo,
@@ -53,6 +62,11 @@ function diagnosticoCotizable(diagnosticoId: number) {
 }
 
 export const cotizacionesLocal: CotizacionesService = {
+    /* En el mock los estados son los de la semilla del front: no hay base de donde leerlos. */
+    async listarEstadosDeCotizacion() {
+        return ESTADOS_DE_COTIZACION.map((estado) => ({ ...estado, activo: true }));
+    },
+
     async listar(filtros = {}) {
         let resultado = [...cotizaciones];
 
@@ -76,8 +90,11 @@ export const cotizacionesLocal: CotizacionesService = {
             resultado = resultado.filter((item) => (item.fechaEmision ?? '') >= filtros.desde!);
         }
 
+        /* `hasta` es un **día inclusivo**, igual que en el procedimiento (§2.b del #64). */
         if (filtros.hasta) {
-            resultado = resultado.filter((item) => (item.fechaEmision ?? '') < filtros.hasta!);
+            const limite = finDelDia(filtros.hasta);
+
+            resultado = resultado.filter((item) => (item.fechaEmision ?? '') < limite);
         }
 
         /* La bandera se recalcula en cada lectura: depende del reloj, igual que en el procedimiento. */
@@ -224,6 +241,184 @@ export const cotizacionesLocal: CotizacionesService = {
         cotizaciones = [...cotizaciones, nueva];
 
         return demora(nueva);
+    },
+
+    /**
+     * Criterios 1, 2 y 4 del #61. **Las mismas reglas que el procedimiento**: valida el estado con el
+     * literal exacto, reemplaza las listas que vengan, conserva las que no, y **recalcula** los
+     * totales.
+     *
+     * Y como en la API, **los precios no se refrescan contra el catálogo**: se guarda lo que viene.
+     */
+    async actualizar(id: number, cambios: CambiosDeCotizacion) {
+        const actual = cotizaciones.find((item) => item.id === id);
+
+        if (!actual) {
+            throw cotizacionInexistente();
+        }
+
+        if (!esEditable(actual.estado, actual.usuarioResuelveId)) {
+            /* Vencida no es «resuelta»: le toca otro texto, igual que en el procedimiento. */
+            const resuelta = actual.usuarioResuelveId !== null || ['aprobada', 'rechazada'].includes((actual.estado ?? '').toLowerCase());
+
+            throw new ErrorDeNegocio(resuelta ? MENSAJE_NO_MODIFICABLE : `Solo se puede modificar una cotización pendiente o enviada. Esta está en '${actual.estado}'.`);
+        }
+
+        const servicios = cambios.servicios === undefined ? actual.servicios.map((linea) => ({ servicioId: linea.servicioId, horasManoObra: linea.horasManoObra ?? 0, costoManoObra: linea.costoManoObra ?? 0 })) : cambios.servicios;
+        const repuestos = cambios.repuestos === undefined ? actual.repuestos.map((linea) => ({ productoId: linea.productoId, cantidad: linea.cantidad ?? 0, precioUnitario: linea.precioUnitario ?? 0 })) : cambios.repuestos;
+
+        const lineas = [
+            ...servicios.map((linea) => ({ monto: Number(linea.costoManoObra) || 0, porcentajeImpuesto: PORCENTAJE_IMPUESTO_MOCK })),
+            ...repuestos.map((linea) => ({ monto: (Number(linea.cantidad) || 0) * (Number(linea.precioUnitario) || 0), porcentajeImpuesto: PORCENTAJE_IMPUESTO_MOCK }))
+        ];
+
+        const descuentos = cambios.descuentos ?? actual.descuentos ?? 0;
+        const totales = calcularTotales(lineas, descuentos);
+        const base = totales.subtotal + totales.impuestos;
+
+        if (descuentos > base) {
+            throw new ErrorDeNegocio(MENSAJE_DESCUENTO_MAYOR_QUE_TOTAL);
+        }
+
+        if (descuentos > 0 && base > 0) {
+            const porcentaje = porcentajeDeDescuento(descuentos, base);
+
+            if (porcentaje > LIMITE_DESCUENTOS && !permisosDeLaSesion().includes(CLAVE_APLICAR_DESCUENTO)) {
+                throw new ErrorDeNegocio(mensajeDescuentoNoAutorizado(porcentaje, LIMITE_DESCUENTOS));
+            }
+        }
+
+        const actualizada: Cotizacion = {
+            ...actual,
+            fechaVencimiento: cambios.fechaVencimiento ?? actual.fechaVencimiento,
+            condiciones: cambios.condiciones === undefined ? actual.condiciones : cambios.condiciones.trim() || null,
+            ...totales,
+            servicios: servicios.map((linea, indice) => ({
+                id: indice + 1,
+                servicioId: linea.servicioId,
+                nombre: CATALOGOS_DE_DIAGNOSTICOS.servicios.find((item) => item.id === linea.servicioId)?.nombre ?? null,
+                codigoInterno: CATALOGOS_DE_DIAGNOSTICOS.servicios.find((item) => item.id === linea.servicioId)?.codigoInterno ?? null,
+                horasManoObra: linea.horasManoObra,
+                costoManoObra: linea.costoManoObra,
+                /* Se pierde el `Aprobado` del #62 — y está bien: una resuelta no se edita (§2.d). */
+                aprobado: false
+            })),
+            repuestos: repuestos.map((linea, indice) => ({
+                id: indice + 1,
+                productoId: linea.productoId,
+                nombre: CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === linea.productoId)?.nombre ?? null,
+                codigoInterno: CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === linea.productoId)?.codigoInterno ?? null,
+                cantidad: linea.cantidad,
+                precioUnitario: linea.precioUnitario,
+                aprobado: false
+            }))
+        };
+
+        cotizaciones = cotizaciones.map((item) => (item.id === id ? actualizada : item));
+
+        return demora(actualizada);
+    },
+
+    /**
+     * Criterio 3 del #61. Cambia el estado a `'Enviada'`. **No manda ningún correo**, igual que la
+     * API: la fecha de envío contra la API vive en la bitácora, y en el mock no hay bitácora — así
+     * que la única señal es el estado. Queda dicho.
+     */
+    async registrarEnvio(id: number) {
+        const actual = cotizaciones.find((item) => item.id === id);
+
+        if (!actual) {
+            throw cotizacionInexistente();
+        }
+
+        if (!esEditable(actual.estado, actual.usuarioResuelveId)) {
+            throw new ErrorDeNegocio(MENSAJE_NO_MODIFICABLE);
+        }
+
+        if (actual.fechaVencimiento && new Date(actual.fechaVencimiento) < new Date()) {
+            throw new ErrorDeNegocio('La cotización ya venció. Actualice la fecha de vencimiento antes de enviarla.');
+        }
+
+        const enviada = ESTADOS.find((estado) => estado.nombre === 'Enviada');
+        const actualizada: Cotizacion = { ...actual, estadoCotizacionId: enviada?.id ?? 2, estado: enviada?.nombre ?? 'Enviada' };
+
+        cotizaciones = cotizaciones.map((item) => (item.id === id ? actualizada : item));
+
+        return demora(actualizada);
+    },
+
+    /**
+     * Criterios 1 a 5 del #62. **Las mismas reglas que el procedimiento**: resolver dos veces se
+     * rechaza con el literal del #61, el rechazo exige motivo, la parcial exige al menos una línea,
+     * la vencida pide confirmación explícita — y una parcial que abarca todas las líneas **queda
+     * `'Aprobada'`**, porque decir lo contrario le mentiría al #63.
+     *
+     * Las líneas no aprobadas **se conservan** marcadas en `false` (§2.e).
+     */
+    async resolver(id: number, resolucion: ResolucionDeCotizacion) {
+        const actual = cotizaciones.find((item) => item.id === id);
+
+        if (!actual) {
+            throw cotizacionInexistente();
+        }
+
+        if (!esResolvible(actual.estado, actual.usuarioResuelveId)) {
+            throw new ErrorDeNegocio(MENSAJE_NO_MODIFICABLE);
+        }
+
+        if (resolucion.tipo === 'rechazo' && !resolucion.motivo?.trim()) {
+            throw new ErrorDeNegocio(MENSAJE_MOTIVO_REQUERIDO);
+        }
+
+        const serviciosElegidos = resolucion.servicios ?? [];
+        const repuestosElegidos = resolucion.repuestos ?? [];
+
+        if (resolucion.tipo === 'parcial') {
+            const aprobables =
+                actual.servicios.filter((linea) => serviciosElegidos.includes(linea.id)).length +
+                actual.repuestos.filter((linea) => repuestosElegidos.includes(linea.id)).length;
+
+            if (aprobables === 0) {
+                throw new ErrorDeNegocio(MENSAJE_SIN_LINEAS_APROBADAS);
+            }
+        }
+
+        /* Criterio 4: la advertencia, que **no rechaza** si viene confirmada. */
+        if (!resolucion.confirmaVencida && estaVencida(actual.fechaVencimiento, actual.estado)) {
+            throw new ErrorDeNegocio(MENSAJE_VENCIDA);
+        }
+
+        const aprobada = (lineaId: number, elegidas: number[]) => (resolucion.tipo === 'total' ? true : resolucion.tipo === 'rechazo' ? false : elegidas.includes(lineaId));
+
+        const servicios = actual.servicios.map((linea) => ({ ...linea, aprobado: aprobada(linea.id, serviciosElegidos) }));
+        const repuestos = actual.repuestos.map((linea) => ({ ...linea, aprobado: aprobada(linea.id, repuestosElegidos) }));
+        const totalDeLineas = servicios.length + repuestos.length;
+        const totalAprobadas = [...servicios, ...repuestos].filter((linea) => linea.aprobado).length;
+
+        const nombre =
+            resolucion.tipo === 'rechazo' ? 'Rechazada' : resolucion.tipo === 'total' || totalAprobadas >= totalDeLineas ? 'Aprobada' : 'Aprobada parcialmente';
+        const estado = ESTADOS.find((item) => item.nombre === nombre);
+
+        /*
+         * `usuarioResuelveId` sale de la sesión del mock. Contra la API lo escribe el procedimiento
+         * con el usuario de la petición, y **queda en la tabla**: `Cotizacion` sí tiene esas columnas.
+         */
+        const sesion = sesionGuardada();
+
+        const resuelta: Cotizacion = {
+            ...actual,
+            estadoCotizacionId: estado?.id ?? actual.estadoCotizacionId,
+            estado: estado?.nombre ?? nombre,
+            usuarioResuelveId: sesion?.usuarioId ?? 0,
+            usuarioResuelveNombre: null,
+            fechaResolucion: new Date().toISOString(),
+            servicios,
+            repuestos
+        };
+
+        cotizaciones = cotizaciones.map((item) => (item.id === id ? resuelta : item));
+
+        return demora(resuelta);
     }
 };
 

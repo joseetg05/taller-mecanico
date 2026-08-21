@@ -96,7 +96,12 @@ BEGIN
 
     INSERT INTO dbo.EstadosCotizaciones (Nombre, Estado)
     SELECT e.Nombre, 1
-    FROM (VALUES ('Pendiente'), ('Enviada'), ('Aprobada'), ('Rechazada'), ('Vencida')) AS e(Nombre)
+    /*
+     * `'Aprobada parcialmente'` la agrega el **#62** (§2.a de su documento): la aprobación puede ser
+     * parcial y `'Aprobada'` a secas perdería el matiz — y el #63 necesita saber que sólo parte del
+     * documento está autorizada antes de copiarlo a una orden de trabajo.
+     */
+    FROM (VALUES ('Pendiente'), ('Enviada'), ('Aprobada'), ('Aprobada parcialmente'), ('Rechazada'), ('Vencida')) AS e(Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosCotizaciones x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     /*
@@ -295,6 +300,34 @@ END;
 GO
 
 /* ------------------------------------------------------------
+   sp_Cotizaciones_ListarEstados  (#64)
+
+   El catálogo de estados **con los ids de la base**, para el
+   filtro del criterio 2.
+
+   Sin esto la pantalla los tomaba de una constante del front
+   numerada 1..5, y en la base son los IDENTITY que quedaron al
+   sembrarlos —4..8, más el sexto que agregó el #62—: filtrar
+   'Pendiente' consultaba el id 1, que no existe, y la lista
+   salía vacía sin ningún error. Y 'Aprobada parcialmente' no se
+   podía filtrar porque la constante no lo tenía.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_ListarEstados', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_ListarEstados;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_ListarEstados
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT EstadoCotizacionID AS Id, Nombre, Estado
+    FROM dbo.EstadosCotizaciones
+    ORDER BY EstadoCotizacionID ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
    sp_Cotizaciones_Listar  (#60 y #64)
 
    La lectura del módulo, con las dos listas anidadas como JSON.
@@ -350,11 +383,18 @@ BEGIN
          * `'Enviada'` cuya `FechaVencimiento` ya pasó **está vencida de hecho**, aunque nadie haya
          * cambiado su estado. Se devuelve como bandera para que la pantalla lo muestre sin que haga
          * falta un proceso que recorra la tabla cambiando estados.
+         *
+         * **«Sin resolución» se mide con `UsuarioResuelveID IS NULL`, no con los nombres de los
+         * estados** (§2.c del #64): la columna la llena el #62 y no depende de que alguien renombre
+         * `'Enviada'` algún día. Y así una vencida **ya resuelta no se destaca**, que es lo que el
+         * criterio 3 pide — dice *sin resolución*.
+         *
+         * El «hoy» es el del servidor de base, no el del navegador del usuario.
          */
         EstaVencida = CAST(CASE
             WHEN co.FechaVencimiento IS NOT NULL
                  AND co.FechaVencimiento < SYSDATETIME()
-                 AND LOWER(ec.Nombre) IN ('pendiente', 'enviada')
+                 AND co.UsuarioResuelveID IS NULL
             THEN 1 ELSE 0 END AS BIT),
         Servicios = ISNULL((
             SELECT sxc.ServicioXCotizacionID AS id, sxc.ServicioID AS servicioId,
@@ -393,8 +433,31 @@ BEGIN
       AND (@ClienteID          IS NULL OR co.ClienteID          = @ClienteID)
       AND (@VehiculoID         IS NULL OR co.VehiculoID         = @VehiculoID)
       AND (@EstadoCotizacionID IS NULL OR co.EstadoCotizacionID = @EstadoCotizacionID)
-      AND (@Desde              IS NULL OR co.FechaEmision      >= @Desde)
-      AND (@Hasta              IS NULL OR co.FechaEmision      <  @Hasta)
+      /*
+       * **El rango se interpreta en hora del taller, no en UTC.**
+       *
+       * El filtro es un calendario: el usuario elige el día 20 y espera lo emitido el 20 *para él*.
+       * Pero `FechaEmision` la pone `SYSDATETIME()` y el contenedor de la base corre en UTC, así que
+       * comparar contra la medianoche cruda del parámetro corría el corte seis horas: una cotización
+       * emitida a las 20:00 del día 20 en Costa Rica se guarda como 02:00 del 21 en UTC y **no
+       * aparecía** al filtrar el 20. Medido antes de tocar nada.
+       *
+       * `AT TIME ZONE` traduce el borde del día del taller a UTC y deja la comparación del lado
+       * correcto. Costa Rica no tiene horario de verano, así que la conversión es exacta todo el año.
+       */
+      AND (@Desde              IS NULL OR co.FechaEmision      >= CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2))
+      /*
+       * **La frontera del último día** (§2.b del #64). `@Hasta` se interpreta como un **día
+       * inclusivo**: `FechaEmision` es `datetime2`, así que `< @Hasta` con la fecha a medianoche
+       * dejaría fuera todo el último día. `DATEADD(DAY, 1, CAST(@Hasta AS DATE))` lo incluye
+       * completo.
+       *
+       * Difiere de la convención cerrado-abierto del #52 y del #59, donde el front mandaba el
+       * límite exclusivo. Acá el límite lo cierra el procedimiento, y queda anotado en
+       * `docs/DUDAS-41-65.md` porque es una inconsistencia deliberada: es la lectura que un usuario
+       * espera de «hasta el 31».
+       */
+      AND (@Hasta              IS NULL OR co.FechaEmision      <  CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2))
     ORDER BY co.FechaEmision DESC, co.CotizacionID DESC;
 END;
 GO
@@ -752,6 +815,500 @@ BEGIN
         @DescuentoAutorizado = @DescuentoAutorizado;
 
     COMMIT TRANSACTION;
+
+    EXEC dbo.sp_Cotizaciones_Listar @CotizacionID = @CotizacionID;
+END;
+GO
+
+/* ============================================================
+   #61 — Modificar y enviar la cotización
+   ============================================================
+
+   Dos reglas nuevas y una decisión de esquema.
+
+   **Los estados.** §2.a del documento habla de `'Borrador'`, pero
+   el #60 ya sembró el catálogo con **`'Pendiente'`** como estado
+   inicial, y renombrarlo ahora obligaría a migrar filas ya
+   guardadas para no ganar nada: `'Pendiente'` **es** el borrador.
+   Queda anotado en `docs/DUDAS-41-65.md`.
+
+   Editable: `'Pendiente'` y `'Enviada'`. No editable: `'Aprobada'`,
+   `'Rechazada'` —las dos resueltas, criterio 4— y `'Vencida'`.
+
+   **La fecha de envío no tiene columna.** `Cotizacion` tiene
+   `FechaEmision`, `FechaVencimiento` y `FechaResolucion`, pero
+   **no `FechaEnvio`**. Se registra en `Bitacoras`, como el resto de
+   los «quién y cuándo» de esta fase (#50, #56, #57, #58). **No se
+   reusa `FechaEmision`**: la fija el #60 al generar y son cosas
+   distintas.
+
+   Y **«enviar» no es mandar un correo.** El criterio 3 pide
+   registrar la fecha, cambiar el estado y mostrar un mensaje. Un
+   servicio de correo es una integración que el proyecto no tiene y
+   que nadie pidió; si se quiere, es otro tiquete.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Cotizaciones_ValidarEditable  (#61, criterios 1 y 4)
+
+   Vive aparte porque la llaman la edición y el envío, y porque el
+   #62 necesita la misma lectura del estado. Misma forma que
+   `sp_Diagnosticos_ValidarEditable` del #56.
+
+   **La regla está en el procedimiento, no en el botón** (trampa 5):
+   esconder el botón es cortesía; lo que impide editar es esto.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_ValidarEditable', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_ValidarEditable;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_ValidarEditable
+    @CotizacionID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Estado VARCHAR(50), @Resuelta INT;
+
+    SELECT @Estado = ec.Nombre, @Resuelta = CASE WHEN co.UsuarioResuelveID IS NULL THEN 0 ELSE 1 END
+    FROM dbo.Cotizacion co
+    LEFT JOIN dbo.EstadosCotizaciones ec ON ec.EstadoCotizacionID = co.EstadoCotizacionID
+    WHERE co.CotizacionID = @CotizacionID;
+
+    IF @Estado IS NULL AND @Resuelta IS NULL
+    BEGIN
+        THROW 50902, 'La cotización no existe.', 1;
+    END
+
+    /*
+     * El literal exacto del criterio 4. Se mira **el estado y también `UsuarioResuelveID`**: el
+     * documento (§2.a) pide que los dos queden consistentes, y si por alguna razón no lo están, la
+     * lectura más segura es la que **impide** editar.
+     */
+    IF LOWER(@Estado) IN ('aprobada', 'rechazada') OR @Resuelta = 1
+    BEGIN
+        THROW 50903, 'No se puede modificar una cotización ya resuelta.', 1;
+    END
+
+    /*
+     * Vencida: **no es «resuelta»**, así que no lleva el literal del criterio 4. El criterio 1 sólo
+     * habilita `'Pendiente'` y `'Enviada'`, y editar una vencida sería revivir un precio que ya
+     * caducó sin dejar rastro de que caducó. Lo correcto es generar una nueva.
+     */
+    IF LOWER(@Estado) NOT IN ('pendiente', 'enviada')
+    BEGIN
+        DECLARE @Aviso VARCHAR(300) =
+            CONCAT('Solo se puede modificar una cotización pendiente o enviada. Esta está en ''', @Estado, '''.');
+
+        THROW 50903, @Aviso, 1;
+    END
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Cotizaciones_Actualizar  (#61, criterios 1, 2, 4 y 6)
+
+   La edición **reemplaza el detalle completo**: mismo patrón que
+   `sp_PermisosXRoles_Asignar` (#23) y `sp_RolesXUsuarios_Asignar`
+   (#24) — borrar lo que no viene e insertar lo nuevo, en la misma
+   transacción que el recálculo.
+
+   `NULL` en una lista **conserva** la que está; `'[]'` la vacía.
+   Sin esa distinción no habría forma de quitar el último repuesto,
+   y mandar sólo el descuento borraría las líneas.
+
+   **Los precios llegan del llamador y se guardan tal cual.** El
+   procedimiento **no** vuelve a leer el catálogo (§2.c): si lo
+   hiciera, editar la cantidad de un repuesto «refrescaría» de paso
+   su precio y rompería la trazabilidad que el #47 verifica. Un
+   precio editado a mano es tan válido como el del catálogo — esto
+   es una cotización, no una factura.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_Actualizar
+    @CotizacionID        INT,
+    /** NULL conserva la que está. */
+    @FechaVencimiento    DATETIME2      = NULL,
+    /** NULL conserva; cadena vacía limpia. */
+    @Condiciones         VARCHAR(500)   = NULL,
+    /** NULL conserva el descuento actual. */
+    @Descuentos          DECIMAL(18, 2) = NULL,
+    /** NULL conserva la lista; '[]' la vacía. */
+    @Servicios           NVARCHAR(MAX)  = NULL,
+    @Repuestos           NVARCHAR(MAX)  = NULL,
+    @DescuentoAutorizado BIT            = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    /* Criterios 1 y 4, antes de tocar nada. */
+    EXEC dbo.sp_Cotizaciones_ValidarEditable @CotizacionID = @CotizacionID;
+
+    IF @Descuentos IS NOT NULL AND @Descuentos < 0
+    BEGIN
+        THROW 50901, 'El descuento no puede ser negativo.', 1;
+    END
+
+    BEGIN TRANSACTION;
+
+    UPDATE dbo.Cotizacion
+    SET FechaVencimiento = ISNULL(@FechaVencimiento, FechaVencimiento),
+        Condiciones      = CASE WHEN @Condiciones IS NULL THEN Condiciones
+                                ELSE NULLIF(LTRIM(RTRIM(@Condiciones)), '') END
+    WHERE CotizacionID = @CotizacionID;
+
+    /*
+     * Las líneas. **Se borran y se insertan**, no se hace un `MERGE`: las tablas puente no tienen
+     * más datos que los que vienen, y un reemplazo completo es la única forma de que quitar una
+     * línea signifique quitarla.
+     *
+     * Se pierde el `Aprobado` que el #62 hubiera marcado — y está bien: el criterio 4 impide editar
+     * una cotización resuelta, así que no hay aprobaciones que pisar (§2.d).
+     */
+    IF @Servicios IS NOT NULL
+    BEGIN
+        DELETE FROM dbo.ServiciosXCotizaciones WHERE CotizacionID = @CotizacionID;
+
+        INSERT INTO dbo.ServiciosXCotizaciones (CotizacionID, ServicioID, HorasManoObra, CostoManoObra, Aprobado)
+        SELECT @CotizacionID, j.servicioId, j.horasManoObra, j.costoManoObra, 0
+        FROM OPENJSON(@Servicios) WITH (
+                servicioId    INT            '$.servicioId',
+                horasManoObra DECIMAL(18, 2) '$.horasManoObra',
+                costoManoObra DECIMAL(18, 2) '$.costoManoObra') j
+        INNER JOIN dbo.Servicios sv ON sv.ServicioID = j.servicioId AND sv.Estado = 1;
+    END
+
+    IF @Repuestos IS NOT NULL
+    BEGIN
+        DELETE FROM dbo.ProductosXCotizaciones WHERE CotizacionID = @CotizacionID;
+
+        INSERT INTO dbo.ProductosXCotizaciones (CotizacionID, ProductoID, Cantidad, PrecioUnitario, Aprobado)
+        SELECT @CotizacionID, j.productoId, j.cantidad, j.precioUnitario, 0
+        FROM OPENJSON(@Repuestos) WITH (
+                productoId     INT            '$.productoId',
+                cantidad       DECIMAL(18, 2) '$.cantidad',
+                precioUnitario DECIMAL(18, 2) '$.precioUnitario') j
+        INNER JOIN dbo.Productos pr ON pr.ProductoID = j.productoId AND pr.Estado = 1
+        WHERE ISNULL(j.cantidad, 0) > 0 AND ISNULL(j.precioUnitario, -1) >= 0;
+    END
+
+    /* Criterio 2: el recálculo, con el mismo procedimiento del #60. */
+    EXEC dbo.sp_Cotizaciones_Recalcular
+        @CotizacionID = @CotizacionID, @Descuentos = @Descuentos,
+        @DescuentoAutorizado = @DescuentoAutorizado;
+
+    COMMIT TRANSACTION;
+
+    EXEC dbo.sp_Cotizaciones_Listar @CotizacionID = @CotizacionID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Cotizaciones_RegistrarEnvio  (#61, criterios 3, 5 y 6)
+
+   Cambia el estado a `'Enviada'`. **La fecha de envío la registra
+   la API en `Bitacoras`**, dentro de la misma transacción que este
+   `UPDATE`: es el único lugar donde ese dato existe, así que
+   perderlo dejaría una cotización «enviada» sin saber cuándo ni por
+   quién. Misma decisión que la aprobación del #57.
+
+   Por eso **este procedimiento no abre transacción propia**: corre
+   dentro de la que abre el servicio.
+
+   Se puede enviar desde `'Pendiente'` y **también desde
+   `'Enviada'`**: reenviar una cotización que el cliente dice no
+   haber recibido es normal, y cada envío deja su propio registro.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_RegistrarEnvio', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_RegistrarEnvio;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_RegistrarEnvio
+    @CotizacionID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    /* Las mismas dos reglas que la edición: una resuelta o vencida no se envía. */
+    EXEC dbo.sp_Cotizaciones_ValidarEditable @CotizacionID = @CotizacionID;
+
+    DECLARE @Enviada INT =
+        (SELECT TOP 1 EstadoCotizacionID FROM dbo.EstadosCotizaciones WHERE LOWER(Nombre) = 'enviada' ORDER BY EstadoCotizacionID);
+
+    IF @Enviada IS NULL
+    BEGIN
+        THROW 50906, 'Falta el estado ''Enviada'' en el catálogo. Ejecute sp_Cotizaciones_SembrarCatalogos.', 1;
+    END
+
+    /*
+     * Una cotización con el vencimiento ya pasado **no se envía**: mandarle al cliente un documento
+     * que nació vencido es peor que no mandarlo. Se corrige la fecha y se envía.
+     */
+    IF EXISTS (SELECT 1 FROM dbo.Cotizacion
+               WHERE CotizacionID = @CotizacionID
+                 AND FechaVencimiento IS NOT NULL
+                 AND FechaVencimiento < SYSDATETIME())
+    BEGIN
+        THROW 50904, 'La cotización ya venció. Actualice la fecha de vencimiento antes de enviarla.', 1;
+    END
+
+    UPDATE dbo.Cotizacion
+    SET EstadoCotizacionID = @Enviada
+    WHERE CotizacionID = @CotizacionID;
+
+    EXEC dbo.sp_Cotizaciones_Listar @CotizacionID = @CotizacionID;
+END;
+GO
+
+/* ============================================================
+   #62 — Resolver la cotización: aprobar total, parcial o rechazar
+   ============================================================
+
+   La **segunda aprobación** del sistema y la más compleja: el #57
+   aprobaba un registro entero; acá se aprueba **línea por línea**.
+
+   Tres cosas que conviene tener claras antes de leer el código.
+
+   **1. `Aprobado` tiene dos valores y el flujo tiene tres.**
+   `ServiciosXCotizaciones.Aprobado` y
+   `ProductosXCotizaciones.Aprobado` son `bit NOT NULL`, así que un
+   `0` significa **«sin resolver»** *o* **«no aprobado»**. Lo que los
+   distingue es **el estado de la cabecera**: mientras la cotización
+   esté `'Pendiente'` o `'Enviada'`, todos los `0` son «sin
+   resolver»; una vez resuelta, los `0` son «no aprobado».
+   No hay tercer valor disponible; lo correcto sería que la columna
+   fuera nullable. Anotado en `docs/DUDAS-41-65.md` para pedírselo al
+   dueño del esquema.
+
+   **2. Acá sí hay columnas de resolución.** `Cotizacion` tiene
+   `UsuarioResuelveID` y `FechaResolucion`, así que el criterio 2 se
+   cumple **en la tabla** y la bitácora es auditoría **además** del
+   dato — al contrario del #57, donde `Diagnosticos` no las tenía y
+   la bitácora era el único lugar. Inconsistencia del esquema, no
+   nuestra.
+
+   **3. Las líneas no aprobadas se conservan** (§2.e). El documento
+   guarda lo que se ofreció **y** lo que se aceptó; el #63 copia sólo
+   las aprobadas.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Cotizaciones_RegistrarResolucion  (#62, criterios 1 a 6)
+
+   **Uno para las tres operaciones**, que es lo que el criterio 6
+   nombra: aprobar total, aprobar parcial y rechazar. Una sola
+   transacción que toca la cabecera y las dos tablas de líneas.
+
+   `@Tipo`:
+     - `'total'`    — todas las líneas aprobadas, estado `'Aprobada'`
+     - `'parcial'`  — sólo las de las listas, estado
+                      `'Aprobada parcialmente'`
+     - `'rechazo'`  — ninguna, estado `'Rechazada'`, motivo obligatorio
+
+   Las listas son **arreglos de identificadores de línea**
+   (`ServicioXCotizacionID` y `ProductoXCotizacionID`), no de
+   servicio ni de producto: la misma cotización puede tener dos
+   líneas del mismo repuesto, y aprobar «el repuesto 5» sería
+   ambiguo.
+
+   **La advertencia de vencimiento no rechaza** (§2.c, criterio 4):
+   el criterio permite continuar, así que lo único que el
+   procedimiento puede hacer es exigir una **confirmación explícita**
+   —`@ConfirmaVencida`—. Sin ella, el criterio se cumpliría sólo
+   mientras nadie llame a la API directo. Es la misma solución que el
+   #53 usó con el kilometraje.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_RegistrarResolucion', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_RegistrarResolucion;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_RegistrarResolucion
+    @CotizacionID     INT,
+    /** `'total'`, `'parcial'` o `'rechazo'`. */
+    @Tipo             VARCHAR(20),
+    @UsuarioID        INT,
+    /** `[3,4]` con los `ServicioXCotizacionID` aprobados. Sólo se lee en `'parcial'`. */
+    @Servicios        NVARCHAR(MAX) = NULL,
+    /** `[7]` con los `ProductoXCotizacionID` aprobados. Sólo se lee en `'parcial'`. */
+    @Repuestos        NVARCHAR(MAX) = NULL,
+    /** Obligatorio en `'rechazo'` (criterio 3). */
+    @Motivo           VARCHAR(500)  = NULL,
+    /** Criterio 4: `1` cuando el usuario ya vio la advertencia y decidió continuar. */
+    @ConfirmaVencida  BIT           = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Tipo   = LOWER(LTRIM(RTRIM(ISNULL(@Tipo, ''))));
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    IF @Tipo NOT IN ('total', 'parcial', 'rechazo')
+    BEGIN
+        THROW 50901, 'El tipo de resolución debe ser total, parcial o rechazo.', 1;
+    END
+
+    DECLARE @Estado VARCHAR(50), @Resuelta INT, @Vence DATETIME2, @Existe INT = 0;
+
+    SELECT @Existe   = 1,
+           @Estado   = ec.Nombre,
+           @Resuelta = CASE WHEN co.UsuarioResuelveID IS NULL THEN 0 ELSE 1 END,
+           @Vence    = co.FechaVencimiento
+    FROM dbo.Cotizacion co
+    LEFT JOIN dbo.EstadosCotizaciones ec ON ec.EstadoCotizacionID = co.EstadoCotizacionID
+    WHERE co.CotizacionID = @CotizacionID;
+
+    IF @Existe = 0
+    BEGIN
+        THROW 50902, 'La cotización no existe.', 1;
+    END
+
+    /*
+     * **Resolver dos veces, no** (trampa 5). Se usa el mismo literal que el #61 usa para bloquear la
+     * edición: para quien opera es la misma situación —el documento ya está cerrado— y dos textos
+     * distintos para la misma causa sólo confunden.
+     */
+    IF @Resuelta = 1 OR LOWER(@Estado) IN ('aprobada', 'aprobada parcialmente', 'rechazada')
+    BEGIN
+        THROW 50903, 'No se puede modificar una cotización ya resuelta.', 1;
+    END
+
+    IF @Tipo = 'rechazo' AND @Motivo IS NULL
+    BEGIN
+        /* Criterio 3: el motivo. Mismo criterio que el rechazo del cliente en el #58. */
+        THROW 50901, 'Debe indicar el motivo del rechazo.', 1;
+    END
+
+    /*
+     * Criterio 4. **Una advertencia, no un rechazo**: si el llamador confirma, sigue. La vencida se
+     * detecta por fecha **y** por estado, porque las dos cosas significan lo mismo para quien lee.
+     */
+    IF ISNULL(@ConfirmaVencida, 0) = 0
+       AND ((@Vence IS NOT NULL AND @Vence < SYSDATETIME()) OR LOWER(@Estado) = 'vencida')
+    BEGIN
+        THROW 50907, 'La cotización está vencida. ¿Desea registrar la resolución de todos modos?', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID)
+    BEGIN
+        THROW 50901, 'El usuario que resuelve no existe.', 1;
+    END
+
+    /* En `'parcial'` tiene que quedar aprobada **al menos una línea**: si no, es un rechazo. */
+    DECLARE @Aprobables INT = 0;
+
+    IF @Tipo = 'parcial'
+    BEGIN
+        SELECT @Aprobables =
+            (SELECT COUNT(*) FROM OPENJSON(ISNULL(@Servicios, '[]')) j
+             INNER JOIN dbo.ServiciosXCotizaciones sxc
+                     ON sxc.ServicioXCotizacionID = CAST(j.value AS INT)
+                    AND sxc.CotizacionID = @CotizacionID) +
+            (SELECT COUNT(*) FROM OPENJSON(ISNULL(@Repuestos, '[]')) j
+             INNER JOIN dbo.ProductosXCotizaciones pxc
+                     ON pxc.ProductoXCotizacionID = CAST(j.value AS INT)
+                    AND pxc.CotizacionID = @CotizacionID);
+
+        IF @Aprobables = 0
+        BEGIN
+            THROW 50901, 'Debe seleccionar al menos una línea para aprobar parcialmente. Si no se aprueba nada, registre un rechazo.', 1;
+        END
+    END
+
+    DECLARE @Lineas INT =
+        (SELECT COUNT(*) FROM dbo.ServiciosXCotizaciones WHERE CotizacionID = @CotizacionID) +
+        (SELECT COUNT(*) FROM dbo.ProductosXCotizaciones WHERE CotizacionID = @CotizacionID);
+
+    /*
+     * Una parcial que abarca **todas** las líneas es una aprobación total, y decir lo contrario le
+     * mentiría al #63. El tipo que manda la pantalla es una intención; el estado que queda describe
+     * el hecho.
+     */
+    DECLARE @Nombre VARCHAR(30) =
+        CASE WHEN @Tipo = 'rechazo' THEN 'Rechazada'
+             WHEN @Tipo = 'total' THEN 'Aprobada'
+             WHEN @Aprobables >= @Lineas THEN 'Aprobada'
+             ELSE 'Aprobada parcialmente' END;
+
+    DECLARE @EstadoID INT =
+        (SELECT TOP 1 EstadoCotizacionID FROM dbo.EstadosCotizaciones WHERE LOWER(Nombre) = LOWER(@Nombre) ORDER BY EstadoCotizacionID);
+
+    IF @EstadoID IS NULL
+    BEGIN
+        DECLARE @Falta VARCHAR(200) =
+            CONCAT('Falta el estado ''', @Nombre, ''' en el catálogo. Ejecute sp_Cotizaciones_SembrarCatalogos.');
+
+        THROW 50906, @Falta, 1;
+    END
+
+    BEGIN TRANSACTION;
+
+    /*
+     * Las líneas. **Se marcan todas**, no sólo las aprobadas: poner explícitamente el `0` es lo que
+     * convierte «sin resolver» en «no aprobado» junto con el estado de la cabecera. Y las no
+     * aprobadas **se conservan** (§2.e): el documento guarda lo que se ofreció y lo que se aceptó.
+     */
+    UPDATE sxc
+    SET Aprobado = CASE
+            WHEN @Tipo = 'total' THEN 1
+            WHEN @Tipo = 'rechazo' THEN 0
+            WHEN EXISTS (SELECT 1 FROM OPENJSON(ISNULL(@Servicios, '[]')) j
+                         WHERE CAST(j.value AS INT) = sxc.ServicioXCotizacionID) THEN 1
+            ELSE 0 END
+    FROM dbo.ServiciosXCotizaciones sxc
+    WHERE sxc.CotizacionID = @CotizacionID;
+
+    UPDATE pxc
+    SET Aprobado = CASE
+            WHEN @Tipo = 'total' THEN 1
+            WHEN @Tipo = 'rechazo' THEN 0
+            WHEN EXISTS (SELECT 1 FROM OPENJSON(ISNULL(@Repuestos, '[]')) j
+                         WHERE CAST(j.value AS INT) = pxc.ProductoXCotizacionID) THEN 1
+            ELSE 0 END
+    FROM dbo.ProductosXCotizaciones pxc
+    WHERE pxc.CotizacionID = @CotizacionID;
+
+    /* Criterio 2: el usuario y la fecha, **en la tabla**. Acá sí hay columnas (§2.b). */
+    UPDATE dbo.Cotizacion
+    SET EstadoCotizacionID = @EstadoID,
+        UsuarioResuelveID  = @UsuarioID,
+        FechaResolucion    = SYSDATETIME()
+    WHERE CotizacionID = @CotizacionID;
+
+    COMMIT TRANSACTION;
+
+    EXEC dbo.sp_Cotizaciones_Listar @CotizacionID = @CotizacionID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Cotizaciones_Obtener  (#64, criterios 4 y 6)
+
+   **Delega en `sp_Cotizaciones_Listar`.** El criterio 6 lo nombra
+   porque cada tiquete lista sus procedimientos, no porque haya que
+   duplicar la consulta (§2.d): el `Listar` ya devuelve el desglose
+   completo con sus dos listas anidadas, así que el detalle es la
+   misma consulta con el identificador puesto.
+
+   Existe igual porque un `GET /cotizaciones/:id` que ejecuta
+   `sp_Cotizaciones_Listar` se lee mal, y porque si algún día el
+   detalle necesita algo que la lista no trae, este es el lugar
+   donde agregarlo sin volver más caro el listado. Mismo patrón que
+   `sp_Vehiculos_Obtener` (#44) y `sp_Diagnosticos_Obtener` (#59).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_Obtener', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_Obtener;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_Obtener
+    @CotizacionID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
 
     EXEC dbo.sp_Cotizaciones_Listar @CotizacionID = @CotizacionID;
 END;

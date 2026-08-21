@@ -2067,3 +2067,495 @@ Es una limitación del mock, no una permisividad.
   la entrada del menú están escritos y compilan, pero **no se vieron funcionando**;
 - **el modo mock**, por lo mismo: sus reglas están escritas espejando el procedimiento y compilan,
   pero no se ejecutaron.
+
+---
+
+## #61 — Modificar y enviar cotización
+
+### 61.a `'Pendiente'` **es** el borrador `[decisión]`
+
+§2.a del documento habla de un estado `'Borrador'`. El #60 ya había sembrado el catálogo con
+**`'Pendiente'`** como estado inicial, y renombrarlo ahora obligaba a migrar filas ya guardadas para
+no ganar nada.
+
+Se dejó `'Pendiente'`. Editable: `'Pendiente'` y `'Enviada'`. Los cinco estados del módulo son
+Pendiente, Enviada, Aprobada, Rechazada y Vencida — la lista completa mirando el #62 y el #64, como
+pedía la trampa 6.
+
+### 61.b La fecha de envío vive en `Bitacoras`, y **no se manda ningún correo** `[decisión]`
+
+`Cotizacion` tiene `FechaEmision`, `FechaVencimiento` y `FechaResolucion`; **no tiene `FechaEnvio`**.
+
+Se eligió la bitácora, que es la recomendación de §2.b y lo que el proyecto ya hace con todos los
+«quién y cuándo» de esta fase (#50, #56, #57, #58). **No se reusó `FechaEmision`**: la fija el #60 al
+generar y son cosas distintas.
+
+Y lo más importante para el revisor: **«enviar al cliente» no manda un correo.** El criterio 3 pide
+registrar la fecha, cambiar el estado y mostrar un literal. Un servicio de mail es una integración
+que el proyecto no tiene y que nadie pidió (trampa 1). La confirmación de la pantalla lo dice con
+todas las letras, para que nadie crea que el cliente recibió algo: *«El sistema no envía correos: la
+cotización se le hace llegar al cliente por el medio de siempre.»*
+
+Si el negocio quiere el correo de verdad, es otro tiquete.
+
+**El registro del envío no es best-effort**: va con `registrarObligatorio` dentro de la misma
+transacción que el cambio de estado, porque la fecha **sólo existe ahí**. Es la misma decisión que el
+#57 tomó con la aprobación. Y es además lo que hace verdadero el criterio 5: si el registro falla, el
+`ROLLBACK` deja el estado anterior intacto.
+
+### 61.c Vencida **no es** «resuelta»: le toca otro texto `[decisión]`
+
+El criterio 4 da el literal para «ya aprobada o rechazada». Una cotización **vencida** no está
+resuelta, así que no le corresponde ese literal; pero el criterio 1 tampoco la habilita para editar.
+
+Se rechaza con un texto propio: *«Solo se puede modificar una cotización pendiente o enviada. Esta
+está en 'Vencida'.»* Editar una vencida sería revivir un precio que ya caducó sin dejar rastro de que
+caducó; lo correcto es generar una nueva.
+
+La regla mira **el estado y también `UsuarioResuelveID`**, como pedía §2.a. Si por alguna razón los
+dos no coincidieran, la lectura que gana es la que **impide** editar.
+
+### 61.d Se puede aprobar una cotización que nunca se envió `[decisión]`
+
+El issue no lo dice y §2.b pedía decidirlo: **sí se puede**. El cliente puede aprobar en mostrador
+mirando la pantalla, y exigir un envío que no existe como paso técnico sería inventar una traba.
+
+En consecuencia, `sp_Cotizaciones_RegistrarEnvio` **también acepta reenviar** una que ya está
+`'Enviada'`: reenviar una cotización que el cliente dice no haber recibido es normal, y cada envío
+deja su propio registro en la bitácora.
+
+Lo que **no** se puede enviar es una cuya fecha de vencimiento ya pasó: mandarle al cliente un
+documento que nació vencido es peor que no mandarlo. Se corrige la fecha y se envía.
+
+### 61.e Editar **no refresca** los precios contra el catálogo
+
+`sp_Cotizaciones_Actualizar` guarda los precios que le llegan y **no vuelve a leer el catálogo**
+(§2.c). Si lo hiciera, cambiar la cantidad de un repuesto «refrescaría» de paso su precio y rompería
+la trazabilidad que el #47 verifica.
+
+La pantalla carga las líneas **de la cotización**, no de la precarga: la precarga se usa sólo para
+conocer los porcentajes de impuesto, que la base no guarda por línea.
+
+Verificado: con el catálogo subido a 99 999, un `PATCH` que sólo cambiaba las condiciones dejó la
+línea en 32 000.
+
+### 61.f La edición reemplaza el detalle completo
+
+Mismo patrón que `sp_PermisosXRoles_Asignar` (#23) y `sp_RolesXUsuarios_Asignar` (#24): borrar lo que
+no viene e insertar lo nuevo, en la misma transacción que el recálculo. `undefined` conserva la
+lista, `[]` la vacía — sin esa distinción, mandar sólo el descuento borraría el detalle.
+
+Se pierde el `Aprobado` que el #62 hubiera marcado, y **está bien**: el criterio 4 impide editar una
+cotización resuelta, así que no hay aprobaciones que pisar (§2.d). Las dos reglas juntas no dejan
+hueco — verificado.
+
+### 61.g Lo verificado y lo que quedó sin verificar
+
+**Verificado, ejecutado por HTTP:**
+
+- criterios 1 y 2: cambiar la cantidad de un repuesto de 2 a 5 movió subtotal, impuestos y total
+  **en la base** (210 000 · 27 300 · 237 300);
+- la lista ausente se conserva y `[]` la vacía, **sin dejar líneas huérfanas** (contadas en las dos
+  tablas puente);
+- un total mandado a mano responde **400** (`property total should not exist`), no se ignora en
+  silencio;
+- criterio 3: el envío dejó el estado en `'Enviada'` y la bitácora con la acción, la descripción y la
+  **fecha**;
+- criterio 1 en `'Enviada'`: sigue editable, y el descuento recalculó el total;
+- criterio 4: con la cotización resuelta (simulada desde la base, porque el #62 todavía no existe),
+  el `PATCH` **y** el envío responden 409 con el literal exacto;
+- el texto propio de la vencida, el 404 de la inexistente, y el rechazo del envío de una vencida por
+  fecha — que dejó el estado anterior intacto, que es el criterio 5;
+- §2.c: editar no refresca los precios;
+- `tsc` y `lint` limpios; `sys.tables` en **76**.
+
+**Sin verificar `[no verificado]`:**
+
+- **el navegador**: el diálogo en modo edición, los botones que se esconden según el estado, la
+  confirmación del envío con su texto, y el toast de cada literal. Escrito y compila, no visto;
+- **el modo mock**, por lo mismo. Sus reglas espejan el procedimiento —incluido el texto distinto de
+  la vencida— pero no se ejecutaron. Y tiene una diferencia dicha en el código: **en el mock no hay
+  bitácora**, así que la única señal del envío es el estado.
+
+---
+
+## #62 — Resolver la cotización (aprobar total, parcial o rechazar)
+
+### 62.a El estado de la aprobación parcial: `'Aprobada parcialmente'` `[decisión]`
+
+La decisión que §2.a pedía tomar antes de escribir código, porque condiciona el #63.
+
+Se sembró un sexto estado, **`'Aprobada parcialmente'`**. `'Aprobada'` a secas habría perdido el
+matiz, y el #63 necesita saber que sólo parte del documento está autorizada **antes** de copiarlo a
+una orden de trabajo.
+
+Y una regla que no estaba en el documento: **una parcial que abarca todas las líneas queda
+`'Aprobada'`**, no «parcialmente». El tipo que manda la pantalla es una intención; el estado que
+queda describe el hecho, y decir «parcialmente» cuando se aprobó todo le mentiría al #63. Verificado.
+
+### 62.b Los tres valores de `Aprobado` en dos bits `[bloqueado]`
+
+Ya anotado en 60.e y acá es donde muerde. `ServiciosXCotizaciones.Aprobado` y
+`ProductosXCotizaciones.Aprobado` son `bit NOT NULL`, y el flujo tiene **tres** valores: sin
+resolver, aprobada, no aprobada.
+
+La solución, que no tiene alternativa con este esquema: **el tercer valor sale del estado de la
+cabecera.** Mientras la cotización está `'Pendiente'` o `'Enviada'`, todos los `0` son «sin
+resolver»; una vez resuelta, los `0` son «no aprobada».
+
+Está escrito en tres lugares para que nadie lo redescubra: el encabezado del bloque SQL, `mensajes.ts`
+y la función `etiquetaDeLinea` del front, que es la que evita que una cotización recién generada
+muestre «no aprobada» en cada línea.
+
+**Lo correcto sería que la columna fuera `bit NULL`.** Es la segunda cosa que hay que pedirle al dueño
+del esquema, junto con `OrdenesTrabajo.CotizacionID` (T2).
+
+### 62.c Acá **sí** hay columnas de resolución, y es una inconsistencia del esquema
+
+`Cotizacion` tiene `UsuarioResuelveID` y `FechaResolucion`, así que el criterio 2 se cumple **en la
+tabla**. Es lo contrario del #57, donde `Diagnosticos` no las tenía y la bitácora era el único lugar
+donde el «quién y cuándo» existía.
+
+Consecuencia práctica en el código: **acá la bitácora es best-effort** (`registrar`), mientras en el
+#57 y en el envío del #61 es obligatoria y transaccional (`registrarObligatorio`). No es una
+incoherencia nuestra: es que en un caso el dato tiene columna y en el otro no.
+
+**Lo que sí sólo vive en la bitácora es el motivo del rechazo**: `Cotizacion` no tiene columna para
+él. Va en la descripción del registro.
+
+### 62.d La advertencia de vencimiento se pide **de los dos lados** (§2.c)
+
+El criterio 4 pide advertir **y permitir continuar**, así que el servidor no puede simplemente
+rechazar. La solución es la del kilometraje del #53: el `POST` acepta una **marca explícita**
+(`confirmaVencida`), y sin ella el procedimiento se niega con el literal exacto del criterio —signo
+de pregunta incluido, porque es una pregunta.
+
+Así el criterio se cumple aunque alguien llame a la API directo, que era el agujero que §2.c
+señalaba. La pantalla pregunta primero con un `confirmDialog` y sólo entonces manda la marca.
+
+Vencida se detecta **por fecha y por estado**: las dos cosas significan lo mismo para quien lee.
+
+### 62.e Resolver dos veces usa el literal del #61 `[decisión]`
+
+El intento de resolver una cotización ya resuelta responde
+`'No se puede modificar una cotización ya resuelta.'` — el mismo literal que el #61 usa para bloquear
+la edición.
+
+Es deliberado: para quien opera es la misma situación —el documento ya está cerrado— y dos textos
+distintos para la misma causa sólo confunden. Se verificó que después de resolver, la edición del #61
+también queda bloqueada.
+
+### 62.f Las listas son identificadores **de línea**, no de servicio ni de producto
+
+`{"tipo":"parcial","servicios":[3],"repuestos":[7]}` son `ServicioXCotizacionID` y
+`ProductoXCotizacionID`. La misma cotización puede tener dos líneas del mismo repuesto, y aprobar «el
+repuesto 5» sería ambiguo. La lectura ya devuelve ese `id` en cada línea, así que la pantalla lo
+tiene a mano.
+
+Y una regla propia: **una parcial sin ninguna línea marcada se rechaza** pidiendo que se registre un
+rechazo. Aprobar nada no es aprobar.
+
+### 62.g El permiso: `cotizaciones/resolver`
+
+La trampa 7 avisaba que no había claves de cotizaciones en el catálogo. El #60 ya las creó (ver
+60.b), así que acá sólo se usó **`cotizaciones/resolver`**.
+
+No se reusó `cotizaciones/registrar`: **generar una cotización y decidir si el cliente la acepta no
+son la misma capacidad**. La historia pone lo primero en el mecánico y lo segundo en quien atiende al
+cliente. Está en Administrador, Supervisor y Vendedor.
+
+### 62.h Lo verificado y lo que quedó sin verificar
+
+**Verificado, ejecutado por HTTP:**
+
+- criterio 1 **parcial**: aprobando sólo la línea de mano de obra, el servicio quedó en `true`, el
+  repuesto en `false` y la cabecera en `'Aprobada parcialmente'`;
+- criterio 1 **total**: todas las líneas en `true` y estado `'Aprobada'`;
+- una parcial que abarca **todas** las líneas quedó `'Aprobada'`, no «parcialmente»;
+- criterio 2: `UsuarioResuelveID` y `FechaResolucion` **en la tabla**, y el nombre resuelto en la
+  lectura;
+- criterio 3: el rechazo sin motivo responde 400 con el literal, y con motivo deja `'Rechazada'`, las
+  líneas en `false` y **el motivo en la bitácora**;
+- criterio 4: sin `confirmaVencida` responde 409 con el literal exacto; con la marca, continúa;
+- resolver dos veces → 409; y después de resolver, el `PATCH` del #61 también → 409;
+- una parcial sin líneas → 400; un tipo inválido → 400; una cotización inexistente → 404;
+- criterio 5: la bitácora con la acción, el estado anterior y el nuevo, y el conteo de aprobadas;
+- `tsc` y `lint` limpios; `sys.tables` en **76**; la ruta `/cotizaciones` responde 200.
+
+**Sin verificar `[no verificado]`:**
+
+- **el navegador**: el diálogo de resolución con sus tres modos, la lista de casillas de la parcial,
+  el motivo obligatorio, la confirmación de la vencida y las etiquetas por línea del detalle. Escrito
+  y compila, no visto;
+- **el modo mock**, por lo mismo. Impone las mismas reglas —incluido el ascenso de parcial a
+  `'Aprobada'` cuando se marca todo— pero no se ejecutó.
+
+---
+
+## #64 — Consultar cotizaciones
+
+Casi todo el tiquete ya estaba construido: el #60 escribió `sp_Cotizaciones_Listar` con sus dos listas
+anidadas y la pantalla con sus tres estados de grilla, y el #61 y el #62 le agregaron las acciones. Lo
+que este tiquete hizo fue **cerrar las cuatro cosas que faltaban**, y una de ellas cambió una regla ya
+escrita.
+
+### 64.a «Vencida sin resolución» ahora se mide con `UsuarioResuelveID IS NULL` `[decisión]`
+
+El #60 calculaba la bandera comparando la fecha **y** el nombre del estado
+(`IN ('pendiente', 'enviada')`). §2.c del #64 recomienda otra cosa, y tiene razón: se cambió a
+**`UsuarioResuelveID IS NULL`**, la columna que llena el #62.
+
+Dos motivos:
+
+1. **No depende de los nombres de los estados.** Si alguien renombra `'Enviada'`, la comparación por
+   nombre deja de destacar filas y nadie se entera.
+2. **Con el sexto estado del #62 la lista por nombre estaba incompleta**: faltaban
+   `'Aprobada parcialmente'` y `'Vencida'`, y una cotización en estado `'Vencida'` **sin resolver**
+   tiene que destacarse — con la regla anterior no lo hacía.
+
+Y lo que el criterio 3 pide de verdad: **una vencida ya resuelta no se destaca**. Verificado con dos
+cotizaciones vencidas, una resuelta y la otra no: `estaVencida` salió `false` y `true`
+respectivamente.
+
+El «hoy» es el del servidor de base, no el del navegador.
+
+### 64.b El día `hasta` es **inclusivo**, y eso rompe la convención de los tiquetes anteriores `[decisión]`
+
+El #52 y el #59 usaban rango **cerrado-abierto** con el front mandando el límite exclusivo
+(`>= desde`, `< hasta`).
+
+Acá no: el filtro es un calendario donde el usuario elige un día, y «hasta el 31» incluye el 31. El
+procedimiento cierra el rango con `< DATEADD(DAY, 1, CAST(@Hasta AS DATE))`, que es la trampa 2 del
+documento resuelta en el único lugar donde no se puede olvidar.
+
+**Es una inconsistencia deliberada** entre dos pantallas del mismo sistema, y la anoto porque un
+revisor la va a ver: en la agenda y en los diagnósticos el rango lo cierra el front; en cotizaciones
+lo cierra el procedimiento. La razón es la interfaz: allá el usuario elige «últimos 30 días», acá
+elige dos fechas. El mock hace lo mismo, con la función `finDelDia` compartida.
+
+### 64.c El reloj del contenedor no es el del navegador `[no verificado]` — y afecta al filtro
+
+Encontrado al verificar: `FechaEmision` la pone `SYSDATETIME()`, que en el contenedor
+`taller-sqlserver` corre en **UTC**, mientras el front manda la fecha **local del usuario**. Con el
+host en `2026-08-20 20:48` y la base en `2026-08-21 02:48`, filtrar «hoy» desde la pantalla **no
+traía la cotización recién creada**.
+
+No es un bug del filtro —se verificó correcto usando la fecha de la base— pero **sí es un problema
+real en cuanto el taller opere con un servidor en otra zona**: un usuario en Costa Rica que filtre
+«hoy» a las 7 de la noche no vería lo que acaba de emitir.
+
+No lo arreglé en este tiquete porque la solución no es local: hay que decidir **en qué zona guarda
+fechas el sistema** (`SYSDATETIME()` vs `SYSUTCDATETIME()`, y qué hace el front al mostrar), y esa
+decisión afecta a `Recepciones`, `Citas`, `Diagnosticos` y `Cotizacion` — los cuatro módulos de la
+fase. Es un tiquete de plataforma, no un ajuste de la lista de cotizaciones.
+
+### 64.d `sp_Cotizaciones_Obtener` existe y **delega**
+
+El criterio 6 lo nombra, así que existe; pero **no duplica la consulta** (§2.d, trampa 5): ejecuta
+`sp_Cotizaciones_Listar` con el identificador puesto. Mismo patrón que `sp_Vehiculos_Obtener` (#44) y
+`sp_Diagnosticos_Obtener` (#59).
+
+Existe igual porque un `GET /cotizaciones/:id` que ejecuta un procedimiento llamado «Listar» se lee
+mal, y porque si el detalle algún día necesita algo que la lista no trae, ese es el lugar donde
+agregarlo sin volver más caro el listado.
+
+### 64.e El total de la lista es `Cotizacion.Total`, sin recalcular
+
+La trampa 1: si la lista sumara las líneas, dos pantallas podrían mostrar cifras distintas para la
+misma cotización. `sp_Cotizaciones_Listar` **lee la cabecera y nada más**; los totales los
+materializó el #60 y los mantiene `sp_Cotizaciones_Recalcular`. Verificado comparando la respuesta
+del detalle con las cuatro columnas de la tabla.
+
+### 64.f El resaltado no es sólo un color
+
+La fila vencida sin resolver lleva fondo (`.fila-vencida`, con las variables del tema para que se vea
+igual en claro y en oscuro) **y** su etiqueta «Vencida» en la columna de estado, más una leyenda
+arriba de la grilla que explica qué significa el color.
+
+Un color solo no es accesible para quien no lo distingue, y un color sin leyenda no significa nada
+para quien entra por primera vez.
+
+### 64.g Lo verificado y lo que quedó sin verificar
+
+**Verificado, ejecutado por HTTP:**
+
+- criterio 1: las siete columnas en la respuesta, con el texto ya resuelto;
+- criterio 2: los tres filtros **combinados**; el rango con `hasta = hoy` trae lo emitido hoy y con
+  `hasta = ayer` no trae nada; un cliente inexistente devuelve lista vacía, no error;
+- criterio 3: de dos cotizaciones vencidas, la sin resolver marcó `estaVencida: true` y **la resuelta
+  `false`**;
+- criterio 4: el detalle por `sp_Cotizaciones_Obtener` con subtotal, impuestos, descuentos, total y
+  las dos listas;
+- §2.a: los cuatro montos de la respuesta coinciden con las cuatro columnas de la cabecera;
+- el 401 sin sesión;
+- `tsc` y `lint` limpios; `sys.tables` en **76**; la ruta `/cotizaciones` compila y responde 200 con
+  el dev server levantado.
+
+**Sin verificar `[no verificado]`:**
+
+- **el navegador**: el panel de filtros dibujado, el resaltado de la fila, el orden por total y por
+  fecha, la paginación, y el literal del criterio 5 con su botón de reintentar apagando la API. La
+  ruta compila y responde 200, pero no se vio la pantalla;
+- **el modo mock** con los filtros nuevos, incluido el `hasta` inclusivo;
+- **la zona horaria** (64.c), que es un problema real pero de plataforma.
+
+---
+
+## #65 — Generar orden de trabajo
+
+Se implementó **antes del #63**, aunque tenga número mayor: `sp_OrdenesTrabajo_Insertar` es el único
+procedimiento que inserta en `OrdenesTrabajo`, y el #63 lo llama (§2.b). Al revés, los dos habrían
+escrito su propio `INSERT` y el consecutivo, el estado inicial y el historial habrían divergido.
+
+### 65.a `OrdenesTrabajo.CotizacionID` es `NOT NULL` — **la decisión T2 aplicada** `[bloqueado]`
+
+Lo que el tiquete pedía consultar antes de empezar, y la razón por la que el criterio 1 no se puede
+cumplir literalmente.
+
+El criterio 1 describe una orden creada desde cero —el botón es **«Nueva orden»**— y el criterio 2
+trata la cotización como un caso *opcional*. Pero en la base **toda orden nace de una cotización**,
+así que **el flujo «Nueva orden sin cotización» no es representable hoy**.
+
+Lo que hice, que es la recomendación del propio documento:
+
+- **`@CotizacionID` es opcional por diseño** en todo el camino: procedimiento, DTO, servicio,
+  contrato del front, mock y tipo `OrdenDeTrabajo` (donde `cotizacionId` es `number | null`);
+- el `INSERT` la exige **únicamente porque la columna lo exige hoy**, y el mensaje lo dice con esas
+  palabras: *«Hoy toda orden de trabajo debe partir de una cotización: la columna
+  OrdenesTrabajo.CotizacionID no admite nulos. Genere la cotización primero.»*;
+- la pantalla muestra ese motivo **antes** de que el usuario intente guardar, para que nadie busque
+  el botón que el requerimiento promete y no existe;
+- **el día que la columna admita nulos, se borra una validación y nada más.** No hay que reescribir
+  el procedimiento, el DTO, el contrato ni la pantalla.
+
+Lo que **no** hice, y conviene que se sepa: no se crea una «cotización mínima automática» para las
+órdenes directas. Eso metería datos falsos en el módulo del dinero para satisfacer una llave.
+
+**Esto es lo tercero que hay que pedirle al dueño del esquema**, y es el más importante de los tres:
+
+| Columna | Qué pasa hoy | Qué debería ser |
+| --- | --- | --- |
+| `OrdenesTrabajo.CotizacionID` | `NOT NULL`: no hay órdenes directas | nullable |
+| `ServiciosXCotizaciones.Aprobado` | `bit NOT NULL`: un `0` es «sin resolver» **o** «no aprobada» | nullable |
+| `ProductosXCotizaciones.Aprobado` | igual | nullable |
+
+### 65.b El cliente se deriva del vehículo `[decisión]`
+
+`ClienteID` es `NOT NULL` pero **no está entre los obligatorios del criterio 3**, así que se toma de
+`Vehiculos.ClienteID` en vez de pedirlo. Pedirlo permitiría registrar una orden cuyo cliente no es el
+dueño del carro.
+
+Y el procedimiento además verifica que **el vehículo de la orden y el de la cotización sean el
+mismo**: si no, la orden diría una cosa y el presupuesto otra. Verificado: `o.ClienteID` y
+`v.ClienteID` coincidieron.
+
+### 65.c La fecha estimada es obligatoria por aplicación, no por base
+
+`FechaEstimadaEntrega` es **nullable en la tabla** y el criterio 3 la pide obligatoria. La regla se
+valida en los dos lados: en el DTO con el literal del criterio, y en el procedimiento **porque un
+`curl` no pasa por el DTO**.
+
+`VehiculoID` sí es `NOT NULL`, así que la regla de negocio 3 ya la garantiza el esquema; igual lleva
+el mensaje amable en vez del error de llave.
+
+### 65.d La prioridad se valida antes de que el CHECK rebote
+
+`Prioridad` es `varchar(15) NOT NULL` con `CHECK ('Baja','Media','Alta')` y **no hay tabla de
+prioridades**. Si el DTO no validara, `'Urgente'` llegaría a la base y el usuario vería un error de
+constraint en vez del mensaje del criterio 5.
+
+Los tres valores exactos están en un solo lugar por capa —`mensajes.ts` en la API, `data/ordenes.ts`
+en el front— con mayúscula inicial y sin acentos. Verificado: `'Urgente'` responde 400 con *«La
+prioridad debe ser Baja, Media o Alta.»*
+
+### 65.e El historial de estados **sí** tiene tabla propia — tercera variante del mismo problema
+
+`HistorialEstadosOrdenesTrabajo(OrdenTrabajoID, EstadoOrdenTrabajoID, UsuarioID, FechaHora,
+Observaciones)` existe y tiene todo lo necesario, así que el criterio 4 se cumple **en su tabla**.
+
+Vale registrar el patrón completo de la fase, porque es desparejo y confunde:
+
+| Módulo | Dónde vive el «quién y cuándo» |
+| --- | --- |
+| `Diagnosticos` (#56–#58) | **`Bitacoras`**: no hay columnas ni tabla |
+| `Cotizacion` (#61–#62) | columnas `UsuarioResuelveID` y `FechaResolucion`; el **envío**, en `Bitacoras` |
+| `OrdenesTrabajo` (#65) | **tabla propia de historial** |
+
+Tres soluciones distintas para la misma necesidad, decididas por lo que cada tabla tenía. Ninguna es
+un capricho nuestro.
+
+`UsuarioID` es `NOT NULL` ahí, así que el procedimiento recibe el usuario — igual que la aprobación
+del #57. El primer registro se escribe **en la misma transacción** que la cabecera.
+
+### 65.f Un nombre desalineado más
+
+La columna de la cabecera es **`EstadoOrdenID`**; la llave del catálogo es
+**`EstadoOrdenTrabajoID`**. Están desparejos en el esquema oficial, como `CategoriasVehiculos` en el
+#44. No se renombra nada: el esquema no es nuestro. Queda escrito para que el próximo no pierda diez
+minutos.
+
+### 65.g Los permisos ya existían — pero no estaban asignados
+
+`ordenes/consultar`, `ordenes/registrar`, `ordenes/aprobar` y `ordenes/cerrar` **estaban en el
+catálogo desde el #22**, al contrario de las claves de cotizaciones que el #60 tuvo que crear.
+
+Pero la mitad que importa faltaba: **ninguna estaba en `PermisosXRoles` para los roles operativos**.
+Es exactamente la lección del #44 —una clave sin asignación da 403 hasta al administrador—, así que
+`ordenes.sql` asigna `consultar` y `registrar` a los roles que ya pueden registrar diagnósticos. Es
+el mismo trabajo de taller.
+
+Medido después: Administrador (las cuatro), Mecánico (consultar + registrar), Supervisor (consultar,
+aprobar, cerrar), Encargado de inventario (consultar).
+
+### 65.h El mapeo de líneas cotización → orden (decisión T3), escrito acá para que el #63 lo use
+
+`ServiciosXCotizaciones` guarda `HorasManoObra` y `CostoManoObra` **total**;
+`ServiciosXOrdenTrabajo` guarda `Cantidad` y `PrecioUnitario`. **No hay correspondencia 1 a 1.**
+
+La conversión, en `lineaDeServicioParaOrden`:
+
+- **cantidad ← horas**, **precio unitario ← costo / horas**;
+- con horas **nulas o en cero** la división no existe: la línea va con **cantidad 1 y el costo
+  completo como precio unitario**, que conserva el importe.
+
+Perder el importe sería peor que perder el detalle de las horas: el importe es lo que el cliente
+aprobó.
+
+Los repuestos sí van 1 a 1 (`Cantidad`, `PrecioUnitario`).
+
+### 65.i Una cotización no se convierte dos veces
+
+Regla propia, no del issue: el selector **excluye las cotizaciones que ya tienen orden**. Convertir
+dos veces la misma cotización duplicaría el trabajo del taller. La validación está hoy sólo en el
+front; el #63 la va a necesitar también en el procedimiento, y ahí es donde corresponde ponerla.
+
+### 65.j Lo verificado y lo que quedó sin verificar
+
+**Verificado, ejecutado (SQL directo y HTTP):**
+
+- los **seis estados** sembrados de forma idempotente, con el ciclo completo;
+- criterio 3: sin vehículo y sin fecha estimada, el literal exacto y **sin guardar** (0 filas);
+- la prioridad inválida con su propio mensaje, no el error del CHECK;
+- §2.a: sin cotización, 409 con el mensaje que explica que es la columna y no una regla del taller;
+- vehículo inexistente o inactivo, con su mensaje;
+- criterios 1, 2 y 4: la orden creada con las ocho columnas, `'Registrada'`, **el primer registro del
+  historial con su usuario y su observación**, la referencia a la cotización de origen y las líneas
+  con sus precios heredados;
+- §2.c: `OrdenesTrabajo.ClienteID` coincide con `Vehiculos.ClienteID`;
+- el consecutivo con **cuatro altas simultáneas** → `ORD-2026-0002` a `0005`, sin repetidos;
+- **`ROLLBACK` completo**: con una lista de repuestos de JSON roto **después** del INSERT de la
+  cabecera, quedaron 5 órdenes y 5 registros de historial —los mismos de antes— y **cero cabeceras
+  sin historial**;
+- la lista, el filtro por prioridad y el 404 del detalle;
+- `tsc` y `lint` limpios; `sys.tables` en **76**; la ruta `/ordenes` compila y responde 200.
+
+**Sin verificar `[no verificado]`:**
+
+- **el navegador**: el diálogo de alta con el aviso de §2.a, la precarga del trabajo autorizado, el
+  detalle con su línea de tiempo del historial, y el literal del criterio 5 **conservando lo escrito**
+  —el diálogo no se cierra al fallar, que es la parte que sí está en el código—;
+- **el modo mock**, por lo mismo. Impone las mismas reglas, incluida la cotización obligatoria con el
+  mismo mensaje;
+- **el criterio 2 con una cotización parcialmente aprobada**: la pantalla filtra por `aprobado` y el
+  mapeo está escrito y compila, pero el recorrido completo cotización parcial → orden se verifica en
+  el **#63**, que es el tiquete que lo hace del lado del servidor.
