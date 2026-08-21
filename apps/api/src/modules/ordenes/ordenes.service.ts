@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { DataSource } from 'typeorm';
 import { CrearOrdenDto } from './dto/crear-orden.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
+import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
     MENSAJE_CAMPOS_OBLIGATORIOS,
@@ -108,7 +109,11 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
     return originalError?.message ?? message?.replace(/^Error:\s*/, '');
 }
 
-const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+/*
+ * Las fechas que viajan dentro de un `FOR JSON PATH` llegan **sin zona**, y tomarlas como
+ * hora local corría el valor seis horas. Ver `common/fechas.ts`.
+ */
+const enIso = enIsoUtc;
 const numero = (valor: number | string | null | undefined): number | null => (valor === null || valor === undefined ? null : Number(valor));
 
 /**
