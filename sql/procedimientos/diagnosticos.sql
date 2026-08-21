@@ -461,6 +461,43 @@ BEGIN
     DECLARE @DiagnosticoID INT = CAST(SCOPE_IDENTITY() AS INT);
 
     /*
+     * Las tres listas se **validan antes de insertarlas**, y no se dejan filtrar por el
+     * `INNER JOIN` de más abajo.
+     *
+     * Sin esto, un id que no existe —un `productoId` equivocado, un servicio de otra
+     * instalación, un empleado dado de baja— desaparecía en silencio: el alta respondía 201 y
+     * la lista volvía **sin esa línea**, así que quien la mandó creía que quedó registrada. Un
+     * puente sin clave propia no da ningún error por sí solo, de modo que el filtro del JOIN
+     * era indistinguible de un guardado correcto.
+     *
+     * Los códigos son los que el módulo ya tenía declarados: 50805 para catálogos y 50804 para
+     * empleados.
+     */
+    IF @Servicios IS NOT NULL AND EXISTS (
+        SELECT 1
+        FROM OPENJSON(@Servicios) WITH (servicioId INT '$.servicioId') j
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.Servicios sv WHERE sv.ServicioID = j.servicioId AND sv.Estado = 1))
+    BEGIN
+        THROW 50805, 'El servicio o repuesto seleccionado no existe o está inactivo.', 1;
+    END
+
+    IF @Repuestos IS NOT NULL AND EXISTS (
+        SELECT 1
+        FROM OPENJSON(@Repuestos) WITH (productoId INT '$.productoId') j
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.Productos pr WHERE pr.ProductoID = j.productoId AND pr.Estado = 1))
+    BEGIN
+        THROW 50805, 'El servicio o repuesto seleccionado no existe o está inactivo.', 1;
+    END
+
+    IF @Mecanicos IS NOT NULL AND EXISTS (
+        SELECT 1
+        FROM OPENJSON(@Mecanicos) WITH (empleadoId INT '$.empleadoId') j
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.Empleados em WHERE em.EmpleadoID = j.empleadoId AND em.EstadoLaboral = 1))
+    BEGIN
+        THROW 50804, 'El mecánico seleccionado no existe o no está activo.', 1;
+    END
+
+    /*
      * Criterio 2: los servicios. Sin cantidad ni precio, porque la tabla no los tiene. El
      * `DISTINCT` porque el puente no tiene clave propia y el mismo servicio dos veces sería una
      * fila duplicada sin significado.
