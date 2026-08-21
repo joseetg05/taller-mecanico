@@ -49,14 +49,106 @@ export const ESTADO_INICIAL = 'Registrada';
  * Los seis estados que siembra `sp_OrdenesTrabajo_SembrarEstados`, en el mismo orden y con los mismos
  * nombres. El ciclo completo, no sólo el inicial: el #63 y los tiquetes de seguimiento lo consumen.
  */
+/**
+ * Los diez estados del criterio 1 del #71, **por nombre**.
+ *
+ * **Sin ids a propósito.** La versión anterior de esta constante los traía numerados 1..6 mientras la
+ * base los tiene en **1002 en adelante**, así que el filtro por estado de la pantalla consultaba un
+ * estado inexistente y devolvía la lista vacía **sin ningún error** — la trampa §11.5 de la guía
+ * técnica, que ya había costado dos pantallas.
+ *
+ * Los ids ahora vienen de `GET /ordenes/catalogos/estados`. Esta lista se usa sólo para el mock y para
+ * espejar la máquina de transiciones, donde lo que importa es el nombre.
+ */
 export const ESTADOS_DE_ORDEN = [
-    { id: 1, nombre: 'Registrada' },
-    { id: 2, nombre: 'En proceso' },
-    { id: 3, nombre: 'En espera de repuestos' },
-    { id: 4, nombre: 'Finalizada' },
-    { id: 5, nombre: 'Entregada' },
-    { id: 6, nombre: 'Cancelada' }
+    'Registrada',
+    'Pendiente de aprobación',
+    'Aprobada',
+    'En proceso',
+    'En espera de repuestos',
+    'Suspendida',
+    'Finalizada',
+    'Facturada',
+    'Entregada',
+    'Cancelada'
 ];
+
+/**
+ * La máquina de transiciones del #71, **espejo de `sp_OrdenesTrabajo_ValidarTransicion`**.
+ *
+ * Sirve para decidir **qué botones se muestran**; la regla la impone el procedimiento. Si esta tabla se
+ * desincroniza, la pantalla ofrece un botón que la API rechaza —o esconde uno que sí se puede—, y las
+ * dos cosas son confusas. Cuando cambie una, cambian las dos.
+ *
+ * `'Cancelada'` sale de todo lo que no es terminal, así que se agrega aparte.
+ * `'Aprobada'` y `'Entregada'` **no están en ningún destino**: tienen su propia acción (#66 y #76).
+ */
+export const TRANSICIONES_DE_ORDEN: Record<string, string[]> = {
+    Registrada: ['Pendiente de aprobación'],
+    'Pendiente de aprobación': ['En proceso'],
+    Aprobada: ['En proceso', 'Suspendida'],
+    'En proceso': ['En espera de repuestos', 'Suspendida', 'Finalizada'],
+    'En espera de repuestos': ['En proceso', 'Suspendida'],
+    Suspendida: ['En proceso'],
+    Finalizada: ['Facturada'],
+    Facturada: ['Finalizada'],
+    Entregada: [],
+    Cancelada: []
+};
+
+/**
+ * Los estados **para el mock**, con id.
+ *
+ * Los identificadores son **sintéticos y sólo del mock**: nunca viajan a la API, porque cuando hay API
+ * el catálogo se pide con `listarEstados()`. Se marcan con un rango alto para que, si alguno se
+ * escapara a una petición, el fallo sea evidente en vez de silencioso — que es exactamente lo que pasó
+ * con la lista numerada 1..6 (§11.5 de la guía).
+ */
+export const ESTADOS_DE_ORDEN_MOCK = ESTADOS_DE_ORDEN.map((nombre, indice) => ({
+    estadoOrdenId: 9000 + indice,
+    nombre,
+    activo: true
+}));
+
+/** Los dos estados terminales: de ahí no se sale, ni con «Cancelar». */
+export const ESTADOS_TERMINALES_DE_ORDEN = ['Entregada', 'Cancelada'];
+
+/** Los destinos posibles desde un estado, ya con `'Cancelada'` donde corresponde. */
+export function destinosDesde(estado: string | null): string[] {
+    const actual = ESTADOS_DE_ORDEN.find((nombre) => nombre.toLowerCase() === (estado ?? '').toLowerCase());
+
+    if (!actual || ESTADOS_TERMINALES_DE_ORDEN.includes(actual)) {
+        return [];
+    }
+
+    return [...(TRANSICIONES_DE_ORDEN[actual] ?? []), 'Cancelada'];
+}
+
+/* --- Cambio de estado e historial (#71) --- */
+
+/** Criterio 5 del #71, literal exacto. */
+export const MENSAJE_CAMBIO_ESTADO_FALLIDO = 'No se pudo cambiar el estado de la orden, intente nuevamente.';
+
+export const MENSAJE_ESTADO_CAMBIADO = 'Estado de la orden actualizado.';
+
+/** Criterio 2 del #71: obligatoria por criterio, no por columna. El tope real es **300**. */
+export const MENSAJE_OBSERVACION_REQUERIDA = 'Debe indicar una observación para el cambio de estado.';
+export const LARGO_OBSERVACION_ESTADO = 300;
+
+export const MENSAJE_ESTADO_INEXISTENTE = 'El estado indicado no existe o está inactivo.';
+export const MENSAJE_TRANSICION_INVALIDA = 'La orden no puede pasar a ese estado desde el actual.';
+
+export const CONFIRMAR_CAMBIO_DE_ESTADO = '¿Desea cambiar el estado de esta orden?';
+
+/**
+ * §2.e del #71, dicho en la pantalla: los dos destinos que **no** salen por acá.
+ *
+ * Si el desplegable los ofreciera, el usuario recibiría un 409 sin entender por qué existe el botón.
+ */
+export const AVISO_ESTADOS_CON_ACCION_PROPIA = 'Aprobar y registrar la entrega tienen su propia acción: no se cambian desde acá.';
+
+export const SIN_CAMBIOS_DE_ESTADO = 'Sin cambios de estado registrados.';
+export const MENSAJE_HISTORIAL_FALLIDO = 'No se pudo cargar el historial de la orden.';
 
 export const MENSAJE_SIN_ORDENES = 'Todavía no hay órdenes de trabajo registradas.';
 export const MENSAJE_SIN_COINCIDENCIAS = 'No se encontraron órdenes con ese criterio.';

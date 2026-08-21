@@ -1,13 +1,19 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { CrearOrdenDto } from './dto/crear-orden.dto';
+import { CambiarEstadoOrdenDto } from './dto/cambiar-estado-orden.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
+    ACCION_CAMBIO_ESTADO,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_COTIZACION_INVALIDA,
+    MENSAJE_ESTADO_INEXISTENTE,
+    MENSAJE_OBSERVACION_REQUERIDA,
     MENSAJE_ORDEN_INEXISTENTE,
+    MENSAJE_ORDEN_NO_EDITABLE,
+    MENSAJE_TRANSICION_INVALIDA,
     MENSAJE_VEHICULO_INVALIDO,
     MODULO_BITACORA
 } from './mensajes';
@@ -69,6 +75,31 @@ export interface OrdenRespuesta {
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
     historial: EventoDeOrden[];
+}
+
+/** Un estado del catálogo (#71, criterio 1). Sale del servidor, no de una constante del front. */
+export interface EstadoDeOrden {
+    estadoOrdenId: number;
+    nombre: string;
+    activo: boolean;
+}
+
+/**
+ * Una fila del historial con **el estado anterior derivado** (#71, criterio 4).
+ *
+ * La tabla guarda un solo estado por fila —el de destino—; el anterior lo calcula el procedimiento con
+ * `LAG`. Guardarlo duplicado permitiría que las dos versiones se contradigan.
+ */
+export interface CambioDeEstadoDeOrden {
+    id: number;
+    estadoOrdenId: number;
+    estado: string | null;
+    /** `null` en la primera fila: el `'Registrada'` del #65 no viene de ningún estado. */
+    estadoAnterior: string | null;
+    usuarioId: number;
+    usuarioNombre: string | null;
+    fechaHora: string | null;
+    observaciones: string | null;
 }
 
 export interface FiltrosDeOrdenes {
@@ -258,6 +289,88 @@ export class OrdenesService {
         return creada;
     }
 
+    /**
+     * El catálogo de estados (#71, criterio 1).
+     *
+     * §11.5 de la guía: **si un id viaja al servidor, tiene que venir del servidor.** Dos pantallas ya
+     * mandaron ids de una constante del front numerada 1..5 mientras la base los tenía en 3..7, y el
+     * filtro consultaba otro estado **sin ningún error**. Este catálogo arranca en 1002.
+     */
+    async listarEstados(): Promise<EstadoDeOrden[]> {
+        const filas: { EstadoOrdenTrabajoID: number; Nombre: string; Estado: boolean }[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_ListarEstados', []);
+
+        return filas.map((fila) => ({ estadoOrdenId: fila.EstadoOrdenTrabajoID, nombre: fila.Nombre, activo: Boolean(fila.Estado) }));
+    }
+
+    /**
+     * El historial con anterior y nuevo (#71, criterios 4 y 6).
+     *
+     * Endpoint aparte y no dentro de la orden: el detalle ya trae el historial resumido, y esta lectura
+     * es la de la pestaña —con el estado anterior derivado, que es más caro de calcular—.
+     */
+    async listarHistorial(id: number): Promise<CambioDeEstadoDeOrden[]> {
+        const filas: {
+            HistorialEstadoOTID: number;
+            EstadoOrdenTrabajoID: number;
+            Estado: string | null;
+            EstadoAnterior: string | null;
+            UsuarioID: number;
+            UsuarioNombre: string | null;
+            FechaHora: Date | null;
+            Observaciones: string | null;
+        }[] = await this.ejecutar('EXEC sp_HistorialEstadosOrdenesTrabajo_Listar @0', [id]);
+
+        return filas.map((fila) => ({
+            id: fila.HistorialEstadoOTID,
+            estadoOrdenId: fila.EstadoOrdenTrabajoID,
+            estado: fila.Estado ?? null,
+            estadoAnterior: fila.EstadoAnterior ?? null,
+            usuarioId: fila.UsuarioID,
+            usuarioNombre: fila.UsuarioNombre ?? null,
+            fechaHora: enIso(fila.FechaHora),
+            observaciones: fila.Observaciones ?? null
+        }));
+    }
+
+    /**
+     * Cambio de estado (#71, criterios 1, 2, 5 y 6).
+     *
+     * **La máquina de transiciones vive en el procedimiento**, no acá: la pantalla espeja los botones,
+     * pero un `curl` pasa por el mismo camino. Y `'Aprobada'` y `'Entregada'` **se rechazan** —tienen
+     * su propia acción en el #66 y el #76—, o el permiso y la confirmación de esos dos tiquetes se
+     * evaden con un `PATCH`.
+     *
+     * La bitácora es best-effort: el «quién y cuándo» tiene tabla propia y se escribe dentro de la
+     * transacción del procedimiento (§2.b del #66).
+     */
+    async cambiarEstado(id: number, datos: CambiarEstadoOrdenDto, usuarioId: number, direccionIp: string | null): Promise<OrdenRespuesta> {
+        const anterior = await this.obtener(id);
+
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_CambiarEstado @0, @1, @2, @3', [
+            id,
+            datos.estadoOrdenId,
+            usuarioId,
+            datos.observaciones.trim()
+        ]);
+
+        const orden = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_CAMBIO_ESTADO,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'OrdenesTrabajo',
+            registroAfectadoId: id,
+            valoresAnteriores: JSON.stringify({ estado: anterior.estado }),
+            valoresNuevos: JSON.stringify({ estado: orden.estado, observaciones: datos.observaciones.trim() }),
+            descripcion: `Orden ${orden.codigo}: ${anterior.estado} → ${orden.estado}.`
+        });
+
+        return orden;
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -298,6 +411,29 @@ export class OrdenesService {
 
         if (numero === 51005) {
             return new NotFoundException(MENSAJE_ORDEN_INEXISTENTE);
+        }
+
+        /* Criterio 2 del #71: la observación, validada también en el procedimiento. */
+        if (numero === 51021) {
+            return new BadRequestException(message ?? MENSAJE_OBSERVACION_REQUERIDA);
+        }
+
+        /*
+         * Los 51022 y 51023 son de la máquina de estados. **409**: el cuerpo está bien; lo que no admite
+         * la operación es el estado actual de la orden. El 51023 además dice **por dónde va** la
+         * transición que este endpoint no hace.
+         */
+        if (numero === 51022 || numero === 51023) {
+            return new ConflictException(message ?? MENSAJE_TRANSICION_INVALIDA);
+        }
+
+        if (numero === 51024) {
+            return new BadRequestException(message ?? MENSAJE_ESTADO_INEXISTENTE);
+        }
+
+        /* Criterio 3 del #71: la orden finalizada sin la autorización de `ordenes/cerrar`. */
+        if (numero === 51025) {
+            return new ConflictException(message ?? MENSAJE_ORDEN_NO_EDITABLE);
         }
 
         return error;

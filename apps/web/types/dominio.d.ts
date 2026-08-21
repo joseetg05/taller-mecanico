@@ -1127,6 +1127,36 @@ export interface OrdenDeTrabajoNueva {
     repuestos?: { productoId: number; cantidad: number; precioUnitario: number }[];
 }
 
+/** Un estado del catálogo de órdenes (#71). **Sale del servidor**: los ids arrancan en 1002. */
+export interface EstadoDeOrden {
+    estadoOrdenId: number;
+    nombre: string;
+    activo: boolean;
+}
+
+/**
+ * Una fila del historial con **el estado anterior derivado** (#71, criterio 4).
+ *
+ * `estadoAnterior` es `null` en la primera fila: el `'Registrada'` que escribe el #65 no viene de
+ * ningún estado.
+ */
+export interface CambioDeEstadoDeOrden {
+    id: number;
+    estadoOrdenId: number;
+    estado: string | null;
+    estadoAnterior: string | null;
+    usuarioId: number;
+    usuarioNombre: string | null;
+    fechaHora: string | null;
+    observaciones: string | null;
+}
+
+/** Lo que la pantalla manda para cambiar el estado (#71). La observación es **obligatoria**. */
+export interface CambioDeEstadoDeOrdenNuevo {
+    estadoOrdenId: number;
+    observaciones: string;
+}
+
 export interface FiltrosDeOrdenes {
     clienteId?: number;
     vehiculoId?: number;
