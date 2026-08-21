@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { IsDateString, IsInt, IsOptional, IsPositive, IsString, Max, MaxLength, Min } from 'class-validator';
 import { DURACION_MAXIMA } from './crear-cita.dto';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
@@ -16,32 +17,38 @@ export class ActualizarCitaDto {
     @IsOptional()
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: false })
     clienteId?: number;
 
     @IsOptional()
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: false })
     vehiculoId?: number;
 
     @IsOptional()
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: false })
     servicioId?: number;
 
     @IsOptional()
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: false })
     empleadoAsignadoId?: number;
 
     /** Mover la fecha por acá revalida la disponibilidad del mecánico (criterio 2). */
     @IsOptional()
     @IsDateString()
+    @ApiProperty({ type: String, required: false, description: 'Mover la fecha por acá revalida la disponibilidad del mecánico (criterio 2).' })
     fechaHora?: string;
 
     @IsOptional()
     @IsInt()
     @Min(5)
     @Max(DURACION_MAXIMA)
+    @ApiProperty({ type: Number, required: false })
     duracionEstimadaMin?: number;
 
     /** `''` la limpia; ausente la conserva. */
@@ -49,5 +56,6 @@ export class ActualizarCitaDto {
     @IsString()
     @MaxLength(300)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: '`\'\'` la limpia; ausente la conserva.' })
     observaciones?: string;
 }

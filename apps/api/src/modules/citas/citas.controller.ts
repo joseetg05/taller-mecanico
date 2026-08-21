@@ -7,7 +7,11 @@ import { CrearCitaDto } from './dto/crear-cita.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
+import { ApiOperation, ApiTags, ApiQuery } from '@nestjs/swagger';
+import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
+@ApiTags('Citas')
+@ApiErroresDeSesion()
 @Controller('citas')
 export class CitasController {
     constructor(private readonly citasService: CitasService) {}
@@ -18,6 +22,12 @@ export class CitasController {
      * `desde=2026-09-05&hasta=2026-09-06` sin tener que pensar en el último milisegundo.
      */
     @RequierePermiso('citas/consultar')
+    @ApiOperation({ summary: 'Listar citas', description: 'Filtra por rango de fechas, mecánico, estado y cliente del lado del servidor: la agenda crece sin techo y traerla completa no escala.' })
+    @ApiQuery({ name: 'desde', required: false, type: String })
+    @ApiQuery({ name: 'hasta', required: false, type: String })
+    @ApiQuery({ name: 'empleadoId', required: false, type: String })
+    @ApiQuery({ name: 'estadoCitaId', required: false, type: String })
+    @ApiQuery({ name: 'clienteId', required: false, type: String })
     @Get()
     listar(
         @Query('desde') desde?: string,
@@ -46,6 +56,11 @@ export class CitasController {
      * `GET` y no `POST` porque no cambia nada: los parámetros van en la querystring.
      */
     @RequierePermiso('citas/consultar')
+    @ApiOperation({ summary: 'Consultar los conflictos de un mecánico', description: 'Es una consulta, no la validación: sirve para avisar antes de guardar. La regla que no se puede evadir vive en el alta y en la reprogramación.' })
+    @ApiQuery({ name: 'empleadoId', required: true, type: String })
+    @ApiQuery({ name: 'fechaHora', required: true, type: String })
+    @ApiQuery({ name: 'duracionEstimadaMin', required: false, type: String })
+    @ApiQuery({ name: 'citaId', required: false, type: String })
     @Get('disponibilidad')
     consultarDisponibilidad(
         @Query('empleadoId') empleadoId: string,
@@ -63,12 +78,15 @@ export class CitasController {
 
     /** Va antes de `:id` para que `'catalogos'` no lo tome como identificador. */
     @RequierePermiso('citas/consultar')
+    @ApiOperation({ summary: 'Catálogos para el alta de una cita', description: 'Servicios, mecánicos y estados. Los clientes y los vehículos los sirven sus propios módulos, para no tener dos listas que se desincronizan.' })
+    @ApiQuery({ name: 'citaId', required: false, type: String })
     @Get('catalogos')
     listarCatalogos(@Query('citaId') citaId?: string) {
         return this.citasService.listarCatalogos(citaId ? Number(citaId) : undefined);
     }
 
     @RequierePermiso('citas/consultar')
+    @ApiOperation({ summary: 'Obtener una cita' })
     @Get(':id')
     obtener(@Param('id', ParseIntPipe) id: number) {
         return this.citasService.obtener(id);
@@ -79,6 +97,7 @@ export class CitasController {
      * por el procedimiento**. El DTO no acepta ni uno ni otro.
      */
     @RequierePermiso('citas/registrar')
+    @ApiOperation({ summary: 'Registrar una cita', description: 'Nace en Programada y con su código consecutivo, generado dentro del procedimiento. Valida que el vehículo sea del cliente elegido —dos llaves foráneas que hay que comprobar como par— y que el mecánico esté libre en ese horario.' })
     @Post()
     crear(@Body() datos: CrearCitaDto) {
         return this.citasService.crear(datos);
@@ -89,6 +108,7 @@ export class CitasController {
      * mandarlo responde 400. Mover la fecha por acá revalida la disponibilidad del mecánico.
      */
     @RequierePermiso('citas/modificar')
+    @ApiOperation({ summary: 'Modificar una cita', description: 'No acepta el estado: eso va por su propio endpoint. Si cambia la fecha o el mecánico, se revalida la disponibilidad.' })
     @Patch(':id')
     actualizar(@Param('id', ParseIntPipe) id: number, @Body() cambios: ActualizarCitaDto) {
         return this.citasService.actualizar(id, cambios);
@@ -109,6 +129,7 @@ export class CitasController {
      * recargar la página.
      */
     @RequierePermiso('citas/cancelar')
+    @ApiOperation({ summary: 'Cambiar el estado de una cita', description: 'Máquina de estados: Atendida y Cancelada son terminales, y Cliente ausente no lo es. Cancelar exige motivo, que queda en las observaciones y en la bitácora; reprogramar exige la fecha nueva y revalida el horario del mecánico.' })
     @Patch(':id/estado')
     cambiarEstado(
         @Param('id', ParseIntPipe) id: number,

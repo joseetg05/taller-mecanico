@@ -34,7 +34,8 @@ const MENU: EntradaDelMenu[] = [
             { label: 'Citas', icon: 'pi pi-fw pi-calendar', to: '/citas', modulo: 'citas' },
             { label: 'Recepciones', icon: 'pi pi-fw pi-inbox', to: '/recepciones', modulo: 'recepciones' },
             { label: 'Diagnósticos', icon: 'pi pi-fw pi-search-plus', to: '/diagnosticos', modulo: 'diagnosticos' },
-            { label: 'Cotizaciones', icon: 'pi pi-fw pi-file-edit', to: '/cotizaciones', modulo: 'cotizaciones' }
+            { label: 'Cotizaciones', icon: 'pi pi-fw pi-file-edit', to: '/cotizaciones', modulo: 'cotizaciones' },
+            { label: 'Órdenes de trabajo', icon: 'pi pi-fw pi-wrench', to: '/ordenes', modulo: 'ordenes' }
         ]
     }
 ];

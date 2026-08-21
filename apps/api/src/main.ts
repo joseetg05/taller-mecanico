@@ -6,6 +6,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { join } from 'node:path';
 import { AppModule } from './app.module';
 import { FiltroDeExcepciones } from './common/filters/filtro-de-excepciones';
+import { montarDocumentacion } from './common/swagger/documentacion';
 
 async function bootstrap(): Promise<void> {
     const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -49,9 +50,18 @@ async function bootstrap(): Promise<void> {
      */
     app.useStaticAssets(process.env.FOTOS_RECEPCIONES_DIR ?? join(process.cwd(), 'almacen', 'recepciones'), { prefix: '/fotos/' });
 
+    /*
+     * La documentación interactiva. Se monta al final, después del prefijo, los pipes y el filtro,
+     * para que lo que la página describa sea lo que la API responde de verdad.
+     */
+    const rutaDeDocumentacion = montarDocumentacion(app, prefijo);
+
     await app.listen(puerto);
 
-    new Logger('Bootstrap').log(`API escuchando en http://localhost:${puerto}/${prefijo}`);
+    const logger = new Logger('Bootstrap');
+
+    logger.log(`API escuchando en http://localhost:${puerto}/${prefijo}`);
+    logger.log(`Documentación en http://localhost:${puerto}/${rutaDeDocumentacion}`);
 }
 
 void bootstrap();

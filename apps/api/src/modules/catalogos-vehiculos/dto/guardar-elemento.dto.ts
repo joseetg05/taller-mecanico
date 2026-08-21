@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { IsBoolean, IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, MaxLength } from 'class-validator';
 import { MENSAJE_NOMBRE_REQUERIDO } from '../mensajes';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
@@ -16,6 +17,7 @@ export class CrearElementoDto {
     @IsNotEmpty({ message: MENSAJE_NOMBRE_REQUERIDO })
     @MaxLength(100)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: true })
     nombre: string;
 
     /**
@@ -26,10 +28,12 @@ export class CrearElementoDto {
     @IsOptional()
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: false, description: '**Sólo los modelos** (criterio 2). El servicio lo exige cuando la ruta es `modelos` y lo rechaza cuando no lo es: mandar `marcaId` a un catálogo que no lo tiene es un error del llamador, no algo que ignorar en silencio.' })
     marcaId?: number;
 
     @IsOptional()
     @IsBoolean()
+    @ApiProperty({ type: Boolean, required: false })
     activo?: boolean;
 }
 
@@ -47,17 +51,20 @@ export class ActualizarElementoDto {
     @IsNotEmpty({ message: MENSAJE_NOMBRE_REQUERIDO })
     @MaxLength(100)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     nombre?: string;
 
     /** Mover un modelo a otra marca. El procedimiento revalida la unicidad en la de destino. */
     @IsOptional()
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: false, description: 'Mover un modelo a otra marca. El procedimiento revalida la unicidad en la de destino.' })
     marcaId?: number;
 }
 
 /** Cuerpo de `PATCH /:catalogo/:id/estado`: el único campo que ese endpoint acepta. */
 export class CambiarEstadoElementoDto {
     @IsBoolean()
+    @ApiProperty({ type: Boolean, required: true })
     activo: boolean;
 }

@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { ActualizarVehiculoDto } from './dto/actualizar-vehiculo.dto';
 import { CrearVehiculoDto } from './dto/crear-vehiculo.dto';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CATALOGO_INVALIDO, MENSAJE_CLIENTE_INVALIDO, MENSAJE_PLACA_O_VIN_REPETIDO, MENSAJE_VEHICULO_CON_INFORMACION, MENSAJE_VEHICULO_INEXISTENTE } from './mensajes';
+import { enIsoUtc } from '../../common/fechas';
 
 /**
  * Forma que consume el front. Trae el **id y el texto** de cada catálogo: el id para el
@@ -232,7 +233,11 @@ interface FilaHistorial {
  * base guarda en UTC, la conexión lleva `useUTC: true`, y el navegador formatea con
  * `toLocaleString()`.
  */
-const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+/*
+ * Las fechas que viajan dentro de un `FOR JSON PATH` llegan **sin zona**, y tomarlas como
+ * hora local corría el valor seis horas. Ver `common/fechas.ts`.
+ */
+const enIso = enIsoUtc;
 
 /**
  * El texto que redactó el `THROW` del procedimiento, para los errores cuyo mensaje es el
