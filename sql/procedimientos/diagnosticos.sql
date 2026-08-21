@@ -1011,3 +1011,76 @@ BEGIN
     ORDER BY b.BitacoraID DESC;
 END;
 GO
+
+/* ------------------------------------------------------------
+   sp_Diagnosticos_Aprobar  (#57, criterios 3, 4 y 6)
+
+   El **único** camino a `'Aprobado'`. El #56 cerró su endpoint
+   genérico para este estado justamente para que lo sea: si los dos
+   existieran, la confirmación, el permiso `diagnosticos/aprobar` y
+   la auditoría se evadirían con un `PATCH`.
+
+   Criterio 3: **sólo desde `'Finalizado'`**, con el literal exacto.
+   Un diagnóstico en `'Pendiente'` o `'En revisión'` no está listo
+   para que el cliente lo apruebe, y uno ya resuelto no se vuelve a
+   aprobar.
+
+   **El «usuario, fecha y hora» del criterio 4 no se guarda acá.**
+   `Diagnosticos` no tiene `UsuarioApruebaID` ni `FechaAprobacion` —
+   `Cotizacion` sí tiene sus equivalentes, así que el esquema lo
+   previó para una y no para la otra— y el propio criterio da la
+   salida: **registrar el evento en la bitácora** (AUD-01).
+
+   Y ahí hay una consecuencia que el #29 ya enfrentó: si el «quién
+   aprobó» **sólo** existe en la bitácora, ese registro **no puede
+   ser best-effort**. Perderlo dejaría un diagnóstico aprobado sin
+   responsable. Por eso el servicio lo escribe con
+   `registrarObligatorio` **dentro de la misma transacción** que este
+   `UPDATE`: o pasan las dos cosas, o no pasa ninguna.
+
+   Este procedimiento **no abre transacción propia**: corre dentro de
+   la que abre el servicio, que es la que abarca el `UPDATE` y el
+   `INSERT` de la bitácora. Abrir una acá dejaría la bitácora afuera.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Diagnosticos_Aprobar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Diagnosticos_Aprobar;
+GO
+
+CREATE PROCEDURE dbo.sp_Diagnosticos_Aprobar
+    @DiagnosticoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Actual VARCHAR(50) =
+        (SELECT ed.Nombre
+         FROM dbo.Diagnosticos d
+         INNER JOIN dbo.EstadosDiagnosticos ed ON ed.EstadoDiagnosticoID = d.EstadoDiagnosticoID
+         WHERE d.DiagnosticoID = @DiagnosticoID);
+
+    IF @Actual IS NULL
+    BEGIN
+        THROW 50802, 'El diagnóstico no existe.', 1;
+    END
+
+    /* Criterio 3, literal exacto. Cubre los cuatro estados que no son `'Finalizado'`. */
+    IF LOWER(@Actual) <> 'finalizado'
+    BEGIN
+        THROW 50809, 'Solo se puede aprobar un diagnóstico finalizado.', 1;
+    END
+
+    DECLARE @EstadoAprobado INT =
+        (SELECT TOP 1 EstadoDiagnosticoID FROM dbo.EstadosDiagnosticos WHERE LOWER(Nombre) = 'aprobado' ORDER BY EstadoDiagnosticoID);
+
+    IF @EstadoAprobado IS NULL
+    BEGIN
+        THROW 50806, 'Falta el estado ''Aprobado'' en el catálogo. Ejecute sp_Diagnosticos_SembrarEstados.', 1;
+    END
+
+    UPDATE dbo.Diagnosticos
+    SET EstadoDiagnosticoID = @EstadoAprobado
+    WHERE DiagnosticoID = @DiagnosticoID;
+
+    EXEC dbo.sp_Diagnosticos_Listar @DiagnosticoID = @DiagnosticoID;
+END;
+GO

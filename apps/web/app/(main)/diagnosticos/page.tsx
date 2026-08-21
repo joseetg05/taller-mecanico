@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
-import { ConfirmDialog } from 'primereact/confirmdialog';
+import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { Timeline } from 'primereact/timeline';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
@@ -32,13 +32,18 @@ import {
     MENSAJE_CARGA_FALLIDA,
     MENSAJE_NO_SE_PUDO_LEER,
     MENSAJE_SIN_COINCIDENCIAS,
+    CONFIRMAR_APROBACION,
+    DETALLE_APROBACION,
     MENSAJE_ACTUALIZACION_FALLIDA,
+    MENSAJE_APROBACION_FALLIDA,
+    MENSAJE_APROBADO,
     MENSAJE_ESTADO_ACTUALIZADO,
     MENSAJE_ESTADO_FALLIDO,
     MENSAJE_SIN_DIAGNOSTICOS,
     SIN_HISTORIAL,
     SIN_REPUESTOS,
     SIN_SERVICIOS,
+    esAprobable,
     esEditable,
     transicionesDe,
     costoEstimadoSugerido,
@@ -111,6 +116,15 @@ const DiagnosticosPage = () => {
      * que el #56 la tuviera. Es la que habilita la edición y el cambio de estado.
      */
     const puedeModificar = permisos.tiene('diagnosticos/modificar');
+    /**
+     * #57, criterio 1. **`diagnosticos/aprobar` ya estaba en el catálogo** (#22) — es uno de los pocos
+     * permisos «de acción» del proyecto. Lo tienen `Administrador` y `Supervisor`.
+     *
+     * Las dos mitades del criterio: **esconder el botón** (esto) y que **la API rechace con 403**. La
+     * segunda es la que manda.
+     */
+    const puedeAprobar = permisos.tiene('diagnosticos/aprobar');
+    const [aprobando, setAprobando] = useState(false);
 
     const mostrarError = (error: unknown, respaldo = MENSAJE_ERROR_INESPERADO) => {
         toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error, respaldo), life: 5000 });
@@ -390,6 +404,53 @@ const DiagnosticosPage = () => {
         } finally {
             setCargandoHistorial(false);
         }
+    };
+
+    /**
+     * #57, criterios 2 a 5. La confirmación va con el **literal exacto** y todo el trabajo dentro de
+     * `accept`: cancelar no dispara nada.
+     *
+     * La segunda línea del diálogo dice **qué habilita** aprobar —queda listo para cotizar y deja de
+     * ser editable—, que es lo que hace que la decisión no sea a ciegas. No es del criterio, pero
+     * aprobar es irreversible desde la pantalla y conviene decirlo antes.
+     */
+    const confirmarAprobacion = (diagnostico: Diagnostico) => {
+        confirmDialog({
+            message: (
+                <div className="flex flex-column gap-2">
+                    <span>{CONFIRMAR_APROBACION}</span>
+                    <small className="text-500">{DETALLE_APROBACION}</small>
+                </div>
+            ),
+            header: 'Aprobar diagnóstico',
+            icon: 'pi pi-check-circle',
+            acceptLabel: 'Aprobar',
+            rejectLabel: 'Cancelar',
+            accept: async () => {
+                setAprobando(true);
+
+                try {
+                    const aprobado = await diagnosticosService.aprobar(diagnostico.id);
+                    setDiagnosticos((previos) => previos.map((item) => (item.id === aprobado.id ? aprobado : item)));
+                    setDetalleDe((previo) => (previo && previo.id === aprobado.id ? aprobado : previo));
+
+                    toast.current?.show({ severity: 'success', summary: MENSAJE_APROBADO, detail: `Recepción ${aprobado.codigoRecepcion}`, life: 3000 });
+
+                    await cargarHistorial(aprobado.id);
+                } catch (error) {
+                    /*
+                     * Criterio 5: **el estado original se mantiene**. No hay nada que revertir en la
+                     * pantalla porque el estado local sólo se toca con la respuesta correcta — el
+                     * `catch` no lo modifica.
+                     *
+                     * El rechazo del criterio 3 llega como 409 con su literal y se muestra tal cual.
+                     */
+                    mostrarError(error, MENSAJE_APROBACION_FALLIDA);
+                } finally {
+                    setAprobando(false);
+                }
+            }
+        });
     };
 
     /** Abre el detalle y trae su historial. */
@@ -888,8 +949,27 @@ const DiagnosticosPage = () => {
 
                                     {!puedeModificar && <small className="text-500">No tiene permiso para modificar diagnósticos.</small>}
 
+                                    <div className="flex flex-wrap gap-2">
+                                        {/*
+                                          * #57, criterio 1: el botón sólo con `diagnosticos/aprobar`, y
+                                          * sólo desde `'Finalizado'` (criterio 3). La API rechaza con
+                                          * 403 y con 409 respectivamente — esto sólo evita ofrecer lo
+                                          * que va a fallar.
+                                          */}
+                                        {puedeAprobar && esAprobable(detalleDe.estado) && (
+                                            <Button
+                                                label="Aprobar"
+                                                icon="pi pi-check"
+                                                size="small"
+                                                severity="success"
+                                                loading={aprobando}
+                                                onClick={() => confirmarAprobacion(detalleDe)}
+                                            />
+                                        )}
+                                    </div>
+
                                     {puedeModificar && (
-                                        <div className="flex flex-wrap gap-2">
+                                        <div className="flex flex-wrap gap-2 mt-2">
                                             {/*
                                               * Criterio 1: editar sólo en `'Pendiente'` o `'En
                                               * revisión'`. La regla la impone el servidor —409 con el

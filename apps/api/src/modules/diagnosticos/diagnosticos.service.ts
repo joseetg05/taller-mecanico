@@ -4,6 +4,7 @@ import { ActualizarDiagnosticoDto, CambiarEstadoDiagnosticoDto } from './dto/act
 import { CrearDiagnosticoDto } from './dto/crear-diagnostico.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import {
+    ACCION_APROBACION,
     ACCION_CAMBIO_DE_ESTADO,
     ACCION_MODIFICACION,
     MENSAJE_CAMPOS_OBLIGATORIOS,
@@ -13,6 +14,7 @@ import {
     MENSAJE_ESTADO_INVALIDO,
     MENSAJE_NO_MODIFICABLE,
     MENSAJE_RECEPCION_INEXISTENTE,
+    MENSAJE_SOLO_FINALIZADO,
     MODULO_BITACORA
 } from './mensajes';
 
@@ -347,6 +349,65 @@ export class DiagnosticosService {
     }
 
     /**
+     * Aprobación (#57, criterios 3 a 6), por `sp_Diagnosticos_Aprobar`.
+     *
+     * **La bitácora va en la misma transacción que el cambio de estado**, y con
+     * `registrarObligatorio` en vez de `registrar`. Es la excepción a la regla del proyecto —auditar
+     * es best-effort en todo el resto— y por el mismo motivo que el #29 la hizo con las contraseñas:
+     * el «usuario, fecha y hora» que el criterio 4 pide **sólo existe en la bitácora**, porque
+     * `Diagnosticos` no tiene esas columnas.
+     *
+     * Si el registro se perdiera, quedaría **un diagnóstico aprobado sin responsable** — y ese dato
+     * es el que respalda la cotización que viene después (#60). Es preferible que la aprobación
+     * falle y se reintente.
+     *
+     * El procedimiento **no abre transacción propia**: corre dentro de esta, que es la que abarca el
+     * `UPDATE` y el `INSERT` de la bitácora.
+     */
+    async aprobar(id: number, usuarioId: number, direccionIp: string | null): Promise<DiagnosticoRespuesta> {
+        /*
+         * El estado anterior se lee **antes** de la transacción: es lo que va a `ValoresAnteriores`, y
+         * leerlo adentro no cambiaría nada porque nadie más lo escribió todavía.
+         */
+        const anterior = await this.obtener(id);
+
+        return this.dataSource.transaction(async (manager) => {
+            let filas: FilaDiagnostico[];
+
+            try {
+                filas = (await manager.query('EXEC sp_Diagnosticos_Aprobar @0', [id])) as FilaDiagnostico[];
+            } catch (error) {
+                /*
+                 * El `catch` con `traducir` y no `ejecutar`: `ejecutar` usa `this.dataSource` y acá la
+                 * sentencia tiene que ir por el `manager` de la transacción, o el `UPDATE` quedaría
+                 * fuera de ella y la atomicidad se perdería sin que nada lo avise.
+                 */
+                throw this.traducir(error);
+            }
+
+            const aprobado = this.deFila(filas[0]);
+
+            await this.bitacoras.registrarObligatorio(
+                {
+                    usuarioId,
+                    direccionIp,
+                    modulo: MODULO_BITACORA,
+                    accion: ACCION_APROBACION,
+                    tipoOperacion: 'UPDATE',
+                    tablaAfectada: 'Diagnosticos',
+                    registroAfectadoId: id,
+                    valoresAnteriores: JSON.stringify({ estado: anterior.estado }),
+                    valoresNuevos: JSON.stringify({ estado: aprobado.estado }),
+                    descripcion: `Diagnóstico de ${aprobado.codigoRecepcion} aprobado. Costo estimado: ${aprobado.costoEstimado ?? 'sin definir'}.`
+                },
+                manager
+            );
+
+            return aprobado;
+        });
+    }
+
+    /**
      * El historial de estados (#56, criterio 4), leído de `Bitacoras`.
      *
      * Es la otra mitad de esa decisión: si el «quién y cuándo» vive en la bitácora, la pantalla
@@ -374,56 +435,71 @@ export class DiagnosticosService {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
         } catch (error) {
-            const { number: numero } = error as { number?: number };
-            const message = mensajeDelProcedimiento(error);
-
-            /*
-             * El 50801 pasa el mensaje del procedimiento: el alta lo lanza con el literal exacto del
-             * criterio 5, y los puentes lo usan para decir *qué* línea está mal. Misma corrección
-             * que hizo el #50.
-             */
-            if (numero === 50801) {
-                throw new BadRequestException(message ?? MENSAJE_CAMPOS_OBLIGATORIOS);
-            }
-
-            if (numero === 50802) {
-                throw new NotFoundException(MENSAJE_DIAGNOSTICO_INEXISTENTE);
-            }
-
-            if (numero === 50803) {
-                throw new BadRequestException(message ?? MENSAJE_RECEPCION_INEXISTENTE);
-            }
-
-            if (numero === 50804) {
-                throw new BadRequestException(message ?? MENSAJE_EMPLEADO_INVALIDO);
-            }
-
-            if (numero === 50805) {
-                throw new BadRequestException(message ?? MENSAJE_CATALOGO_INVALIDO);
-            }
-
-            if (numero === 50806) {
-                throw new BadRequestException(message ?? MENSAJE_ESTADO_INVALIDO);
-            }
-
-            /* Las máquinas de estado del #56 al #58. 409: conflicto con el estado, no dato inválido. */
-            /*
-             * Las máquinas de estado del #56 al #58. **409 y no 400**: el dato está bien formado, el
-             * conflicto es con la situación del diagnóstico.
-             *
-             * El mensaje del procedimiento se pasa tal cual porque dice **qué** transición se
-             * intentó o **por dónde** va la que se pidió (la aprobación es del #57, el rechazo del
-             * #58). Un texto genérico mandaría a buscar un bug que no existe.
-             */
-            if (numero === 50807) {
-                throw new ConflictException(message ?? 'El cambio de estado solicitado no está permitido.');
-            }
-
-            if (numero === 50808) {
-                throw new ConflictException(message ?? MENSAJE_NO_MODIFICABLE);
-            }
-
-            throw error;
+            throw this.traducir(error);
         }
+    }
+
+    /**
+     * Traduce los `THROW` de los procedimientos al error HTTP que corresponde.
+     *
+     * Está separado de `ejecutar` porque `aprobar` corre su sentencia por el `manager` de una
+     * transacción y necesita la misma traducción: si el mapeo viviera sólo dentro del `try` de
+     * `ejecutar`, la aprobación devolvería un 500 con el texto crudo del motor.
+     */
+    private traducir(error: unknown): unknown {
+        const { number: numero } = error as { number?: number };
+        const message = mensajeDelProcedimiento(error);
+
+        /*
+         * El 50801 pasa el mensaje del procedimiento: el alta lo lanza con el literal exacto del
+         * criterio 5 del #55, y los puentes lo usan para decir *qué* línea está mal. Misma
+         * corrección que hizo el #50.
+         */
+        if (numero === 50801) {
+            return new BadRequestException(message ?? MENSAJE_CAMPOS_OBLIGATORIOS);
+        }
+
+        if (numero === 50802) {
+            return new NotFoundException(MENSAJE_DIAGNOSTICO_INEXISTENTE);
+        }
+
+        if (numero === 50803) {
+            return new BadRequestException(message ?? MENSAJE_RECEPCION_INEXISTENTE);
+        }
+
+        if (numero === 50804) {
+            return new BadRequestException(message ?? MENSAJE_EMPLEADO_INVALIDO);
+        }
+
+        if (numero === 50805) {
+            return new BadRequestException(message ?? MENSAJE_CATALOGO_INVALIDO);
+        }
+
+        if (numero === 50806) {
+            return new BadRequestException(message ?? MENSAJE_ESTADO_INVALIDO);
+        }
+
+        /*
+         * Las máquinas de estado del #56 al #58. **409 y no 400**: el dato está bien formado, el
+         * conflicto es con la situación del diagnóstico.
+         *
+         * El mensaje del procedimiento se pasa tal cual porque dice **qué** transición se intentó o
+         * **por dónde** va la que se pidió (la aprobación es del #57, el rechazo del #58). Un texto
+         * genérico mandaría a buscar un bug que no existe.
+         */
+        if (numero === 50807) {
+            return new ConflictException(message ?? 'El cambio de estado solicitado no está permitido.');
+        }
+
+        if (numero === 50808) {
+            return new ConflictException(message ?? MENSAJE_NO_MODIFICABLE);
+        }
+
+        /* Criterio 3 del #57: sólo se aprueba desde `'Finalizado'`. */
+        if (numero === 50809) {
+            return new ConflictException(message ?? MENSAJE_SOLO_FINALIZADO);
+        }
+
+        return error;
     }
 }

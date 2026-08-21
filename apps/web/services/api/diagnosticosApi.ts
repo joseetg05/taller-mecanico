@@ -21,5 +21,11 @@ export const diagnosticosApi: DiagnosticosService = {
      */
     actualizar: (id, cambios) => pedir<Diagnostico>(`/diagnosticos/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
     cambiarEstado: (id, estadoDiagnosticoId) => pedir<Diagnostico>(`/diagnosticos/${id}/estado`, { method: 'PATCH', body: JSON.stringify({ estadoDiagnosticoId }) }),
-    listarHistorial: (id) => pedir<EventoDeDiagnostico[]>(`/diagnosticos/${id}/historial`)
+    listarHistorial: (id) => pedir<EventoDeDiagnostico[]>(`/diagnosticos/${id}/historial`),
+
+    /*
+     * #57. `POST` y no `PATCH`: aprobar no es editar un campo, es ejecutar una acción de negocio con
+     * su propia regla, su propia auditoría obligatoria y su propio permiso.
+     */
+    aprobar: (id) => pedir<Diagnostico>(`/diagnosticos/${id}/aprobar`, { method: 'POST' })
 };

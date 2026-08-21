@@ -353,6 +353,18 @@ export interface DiagnosticosService {
      * columnas.
      */
     listarHistorial(id: number): Promise<EventoDeDiagnostico[]>;
+
+    /* --- #57 --- */
+
+    /**
+     * Aprueba el diagnóstico. **Es el único camino a `'Aprobado'`**: `cambiarEstado` rechaza ese
+     * destino justamente para que la confirmación, el permiso `diagnosticos/aprobar` y la auditoría
+     * no se puedan evadir.
+     *
+     * Sólo desde `'Finalizado'`: la API rechaza con 409 y el literal del criterio 3 en cualquier otro
+     * estado.
+     */
+    aprobar(id: number): Promise<Diagnostico>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */

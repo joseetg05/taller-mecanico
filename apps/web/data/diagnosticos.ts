@@ -122,3 +122,33 @@ export const TRANSICIONES_DE_DIAGNOSTICO: Record<string, string[]> = {
 };
 
 export const transicionesDe = (estado: string | null): string[] => TRANSICIONES_DE_DIAGNOSTICO[(estado ?? '').toLowerCase()] ?? [];
+
+/* --- #57: aprobar --- */
+
+/** Criterio 2 del #57, **literal exacto**. */
+export const CONFIRMAR_APROBACION = '¿Desea aprobar este diagnóstico?';
+
+/** Criterio 3 del #57, **literal exacto**. Lo redacta también `sp_Diagnosticos_Aprobar`. */
+export const MENSAJE_SOLO_FINALIZADO = 'Solo se puede aprobar un diagnóstico finalizado.';
+
+/** Criterio 4 del #57: el literal de la aprobación correcta. */
+export const MENSAJE_APROBADO = 'Diagnóstico aprobado correctamente.';
+
+/** Criterio 5 del #57: el fallo, **manteniendo el estado original**. */
+export const MENSAJE_APROBACION_FALLIDA = 'No se pudo aprobar el diagnóstico, intente nuevamente.';
+
+/**
+ * El estado desde el que se puede aprobar (criterio 3).
+ *
+ * La regla la impone el servidor —409 con el literal— y esto sólo decide si se ofrece el botón.
+ */
+export const esAprobable = (estado: string | null): boolean => (estado ?? '').toLowerCase() === 'finalizado';
+
+/**
+ * La segunda línea del diálogo de aprobación. No es del criterio: explica **qué habilita** aprobar,
+ * que es lo que hace que la decisión no sea a ciegas.
+ *
+ * Aprobar es la precondición de cotizar (#60), y el diagnóstico deja de ser editable (#56, criterio
+ * 2). Las dos cosas importan antes de confirmar.
+ */
+export const DETALLE_APROBACION = 'Una vez aprobado, el diagnóstico ya no se puede modificar y queda listo para cotizar.';
