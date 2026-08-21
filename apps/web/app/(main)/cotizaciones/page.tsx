@@ -95,6 +95,13 @@ const CotizacionesPage = () => {
     const [desde, setDesde] = useState<Date | null>(null);
     const [hasta, setHasta] = useState<Date | null>(null);
     const [clientes, setClientes] = useState<Cliente[]>([]);
+    /**
+     * Los estados **con los ids de la base**, no los de la constante del front.
+     *
+     * La constante los numera 1..5 y la base los tiene en 4..8 más el sexto que agregó el #62, así
+     * que el filtro del criterio 2 consultaba un id inexistente y la lista salía vacía sin error.
+     */
+    const [estados, setEstados] = useState<{ id: number; nombre: string; activo: boolean }[]>([]);
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
 
     /** Los diagnósticos aprobados: los únicos que se pueden cotizar (criterio 5). */
@@ -161,6 +168,11 @@ const CotizacionesPage = () => {
 
     useEffect(() => {
         void cargar();
+
+        cotizacionesService
+            .listarEstadosDeCotizacion()
+            .then(setEstados)
+            .catch(() => setEstados([]));
     }, [cargar]);
 
     /**
@@ -501,7 +513,7 @@ const CotizacionesPage = () => {
                     </span>
                     <Dropdown
                         value={estadoFiltrado}
-                        options={ESTADOS_DE_COTIZACION}
+                        options={estados}
                         optionLabel="nombre"
                         optionValue="id"
                         onChange={(evento) => setEstadoFiltrado(evento.value ?? null)}

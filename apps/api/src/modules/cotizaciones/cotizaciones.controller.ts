@@ -59,6 +59,16 @@ export class CotizacionesController {
         return this.cotizacionesService.precargar(diagnosticoId);
     }
 
+    /**
+     * El catálogo de estados. **Antes de `:id`**: al revés, Nest tomaría `estados` como un id y el
+     * `ParseIntPipe` respondería 400.
+     */
+    @RequierePermiso('cotizaciones/consultar')
+    @Get('estados')
+    listarEstados() {
+        return this.cotizacionesService.listarEstados();
+    }
+
     @RequierePermiso('cotizaciones/consultar')
     @Get(':id')
     obtener(@Param('id', ParseIntPipe) id: number) {

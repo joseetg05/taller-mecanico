@@ -300,6 +300,34 @@ END;
 GO
 
 /* ------------------------------------------------------------
+   sp_Cotizaciones_ListarEstados  (#64)
+
+   El catálogo de estados **con los ids de la base**, para el
+   filtro del criterio 2.
+
+   Sin esto la pantalla los tomaba de una constante del front
+   numerada 1..5, y en la base son los IDENTITY que quedaron al
+   sembrarlos —4..8, más el sexto que agregó el #62—: filtrar
+   'Pendiente' consultaba el id 1, que no existe, y la lista
+   salía vacía sin ningún error. Y 'Aprobada parcialmente' no se
+   podía filtrar porque la constante no lo tenía.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_ListarEstados', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_ListarEstados;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_ListarEstados
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT EstadoCotizacionID AS Id, Nombre, Estado
+    FROM dbo.EstadosCotizaciones
+    ORDER BY EstadoCotizacionID ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
    sp_Cotizaciones_Listar  (#60 y #64)
 
    La lectura del módulo, con las dos listas anidadas como JSON.
@@ -405,7 +433,19 @@ BEGIN
       AND (@ClienteID          IS NULL OR co.ClienteID          = @ClienteID)
       AND (@VehiculoID         IS NULL OR co.VehiculoID         = @VehiculoID)
       AND (@EstadoCotizacionID IS NULL OR co.EstadoCotizacionID = @EstadoCotizacionID)
-      AND (@Desde              IS NULL OR co.FechaEmision      >= @Desde)
+      /*
+       * **El rango se interpreta en hora del taller, no en UTC.**
+       *
+       * El filtro es un calendario: el usuario elige el día 20 y espera lo emitido el 20 *para él*.
+       * Pero `FechaEmision` la pone `SYSDATETIME()` y el contenedor de la base corre en UTC, así que
+       * comparar contra la medianoche cruda del parámetro corría el corte seis horas: una cotización
+       * emitida a las 20:00 del día 20 en Costa Rica se guarda como 02:00 del 21 en UTC y **no
+       * aparecía** al filtrar el 20. Medido antes de tocar nada.
+       *
+       * `AT TIME ZONE` traduce el borde del día del taller a UTC y deja la comparación del lado
+       * correcto. Costa Rica no tiene horario de verano, así que la conversión es exacta todo el año.
+       */
+      AND (@Desde              IS NULL OR co.FechaEmision      >= CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2))
       /*
        * **La frontera del último día** (§2.b del #64). `@Hasta` se interpreta como un **día
        * inclusivo**: `FechaEmision` es `datetime2`, así que `< @Hasta` con la fecha a medianoche
@@ -417,7 +457,7 @@ BEGIN
        * `docs/DUDAS-41-65.md` porque es una inconsistencia deliberada: es la lectura que un usuario
        * espera de «hasta el 31».
        */
-      AND (@Hasta              IS NULL OR co.FechaEmision      <  DATEADD(DAY, 1, CAST(@Hasta AS DATE)))
+      AND (@Hasta              IS NULL OR co.FechaEmision      <  CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2))
     ORDER BY co.FechaEmision DESC, co.CotizacionID DESC;
 END;
 GO

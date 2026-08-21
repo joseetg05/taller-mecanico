@@ -243,6 +243,18 @@ export class CotizacionesService {
      * El detalle (#64, criterios 4 y 6), por `sp_Cotizaciones_Obtener` — que **delega** en
      * `sp_Cotizaciones_Listar`: una sola consulta con el desglose completo y sus dos listas.
      */
+    /**
+     * El catálogo de estados con **los ids de la base** (#64).
+     *
+     * La pantalla lo necesita para el filtro por estado. Tomarlo de una constante del front hacía
+     * que el filtro consultara un id que no existe.
+     */
+    async listarEstados(): Promise<{ id: number; nombre: string; activo: boolean }[]> {
+        const filas: { Id: number; Nombre: string; Estado: boolean }[] = await this.ejecutar('EXEC sp_Cotizaciones_ListarEstados', []);
+
+        return filas.map((fila) => ({ id: fila.Id, nombre: fila.Nombre, activo: Boolean(fila.Estado) }));
+    }
+
     async obtener(id: number): Promise<CotizacionRespuesta> {
         const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_Obtener @0', [id]);
 

@@ -62,6 +62,11 @@ function diagnosticoCotizable(diagnosticoId: number) {
 }
 
 export const cotizacionesLocal: CotizacionesService = {
+    /* En el mock los estados son los de la semilla del front: no hay base de donde leerlos. */
+    async listarEstadosDeCotizacion() {
+        return ESTADOS_DE_COTIZACION.map((estado) => ({ ...estado, activo: true }));
+    },
+
     async listar(filtros = {}) {
         let resultado = [...cotizaciones];
 

@@ -400,6 +400,14 @@ export class ErrorDeNegocio extends Error {
  * vea lo mismo, pero el número que vale es el que devuelve el servidor.
  */
 export interface CotizacionesService {
+    /**
+     * El catálogo de estados con **los ids de la base** (#64).
+     *
+     * La pantalla lo usa para el filtro por estado. Antes venía de una constante del front numerada
+     * 1..5 mientras la base los tenía en 4..8, así que el filtro consultaba un estado inexistente y
+     * la lista salía vacía; y el sexto estado que agregó el #62 no se podía filtrar.
+     */
+    listarEstadosDeCotizacion(): Promise<{ id: number; nombre: string; activo: boolean }[]>;
     listar(filtros?: FiltrosDeCotizaciones): Promise<Cotizacion[]>;
     obtener(id: number): Promise<Cotizacion | null>;
     /** Criterio 1 del #60. Falla con el literal del criterio 5 si el diagnóstico no está aprobado. */
