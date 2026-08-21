@@ -435,7 +435,7 @@ export class InventarioService {
                 /* Una existencia negativa autorizada es una anomalía: queda marcada. */
                 existenciaNegativa: (movimiento?.existenciaPosterior ?? 0) < 0
             }),
-            descripcion: `${movimiento?.tipoMovimiento ?? 'Movimiento'} de ${movimiento?.cantidad ?? 0} en ${movimiento?.bodega ?? ''}: ${movimiento?.existenciaAnterior ?? 0} → ${movimiento?.existenciaPosterior ?? 0}.`
+            descripcion: `${movimiento?.tipoMovimiento ?? 'Movimiento'} de ${movimiento?.cantidad ?? 0} en ${movimiento?.bodega ?? ''}: ${movimiento?.existenciaAnterior ?? 0} -> ${movimiento?.existenciaPosterior ?? 0}.`
         });
 
         return movimiento;
@@ -530,7 +530,7 @@ export class InventarioService {
                         cantidad: movimiento.cantidad,
                         motivo: detalle.motivo
                     }),
-                    descripcion: `${accion}: ${movimiento.producto} en ${movimiento.bodega}, ${movimiento.existenciaAnterior} → ${movimiento.existenciaPosterior}. Motivo: ${detalle.motivo}`
+                    descripcion: `${accion}: ${movimiento.producto} en ${movimiento.bodega}, ${movimiento.existenciaAnterior} -> ${movimiento.existenciaPosterior}. Motivo: ${detalle.motivo}`
                 },
                 manager
             );
