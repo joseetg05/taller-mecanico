@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsDateString, IsDefined, IsInt, IsOptional, IsPositive, IsString, Max, MaxLength, Min } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS } from '../mensajes';
@@ -33,16 +34,19 @@ export class CrearCitaDto {
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     clienteId: number;
 
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     vehiculoId: number;
 
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     servicioId: number;
 
     /**
@@ -54,6 +58,7 @@ export class CrearCitaDto {
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true, description: '«Mecánico o área asignada» (criterio 1). El criterio 3 no lo nombra entre los obligatorios, pero `EmpleadoAsignadoID` es `NOT NULL` en la tabla: sin él el INSERT falla igual, con un error crudo del motor en vez del literal. Es el mismo caso que los tres catálogos del #44.' })
     empleadoAsignadoId: number;
 
     /**
@@ -63,6 +68,7 @@ export class CrearCitaDto {
      */
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsDateString({}, { message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: String, required: true, description: 'ISO 8601. Llega como cadena y va al procedimiento como cadena: el driver la convierte a `datetime2` y la conexión tiene `useUTC: true`, que es el único punto de conversión del proyecto desde el #31.' })
     fechaHora: string;
 
     /** Obligatoria por decisión, no por la columna. Ver `DURACION_POR_OMISION`. */
@@ -70,6 +76,7 @@ export class CrearCitaDto {
     @IsInt()
     @Min(5)
     @Max(DURACION_MAXIMA)
+    @ApiProperty({ type: Number, required: true, description: 'Obligatoria por decisión, no por la columna. Ver `DURACION_POR_OMISION`.' })
     duracionEstimadaMin: number;
 
     @VacioEsAusente()
@@ -77,5 +84,6 @@ export class CrearCitaDto {
     @IsString()
     @MaxLength(300)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     observaciones?: string;
 }

@@ -57,6 +57,19 @@ export class OrigenGuard implements CanActivate {
             return true;
         }
 
+        /*
+         * El **mismo origen de la API** también vale, y no debilita nada: un CSRF es por
+         * definición *cross-site*, así que una escritura cuyo `Origin` es el host de la propia API
+         * no puede venir de otro sitio.
+         *
+         * Sin esto, la página de documentación —que se sirve desde la API en `/api/docs`— recibía
+         * 403 en todo POST, PATCH y DELETE: quedaba en un catálogo de lectura donde el botón
+         * «Try it out» sólo servía para los GET.
+         */
+        if (declarado === this.origenDeLaApi(peticion)) {
+            return true;
+        }
+
         if (!this.origenesPermitidos.includes(declarado)) {
             // Se registra en el log y no en `Bitacoras`: todavía no se sabe quién es
             // —este guard corre antes de resolver la sesión— y un evento de bitácora sin
@@ -68,6 +81,18 @@ export class OrigenGuard implements CanActivate {
         }
 
         return true;
+    }
+
+    /** El origen con el que se sirve esta misma API, según lo que el cliente pidió. */
+    private origenDeLaApi(peticion: Request): string | null {
+        const host = peticion.headers.host;
+
+        if (typeof host !== 'string' || host === '') {
+            return null;
+        }
+
+        // `req.protocol` respeta `X-Forwarded-Proto` cuando el proxy está declarado como confiable.
+        return `${peticion.protocol}://${host}`;
     }
 
     /**
