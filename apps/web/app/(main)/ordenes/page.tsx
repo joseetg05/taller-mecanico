@@ -11,6 +11,7 @@ import { Dialog } from 'primereact/dialog';
 import { Divider } from 'primereact/divider';
 import { Dropdown } from 'primereact/dropdown';
 import { FilterMatchMode } from 'primereact/api';
+import { InputNumber } from 'primereact/inputnumber';
 import { InputText } from 'primereact/inputtext';
 import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
@@ -18,24 +19,32 @@ import { MultiSelect } from 'primereact/multiselect';
 import { Tag } from 'primereact/tag';
 import { Timeline } from 'primereact/timeline';
 import { Toast } from 'primereact/toast';
-import { Cotizacion, MecanicoAsignable, MecanicoDeOrden, OrdenDeTrabajo } from '@/types';
+import { CatalogoDeLineasDeOrden, Cotizacion, OpcionDeProductoDeOrden, OpcionDeServicioDeOrden, OrdenDeTrabajo, RepuestoDeOrden, ServicioDeOrden, MecanicoAsignable, MecanicoDeOrden } from '@/types';
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_COTIZACION_OBLIGATORIA,
+    AVISO_NO_DESCUENTA_INVENTARIO,
+    AVISO_SIN_DESCUENTO_POR_LINEA,
     CONFIRMAR_APROBACION,
+    CONFIRMAR_QUITAR_LINEA,
     CONFIRMAR_RETIRO,
     CONFIRMAR_RETIRO_CON_ACTIVIDAD,
     DETALLE_APROBACION,
+    DETALLE_AUTORIZACION_REQUERIDA,
     DETALLE_RETIRO_CON_ACTIVIDAD,
     ESTADO_ACTIVIDAD_RETIRADO,
     ESTADOS_DE_ORDEN,
+    MENSAJE_ACTUALIZACION_FALLIDA,
     MENSAJE_APROBACION_FALLIDA,
     MENSAJE_APROBADA,
     MENSAJE_ASIGNACION_FALLIDA,
+    MENSAJE_EXISTENCIA_INSUFICIENTE,
     MENSAJE_MECANICO_RETIRADO,
     MENSAJE_MECANICOS_ASIGNADOS,
+    MENSAJE_ORDEN_ACTUALIZADA,
     MENSAJE_ORDEN_NO_ASIGNABLE,
+    MENSAJE_ORDEN_NO_EDITABLE,
     MENSAJE_RETIRO_FALLIDO,
     SIN_MECANICOS,
     MENSAJE_ALTA_EXITOSA,
@@ -54,6 +63,7 @@ import {
     esAsignacionVigente,
     lineaDeServicioParaOrden,
     sePuedeAprobar,
+    sePuedeEditarLineas,
     sePuedenCambiarAsignaciones,
     severidadDeEstado,
     tieneActividad,
@@ -119,6 +129,14 @@ const OrdenesPage = () => {
     const [asignables, setAsignables] = useState<MecanicoAsignable[]>([]);
     const [seleccionados, setSeleccionados] = useState<number[]>([]);
     const [asignando, setAsignando] = useState(false);
+
+    /* #68: los dos desplegables del detalle y la línea que se está por agregar. */
+    const [catalogo, setCatalogo] = useState<CatalogoDeLineasDeOrden>({ servicios: [], productos: [] });
+    const [servicioElegido, setServicioElegido] = useState<number | null>(null);
+    const [cantidadServicio, setCantidadServicio] = useState<number | null>(1);
+    const [productoElegido, setProductoElegido] = useState<number | null>(null);
+    const [cantidadRepuesto, setCantidadRepuesto] = useState<number | null>(1);
+    const [guardandoLinea, setGuardandoLinea] = useState(false);
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('ordenes');
@@ -279,6 +297,42 @@ const OrdenesPage = () => {
     };
 
     /**
+     * Los dos desplegables del criterio 1 y 2 del #68.
+     *
+     * Se piden una sola vez, con el detalle abierto: son catálogos, no cambian mientras el usuario
+     * mira la orden. **Y salen del servidor** (§11.5 de la guía): los ids que viajan al servidor no
+     * pueden venir de una constante del front.
+     */
+    useEffect(() => {
+        if (!detalleDe || soloLectura) {
+            return;
+        }
+
+        let vivo = true;
+
+        const traer = async () => {
+            try {
+                const datos = await ordenesService.listarCatalogoDeLineas();
+
+                if (vivo) {
+                    setCatalogo(datos);
+                }
+            } catch {
+                /* El desplegable es de apoyo: sin él el detalle sigue sirviendo para leer. */
+                if (vivo) {
+                    setCatalogo({ servicios: [], productos: [] });
+                }
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, [detalleDe, soloLectura]);
+
+    /**
      * El desplegable del criterio 1 del #67. Se pide **con la orden abierta** para que `asignado`
      * venga resuelto por el servidor y la pantalla no ofrezca duplicar una asignación que ya existe.
      *
@@ -316,6 +370,15 @@ const OrdenesPage = () => {
         };
     }, [detalleDe, soloLectura]);
 
+    /** #68: en los cuatro estados terminales las líneas se ven pero no se tocan. */
+    const puedeEditarLineas = Boolean(detalleDe) && !soloLectura && sePuedeEditarLineas(detalleDe?.estado ?? null);
+
+    /** La respuesta trae la orden con su total recalculado: reemplazarla cumple el criterio 5 sin recargar. */
+    const reemplazarOrden = (orden: OrdenDeTrabajo) => {
+        setOrdenes((previas) => previas.map((item) => (item.id === orden.id ? orden : item)));
+        setDetalleDe((previa) => (previa && previa.id === orden.id ? orden : previa));
+    };
+
     /** Las asignaciones vigentes; las retiradas se muestran aparte porque conservan sus horas. */
     const asignadosVigentes = useMemo(() => (detalleDe?.mecanicos ?? []).filter((item) => esAsignacionVigente(item.estadoActividad)), [detalleDe]);
     const retirados = useMemo(() => (detalleDe?.mecanicos ?? []).filter((item) => !esAsignacionVigente(item.estadoActividad)), [detalleDe]);
@@ -327,6 +390,92 @@ const OrdenesPage = () => {
     const reemplazar = (orden: OrdenDeTrabajo) => {
         setOrdenes((previas) => previas.map((item) => (item.id === orden.id ? orden : item)));
         setDetalleDe((previa) => (previa && previa.id === orden.id ? orden : previa));
+    };
+
+    /**
+     * El error de una operación de línea.
+     *
+     * El 409 del criterio 4 se distingue **por su literal**, que es lo que la API garantiza, y se
+     * muestra con la explicación de que hace falta el permiso: sin eso el usuario reintenta la misma
+     * cantidad esperando otro resultado.
+     */
+    const mostrarFalloDeLinea = (excepcion: unknown) => {
+        const detalle = detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO);
+
+        toast.current?.show({
+            severity: detalle === MENSAJE_EXISTENCIA_INSUFICIENTE ? 'warn' : 'error',
+            summary: detalle === MENSAJE_EXISTENCIA_INSUFICIENTE ? MENSAJE_EXISTENCIA_INSUFICIENTE : MENSAJE_ACTUALIZACION_FALLIDA,
+            detail: detalle === MENSAJE_EXISTENCIA_INSUFICIENTE ? DETALLE_AUTORIZACION_REQUERIDA : detalle,
+            life: 8000
+        });
+    };
+
+    const agregarLinea = async (que: 'servicio' | 'repuesto') => {
+        if (!detalleDe) {
+            return;
+        }
+
+        const cantidad = que === 'servicio' ? cantidadServicio : cantidadRepuesto;
+        const referencia = que === 'servicio' ? servicioElegido : productoElegido;
+
+        if (!referencia || !cantidad || cantidad <= 0) {
+            return;
+        }
+
+        setGuardandoLinea(true);
+
+        try {
+            const actualizada =
+                que === 'servicio'
+                    ? await ordenesService.agregarServicio(detalleDe.id, { servicioId: referencia, cantidad })
+                    : await ordenesService.agregarRepuesto(detalleDe.id, { productoId: referencia, cantidad });
+
+            reemplazarOrden(actualizada);
+
+            if (que === 'servicio') {
+                setServicioElegido(null);
+                setCantidadServicio(1);
+            } else {
+                setProductoElegido(null);
+                setCantidadRepuesto(1);
+            }
+
+            toast.current?.show({ severity: 'success', summary: MENSAJE_ORDEN_ACTUALIZADA, life: 4000 });
+        } catch (excepcion) {
+            mostrarFalloDeLinea(excepcion);
+        } finally {
+            setGuardandoLinea(false);
+        }
+    };
+
+    const confirmarQuitarLinea = (que: 'servicio' | 'repuesto', lineaId: number) => {
+        if (!detalleDe) {
+            return;
+        }
+
+        confirmDialog({
+            message: CONFIRMAR_QUITAR_LINEA,
+            header: 'Quitar línea',
+            icon: 'pi pi-question-circle',
+            acceptLabel: 'Quitar',
+            rejectLabel: 'Cancelar',
+            /* §11.1: `confirmDialog` no tiene tope de ancho propio. */
+            style: { maxWidth: '32rem' },
+            accept: async () => {
+                setGuardandoLinea(true);
+
+                try {
+                    reemplazarOrden(
+                        que === 'servicio' ? await ordenesService.quitarServicio(detalleDe.id, lineaId) : await ordenesService.quitarRepuesto(detalleDe.id, lineaId)
+                    );
+                    toast.current?.show({ severity: 'success', summary: MENSAJE_ORDEN_ACTUALIZADA, life: 4000 });
+                } catch (excepcion) {
+                    mostrarFalloDeLinea(excepcion);
+                } finally {
+                    setGuardandoLinea(false);
+                }
+            }
+        });
     };
 
     /** Criterios 1, 2 y 5 del #67. */
@@ -708,29 +857,154 @@ const OrdenesPage = () => {
 
                         <Divider />
 
-                        <h6 className="m-0">Mano de obra</h6>
+                        {/*
+                          * #68: en los cuatro estados terminales las líneas se ven pero no se tocan. Se
+                          * dice **por qué** faltan los controles, en vez de dejar botones que van a
+                          * rebotar con un 409.
+                          */}
+                        {!puedeEditarLineas && !soloLectura && <Message severity="info" className="w-full" text={MENSAJE_ORDEN_NO_EDITABLE} />}
+
+                        <div className="flex flex-wrap align-items-center justify-content-between gap-2">
+                            <h6 className="m-0">Mano de obra</h6>
+                            {/*
+                              * §2.a del #68: **no hay columna de descuento por línea**. Se dice en la
+                              * pantalla en vez de callarlo, porque el criterio 1 lo promete y meterlo
+                              * en el precio unitario haría mentir al historial del vehículo (#47).
+                              */}
+                            <small className="text-500">{AVISO_SIN_DESCUENTO_POR_LINEA}</small>
+                        </div>
+
+                        {puedeEditarLineas && (
+                            <div className="flex flex-column sm:flex-row gap-2">
+                                <Dropdown
+                                    value={servicioElegido}
+                                    options={catalogo.servicios}
+                                    optionLabel="nombre"
+                                    optionValue="servicioId"
+                                    itemTemplate={(item: OpcionDeServicioDeOrden) => (
+                                        <div className="flex flex-column">
+                                            <span>{item.nombre}</span>
+                                            <small className="text-500">{enColones(item.precio)}</small>
+                                        </div>
+                                    )}
+                                    onChange={(evento) => setServicioElegido(evento.value ?? null)}
+                                    placeholder="Servicio del catálogo"
+                                    className="w-full"
+                                    filter
+                                />
+                                {/*
+                                  * §11.1 de la guía: `InputNumber` **confirma al perder el foco**. Con
+                                  * `onValueChange` el estado sigue al valor sin esperar el blur, así que
+                                  * apretar «Agregar» manda lo que el usuario ve, no lo anterior.
+                                  */}
+                                <InputNumber
+                                    value={cantidadServicio}
+                                    onValueChange={(evento) => setCantidadServicio(evento.value ?? null)}
+                                    min={0.01}
+                                    maxFractionDigits={2}
+                                    showButtons
+                                    placeholder="Horas"
+                                    inputClassName="w-6rem"
+                                />
+                                <Button label="Agregar" icon="pi pi-plus" onClick={() => agregarLinea('servicio')} loading={guardandoLinea} disabled={!servicioElegido} />
+                            </div>
+                        )}
+
                         {detalleDe.servicios.length === 0 ? (
                             <span className="text-500">{SIN_SERVICIOS}</span>
                         ) : (
                             <DataTable value={detalleDe.servicios} dataKey="id" responsiveLayout="scroll">
                                 <Column field="nombre" header="Servicio" />
                                 <Column field="cantidad" header="Horas" />
-                                <Column header="Precio por hora" body={(fila) => enColones(fila.precioUnitario)} />
-                                <Column header="Importe" body={(fila) => enColones((fila.cantidad ?? 0) * (fila.precioUnitario ?? 0))} />
+                                {/* Criterio 3: el precio es **el de la línea**, no el del catálogo de hoy. */}
+                                <Column header="Precio por hora" body={(fila: ServicioDeOrden) => enColones(fila.precioUnitario)} />
+                                <Column header="Importe" body={(fila: ServicioDeOrden) => enColones((fila.cantidad ?? 0) * (fila.precioUnitario ?? 0))} />
+                                <Column
+                                    header=""
+                                    headerStyle={{ width: '6rem' }}
+                                    body={(fila: ServicioDeOrden) =>
+                                        puedeEditarLineas ? (
+                                            <Button icon="pi pi-trash" text severity="danger" size="small" loading={guardandoLinea} onClick={() => confirmarQuitarLinea('servicio', fila.id)} />
+                                        ) : null
+                                    }
+                                />
                             </DataTable>
                         )}
 
-                        <h6 className="m-0">Repuestos</h6>
+                        <div className="flex flex-wrap align-items-center justify-content-between gap-2">
+                            <h6 className="m-0">Repuestos</h6>
+                            {/* §2.d del #68: agregar la línea **no descuenta**. Consumir es el #70. */}
+                            <small className="text-500">{AVISO_NO_DESCUENTA_INVENTARIO}</small>
+                        </div>
+
+                        {puedeEditarLineas && (
+                            <div className="flex flex-column sm:flex-row gap-2">
+                                <Dropdown
+                                    value={productoElegido}
+                                    options={catalogo.productos}
+                                    optionLabel="nombre"
+                                    optionValue="productoId"
+                                    /* Criterio 2: la existencia **a la vista antes** de escribir la cantidad. */
+                                    itemTemplate={(item: OpcionDeProductoDeOrden) => (
+                                        <div className="flex flex-column">
+                                            <span>{item.nombre}</span>
+                                            <small className="text-500">
+                                                {enColones(item.precio)} · existencia {item.existencia ?? 0}
+                                            </small>
+                                        </div>
+                                    )}
+                                    onChange={(evento) => setProductoElegido(evento.value ?? null)}
+                                    placeholder="Repuesto del catálogo"
+                                    className="w-full"
+                                    filter
+                                />
+                                <InputNumber
+                                    value={cantidadRepuesto}
+                                    onValueChange={(evento) => setCantidadRepuesto(evento.value ?? null)}
+                                    min={0.01}
+                                    maxFractionDigits={2}
+                                    showButtons
+                                    placeholder="Cantidad"
+                                    inputClassName="w-6rem"
+                                />
+                                <Button label="Agregar" icon="pi pi-plus" onClick={() => agregarLinea('repuesto')} loading={guardandoLinea} disabled={!productoElegido} />
+                            </div>
+                        )}
+
                         {detalleDe.repuestos.length === 0 ? (
                             <span className="text-500">{SIN_REPUESTOS}</span>
                         ) : (
                             <DataTable value={detalleDe.repuestos} dataKey="id" responsiveLayout="scroll">
                                 <Column field="nombre" header="Repuesto" />
                                 <Column field="cantidad" header="Cantidad" />
-                                <Column header="Precio" body={(fila) => enColones(fila.precioUnitario)} />
-                                <Column header="Importe" body={(fila) => enColones((fila.cantidad ?? 0) * (fila.precioUnitario ?? 0))} />
+                                {/* Criterio 2: la existencia sumada entre bodegas, al lado de lo que la orden lleva. */}
+                                <Column header="Existencia" body={(fila: RepuestoDeOrden) => fila.existencia ?? '—'} />
+                                <Column header="Precio" body={(fila: RepuestoDeOrden) => enColones(fila.precioUnitario)} />
+                                <Column header="Importe" body={(fila: RepuestoDeOrden) => enColones((fila.cantidad ?? 0) * (fila.precioUnitario ?? 0))} />
+                                <Column
+                                    header=""
+                                    headerStyle={{ width: '6rem' }}
+                                    body={(fila: RepuestoDeOrden) =>
+                                        puedeEditarLineas ? (
+                                            <Button icon="pi pi-trash" text severity="danger" size="small" loading={guardandoLinea} onClick={() => confirmarQuitarLinea('repuesto', fila.id)} />
+                                        ) : null
+                                    }
+                                />
                             </DataTable>
                         )}
+
+                        {/*
+                          * Criterio 5 del #68: el total. **Calculado por el servidor** con la misma
+                          * fórmula que el historial del cliente (#43) y del vehículo (#47), para que las
+                          * tres pantallas no muestren tres números.
+                          *
+                          * La mano de obra va aparte porque el #43 no la suma: consolidarla acá sola
+                          * haría que este total no cuadrara con los otros dos.
+                          */}
+                        <div className="flex flex-column align-items-end gap-1">
+                            <span className="text-xl font-medium">Total del trabajo: {enColones(detalleDe.total)}</span>
+                            {Number(detalleDe.totalManoObra ?? 0) > 0 && <small className="text-500">Mano de obra registrada: {enColones(detalleDe.totalManoObra)}</small>}
+                        </div>
 
                         <Divider />
 

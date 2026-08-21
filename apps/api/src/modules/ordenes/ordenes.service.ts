@@ -2,22 +2,31 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { DataSource } from 'typeorm';
 import { CrearOrdenDto } from './dto/crear-orden.dto';
 import { AsignarMecanicosDto } from './dto/asignar-mecanicos.dto';
+
+import { AgregarRepuestoDto, AgregarServicioDto } from './dto/agregar-linea.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
     ACCION_APROBACION,
     ACCION_ASIGNACION_MECANICOS,
+    ACCION_LINEA_AGREGADA,
+    ACCION_LINEA_QUITADA,
     ACCION_RETIRO_MECANICO,
     MENSAJE_CAMPOS_OBLIGATORIOS,
+    MENSAJE_CANTIDAD_INVALIDA,
     MENSAJE_COTIZACION_INVALIDA,
     MENSAJE_EMPLEADO_INACTIVO,
     MENSAJE_ESTADO_NO_APROBABLE,
+    MENSAJE_EXISTENCIA_INSUFICIENTE,
+    MENSAJE_LINEA_INVALIDA,
     MENSAJE_MECANICO_CON_ACTIVIDAD,
     MENSAJE_MECANICO_NO_ASIGNADO,
     MENSAJE_ORDEN_INEXISTENTE,
     MENSAJE_ORDEN_NO_ASIGNABLE,
+    MENSAJE_ORDEN_NO_EDITABLE,
     MENSAJE_VEHICULO_INVALIDO,
+    PERMISO_AUTORIZAR_NEGATIVO,
     MODULO_BITACORA
 } from './mensajes';
 
@@ -38,6 +47,29 @@ export interface RepuestoDeOrden {
     codigoInterno: string | null;
     cantidad: number | null;
     precioUnitario: number | null;
+    /** Criterio 2 del #68: la existencia **sumada entre bodegas** (§2.b), no la de una sola. */
+    existencia: number | null;
+}
+
+/** Una opción del desplegable de líneas (#68, criterios 1 y 2). */
+export interface OpcionDeServicio {
+    servicioId: number;
+    codigoInterno: string | null;
+    nombre: string;
+    precio: number | null;
+}
+
+export interface OpcionDeProducto {
+    productoId: number;
+    codigoInterno: string | null;
+    nombre: string;
+    precio: number | null;
+    existencia: number | null;
+}
+
+export interface CatalogoDeLineas {
+    servicios: OpcionDeServicio[];
+    productos: OpcionDeProducto[];
 }
 
 /**
@@ -108,6 +140,17 @@ export interface OrdenRespuesta {
     estadoOrdenId: number;
     estado: string | null;
     observaciones: string | null;
+    /**
+     * Criterio 5 del #68. **No es una columna**: se calcula con la misma fórmula que
+     * `sp_Clientes_ListarReparaciones` (#43) para que las tres pantallas que lo muestran no se
+     * contradigan. `null` cuando la orden todavía no tiene líneas.
+     */
+    total: number | null;
+    /**
+     * La mano de obra de `EmpleadosXOrdenTrabajo`, **aparte del total** porque el #43 no la suma. El
+     * #69 decide si los consolida — y si lo hace, en las tres pantallas a la vez.
+     */
+    totalManoObra: number | null;
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
     mecanicos: MecanicoDeOrden[];
@@ -141,6 +184,8 @@ interface FilaOrden {
     EstadoOrdenID: number;
     Estado: string | null;
     Observaciones: string | null;
+    Total: number | string | null;
+    TotalManoObra: number | string | null;
     Servicios: string;
     Repuestos: string;
     Mecanicos: string;
@@ -200,6 +245,8 @@ export class OrdenesService {
             estadoOrdenId: fila.EstadoOrdenID,
             estado: texto(fila.Estado),
             observaciones: texto(fila.Observaciones),
+            total: numero(fila.Total),
+            totalManoObra: numero(fila.TotalManoObra),
             servicios: (JSON.parse(fila.Servicios ?? '[]') as ServicioDeOrden[]).map((item) => ({
                 id: item.id,
                 servicioId: item.servicioId,
@@ -214,7 +261,8 @@ export class OrdenesService {
                 nombre: item.nombre ?? null,
                 codigoInterno: item.codigoInterno ?? null,
                 cantidad: numero(item.cantidad),
-                precioUnitario: numero(item.precioUnitario)
+                precioUnitario: numero(item.precioUnitario),
+                existencia: numero(item.existencia)
             })),
             /*
              * §11.2 de la guía: `FOR JSON PATH` **omite las claves nulas**, así que cada campo
@@ -410,6 +458,86 @@ export class OrdenesService {
     }
 
     /**
+     * Los dos desplegables del detalle (#68, criterios 1 y 2).
+     *
+     * §11.5 de la guía: los ids que viajan al servidor **salen del servidor**. Y la existencia viene
+     * con el producto para que el usuario la vea **antes** de escribir la cantidad, no después del 409.
+     */
+    async listarCatalogoDeLineas(): Promise<CatalogoDeLineas> {
+        const filas: { Servicios: string; Productos: string }[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_ListarCatalogoDeLineas', []);
+
+        const fila = filas[0] ?? { Servicios: '[]', Productos: '[]' };
+
+        return {
+            servicios: (JSON.parse(fila.Servicios ?? '[]') as OpcionDeServicio[]).map((item) => ({
+                servicioId: item.servicioId,
+                codigoInterno: item.codigoInterno ?? null,
+                nombre: item.nombre,
+                precio: numero(item.precio)
+            })),
+            productos: (JSON.parse(fila.Productos ?? '[]') as OpcionDeProducto[]).map((item) => ({
+                productoId: item.productoId,
+                codigoInterno: item.codigoInterno ?? null,
+                nombre: item.nombre,
+                precio: numero(item.precio),
+                existencia: numero(item.existencia)
+            }))
+        };
+    }
+
+    /**
+     * Una línea de mano de obra (#68, criterios 1, 3 y 5).
+     *
+     * **El precio no viaja**: lo lee el procedimiento del catálogo y lo congela. El DTO ni siquiera
+     * declara `precioUnitario`, así que mandarlo devuelve 400 en vez de ignorarse.
+     */
+    async agregarServicio(id: number, datos: AgregarServicioDto, usuarioId: number, direccionIp: string | null): Promise<OrdenRespuesta> {
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_ServiciosXOrdenTrabajo_Insertar @0, @1, @2', [id, datos.servicioId, datos.cantidad]);
+
+        const orden = this.deFila(filas[0]);
+        await this.auditarLinea(orden, usuarioId, direccionIp, ACCION_LINEA_AGREGADA, 'INSERT', 'ServiciosXOrdenTrabajo', {
+            servicioId: datos.servicioId,
+            cantidad: datos.cantidad
+        });
+
+        return orden;
+    }
+
+    /**
+     * Una línea de repuesto (#68, criterios 2, 3, 4 y 5).
+     *
+     * **La autorización del criterio 4 sale de los permisos de la sesión**, no del cuerpo: el guard ya
+     * los resolvió para esta petición, y una bandera que manda el cliente no autoriza nada. Es el
+     * mismo patrón del descuento sobre el límite del #60.
+     *
+     * Sin el permiso y por encima de la existencia, el procedimiento responde con el literal del
+     * criterio 4 y la pantalla lo muestra como aviso.
+     *
+     * **No toca `ExistenciasProductos`**: descontar es el #70.
+     */
+    async agregarRepuesto(
+        id: number,
+        datos: AgregarRepuestoDto,
+        actual: { usuarioId: number; permisos: string[] },
+        direccionIp: string | null
+    ): Promise<OrdenRespuesta> {
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_RepuestosXOrdenTrabajo_Insertar @0, @1, @2, @3', [
+            id,
+            datos.productoId,
+            datos.cantidad,
+            actual.permisos.includes(PERMISO_AUTORIZAR_NEGATIVO) ? 1 : 0
+        ]);
+
+        const orden = this.deFila(filas[0]);
+        await this.auditarLinea(orden, actual.usuarioId, direccionIp, ACCION_LINEA_AGREGADA, 'INSERT', 'RepuestosXOrdenTrabajo', {
+            productoId: datos.productoId,
+            cantidad: datos.cantidad
+        });
+
+        return orden;
+    }
+
+    /**
      * Retiro de un mecánico (#67, criterios 3, 4 y 6).
      *
      * `confirmado` es **la advertencia del criterio 3 hecha regla**: sin ella, una asignación con
@@ -437,6 +565,53 @@ export class OrdenesService {
         });
 
         return orden;
+    }
+
+    async quitarServicio(id: number, lineaId: number, usuarioId: number, direccionIp: string | null): Promise<OrdenRespuesta> {
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_ServiciosXOrdenTrabajo_Eliminar @0, @1', [id, lineaId]);
+
+        const orden = this.deFila(filas[0]);
+        await this.auditarLinea(orden, usuarioId, direccionIp, ACCION_LINEA_QUITADA, 'DELETE', 'ServiciosXOrdenTrabajo', { lineaId });
+
+        return orden;
+    }
+
+    async quitarRepuesto(id: number, lineaId: number, usuarioId: number, direccionIp: string | null): Promise<OrdenRespuesta> {
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_RepuestosXOrdenTrabajo_Eliminar @0, @1', [id, lineaId]);
+
+        const orden = this.deFila(filas[0]);
+        await this.auditarLinea(orden, usuarioId, direccionIp, ACCION_LINEA_QUITADA, 'DELETE', 'RepuestosXOrdenTrabajo', { lineaId });
+
+        return orden;
+    }
+
+    /**
+     * La auditoría de las cuatro operaciones de línea, en un solo lugar.
+     *
+     * Best-effort: la línea tiene su fila propia en la tabla de detalle, así que perder este registro
+     * no deja la orden sin dato (§7.4 de la guía). Lo que se guarda es **el total resultante**, que es
+     * lo que alguien va a querer reconstruir después.
+     */
+    private async auditarLinea(
+        orden: OrdenRespuesta,
+        usuarioId: number,
+        direccionIp: string | null,
+        accion: string,
+        tipoOperacion: 'INSERT' | 'DELETE',
+        tabla: string,
+        detalle: Record<string, unknown>
+    ): Promise<void> {
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion,
+            tipoOperacion,
+            tablaAfectada: tabla,
+            registroAfectadoId: orden.id,
+            valoresNuevos: JSON.stringify({ ...detalle, totalResultante: orden.total }),
+            descripcion: `Orden ${orden.codigo}: ${accion.toLowerCase()}. Total ${orden.total ?? 0}.`
+        });
     }
 
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
@@ -513,6 +688,28 @@ export class OrdenesService {
          */
         if (numero === 51006) {
             return new ConflictException(message ?? MENSAJE_ESTADO_NO_APROBABLE);
+        }
+
+        /* #68: cantidad, servicio o producto inválidos. **400**: hay que arreglar el dato. */
+        if (numero === 51011) {
+            return new BadRequestException(message ?? MENSAJE_CANTIDAD_INVALIDA);
+        }
+
+        /*
+         * Criterio 4 del #68. **409 y no 403**: el usuario puede operar la orden, lo que no alcanza es
+         * la existencia. Con `inventario/autorizar-negativo` la misma petición pasa, así que no es una
+         * negativa de permiso: es un aviso que hay que autorizar.
+         */
+        if (numero === 51012) {
+            return new ConflictException(message ?? MENSAJE_EXISTENCIA_INSUFICIENTE);
+        }
+
+        if (numero === 51013) {
+            return new ConflictException(message ?? MENSAJE_ORDEN_NO_EDITABLE);
+        }
+
+        if (numero === 51014) {
+            return new NotFoundException(message ?? MENSAJE_LINEA_INVALIDA);
         }
 
         return error;

@@ -143,6 +143,71 @@ export const esAsignacionVigente = (estadoActividad: string | null): boolean => 
 export const tieneActividad = (mecanico: { horasTrabajadas: number | null; fechaInicio: string | null; actividad: string | null }): boolean =>
     Number(mecanico.horasTrabajadas ?? 0) > 0 || Boolean(mecanico.fechaInicio) || Boolean(mecanico.actividad);
 
+/* --- Líneas de la orden (#68) --- */
+
+/** Criterio 5 del #68, literal exacto. */
+export const MENSAJE_ORDEN_ACTUALIZADA = 'Orden actualizada correctamente.';
+
+export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar la orden, intente nuevamente.';
+
+/** Criterio 4 del #68, literal exacto. Es un aviso con autorización, no un rechazo definitivo. */
+export const MENSAJE_EXISTENCIA_INSUFICIENTE = 'La cantidad supera la existencia disponible.';
+
+/**
+ * Lo que la pantalla dice cuando el aviso del criterio 4 se convierte en un 409: **el usuario no
+ * puede «aceptar» por su cuenta**, hace falta el permiso `inventario/autorizar-negativo`. Decirlo
+ * evita que reintente diez veces la misma cantidad.
+ */
+export const DETALLE_AUTORIZACION_REQUERIDA = 'Se necesita la autorización de un supervisor para trabajar por encima de la existencia.';
+
+export const MENSAJE_ORDEN_NO_EDITABLE = 'No se pueden cambiar las líneas de una orden finalizada, facturada, entregada o cancelada.';
+
+export const MENSAJE_CANTIDAD_INVALIDA = 'La cantidad debe ser mayor que cero.';
+
+export const CONFIRMAR_QUITAR_LINEA = '¿Desea quitar esta línea de la orden?';
+
+/**
+ * §2.a del #68 — **el descuento del criterio 1 no se implementa por línea.**
+ *
+ * `ServiciosXOrdenTrabajo` tiene exactamente `Cantidad` y `PrecioUnitario`: **no hay columna de
+ * descuento**. Meterlo en el precio unitario haría que el historial del vehículo (#47) mintiera sobre
+ * lo que costó el trabajo, así que el descuento se queda donde el esquema lo puso: en la cotización,
+ * a nivel documento. La pantalla lo dice en vez de callarlo.
+ */
+export const AVISO_SIN_DESCUENTO_POR_LINEA =
+    'El descuento se aplica en la cotización, a nivel del documento: la orden no guarda descuento por línea.';
+
+/** §2.d del #68: agregar la línea **no descuenta**. El consumo es el #70. */
+export const AVISO_NO_DESCUENTA_INVENTARIO = 'Agregar un repuesto reserva el trabajo, no descuenta la existencia: eso ocurre al consumirlo.';
+
+/** Los cuatro estados terminales: en ellos las líneas no se tocan (#68). */
+export const ESTADOS_SIN_EDICION_DE_LINEAS = ['Finalizada', 'Facturada', 'Entregada', 'Cancelada'];
+
+export const sePuedeEditarLineas = (estado: string | null): boolean =>
+    !ESTADOS_SIN_EDICION_DE_LINEAS.some((nombre) => nombre.toLowerCase() === (estado ?? '').toLowerCase());
+
+/**
+ * El total del criterio 5 del #68, con **la misma fórmula que la API y que el #43**:
+ * `SUM(cantidad * precioUnitario)` de las dos listas, y `null` cuando no hay ninguna línea.
+ *
+ * Si el mock sumara distinto que la base, la misma orden mostraría dos números según haya API o no.
+ */
+export function totalDeOrden(
+    servicios: { cantidad: number | null; precioUnitario: number | null }[],
+    repuestos: { cantidad: number | null; precioUnitario: number | null }[]
+): number | null {
+    if (servicios.length === 0 && repuestos.length === 0) {
+        return null;
+    }
+
+    const sumar = (lineas: { cantidad: number | null; precioUnitario: number | null }[]) =>
+        lineas.reduce((total, linea) => total + Number(linea.cantidad ?? 0) * Number(linea.precioUnitario ?? 0), 0);
+
+    return sumar(servicios) + sumar(repuestos);
+}
+
+export const MENSAJE_LINEA_INVALIDA = 'La línea indicada no pertenece a esta orden.';
+
 export const MENSAJE_SIN_ORDENES = 'Todavía no hay órdenes de trabajo registradas.';
 export const MENSAJE_SIN_COINCIDENCIAS = 'No se encontraron órdenes con ese criterio.';
 export const MENSAJE_CARGA_FALLIDA = 'No se pudieron cargar las órdenes, intente nuevamente.';

@@ -1,4 +1,4 @@
-import { FiltrosDeOrdenes, MecanicoAsignable, OrdenDeTrabajo } from '@/types';
+import { FiltrosDeOrdenes, MecanicoAsignable, OrdenDeTrabajo, CatalogoDeLineasDeOrden } from '@/types';
 import { OrdenesService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -38,5 +38,13 @@ export const ordenesApi: OrdenesService = {
 
     /* La confirmación viaja en la petición, no se queda en la pantalla: un `curl` la evadiría. */
     quitarMecanico: (id, empleadoId, confirmado = false) =>
-        pedir<OrdenDeTrabajo>(`/ordenes/${id}/mecanicos/${empleadoId}${confirmado ? '?confirmar=true' : ''}`, { method: 'DELETE' })
+        pedir<OrdenDeTrabajo>(`/ordenes/${id}/mecanicos/${empleadoId}${confirmado ? '?confirmar=true' : ''}`, { method: 'DELETE' }),
+
+    /* #68. `catalogos/lineas` y no `lineas`: una ruta de un segmento competiría con `/ordenes/:id`. */
+    listarCatalogoDeLineas: () => pedir<CatalogoDeLineasDeOrden>('/ordenes/catalogos/lineas'),
+
+    agregarServicio: (id, linea) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/servicios`, { method: 'POST', body: JSON.stringify(linea) }),
+    agregarRepuesto: (id, linea) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/repuestos`, { method: 'POST', body: JSON.stringify(linea) }),
+    quitarServicio: (id, lineaId) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/servicios/${lineaId}`, { method: 'DELETE' }),
+    quitarRepuesto: (id, lineaId) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/repuestos/${lineaId}`, { method: 'DELETE' })
 };

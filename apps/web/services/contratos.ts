@@ -1,4 +1,4 @@
-import { ConversionEnOrden, FiltrosDeOrdenes, MecanicoAsignable, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { ConversionEnOrden, FiltrosDeOrdenes, MecanicoAsignable, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo, CatalogoDeLineasDeOrden, LineaDeRepuestoNueva, LineaDeServicioNueva } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -500,4 +500,23 @@ export interface OrdenesService {
      * actividad** se rechaza en vez de tocarse. Con ella la fila se marca retirada, no se borra.
      */
     quitarMecanico(id: number, empleadoId: number, confirmado?: boolean): Promise<OrdenDeTrabajo>;
+
+    /** Los dos desplegables del detalle (#68). Los productos vienen **con su existencia**. */
+    listarCatalogoDeLineas(): Promise<CatalogoDeLineasDeOrden>;
+
+    /**
+     * #68. **Sin precio**: lo lee el servidor del catálogo y lo congela en la línea (criterio 3).
+     * Si la línea ya existe, la API **suma la cantidad** conservando el precio original.
+     */
+    agregarServicio(id: number, linea: LineaDeServicioNueva): Promise<OrdenDeTrabajo>;
+
+    /**
+     * #68. Por encima de la existencia responde con el literal del criterio 4 salvo que el usuario
+     * tenga `inventario/autorizar-negativo`: **la autorización es del permiso, no de un parámetro**.
+     */
+    agregarRepuesto(id: number, linea: LineaDeRepuestoNueva): Promise<OrdenDeTrabajo>;
+
+    /** El id es el de la **línea**, no el del servicio o el producto. */
+    quitarServicio(id: number, lineaId: number): Promise<OrdenDeTrabajo>;
+    quitarRepuesto(id: number, lineaId: number): Promise<OrdenDeTrabajo>;
 }

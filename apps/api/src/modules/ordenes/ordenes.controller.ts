@@ -3,6 +3,7 @@ import { Request } from 'express';
 import { OrdenesService } from './ordenes.service';
 import { CrearOrdenDto } from './dto/crear-orden.dto';
 import { AsignarMecanicosDto } from './dto/asignar-mecanicos.dto';
+import { AgregarRepuestoDto, AgregarServicioDto } from './dto/agregar-linea.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -70,6 +71,23 @@ export class OrdenesController {
     @Get('catalogos/mecanicos')
     listarMecanicos(@Query('ordenTrabajoId') ordenTrabajoId?: string) {
         return this.ordenesService.listarMecanicos(ordenTrabajoId ? Number(ordenTrabajoId) : undefined);
+
+    }
+
+    /**
+     * Los dos desplegables del detalle (#68).
+     *
+     * **`catalogos/lineas` y no `lineas`**: una ruta de un solo segmento competiría con
+     * `GET /ordenes/:id` y `ParseIntPipe` rebotaría con un 400 según el orden de declaración.
+     */
+    @RequierePermiso('ordenes/consultar')
+    @ApiOperation({
+        summary: 'Listar el catálogo de servicios y productos',
+        description: 'Los dos desplegables del detalle, en una llamada. Cada producto trae su **existencia sumada entre bodegas** (criterio 2 del #68), para que la cantidad se escriba sabiendo cuánto hay.'
+    })
+    @Get('catalogos/lineas')
+    listarCatalogoDeLineas() {
+        return this.ordenesService.listarCatalogoDeLineas();
     }
 
     @RequierePermiso('ordenes/consultar')
@@ -173,5 +191,97 @@ export class OrdenesController {
         @Query('confirmar') confirmar?: string
     ) {
         return this.ordenesService.quitarMecanico(id, empleadoId, confirmar === 'true', actual.usuarioId, direccionIpDe(peticion));
+
+    }
+
+    /**
+     * Agregar mano de obra (#68, criterios 1, 3 y 5).
+     *
+     * **El precio no viaja en el cuerpo**: el DTO no lo declara y el `ValidationPipe` responde 400 si
+     * llega. El procedimiento lo lee del catálogo y lo congela en la línea (criterio 3).
+     */
+    @RequierePermiso('ordenes/registrar')
+    @ApiOperation({
+        summary: 'Agregar un servicio a la orden',
+        description:
+            'El **precio lo pone el servidor** leyéndolo del catálogo, y queda congelado en la línea: si el catálogo cambia después, la orden no se mueve. Mandar `precioUnitario` en el cuerpo devuelve 400. Si el servicio ya está en la orden, **suma la cantidad** conservando el precio original.'
+    })
+    @ApiErrorDeValidacion()
+    @ApiErrorNoEncontrado('La orden de trabajo no existe.')
+    @ApiErrorDeConflicto('La orden está finalizada, facturada, entregada o cancelada.')
+    @Post(':id/servicios')
+    agregarServicio(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: AgregarServicioDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.ordenesService.agregarServicio(id, datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Agregar un repuesto (#68, criterios 2, 3, 4 y 5).
+     *
+     * La autorización del criterio 4 **no está en el cuerpo**: se resuelve con el permiso
+     * `inventario/autorizar-negativo` del usuario que opera. Una bandera que manda el cliente la
+     * mandaría cualquiera.
+     *
+     * **Agregar la línea no descuenta inventario**: eso es el #70. Si este endpoint descontara, el #70
+     * descontaría dos veces.
+     */
+    @RequierePermiso('ordenes/registrar')
+    @ApiOperation({
+        summary: 'Agregar un repuesto a la orden',
+        description:
+            'Como el de servicios, más el criterio 4: si la cantidad supera la **existencia sumada entre bodegas**, responde 409 con `La cantidad supera la existencia disponible.` salvo que el usuario tenga `inventario/autorizar-negativo`. **No toca las existencias**: descontar es el #70.'
+    })
+    @ApiErrorDeValidacion()
+    @ApiErrorNoEncontrado('La orden de trabajo no existe.')
+    @ApiErrorDeConflicto('La cantidad supera la existencia y falta la autorización, o la orden está en un estado terminal.')
+    @Post(':id/repuestos')
+    agregarRepuesto(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: AgregarRepuestoDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.ordenesService.agregarRepuesto(id, datos, actual, direccionIpDe(peticion));
+    }
+
+    /**
+     * Quitar una línea (#68).
+     *
+     * **El criterio 6 no nombra los `_Eliminar`**, pero una pantalla que agrega y no quita no sirve:
+     * la línea equivocada se corrige quitándola. Dicho en el PR.
+     */
+    @RequierePermiso('ordenes/registrar')
+    @ApiOperation({ summary: 'Quitar un servicio de la orden', description: 'El id es el de la **línea**, no el del servicio, y tiene que pertenecer a la orden.' })
+    @ApiErrorNoEncontrado('La orden no existe, o la línea no pertenece a esta orden.')
+    @ApiErrorDeConflicto('La orden está en un estado terminal.')
+    @Delete(':id/servicios/:lineaId')
+    quitarServicio(
+        @Param('id', ParseIntPipe) id: number,
+        @Param('lineaId', ParseIntPipe) lineaId: number,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.ordenesService.quitarServicio(id, lineaId, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    @RequierePermiso('ordenes/registrar')
+    @ApiOperation({
+        summary: 'Quitar un repuesto de la orden',
+        description: 'No devuelve nada al inventario porque agregar la línea no descontó: el descuento es el #70.'
+    })
+    @ApiErrorNoEncontrado('La orden no existe, o la línea no pertenece a esta orden.')
+    @ApiErrorDeConflicto('La orden está en un estado terminal.')
+    @Delete(':id/repuestos/:lineaId')
+    quitarRepuesto(
+        @Param('id', ParseIntPipe) id: number,
+        @Param('lineaId', ParseIntPipe) lineaId: number,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.ordenesService.quitarRepuesto(id, lineaId, actual.usuarioId, direccionIpDe(peticion));
     }
 }

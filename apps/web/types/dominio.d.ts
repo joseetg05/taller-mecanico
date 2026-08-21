@@ -1057,6 +1057,8 @@ export interface RepuestoDeOrden {
     codigoInterno: string | null;
     cantidad: number | null;
     precioUnitario: number | null;
+    /** #68, criterio 2: la existencia **sumada entre bodegas** al momento de la consulta. */
+    existencia: number | null;
 }
 
 /**
@@ -1095,6 +1097,14 @@ export interface OrdenDeTrabajo {
     estadoOrdenId: number;
     estado: string | null;
     observaciones: string | null;
+    /**
+     * #68, criterio 5. **No es una columna**: la API lo calcula con la misma fórmula que el historial
+     * del cliente (#43) y del vehículo (#47), para que los tres números no se contradigan. `null`
+     * mientras la orden no tenga líneas.
+     */
+    total: number | null;
+    /** La mano de obra de `EmpleadosXOrdenTrabajo`, **aparte del total** porque el #43 no la suma. */
+    totalManoObra: number | null;
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
     /** #67. Incluye las retiradas, marcadas con `estadoActividad === 'Retirado'`. */
@@ -1132,6 +1142,40 @@ export interface MecanicoAsignable {
     puesto: string | null;
     especialidad: string | null;
     asignado: boolean;
+}
+
+/** Una opción del desplegable de servicios (#68, criterio 1). */
+export interface OpcionDeServicioDeOrden {
+    servicioId: number;
+    codigoInterno: string | null;
+    nombre: string;
+    precio: number | null;
+}
+
+/** Una opción del desplegable de repuestos, **con su existencia** (#68, criterio 2). */
+export interface OpcionDeProductoDeOrden {
+    productoId: number;
+    codigoInterno: string | null;
+    nombre: string;
+    precio: number | null;
+    /** Sumada entre bodegas (§2.b del #68): el desglose por bodega es del #89. */
+    existencia: number | null;
+}
+
+export interface CatalogoDeLineasDeOrden {
+    servicios: OpcionDeServicioDeOrden[];
+    productos: OpcionDeProductoDeOrden[];
+}
+
+/** Lo que la pantalla manda para agregar una línea. **Sin precio**: lo pone el servidor (criterio 3). */
+export interface LineaDeServicioNueva {
+    servicioId: number;
+    cantidad: number;
+}
+
+export interface LineaDeRepuestoNueva {
+    productoId: number;
+    cantidad: number;
 }
 
 export interface LineaDeOrdenNueva {

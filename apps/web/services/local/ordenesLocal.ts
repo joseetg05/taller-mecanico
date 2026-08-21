@@ -1,4 +1,4 @@
-import { MecanicoDeOrden, OrdenDeTrabajo, OrdenDeTrabajoNueva } from '@/types';
+import { MecanicoDeOrden, OrdenDeTrabajo, OrdenDeTrabajoNueva, LineaDeRepuestoNueva, LineaDeServicioNueva, RepuestoDeOrden, ServicioDeOrden } from '@/types';
 import { ErrorDeNegocio, OrdenesService } from '../contratos';
 import { demora, leerEmpleados } from './almacen';
 import { almacenDeCotizaciones } from './cotizacionesLocal';
@@ -11,18 +11,24 @@ import {
     ESTADO_INICIAL,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_COTIZACION_REQUERIDA_POR_ESQUEMA,
+    esAsignacionVigente,
+    MENSAJE_CANTIDAD_INVALIDA,
     MENSAJE_EMPLEADO_INACTIVO,
     MENSAJE_ESTADO_NO_APROBABLE,
+    MENSAJE_EXISTENCIA_INSUFICIENTE,
+    MENSAJE_LINEA_INVALIDA,
     MENSAJE_MECANICO_NO_ASIGNADO,
     MENSAJE_ORDEN_INEXISTENTE,
     MENSAJE_ORDEN_NO_ASIGNABLE,
+    MENSAJE_ORDEN_NO_EDITABLE,
     MENSAJE_PRIORIDAD_INVALIDA,
     PRIORIDADES,
-    esAsignacionVigente,
     sePuedeAprobar,
+    sePuedeEditarLineas,
     sePuedenCambiarAsignaciones,
     siguienteCodigo,
-    tieneActividad
+    tieneActividad,
+    totalDeOrden
 } from '../../data/ordenes';
 
 /**
@@ -135,6 +141,9 @@ export const ordenesLocal: OrdenesService = {
             estadoOrdenId: estadoInicial?.id ?? 1,
             estado: estadoInicial?.nombre ?? ESTADO_INICIAL,
             observaciones: datos.observaciones?.trim() || null,
+            /* #68: el total **se calcula**, igual que en la API. Ver `totalDeOrden`. */
+            total: null,
+            totalManoObra: null,
             servicios: (datos.servicios ?? []).map((linea, indice) => ({
                 id: indice + 1,
                 servicioId: linea.servicioId,
@@ -149,7 +158,9 @@ export const ordenesLocal: OrdenesService = {
                 nombre: CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === linea.productoId)?.nombre ?? null,
                 codigoInterno: CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === linea.productoId)?.codigoInterno ?? null,
                 cantidad: linea.cantidad,
-                precioUnitario: linea.precioUnitario
+                precioUnitario: linea.precioUnitario,
+                /* #68, criterio 2: la existencia de la semilla, la misma que ve el desplegable. */
+                existencia: CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === linea.productoId)?.existenciaDisponible ?? null
             })),
             /* #67: una orden nace sin mecánicos; se asignan después, desde el detalle. */
             mecanicos: [],
@@ -167,9 +178,9 @@ export const ordenesLocal: OrdenesService = {
             ]
         };
 
-        ordenes = [...ordenes, nueva];
+        ordenes = [...ordenes, conTotal(nueva)];
 
-        return demora(nueva);
+        return demora(conTotal(nueva));
     },
 
     /**
@@ -343,8 +354,166 @@ export const ordenesLocal: OrdenesService = {
         ordenes = ordenes.map((item) => (item.id === id ? actualizada : item));
 
         return demora(actualizada);
+    },
+
+    /**
+     * Los dos desplegables del detalle (#68, criterios 1 y 2).
+     *
+     * La existencia sale de la semilla del mock, que ya la traía para el aviso del #55: es la misma
+     * fuente y por eso los dos avisos dicen lo mismo.
+     */
+    async listarCatalogoDeLineas() {
+        return demora({
+            servicios: CATALOGOS_DE_DIAGNOSTICOS.servicios.map((item) => ({
+                servicioId: item.id,
+                codigoInterno: item.codigoInterno,
+                nombre: item.nombre,
+                precio: item.precioBase
+            })),
+            productos: CATALOGOS_DE_DIAGNOSTICOS.repuestos.map((item) => ({
+                productoId: item.id,
+                codigoInterno: item.codigoInterno,
+                nombre: item.nombre,
+                precio: item.precioVenta,
+                existencia: item.existenciaDisponible
+            }))
+        });
+    },
+
+    /**
+     * Criterios 1, 3 y 5 del #68. **El precio lo pone el mock**, igual que la API lo pone el
+     * procedimiento: `LineaDeServicioNueva` no tiene campo de precio, así que la pantalla no puede
+     * fijarlo ni acá ni allá.
+     */
+    async agregarServicio(id: number, linea: LineaDeServicioNueva) {
+        const orden = ordenEditable(id);
+
+        if (!(linea.cantidad > 0)) {
+            throw new ErrorDeNegocio(MENSAJE_CANTIDAD_INVALIDA);
+        }
+
+        const catalogo = CATALOGOS_DE_DIAGNOSTICOS.servicios.find((item) => item.id === linea.servicioId);
+
+        if (!catalogo) {
+            throw new ErrorDeNegocio('El servicio seleccionado no existe o está inactivo.');
+        }
+
+        const existente = orden.servicios.find((item) => item.servicioId === linea.servicioId);
+
+        /* Suma la cantidad y **conserva el precio de la primera vez**, como el procedimiento. */
+        const servicios: ServicioDeOrden[] = existente
+            ? orden.servicios.map((item) => (item.servicioId === linea.servicioId ? { ...item, cantidad: (item.cantidad ?? 0) + linea.cantidad } : item))
+            : [
+                  ...orden.servicios,
+                  {
+                      id: orden.servicios.reduce((maximo, item) => Math.max(maximo, item.id), 0) + 1,
+                      servicioId: linea.servicioId,
+                      nombre: catalogo.nombre,
+                      codigoInterno: catalogo.codigoInterno,
+                      cantidad: linea.cantidad,
+                      precioUnitario: catalogo.precioBase
+                  }
+              ];
+
+        return demora(guardar({ ...orden, servicios }));
+    },
+
+    /**
+     * Criterios 2, 3, 4 y 5 del #68.
+     *
+     * **Más pobre que la API y anotado**: el mock no conoce los permisos de la sesión, así que **no
+     * puede autorizar el excedente**. Rechaza siempre por encima de la existencia, que es lo más
+     * estricto —nunca más permisivo que la API— y deja el caso autorizado para la prueba contra la
+     * base.
+     *
+     * Compara contra **lo que quedaría en la orden**, no contra la cantidad de la petición: pedir 5
+     * tres veces son 15 unidades.
+     */
+    async agregarRepuesto(id: number, linea: LineaDeRepuestoNueva) {
+        const orden = ordenEditable(id);
+
+        if (!(linea.cantidad > 0)) {
+            throw new ErrorDeNegocio(MENSAJE_CANTIDAD_INVALIDA);
+        }
+
+        const catalogo = CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === linea.productoId);
+
+        if (!catalogo) {
+            throw new ErrorDeNegocio('El producto seleccionado no existe o está inactivo.');
+        }
+
+        const yaEnLaOrden = orden.repuestos.filter((item) => item.productoId === linea.productoId).reduce((suma, item) => suma + (item.cantidad ?? 0), 0);
+
+        if (yaEnLaOrden + linea.cantidad > catalogo.existenciaDisponible) {
+            throw new ErrorDeNegocio(MENSAJE_EXISTENCIA_INSUFICIENTE);
+        }
+
+        const existente = orden.repuestos.find((item) => item.productoId === linea.productoId);
+
+        const repuestos: RepuestoDeOrden[] = existente
+            ? orden.repuestos.map((item) => (item.productoId === linea.productoId ? { ...item, cantidad: (item.cantidad ?? 0) + linea.cantidad } : item))
+            : [
+                  ...orden.repuestos,
+                  {
+                      id: orden.repuestos.reduce((maximo, item) => Math.max(maximo, item.id), 0) + 1,
+                      productoId: linea.productoId,
+                      nombre: catalogo.nombre,
+                      codigoInterno: catalogo.codigoInterno,
+                      cantidad: linea.cantidad,
+                      precioUnitario: catalogo.precioVenta,
+                      existencia: catalogo.existenciaDisponible
+                  }
+              ];
+
+        /* **No toca la existencia de la semilla**: descontar es el #70, igual que en la API. */
+        return demora(guardar({ ...orden, repuestos }));
+    },
+
+    async quitarServicio(id: number, lineaId: number) {
+        const orden = ordenEditable(id);
+
+        if (!orden.servicios.some((item) => item.id === lineaId)) {
+            throw new ErrorDeNegocio(MENSAJE_LINEA_INVALIDA);
+        }
+
+        return demora(guardar({ ...orden, servicios: orden.servicios.filter((item) => item.id !== lineaId) }));
+    },
+
+    async quitarRepuesto(id: number, lineaId: number) {
+        const orden = ordenEditable(id);
+
+        if (!orden.repuestos.some((item) => item.id === lineaId)) {
+            throw new ErrorDeNegocio(MENSAJE_LINEA_INVALIDA);
+        }
+
+        return demora(guardar({ ...orden, repuestos: orden.repuestos.filter((item) => item.id !== lineaId) }));
     }
 };
+
+/** El total recalculado, con la misma fórmula que la API (#68, criterio 5). */
+const conTotal = (orden: OrdenDeTrabajo): OrdenDeTrabajo => ({ ...orden, total: totalDeOrden(orden.servicios, orden.repuestos) });
+
+/** La orden que existe y admite cambios de línea, o el error que corresponde. */
+function ordenEditable(id: number): OrdenDeTrabajo {
+    const orden = ordenes.find((item) => item.id === id);
+
+    if (!orden) {
+        throw new ErrorDeNegocio(MENSAJE_ORDEN_INEXISTENTE);
+    }
+
+    if (!sePuedeEditarLineas(orden.estado)) {
+        throw new ErrorDeNegocio(MENSAJE_ORDEN_NO_EDITABLE);
+    }
+
+    return orden;
+}
+
+function guardar(orden: OrdenDeTrabajo): OrdenDeTrabajo {
+    const actualizada = conTotal(orden);
+    ordenes = ordenes.map((item) => (item.id === actualizada.id ? actualizada : item));
+
+    return actualizada;
+}
 
 export const ordenInexistente = () => new ErrorDeNegocio(MENSAJE_ORDEN_INEXISTENTE);
 
