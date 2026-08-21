@@ -1,4 +1,4 @@
-import { AjusteDeInventario, BajaPorDanio, TrasladoEntreBodegas, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
+import { AjusteDeInventario, AlertaDeInventario, BajaPorDanio, TrasladoEntreBodegas, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
 import { ErrorDeNegocio, MovimientosService } from '../contratos';
 import { demora } from './almacen';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
@@ -282,5 +282,20 @@ export const movimientosLocal: MovimientosService = {
         movimientos = [...movimientos, salida, entrada];
 
         return demora([entrada, salida]);
+    },
+
+    /**
+     * Las alertas de existencia mínima (#90, criterio 5).
+     *
+     * **Más pobre que la API y anotado**: el mock no tiene `Productos.ExistenciaMinima` —la semilla de
+     * repuestos no la trae— así que **no puede generar la alerta**. Devuelve la lista vacía, que es lo
+     * honesto: mejor ninguna alerta que una inventada.
+     */
+    async listarAlertas() {
+        return demora([] as AlertaDeInventario[]);
+    },
+
+    async marcarAlertaLeida() {
+        return demora([] as AlertaDeInventario[]);
     }
 };

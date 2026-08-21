@@ -621,6 +621,75 @@ BEGIN
 
         SET @MovInventarioID = CAST(SCOPE_IDENTITY() AS INT);
 
+        /*
+         * ------------------------------------------------------------
+         * La alerta de existencia mínima  (#90, criterio 5)
+         * ------------------------------------------------------------
+         *
+         * *«En la misma operación»* dice el criterio, así que va acá y no en un proceso aparte. Pero es
+         * **best-effort**, no transaccional: que una alerta no se pueda escribir **no debe tumbar un
+         * consumo de repuestos**. De ahí el `TRY/CATCH` propio que se come el error — es lo contrario de
+         * la bitácora del #88, y la razón es la regla del §7.3 de la guía: el dato de la existencia ya
+         * quedó guardado en otro lado.
+         *
+         * Tres decisiones que se ven raras si no están escritas (§2.d del #90):
+         *
+         * **1. Se compara contra la suma de todas las bodegas**, no contra la de la bodega del
+         * movimiento. `Productos.ExistenciaMinima` es **una sola por producto** mientras la existencia
+         * vive por bodega: mirando una sola, un producto repartido en dos alertaría sin motivo.
+         *
+         * **2. Sólo cuando cruza.** Si el total ya estaba en o por debajo del mínimo antes de este
+         * movimiento, no se genera otra alerta — o el buzón se llena de la misma en cada salida.
+         *
+         * **3. Una notificación por usuario con `inventario/consultar`.** `UsuarioDestinoID` es una sola
+         * columna, así que no hay notificación «por rol»: la alerta de inventario no es de nadie en
+         * particular, así que le llega a todos los que pueden mirar el inventario.
+         */
+        BEGIN TRY
+            DECLARE @Minimo DECIMAL(9, 2) = (SELECT ExistenciaMinima FROM dbo.Productos WHERE ProductoID = @ProductoID);
+
+            IF ISNULL(@Minimo, 0) > 0
+            BEGIN
+                DECLARE @TotalPosterior DECIMAL(9, 2) =
+                    ISNULL((SELECT SUM(ex.ExistenciaActual) FROM dbo.ExistenciasProductos ex WHERE ex.ProductoID = @ProductoID), 0);
+
+                /* El total de antes: el actual menos lo que este movimiento acaba de mover. */
+                DECLARE @TotalAnterior DECIMAL(9, 2) = @TotalPosterior - (@Signo * @Cantidad);
+
+                IF @TotalPosterior <= @Minimo AND @TotalAnterior > @Minimo
+                BEGIN
+                    DECLARE @TipoAlerta INT =
+                        (SELECT TOP 1 TipoNotificacionID FROM dbo.TiposNotificaciones
+                         WHERE LOWER(Nombre) = N'existencia mínima' AND Estado = 1
+                         ORDER BY TipoNotificacionID);
+
+                    IF @TipoAlerta IS NOT NULL
+                    BEGIN
+                        DECLARE @Mensaje VARCHAR(400) =
+                            CONCAT('El producto ', (SELECT Nombre FROM dbo.Productos WHERE ProductoID = @ProductoID),
+                                   ' quedó en ', CAST(@TotalPosterior AS VARCHAR(20)),
+                                   ', en o por debajo de su existencia mínima (', CAST(@Minimo AS VARCHAR(20)), ').');
+
+                        INSERT INTO dbo.Notificaciones
+                            (TipoNotificacionID, Mensaje, UsuarioDestinoID, TablaReferencia, RegistroReferenciaID, FechaGeneracion, NotificacionLeida, EnviadaPorCorreo)
+                        SELECT DISTINCT @TipoAlerta, @Mensaje, u.UsuarioID, 'Productos', @ProductoID, SYSUTCDATETIME(), 0, 0
+                        FROM dbo.Usuarios u
+                        INNER JOIN dbo.RolesXUsuarios ru ON ru.UsuarioID = u.UsuarioID
+                        INNER JOIN dbo.PermisosXRoles pr ON pr.RolID = ru.RolID
+                        INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
+                        WHERE u.Estado = 1 AND p.Nombre = 'inventario/consultar';
+                    END
+                END
+            END
+        END TRY
+        BEGIN CATCH
+            /*
+             * Se traga el error a propósito: la alerta es un aviso, no el dato. **Nada de `THROW` acá.**
+             * Si se relanzara, una tabla de notificaciones mal configurada haría fallar todos los
+             * movimientos del taller.
+             */
+        END CATCH
+
         IF @Propia = 1
         BEGIN
             COMMIT TRANSACTION;
@@ -1261,5 +1330,233 @@ BEGIN
 
     /* Las dos filas del par, para que el llamador pueda mostrar el traslado completo. */
     EXEC dbo.sp_MovimientosInventario_Listar @MovInventarioID = NULL, @ProductoID = @ProductoID;
+END;
+GO
+
+/* ============================================================
+   Actualización automática de existencias — #90
+   ============================================================
+
+   Es el tiquete **transversal** del módulo: dice que las existencias
+   se muevan solas cuando se confirma una compra, una venta o un
+   consumo. Y lo primero que hay que decir en voz alta es que **de
+   las tres fuentes, dos no existen todavía**.
+
+   ------------------------------------------------------------
+   QUÉ SE PUEDE Y QUÉ NO
+   ------------------------------------------------------------
+
+   **Criterio 1 (la compra suma) y criterio 2 (la venta resta): el
+   módulo de compras es el #96 en adelante y el de ventas el #101.**
+   `Compras` y `Ventas` están vacías y no hay `compras.sql` ni
+   `ventas.sql`. Así que este tiquete **no construye los tres
+   llamadores: construye el contrato** que esos dos van a usar, y lo
+   deja escrito acá abajo.
+
+   **Criterio 3 (el consumo en la orden): ya está hecho, y por el
+   camino correcto.** `sp_OrdenesTrabajo_ConsumirRepuestos` (#70)
+   **no escribe `ExistenciasProductos`**: abre su transacción, recorre
+   las líneas pendientes y llama a `sp_MovimientosInventario_Insertar`
+   con **el código de la orden** —`ORD-<año>-<4 dígitos>`— como
+   `DocumentoReferencia`. Medido: `ordenes.sql` no toca la tabla de
+   existencias por ningún otro lado.
+
+   **Criterio 4 (el `ROLLBACK` de punta a punta): es lo verificable
+   de verdad**, y sale del patrón de transacción anidada que
+   `_Insertar` ya tiene. Ver abajo.
+
+   ------------------------------------------------------------
+   EL CONTRATO PARA COMPRAS (#96) Y VENTAS (#101)
+   ------------------------------------------------------------
+
+   Cuando esos módulos existan, **así se conectan** —y no de otra
+   forma—:
+
+     1. **Al confirmar el documento, nunca al crear el borrador.** Un
+        borrador que ya movió existencias es un faltante que nadie
+        puede explicar.
+     2. **Dentro de la propia transacción del documento**: el
+        procedimiento de la compra abre `BEGIN TRAN`, inserta su
+        cabecera y sus detalles, y **por cada línea** llama a
+
+            EXEC dbo.sp_ExistenciasProductos_Actualizar
+                    @ProductoID          = <línea>,
+                    @BodegaID            = <la del detalle, o la del producto>,
+                    @TipoMovInventarioID = <1 Compra | 2 Venta>,
+                    @Cantidad            = <positiva>,
+                    @UsuarioID           = <quien confirma>,
+                    @DocumentoReferencia = <el código del documento>;
+
+        `_Actualizar` **no** hace `COMMIT` propio si ya hay
+        transacción abierta, así que el `ROLLBACK` del documento
+        deshace también sus movimientos. **Eso es el criterio 4.**
+     3. **La cantidad siempre positiva**: el signo lo pone el tipo.
+     4. **El documento de referencia es el código legible**
+        (`FAC-…`, `COM-…`), no el id: es lo que alguien va a buscar
+        en la lista de movimientos.
+     5. **No repitan la validación de la existencia negativa ni el
+        `MERGE`**: ya están adentro.
+
+   Lo que **no** hay que hacer, y conviene decirlo: que compras o
+   ventas escriban `ExistenciasProductos` por su cuenta. Sería el
+   segundo camino a la misma tabla, y el módulo entero está armado
+   para que haya uno.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   La semilla de `TiposNotificaciones`  (#90, criterio 5, §2.d)
+
+   La tabla estaba **vacía**. Se siembra el tipo que la alerta de
+   existencia mínima necesita —y sólo ése: los tipos del módulo de
+   notificaciones son del #118/#119, y adelantarme a nombrarlos
+   sería inventar un catálogo que otro tiquete va a definir.
+
+   Idempotente por nombre.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_TiposNotificaciones_SembrarInventario', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_TiposNotificaciones_SembrarInventario;
+GO
+
+CREATE PROCEDURE dbo.sp_TiposNotificaciones_SembrarInventario
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    INSERT INTO dbo.TiposNotificaciones (Nombre, Estado)
+    SELECT t.Nombre, 1
+    FROM (VALUES (N'Existencia mínima')) AS t(Nombre)
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposNotificaciones x WHERE LOWER(x.Nombre) = LOWER(t.Nombre));
+
+    SELECT TipoNotificacionID, Nombre, Estado FROM dbo.TiposNotificaciones ORDER BY TipoNotificacionID;
+END;
+GO
+
+EXEC dbo.sp_TiposNotificaciones_SembrarInventario;
+GO
+
+/* ------------------------------------------------------------
+   sp_ExistenciasProductos_Actualizar  (#90, criterio 6)
+
+   **El procedimiento que el criterio 6 nombra, como envoltorio
+   delgado de `sp_MovimientosInventario_Insertar`.**
+
+   El #87 ya construyó lo que este criterio describe: actualizar la
+   existencia y registrar el movimiento en una transacción. Crear un
+   segundo procedimiento que escribiera `ExistenciasProductos` sería
+   **exactamente** lo que el criterio 4 quiere evitar —dos caminos a
+   la misma tabla, desincronizándose—.
+
+   Así que este envoltorio cumple el criterio **al pie de la letra**
+   y deja **un solo lugar** que escribe existencias. Es el nombre
+   que compras (#96) y ventas (#101) van a invocar, y por eso vale
+   que exista: leyendo el código de una compra, `_Actualizar` dice
+   qué hace mejor que `_Insertar`.
+
+   No abre transacción: la hereda del llamador si la hay, y si no la
+   abre `_Insertar`. **Ese es el criterio 4.**
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_ExistenciasProductos_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ExistenciasProductos_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_ExistenciasProductos_Actualizar
+    @ProductoID          INT,
+    @BodegaID            INT,
+    @TipoMovInventarioID INT,
+    /** Siempre **positiva**: el signo lo pone el tipo. */
+    @Cantidad            DECIMAL(9, 2),
+    @UsuarioID           INT,
+    /** El **código legible** del documento (`ORD-…`, `COM-…`, `FAC-…`), no el id. */
+    @DocumentoReferencia VARCHAR(50)  = NULL,
+    @Observaciones       VARCHAR(300) = NULL,
+    /** Sólo en `1` cuando la API comprobó `inventario/autorizar-negativo`. */
+    @PermiteNegativo     BIT          = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    /*
+     * Diez líneas y ninguna lógica propia: el candado, el `MERGE`, la existencia anterior y posterior, la
+     * validación del negativo y la alerta de mínimo viven **una sola vez**, en `_Insertar`.
+     */
+    EXEC dbo.sp_MovimientosInventario_Insertar
+            @ProductoID          = @ProductoID,
+            @BodegaID            = @BodegaID,
+            @TipoMovInventarioID = @TipoMovInventarioID,
+            @Cantidad            = @Cantidad,
+            @UsuarioID           = @UsuarioID,
+            @DocumentoReferencia = @DocumentoReferencia,
+            @Observaciones       = @Observaciones,
+            @PermiteNegativo     = @PermiteNegativo;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Notificaciones_ListarInventario  (#90, criterio 5)
+
+   Las alertas de existencia mínima del usuario, para que la señal
+   que el criterio 5 genera **se pueda ver**. Sin esto, la
+   notificación existiría en una tabla que ninguna pantalla lee.
+
+   La bandeja completa de notificaciones es el #118/#119; acá va
+   sólo lo del tipo de inventario.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Notificaciones_ListarInventario', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_ListarInventario;
+GO
+
+CREATE PROCEDURE dbo.sp_Notificaciones_ListarInventario
+    @UsuarioID    INT,
+    @SoloNoLeidas BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        n.NotificacionID,
+        n.TipoNotificacionID,
+        Tipo = t.Nombre,
+        n.Mensaje,
+        n.UsuarioDestinoID,
+        n.TablaReferencia,
+        n.RegistroReferenciaID,
+        n.FechaGeneracion,
+        n.NotificacionLeida
+    FROM dbo.Notificaciones n
+    INNER JOIN dbo.TiposNotificaciones t ON t.TipoNotificacionID = n.TipoNotificacionID
+    WHERE n.UsuarioDestinoID = @UsuarioID
+      AND LOWER(t.Nombre) = N'existencia mínima'
+      AND (ISNULL(@SoloNoLeidas, 0) = 0 OR n.NotificacionLeida = 0)
+    ORDER BY n.FechaGeneracion DESC, n.NotificacionID DESC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Notificaciones_MarcarLeida  (#90, criterio 5)
+
+   Sin esto, la alerta del criterio 5 se queda en el buzón para
+   siempre y a la tercera nadie la mira.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Notificaciones_MarcarLeida', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_MarcarLeida;
+GO
+
+CREATE PROCEDURE dbo.sp_Notificaciones_MarcarLeida
+    @NotificacionID INT,
+    @UsuarioID      INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    /* El `AND UsuarioDestinoID` evita que alguien marque como leída la notificación de otro. */
+    IF NOT EXISTS (SELECT 1 FROM dbo.Notificaciones WHERE NotificacionID = @NotificacionID AND UsuarioDestinoID = @UsuarioID)
+    BEGIN
+        THROW 51541, 'La notificación indicada no existe.', 1;
+    END
+
+    UPDATE dbo.Notificaciones
+    SET NotificacionLeida = 1
+    WHERE NotificacionID = @NotificacionID AND UsuarioDestinoID = @UsuarioID;
 END;
 GO

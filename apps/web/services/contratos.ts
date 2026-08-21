@@ -1,4 +1,4 @@
-import { ConversionEnOrden, FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, Bodega, TipoDeMovimiento, MovimientoDeInventario, ExistenciaDeProducto, MovimientoNuevo, AjusteDeInventario, BajaPorDanio, TrasladoEntreBodegas, FiltrosDeMovimientos, BodegaNueva, CambiosDeBodega, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { ConversionEnOrden, FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, Bodega, TipoDeMovimiento, MovimientoDeInventario, ExistenciaDeProducto, MovimientoNuevo, AjusteDeInventario, BajaPorDanio, AlertaDeInventario, TrasladoEntreBodegas, FiltrosDeMovimientos, BodegaNueva, CambiosDeBodega, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -104,6 +104,17 @@ export interface MovimientosService {
      * La existencia **total del producto no cambia**: es la diferencia entre un traslado y un ajuste.
      */
     registrarTraslado(datos: TrasladoEntreBodegas): Promise<MovimientoDeInventario[]>;
+
+    /**
+     * Las alertas de existencia mínima del usuario (#90, criterio 5).
+     *
+     * Sin esta lectura la notificación existiría en una tabla que ninguna pantalla lee. La bandeja
+     * completa de notificaciones es el #118/#119.
+     */
+    listarAlertas(soloNoLeidas?: boolean): Promise<AlertaDeInventario[]>;
+
+    /** Sólo las propias: la API filtra por el usuario de la sesión. */
+    marcarAlertaLeida(id: number): Promise<AlertaDeInventario[]>;
 }
 
 export interface RolesService {

@@ -135,6 +135,24 @@ export class InventarioController {
         return this.inventarioService.registrarTraslado(datos, actual.usuarioId, direccionIpDe(peticion));
     }
 
+    /**
+     * Las alertas de existencia mínima (#90, criterio 5).
+     *
+     * Se filtran por el usuario de la sesión y no por parámetro: una alerta es de quien la recibió, y
+     * dejar el id en la URL permitiría leer el buzón de otro.
+     */
+    @RequierePermiso('inventario/consultar')
+    @Get('alertas')
+    listarAlertas(@UsuarioActual() actual: UsuarioDeLaPeticion, @Query('soloNoLeidas') soloNoLeidas?: string) {
+        return this.inventarioService.listarAlertas(actual.usuarioId, soloNoLeidas === 'true');
+    }
+
+    @RequierePermiso('inventario/consultar')
+    @Patch('alertas/:id/leida')
+    marcarAlertaLeida(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion) {
+        return this.inventarioService.marcarAlertaLeida(id, actual.usuarioId);
+    }
+
     @RequierePermiso('inventario/consultar')
     @Get('bodegas/:id')
     obtener(@Param('id', ParseIntPipe) id: number) {

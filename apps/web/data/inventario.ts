@@ -164,3 +164,30 @@ export const DETALLE_TRASLADO = 'El material cambia de bodega: la existencia tot
 export const PREFIJO_TRASLADO = 'TRA-';
 
 export const esMovimientoDeTraslado = (documentoReferencia: string | null): boolean => Boolean(documentoReferencia?.startsWith(PREFIJO_TRASLADO));
+
+/* --- Actualización automática de existencias (#90) --- */
+
+/**
+ * §2.a del #90 — **de las tres fuentes del criterio, dos no existen todavía.**
+ *
+ * Las compras son el #96 en adelante y las ventas el #101. Este tiquete construye **el contrato** que esos
+ * módulos van a usar; el único que descuenta hoy es el consumo de repuestos de la orden (#70).
+ *
+ * Se dice en la pantalla para que nadie busque un movimiento de compra que no puede existir.
+ */
+export const AVISO_FUENTES_PENDIENTES = 'Hoy sólo el consumo de repuestos de una orden mueve el inventario solo: las compras y las ventas son módulos posteriores.';
+
+/** Criterio 5 del #90: la alerta de existencia mínima. */
+export const TITULO_ALERTAS = 'Alertas de existencia mínima';
+export const MENSAJE_SIN_ALERTAS = 'No hay alertas de existencia mínima.';
+export const MENSAJE_ALERTA_LEIDA = 'Alerta marcada como leída.';
+export const MENSAJE_ALERTAS_FALLIDAS = 'No se pudieron cargar las alertas.';
+
+/**
+ * §2.d del #90, dicho donde se ve: **la comparación es contra la suma de todas las bodegas.**
+ *
+ * `Productos.ExistenciaMinima` es una sola por producto mientras la existencia vive por bodega, así que
+ * mirar una sola bodega alertaría sin motivo en un producto repartido. Y la alerta se genera **sólo al
+ * cruzar** el mínimo, no en cada salida posterior.
+ */
+export const AVISO_ALERTA_POR_TOTAL = 'El mínimo se compara contra la existencia total del producto, no contra la de una bodega; la alerta se genera cuando la cruza.';

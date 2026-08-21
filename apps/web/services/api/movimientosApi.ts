@@ -1,4 +1,4 @@
-import { ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, TipoDeMovimiento } from '@/types';
+import { AlertaDeInventario, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, TipoDeMovimiento } from '@/types';
 import { MovimientosService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -24,5 +24,10 @@ export const movimientosApi: MovimientosService = {
     registrarDanio: (datos) => pedir<MovimientoDeInventario>('/inventario/danios', { method: 'POST', body: JSON.stringify(datos) }),
 
     /* #89. Devuelve **las dos filas** del par, no una. */
-    registrarTraslado: (datos) => pedir<MovimientoDeInventario[]>('/inventario/traslados', { method: 'POST', body: JSON.stringify(datos) })
+    registrarTraslado: (datos) => pedir<MovimientoDeInventario[]>('/inventario/traslados', { method: 'POST', body: JSON.stringify(datos) }),
+
+    /* #90. El usuario **no viaja**: la API lo toma de la sesión, o se podría leer el buzón de otro. */
+    listarAlertas: (soloNoLeidas = false) => pedir<AlertaDeInventario[]>(`/inventario/alertas${soloNoLeidas ? '?soloNoLeidas=true' : ''}`),
+
+    marcarAlertaLeida: (id) => pedir<AlertaDeInventario[]>(`/inventario/alertas/${id}/leida`, { method: 'PATCH' })
 };

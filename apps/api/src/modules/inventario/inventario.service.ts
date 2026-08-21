@@ -28,6 +28,7 @@ import {
     MENSAJE_CANTIDAD_TRASLADO_INVALIDA,
     MENSAJE_MISMA_BODEGA,
     MENSAJE_MOTIVO_REQUERIDO,
+    MENSAJE_NOTIFICACION_INEXISTENTE,
     MENSAJE_ORIGEN_SIN_EXISTENCIA,
     MENSAJE_USE_TRASLADO,
     MODULO_BITACORA,
@@ -126,6 +127,22 @@ interface FilaMovimiento {
     ExistenciaAnterior: number | string | null;
     ExistenciaPosterior: number | string | null;
     Observaciones: string | null;
+}
+
+/**
+ * Una alerta de existencia mínima (#90, criterio 5).
+ *
+ * `UsuarioDestinoID` es **una sola columna**, así que no hay notificación «por rol»: la alerta se genera
+ * **una por usuario con `inventario/consultar`**. Es una limitación del esquema, no una decisión.
+ */
+export interface AlertaDeInventario {
+    id: number;
+    tipo: string;
+    mensaje: string;
+    tablaReferencia: string | null;
+    registroReferenciaId: number | null;
+    fechaGeneracion: string | null;
+    leida: boolean;
 }
 
 interface FilaBodega {
@@ -582,6 +599,48 @@ export class InventarioService {
         return par;
     }
 
+    /**
+     * Las alertas de existencia mínima del usuario (#90, criterio 5).
+     *
+     * Sin esta lectura, la notificación que el criterio 5 genera existiría en una tabla que **ninguna
+     * pantalla lee**. La bandeja completa de notificaciones es el #118/#119; acá va sólo lo de inventario.
+     */
+    async listarAlertas(usuarioId: number, soloNoLeidas = false): Promise<AlertaDeInventario[]> {
+        const filas: {
+            NotificacionID: number;
+            Tipo: string;
+            Mensaje: string;
+            TablaReferencia: string | null;
+            RegistroReferenciaID: number | null;
+            FechaGeneracion: Date | null;
+            NotificacionLeida: boolean;
+        }[] = await this.ejecutar('EXEC sp_Notificaciones_ListarInventario @0, @1', [usuarioId, soloNoLeidas ? 1 : 0]);
+
+        return filas.map((fila) => ({
+            id: fila.NotificacionID,
+            tipo: fila.Tipo,
+            mensaje: fila.Mensaje,
+            tablaReferencia: fila.TablaReferencia ?? null,
+            registroReferenciaId: fila.RegistroReferenciaID ?? null,
+            /* §11.3 de la guía: toda fecha que sale de la base pasa por `enIsoUtc`. */
+            fechaGeneracion: enIsoUtc(fila.FechaGeneracion),
+            leida: Boolean(fila.NotificacionLeida)
+        }));
+    }
+
+    /**
+     * Marca una alerta como leída (#90, criterio 5).
+     *
+     * **Sólo las propias**: el procedimiento filtra por `UsuarioDestinoID`, así que nadie puede marcar la
+     * notificación de otro. Sin esto, la alerta se queda en el buzón para siempre y a la tercera nadie la
+     * mira.
+     */
+    async marcarAlertaLeida(notificacionId: number, usuarioId: number): Promise<AlertaDeInventario[]> {
+        await this.ejecutar('EXEC sp_Notificaciones_MarcarLeida @0, @1', [notificacionId, usuarioId]);
+
+        return this.listarAlertas(usuarioId);
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -665,6 +724,11 @@ export class InventarioService {
         }
 
         /* #89: los cinco rechazos del traslado. */
+        /* #90: la notificación ajena o inexistente. */
+        if (numero === 51541) {
+            return new NotFoundException(message ?? MENSAJE_NOTIFICACION_INEXISTENTE);
+        }
+
         if (numero === 51531) {
             return new BadRequestException(message ?? MENSAJE_MISMA_BODEGA);
         }
