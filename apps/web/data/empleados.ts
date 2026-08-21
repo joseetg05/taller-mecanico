@@ -60,3 +60,25 @@ export const MENSAJE_NO_SE_PUDO_LEER = 'No se pudo leer la lista de empleados.';
 
 /** `EstadoLaboral` es `bit`: dos valores. «Suspendido» es del #74 y necesita otra columna. */
 export const ESTADO_LABORAL = { activo: 'Activo', inactivo: 'Inactivo' };
+
+/* --- Consulta y filtros (#75) --- */
+
+/** Criterio 5 del #75, literal exacto. */
+export const MENSAJE_CARGA_EMPLEADOS_FALLIDA = 'No se pudieron cargar los empleados, intente nuevamente.';
+
+/** Criterio 4 del #75: el tag del encabezado, con el molde del #37 y el #52. */
+export const ETIQUETA_SOLO_LECTURA = 'Solo lectura';
+
+/**
+ * Criterio 3 del #75 — **para qué existe el filtro de especialidad.**
+ *
+ * El criterio dice «para ver rápidamente los mecánicos disponibles para asignar», así que el atajo
+ * filtra por **«tiene especialidad»**, que es lo que «ser mecánico» significa hoy en todo el sistema
+ * (§2.d del #73): así lo filtra la agenda de citas (#49) y así lo usa la asignación de la orden (#67).
+ */
+export const ETIQUETA_SOLO_MECANICOS = 'Solo mecánicos';
+
+export const AVISO_SOLO_MECANICOS = 'Mecánico es quien tiene especialidad registrada: es el mismo criterio que usan la agenda de citas y la asignación de órdenes.';
+
+/** «Tiene especialidad» = es mecánico. La misma definición que el resto del sistema. */
+export const esMecanico = (empleado: { especialidad?: string | null }): boolean => Boolean(empleado.especialidad && empleado.especialidad.trim());
