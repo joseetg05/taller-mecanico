@@ -1079,3 +1079,92 @@ la revalidación en el PATCH general, el rechazo de `estadoCitaId` en el PATCH g
 
 Del navegador: el diálogo de confirmación de cancelación, el diálogo de cambio de estado con sus dos
 variantes (fecha / motivo), los botones de transición por fila, y el modo mock.
+
+---
+
+## #51 — Disponibilidad del mecánico
+
+El #50 había dejado una versión mínima de esto porque su criterio 2 la necesitaba. **Este tiquete es el
+dueño** y la reescribió con la forma que su §2.b pide, que no es la obvia.
+
+### 51.a El procedimiento devuelve filas, no un sí/no **[decisión]**
+
+§2.b: el criterio 2 no pide sólo rechazar, pide **indicar con cuál choca**. Un `BIT` no alcanza.
+
+→ Quedaron **dos** procedimientos:
+
+| Procedimiento | Qué hace |
+|---|---|
+| `sp_Citas_ListarConflictos` | devuelve las citas que se solapan (0..n) |
+| `sp_Citas_ValidarDisponibilidad` | las consulta y lanza el 50608 con el literal + el detalle |
+
+El primero sirve para que la pantalla **avise antes de guardar**; el segundo es la regla. Esa separación
+**es el criterio 4**: lo primero es comodidad, lo segundo es lo que no se puede evadir.
+
+Una consecuencia de diseño que decidí a conciencia: **el botón de guardar no se deshabilita cuando el
+aviso dice que hay conflicto.** Si lo deshabilitara, la pantalla quedaría más restrictiva que el
+servidor por un aviso que puede estar desactualizado (otro usuario liberó el horario mientras el diálogo
+estaba abierto). El usuario puede intentarlo y recibir el rechazo real.
+
+Y hay **una duplicación de la consulta** entre los dos procedimientos, a propósito: `EXEC` devolvería el
+recordset del primero al cliente, y esta validación se llama **desde dentro** de `sp_Citas_Insertar`,
+cuyo recordset es la fila creada. La alternativa era una tabla temporal por cada alta. Está anotado en el
+código.
+
+### 51.b ¿«Reprogramada» ocupa? **Sí** **[decisión]**
+
+§2.c dejaba la pregunta abierta y decía que la respuesta **depende de cómo el #50 lo implemente**. Con el
+#50 en la mano: **actualiza `FechaHora` en la misma fila**, no crea una cita nueva.
+
+→ Entonces una cita reprogramada está en su horario **nuevo**, y ese horario está ocupado de verdad. **Sí
+ocupa.** Verificado.
+
+Si el #50 hubiera creado una cita nueva, la vieja no debería ocupar — y ahí la respuesta sería la
+contraria. Lo dejo escrito porque es exactamente el tipo de cosa que se rompe si alguien cambia el #50.
+
+### 51.c Los bordes: intervalos abiertos
+
+El error clásico de esta comparación. Una cita que termina 10:00 y otra que empieza 10:00 **no** se
+solapan. La condición es `inicioA < finB AND inicioB < finA`, con `<` y no `<=`.
+
+Verificado en los dos sentidos —pegada al inicio y pegada al final— y no sólo consultando: el alta pegada
+devolvió **201**.
+
+### 51.d La duración nula: las dos salidas de §2.a, juntas
+
+§2.a recomendaba obligatoria en el DTO **y** `ISNULL` en el procedimiento, «porque las filas viejas o
+cargadas a mano pueden tener nulos». Las dos están: el #49 la hizo obligatoria, y acá va
+`ISNULL(DuracionEstimadaMin, 60)`.
+
+Lo probé de la única forma que sirve: **puse un `NULL` a mano** en una cita y la validación siguió
+funcionando. Sin el `ISNULL`, esa cita no habría bloqueado nada y el hueco habría pasado desapercibido.
+
+### 51.e El #49 había dejado el alta sin validar, y era de este tiquete
+
+`sp_Citas_Insertar` no llamaba a la validación de disponibilidad: el #49 la dejó afuera porque era del
+#51. **Acá se agregó.** Sin eso se podía crear una cita encima de otra del mismo mecánico, y el criterio
+4 quedaría a medias justo en la operación más común.
+
+Vale como nota de coordinación: cuando un tiquete deja algo «para el siguiente», el siguiente tiene que
+volver a mirar el anterior. Este es el segundo caso en la serie (el otro fue la clave de permiso del #44
+que el #45 tuvo que asignar).
+
+### 51.f Lo que el criterio 5 reconoce, y dónde quedó escrito
+
+**No hay tabla de espacios ni áreas de trabajo en el esquema.** Verificado. Así que la disponibilidad
+cubre **sólo al mecánico**, y la validación por espacio queda pendiente hasta que esa tabla exista.
+
+Está escrito en tres lugares: el encabezado del procedimiento, este archivo, y —lo que me parece más
+importante— **en la propia pantalla**: el aviso de disponibilidad dice *«Se valida solo la agenda del
+mecánico. El sistema no controla la disponibilidad de espacios o bahías.»* Sin eso, alguien puede leer
+«el mecánico está libre» y creer que el sistema garantizó que hay una bahía.
+
+### 51.g Lo que quedó sin verificar **[no verificado]**
+
+La API completa, y **toda por `curl`**, que es lo que el criterio 4 pide: los cuatro casos de
+solapamiento, los dos bordes, otro mecánico, los dos estados que no ocupan, Reprogramada que sí ocupa, la
+exclusión de la propia cita, la duración nula, y el rechazo real en el alta y en la reprogramación.
+
+Del navegador: el aviso de disponibilidad en el diálogo —que aparezca al elegir mecánico/fecha/duración,
+que muestre los conflictos, y que **no** deshabilite el guardado—. Y el modo mock, que replica la misma
+regla de intervalos abiertos y los mismos estados que no ocupan.

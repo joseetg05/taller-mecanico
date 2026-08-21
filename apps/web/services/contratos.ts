@@ -1,4 +1,4 @@
-import { CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -254,6 +254,19 @@ export interface CitasService {
      * recargar la página.
      */
     cambiarEstado(id: number, datos: CambioDeEstadoDeCita): Promise<Cita>;
+
+    /* --- #51 --- */
+
+    /**
+     * Consulta si el mecánico está libre en ese rango, y **con qué citas choca** si no lo está.
+     *
+     * Es comodidad para avisar antes de guardar: **la regla la impone el servidor** y el alta se
+     * rechaza con 409 aunque nadie llame a esto. Es el criterio 4 del #51 —la validación no puede
+     * evadirse llamando directamente a la API— y por eso esto no es la única defensa.
+     *
+     * `citaId` excluye a la propia cita al reprogramar, o se solaparía consigo misma.
+     */
+    consultarDisponibilidad(empleadoId: number, fechaHora: string, duracionEstimadaMin?: number, citaId?: number): Promise<DisponibilidadDelMecanico>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */

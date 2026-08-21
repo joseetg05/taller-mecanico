@@ -66,6 +66,32 @@ export interface CatalogosDeCitas {
     estados: OpcionDeCita[];
 }
 
+/**
+ * Una cita que se solapa con el rango consultado (#51, criterio 2).
+ *
+ * El procedimiento devuelve **filas y no un sí/no** porque el criterio pide indicar **con cuál**
+ * choca: un `boolean` no alcanza.
+ */
+export interface ConflictoDeAgenda {
+    id: number;
+    codigo: string;
+    /** ISO 8601 con `Z`. */
+    fechaHora: string | null;
+    duracionEstimadaMin: number;
+    estado: string;
+    clienteNombre: string;
+    placa: string;
+}
+
+/**
+ * Lo que devuelve la consulta de disponibilidad. `disponible` es la conveniencia —`conflictos`
+ * vacío— para que la pantalla no tenga que contar.
+ */
+export interface DisponibilidadDelMecanico {
+    disponible: boolean;
+    conflictos: ConflictoDeAgenda[];
+}
+
 /** Los filtros que la agenda (#52) necesita. Todos opcionales. */
 export interface FiltrosDeCitas {
     desde?: string;
@@ -73,6 +99,16 @@ export interface FiltrosDeCitas {
     empleadoId?: number;
     estadoCitaId?: number;
     clienteId?: number;
+}
+
+interface FilaConflicto {
+    CitaID: number;
+    CodigoCita: string;
+    FechaHora: Date | null;
+    DuracionEstimadaMin: number;
+    Estado: string;
+    ClienteNombre: string;
+    Placa: string;
 }
 
 interface FilaCita {
@@ -304,6 +340,39 @@ export class CitasService {
         });
 
         return actualizada;
+    }
+
+    /**
+     * Disponibilidad del mecánico (#51, criterios 1 a 3), por `sp_Citas_ListarConflictos`.
+     *
+     * Es una **consulta**, no una validación: devuelve las citas que se solapan para que la
+     * pantalla pueda avisar **antes** de guardar. La regla la impone `sp_Citas_Insertar` y
+     * `sp_Citas_CambiarEstado`, que llaman a `sp_Citas_ValidarDisponibilidad` y lanzan el 409.
+     *
+     * Esa separación es el criterio 4: esto es comodidad, aquello es la regla. Si alguien no
+     * llama a este endpoint, el alta se rechaza igual.
+     *
+     * `citaId` excluye a la propia cita al reprogramar, o se solaparía consigo misma.
+     */
+    async consultarDisponibilidad(empleadoId: number, fechaHora: string, duracionEstimadaMin?: number, citaId?: number): Promise<DisponibilidadDelMecanico> {
+        const filas: FilaConflicto[] = await this.ejecutar('EXEC sp_Citas_ListarConflictos @0, @1, @2, @3', [
+            empleadoId,
+            fechaHora,
+            duracionEstimadaMin ?? null,
+            citaId ?? null
+        ]);
+
+        const conflictos = filas.map((fila) => ({
+            id: fila.CitaID,
+            codigo: fila.CodigoCita,
+            fechaHora: enIso(fila.FechaHora),
+            duracionEstimadaMin: fila.DuracionEstimadaMin,
+            estado: fila.Estado,
+            clienteNombre: fila.ClienteNombre,
+            placa: fila.Placa
+        }));
+
+        return { disponible: conflictos.length === 0, conflictos };
     }
 
     /** Traduce los `THROW` de los procedimientos al error HTTP que corresponde. */

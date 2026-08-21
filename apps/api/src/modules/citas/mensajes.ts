@@ -34,8 +34,14 @@ export const MENSAJE_NO_REPROGRAMABLE = 'No se puede reprogramar una cita atendi
 /** Criterio 5 del #50: el literal del cambio correcto. */
 export const MENSAJE_ESTADO_ACTUALIZADO = 'Estado de la cita actualizado.';
 
-/** El 50608: el solapamiento que valida `sp_Citas_ValidarDisponibilidad` (criterio 2, y #51). */
-export const MENSAJE_MECANICO_OCUPADO = 'El mecánico ya tiene una cita en ese horario.';
+/**
+ * Criterio 2 del **#51**, **literal exacto**. Lo lanza `sp_Citas_ValidarDisponibilidad` con el
+ * 50608, seguido del detalle de con cuál cita choca — el criterio pide ese texto, así que el
+ * detalle va **además** y no en lugar de.
+ *
+ * Éste es el respaldo; el que se muestra es el del procedimiento, que trae el detalle.
+ */
+export const MENSAJE_MECANICO_OCUPADO = 'El mecánico ya tiene una cita asignada en ese horario.';
 
 /** El 50609, respaldo. El que se muestra es el del procedimiento, que dice qué transición se intentó. */
 export const MENSAJE_TRANSICION_INVALIDA = 'El cambio de estado solicitado no está permitido.';

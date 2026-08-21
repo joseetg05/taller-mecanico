@@ -1,4 +1,4 @@
-import { CatalogosDeCitas, Cita, FiltrosDeCitas } from '@/types';
+import { CatalogosDeCitas, Cita, DisponibilidadDelMecanico, FiltrosDeCitas } from '@/types';
 import { CitasService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -23,5 +23,11 @@ export const citasApi: CitasService = {
      * `estadoCitaId`.
      */
     actualizar: (id, cambios) => pedir<Cita>(`/citas/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
-    cambiarEstado: (id, datos) => pedir<Cita>(`/citas/${id}/estado`, { method: 'PATCH', body: JSON.stringify(datos) })
+    cambiarEstado: (id, datos) => pedir<Cita>(`/citas/${id}/estado`, { method: 'PATCH', body: JSON.stringify(datos) }),
+
+    // #51. `GET` porque no cambia nada: es una consulta.
+    consultarDisponibilidad: (empleadoId, fechaHora, duracionEstimadaMin, citaId) =>
+        pedir<DisponibilidadDelMecanico>(
+            `/citas/disponibilidad${consulta({ empleadoId, fechaHora, duracionEstimadaMin, citaId } as never)}`
+        )
 };
