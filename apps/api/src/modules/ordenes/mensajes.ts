@@ -35,3 +35,33 @@ export const ESTADO_INICIAL = 'Registrada';
 
 export const MODULO_BITACORA = 'ordenes';
 export const ACCION_ALTA = 'Creación de orden de trabajo';
+
+/* --- Líneas de la orden (#68) --- */
+
+/** Criterio 4 del #68, literal exacto. Es un aviso con autorización, no un rechazo definitivo. */
+export const MENSAJE_EXISTENCIA_INSUFICIENTE = 'La cantidad supera la existencia disponible.';
+
+/**
+ * §2.d del #68: la clave que autoriza pasarse de la existencia.
+ *
+ * **No existía en el catálogo** —`inventario` tenía sólo `consultar` y `ajustar`— y se agrega en
+ * `config/catalogo-permisos.ts` con el nombre que el **#93 (INV-09) tiene que reusar**.
+ *
+ * Se mira **del usuario que opera**, no de una bandera del cuerpo: una bandera la manda cualquiera.
+ * Es el patrón del descuento sobre el límite del #60.
+ */
+export const PERMISO_AUTORIZAR_NEGATIVO = 'inventario/autorizar-negativo';
+
+export const MENSAJE_LINEA_INVALIDA = 'La línea indicada no pertenece a esta orden.';
+export const MENSAJE_SERVICIO_INVALIDO = 'El servicio seleccionado no existe o está inactivo.';
+export const MENSAJE_PRODUCTO_INVALIDO = 'El producto seleccionado no existe o está inactivo.';
+export const MENSAJE_CANTIDAD_INVALIDA = 'La cantidad debe ser mayor que cero.';
+
+/** #68: los cuatro estados terminales, por nombre (el criterio no lo pide; ver el procedimiento). */
+export const MENSAJE_ORDEN_NO_EDITABLE = 'No se pueden cambiar las líneas de una orden finalizada, facturada, entregada o cancelada.';
+
+/** Criterio 5 del #68, literal exacto. */
+export const MENSAJE_ORDEN_ACTUALIZADA = 'Orden actualizada correctamente.';
+
+export const ACCION_LINEA_AGREGADA = 'Línea agregada a la orden';
+export const ACCION_LINEA_QUITADA = 'Línea quitada de la orden';

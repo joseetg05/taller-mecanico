@@ -1,4 +1,4 @@
-import { FiltrosDeOrdenes, OrdenDeTrabajo } from '@/types';
+import { CatalogoDeLineasDeOrden, FiltrosDeOrdenes, OrdenDeTrabajo } from '@/types';
 import { OrdenesService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -18,5 +18,13 @@ export const ordenesApi: OrdenesService = {
      * #65. El consecutivo, el estado `'Registrada'` y el primer registro del historial los pone el
      * procedimiento. El cliente **no viaja**: se deriva del vehículo.
      */
-    crear: (datos) => pedir<OrdenDeTrabajo>('/ordenes', { method: 'POST', body: JSON.stringify(datos) })
+    crear: (datos) => pedir<OrdenDeTrabajo>('/ordenes', { method: 'POST', body: JSON.stringify(datos) }),
+
+    /* #68. `catalogos/lineas` y no `lineas`: una ruta de un segmento competiría con `/ordenes/:id`. */
+    listarCatalogoDeLineas: () => pedir<CatalogoDeLineasDeOrden>('/ordenes/catalogos/lineas'),
+
+    agregarServicio: (id, linea) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/servicios`, { method: 'POST', body: JSON.stringify(linea) }),
+    agregarRepuesto: (id, linea) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/repuestos`, { method: 'POST', body: JSON.stringify(linea) }),
+    quitarServicio: (id, lineaId) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/servicios/${lineaId}`, { method: 'DELETE' }),
+    quitarRepuesto: (id, lineaId) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/repuestos/${lineaId}`, { method: 'DELETE' })
 };

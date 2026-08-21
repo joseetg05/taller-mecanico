@@ -58,6 +58,14 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
     // Inventario y compras
     { nombre: 'inventario/consultar', descripcion: 'Consultar existencias', modulo: 'inventario' },
     { nombre: 'inventario/ajustar', descripcion: 'Registrar movimientos y ajustes de inventario', modulo: 'inventario' },
+    /*
+     * #68, §2.d. La clave que el criterio 4 necesita para «requerir autorización» al pasarse de la
+     * existencia. **El #93 (INV-09) tiene que reusar esta misma clave**, no crear otra: dos claves
+     * para la misma capacidad dejarían la mitad de los roles autorizando y la otra mitad no.
+     *
+     * `sql/procedimientos/ordenes.sql` la asigna a los roles que ya pueden aprobar órdenes.
+     */
+    { nombre: 'inventario/autorizar-negativo', descripcion: 'Autorizar trabajo por encima de la existencia disponible', modulo: 'inventario' },
     { nombre: 'compras/consultar', descripcion: 'Ver compras a proveedores', modulo: 'compras' },
     { nombre: 'compras/registrar', descripcion: 'Registrar compras a proveedores', modulo: 'compras' },
 
