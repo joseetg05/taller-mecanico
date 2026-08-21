@@ -1,4 +1,4 @@
-import { Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { ConversionEnOrden, FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -408,6 +408,14 @@ export class ErrorDeNegocio extends Error {
  * vea lo mismo, pero el número que vale es el que devuelve el servidor.
  */
 export interface CotizacionesService {
+    /**
+     * El catálogo de estados con **los ids de la base** (#64).
+     *
+     * La pantalla lo usa para el filtro por estado. Antes venía de una constante del front numerada
+     * 1..5 mientras la base los tenía en 4..8, así que el filtro consultaba un estado inexistente y
+     * la lista salía vacía; y el sexto estado que agregó el #62 no se podía filtrar.
+     */
+    listarEstadosDeCotizacion(): Promise<{ id: number; nombre: string; activo: boolean }[]>;
     listar(filtros?: FiltrosDeCotizaciones): Promise<Cotizacion[]>;
     obtener(id: number): Promise<Cotizacion | null>;
     /** Criterio 1 del #60. Falla con el literal del criterio 5 si el diagnóstico no está aprobado. */
@@ -421,4 +429,50 @@ export interface CotizacionesService {
      * (criterio 3). La autorización se mira sobre **el usuario que opera**.
      */
     crear(datos: CotizacionNueva): Promise<Cotizacion>;
+    /**
+     * Criterios 1, 2 y 4 del #61. Sólo en `'Pendiente'` o `'Enviada'`: una resuelta responde 409 con
+     * el literal del criterio 4, y una vencida con el suyo.
+     *
+     * Las listas se mandan completas o no se mandan, y **los precios se guardan tal cual**: editar
+     * no refresca el catálogo (§2.c de su documento).
+     */
+    actualizar(id: number, cambios: CambiosDeCotizacion): Promise<Cotizacion>;
+    /**
+     * Criterio 3 del #61: cambia el estado a `'Enviada'` y registra la fecha de envío en la bitácora
+     * —`Cotizacion` no tiene columna para ella—. **No manda ningún correo.**
+     */
+    registrarEnvio(id: number): Promise<Cotizacion>;
+    /**
+     * Criterios 1 a 5 del #62: aprobar total, aprobar parcial o rechazar.
+     *
+     * Si la cotización está vencida y no viene `confirmaVencida`, **falla con el literal del
+     * criterio 4** — que es una pregunta, no un error: la pantalla la muestra y vuelve a llamar con
+     * la confirmación.
+     */
+    resolver(id: number, resolucion: ResolucionDeCotizacion): Promise<Cotizacion>;
+    /**
+     * Criterios 1 a 5 del #63. **Devuelve la orden creada**, no la cotización: el criterio 5 redirige
+     * a su detalle.
+     *
+     * Sólo se copian las líneas **aprobadas** (criterio 2). Si la cotización no está aprobada, o ya
+     * tiene orden, falla con el literal de los criterios 3 y 4 — y el de la orden existente **trae su
+     * código**, para poder ofrecer abrirla.
+     */
+    convertirEnOrden(id: number, datos: ConversionEnOrden): Promise<OrdenDeTrabajo>;
+}
+
+/**
+ * Órdenes de trabajo (#65).
+ *
+ * **`crear` es el único camino a `OrdenesTrabajo`**: el #63 —convertir una cotización en orden— pasa
+ * por el mismo procedimiento en el servidor, no por otro insert.
+ *
+ * Ojo con `cotizacionId`: es **opcional en el contrato** porque el requerimiento habla de «Nueva
+ * orden», pero **la API la exige hoy** porque `OrdenesTrabajo.CotizacionID` es `NOT NULL`. Cuando eso
+ * cambie, este contrato no cambia. Ver `docs/DUDAS-41-65.md`.
+ */
+export interface OrdenesService {
+    listar(filtros?: FiltrosDeOrdenes): Promise<OrdenDeTrabajo[]>;
+    obtener(id: number): Promise<OrdenDeTrabajo | null>;
+    crear(datos: OrdenDeTrabajoNueva): Promise<OrdenDeTrabajo>;
 }
