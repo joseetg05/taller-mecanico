@@ -1,4 +1,4 @@
-import { Cliente, ClienteNuevo, CompraDelCliente, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { CatalogosDeVehiculos, Cliente, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -123,6 +123,29 @@ export interface ClientesService {
     listarCompras(id: number): Promise<CompraDelCliente[]>;
     /** Las facturas con sus pagos, y el total adeudado ya sumado por la API. */
     listarFacturacion(id: number): Promise<FacturacionDelCliente>;
+}
+
+/**
+ * Vehículos (#44 a #48). Mismo reparto que clientes: los datos por `actualizar` (#45) y el
+ * estado por su propio método, porque la API los separa en dos endpoints.
+ */
+export interface VehiculosService {
+    /**
+     * Sin `clienteId` trae todos; con él, los de un cliente. **No filtra por estado**: un
+     * vehículo desactivado sigue visible con su tag.
+     */
+    listar(clienteId?: number): Promise<Vehiculo[]>;
+    obtener(id: number): Promise<Vehiculo | null>;
+    crear(datos: VehiculoNuevo): Promise<Vehiculo>;
+    /**
+     * Los cinco desplegables del criterio 1, en una sola llamada.
+     *
+     * `vehiculoId` es el que se está editando: los catálogos vienen **sólo activos, más el
+     * valor ya asignado** —la regla `activos ∪ { el ya asignado }` que el #41 dejó
+     * escrita—. Sin él, editar un vehículo cuya marca se desactivó después abriría el
+     * formulario con el campo en blanco.
+     */
+    listarCatalogos(vehiculoId?: number): Promise<CatalogosDeVehiculos>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */

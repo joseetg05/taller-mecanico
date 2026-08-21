@@ -232,3 +232,76 @@ export interface FacturacionDelCliente {
     /** `SUM(SaldoPendiente)`. Lo calcula la API para que haya un solo número, no N. */
     totalAdeudado: number;
 }
+
+/* ------------------------------------------------------------------
+   Vehículos (#44 a #48). Tabla `Vehiculos`.
+
+   Cada catálogo viaja **dos veces**: el `...Id` para el desplegable
+   al editar y el nombre para la grilla. Si sólo fuera el id, la
+   grilla tendría que resolver seis nombres por fila.
+   ------------------------------------------------------------------ */
+
+export interface Vehiculo {
+    id: number;
+    clienteId: number;
+    /** Resuelto por el `JOIN` del procedimiento, para no pedir el cliente por fila. */
+    clienteNombre: string;
+    placa: string;
+    /**
+     * Opcional en la tabla. **Dos vehículos sin VIN no son un duplicado**: la validación de
+     * la regla de negocio 1 sólo lo compara si viene.
+     */
+    vin: string | null;
+    marcaId: number;
+    marca: string | null;
+    modeloId: number;
+    modelo: string | null;
+    anio: number | null;
+    tipoVehiculoId: number;
+    tipoVehiculo: string | null;
+    tipoCombustibleId: number;
+    tipoCombustible: string | null;
+    categoriaVehiculoId: number;
+    categoriaVehiculo: string | null;
+    color: string | null;
+    /** Texto y no número: en la tabla es `varchar` ('1.8L', '2000cc'). */
+    cilindraje: string | null;
+    kilometrajeActual: number | null;
+    observaciones: string | null;
+    activo: boolean;
+    /**
+     * ISO 8601 con `Z`. Sólo lectura: la pone la base con su DEFAULT, así que queda fuera
+     * de `VehiculoNuevo` o el `whitelist` del ValidationPipe rechazaría el payload.
+     */
+    fechaIngresoRegistro?: string | null;
+}
+
+/**
+ * Lo que viaja al crear. Sin los nombres de los catálogos —los devuelve la API resueltos—
+ * y sin `clienteNombre` ni la fecha.
+ */
+export type VehiculoNuevo = Omit<Vehiculo, 'id' | 'fechaIngresoRegistro' | 'clienteNombre' | 'marca' | 'modelo' | 'tipoVehiculo' | 'tipoCombustible' | 'categoriaVehiculo'>;
+
+/** Una opción de desplegable. La misma forma para los cinco catálogos. */
+export interface OpcionDeCatalogo {
+    id: number;
+    nombre: string;
+    activo: boolean;
+}
+
+/** Un modelo además sabe de qué marca es: es lo que el criterio 2 del #44 filtra. */
+export interface OpcionDeModelo extends OpcionDeCatalogo {
+    marcaId: number;
+}
+
+/**
+ * Los cinco desplegables en una sola respuesta, porque el procedimiento los trae juntos:
+ * cinco recordsets no llegan a la API, así que viajan como cinco columnas JSON.
+ */
+export interface CatalogosDeVehiculos {
+    marcas: OpcionDeCatalogo[];
+    modelos: OpcionDeModelo[];
+    tipos: OpcionDeCatalogo[];
+    combustibles: OpcionDeCatalogo[];
+    categorias: OpcionDeCatalogo[];
+}

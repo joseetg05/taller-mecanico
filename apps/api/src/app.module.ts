@@ -13,6 +13,7 @@ import { BitacorasModule } from './modules/bitacoras/bitacoras.module';
 import { ClientesModule } from './modules/clientes/clientes.module';
 import { EmpleadosModule } from './modules/empleados/empleados.module';
 import { PermisosModule } from './modules/permisos/permisos.module';
+import { VehiculosModule } from './modules/vehiculos/vehiculos.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { UsuariosModule } from './modules/usuarios/usuarios.module';
 import { Empleado } from './modules/empleados/empleado.entity';
@@ -49,6 +50,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         HealthModule,
         EmpleadosModule,
         ClientesModule,
+        VehiculosModule,
         UsuariosModule,
         RolesModule,
         PermisosModule,

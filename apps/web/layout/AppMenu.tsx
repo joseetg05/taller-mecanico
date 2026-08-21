@@ -27,7 +27,10 @@ const MENU: EntradaDelMenu[] = [
     },
     {
         label: 'Taller',
-        items: [{ label: 'Clientes', icon: 'pi pi-fw pi-id-card', to: '/clientes', modulo: 'clientes' }]
+        items: [
+            { label: 'Clientes', icon: 'pi pi-fw pi-id-card', to: '/clientes', modulo: 'clientes' },
+            { label: 'Vehículos', icon: 'pi pi-fw pi-car', to: '/vehiculos', modulo: 'vehiculos' }
+        ]
     }
 ];
 
