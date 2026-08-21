@@ -186,8 +186,6 @@ IF OBJECT_ID('dbo.TiposVehiculos', 'U') IS NULL
     );
 GO
 
-
-
 /* ============================================================
    3. CATÁLOGOS DE PROCESOS Y ESTADOS
    ============================================================ */
@@ -480,6 +478,26 @@ IF OBJECT_ID('dbo.EstadosPagos', 'U') IS NULL
                     AND Nombre NOT LIKE '% '
                     AND Nombre NOT LIKE '%  %')
     );
+GO
+
+IF OBJECT_ID('dbo.TiposIdentificaciones', 'U') IS NULL
+   CREATE TABLE TiposIdentificaciones (
+       TipoIdentificacionID INT IDENTITY(1,1) NOT NULL,
+       Nombre VARCHAR(30) NOT NULL,
+       Estado BIT NOT NULL DEFAULT 1,
+
+       CONSTRAINT PK_TiposIdentificaciones
+           PRIMARY KEY CLUSTERED (TipoIdentificacionID),
+
+       CONSTRAINT UQ_TiposIdentificaciones_Nombre
+           UNIQUE (Nombre),
+
+       CONSTRAINT CH_TiposIdentificaciones_Nombre_NoVacio
+           CHECK (LEN(TRIM(Nombre)) > 0
+                   AND Nombre NOT LIKE ' %'
+                   AND Nombre NOT LIKE '% '
+                   AND Nombre NOT LIKE '%  %')
+   );
 GO
 
 
@@ -856,7 +874,7 @@ GO
 IF OBJECT_ID('dbo.Clientes', 'U') IS NULL
     CREATE TABLE Clientes (
         ClienteID INT IDENTITY(1,1) NOT NULL,
-        TipoCliente VARCHAR(10) NOT NULL,
+        TipoIdentificacionID INT NOT NULL,
         Identificacion VARCHAR(20) NOT NULL,
         Nombre VARCHAR(150) NOT NULL,
         Telefono VARCHAR(20) NULL,
@@ -868,11 +886,11 @@ IF OBJECT_ID('dbo.Clientes', 'U') IS NULL
         CONSTRAINT PK_Clientes 
             PRIMARY KEY CLUSTERED (ClienteID),
     
+        CONSTRAINT FK_Clientes_TipoIdentificacion
+            FOREIGN KEY (TipoIdentificacionID) REFERENCES TiposIdentificaciones(TipoIdentificacionID),
+    
         CONSTRAINT UQ_Clientes_Identificacion 
             UNIQUE (Identificacion),
-    
-        CONSTRAINT CH_Clientes_TipoCliente 
-            CHECK (TipoCliente IN ('Fisico','Juridico')),
     
         CONSTRAINT CH_Clientes_Identificacion_Formato
             CHECK (LEN(TRIM(Identificacion)) >= 9
@@ -911,6 +929,49 @@ IF OBJECT_ID('dbo.Clientes', 'U') IS NULL
                         AND Telefono NOT LIKE '% %'
                         AND Telefono NOT LIKE '%[^0-9]%'))
     );
+GO
+
+/*
+    REVISIÓN MANUAL:
+    - Se reemplazó TipoCliente (CHECK fijo) por FK a TiposIdentificaciones.
+    - El cambio debe hacerse con dato ya migrado para evitar nulos. Si la base ya existe,
+      revisar y completar la actualización antes de hacer la columna NOT NULL definitiva.
+*/
+IF COL_LENGTH('dbo.Clientes', 'TipoIdentificacionID') IS NULL
+BEGIN
+    ALTER TABLE dbo.Clientes ADD TipoIdentificacionID INT NULL;
+END
+GO
+
+IF COL_LENGTH('dbo.Clientes', 'TipoCliente') IS NOT NULL
+BEGIN
+    IF OBJECT_ID('dbo.CK_Clientes_TipoCliente', 'C') IS NOT NULL
+        ALTER TABLE dbo.Clientes DROP CONSTRAINT CK_Clientes_TipoCliente;
+
+    ALTER TABLE dbo.Clientes DROP COLUMN TipoCliente;
+END
+GO
+
+IF OBJECT_ID('dbo.FK_Clientes_TipoIdentificacion', 'F') IS NULL
+BEGIN
+    ALTER TABLE dbo.Clientes WITH CHECK
+        ADD CONSTRAINT FK_Clientes_TipoIdentificacion
+        FOREIGN KEY (TipoIdentificacionID) REFERENCES dbo.TiposIdentificaciones (TipoIdentificacionID);
+END
+GO
+
+IF EXISTS (SELECT 1 FROM dbo.Clientes WHERE TipoIdentificacionID IS NULL)
+BEGIN
+    -- REVISIÓN MANUAL: actualizar los clientes existentes con el tipo equivalente
+    -- antes de endurecer esta columna. No se hace aquí un mapeo automático porque
+    -- el negocio debe validar el dato real de cada fila.
+    PRINT 'Clientes con TipoIdentificacionID NULL: revisar antes de endurecer la columna.';
+END
+ELSE
+BEGIN
+    ALTER TABLE dbo.Clientes
+        ALTER COLUMN TipoIdentificacionID INT NOT NULL;
+END
 GO
 
 IF OBJECT_ID('dbo.Vehiculos', 'U') IS NULL
@@ -1038,7 +1099,7 @@ GO
 IF OBJECT_ID('dbo.Proveedores', 'U') IS NULL
     CREATE TABLE Proveedores (
         ProveedorID INT IDENTITY(1,1) NOT NULL,
-        TipoIdentificacion VARCHAR(15) NOT NULL,
+        TipoIdentificacionID INT NOT NULL,
         Identificacion VARCHAR(20) NOT NULL,
         RazonSocial VARCHAR(150) NOT NULL,
         Telefono VARCHAR(20) NULL,
@@ -1050,15 +1111,15 @@ IF OBJECT_ID('dbo.Proveedores', 'U') IS NULL
         CONSTRAINT PK_Proveedores 
             PRIMARY KEY CLUSTERED (ProveedorID),
     
+        CONSTRAINT FK_Proveedores_TipoIdentificacion
+            FOREIGN KEY (TipoIdentificacionID) REFERENCES TiposIdentificaciones(TipoIdentificacionID),
+    
         CONSTRAINT UQ_Proveedores_Identificacion 
             UNIQUE (Identificacion),
     
         CONSTRAINT UQ_Proveedores_RazonSocial
             UNIQUE (RazonSocial),
-
-        CONSTRAINT CH_Proveedores_TipoIdentificacion
-            CHECK (TipoIdentificacion IN ('Fisica', 'Juridica')),
-
+ 
         CONSTRAINT CH_Proveedores_Identificacion_Formato
             CHECK (LEN(TRIM(Identificacion)) >= 9
                     AND Identificacion NOT LIKE ' %'
@@ -1087,7 +1148,7 @@ IF OBJECT_ID('dbo.Proveedores', 'U') IS NULL
     
         CONSTRAINT CH_Proveedores_Telefono_Correo 
             CHECK (Telefono IS NOT NULL OR Correo IS NOT NULL),
-
+ 
         CONSTRAINT CH_Proveedores_Telefono_Formato
             CHECK (Telefono IS NULL
                     OR (LEN(TRIM(Telefono)) >= 8
