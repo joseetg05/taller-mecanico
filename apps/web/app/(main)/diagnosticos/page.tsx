@@ -952,6 +952,15 @@ const DiagnosticosPage = () => {
                                     {!cargandoHistorial && historial.length > 0 && (
                                         <Timeline
                                             value={historial}
+                                            /*
+                                             * `Timeline` reserva la mitad del ancho para el contenido
+                                             * «opuesto» aunque no se use, así que el historial salía
+                                             * empujado a la derecha con media columna en blanco. La
+                                             * clase anula ese hueco (ver `styles/layout/_content.scss`);
+                                             * `opposite` vacío no alcanza, el hueco lo hace el `flex`.
+                                             */
+                                            align="left"
+                                            className="historial-de-estados"
                                             content={(evento: EventoDeDiagnostico) => (
                                                 <div className="mb-3">
                                                     <span className="block font-medium">{evento.accion}</span>
