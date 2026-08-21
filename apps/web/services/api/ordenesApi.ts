@@ -1,4 +1,4 @@
-import { FiltrosDeOrdenes, MecanicoAsignable, OrdenDeTrabajo, CatalogoDeLineasDeOrden } from '@/types';
+import { FiltrosDeOrdenes, MecanicoAsignable, OrdenDeTrabajo, CatalogoDeLineasDeOrden, CambioDeEstadoDeOrden, EstadoDeOrden } from '@/types';
 import { OrdenesService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -55,5 +55,12 @@ export const ordenesApi: OrdenesService = {
      * #70. Sin cuerpo: la autorización del criterio 2 la resuelve el servidor con los permisos de la
      * sesión, y qué líneas faltan lo deriva el procedimiento de los movimientos ya registrados.
      */
-    consumirRepuestos: (id) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/consumos`, { method: 'POST' })
+    consumirRepuestos: (id) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/consumos`, { method: 'POST' }),
+
+    /* #71. `catalogos/estados` y no `estados`: una ruta de un segmento competiría con `/ordenes/:id`. */
+    listarEstados: () => pedir<EstadoDeOrden[]>('/ordenes/catalogos/estados'),
+    listarHistorial: (id) => pedir<CambioDeEstadoDeOrden[]>(`/ordenes/${id}/historial`),
+
+    /* `PATCH`: es la edición de un campo con reglas. Aprobar y entregar son `POST` de acción. */
+    cambiarEstado: (id, datos) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/estado`, { method: 'PATCH', body: JSON.stringify(datos) })
 };

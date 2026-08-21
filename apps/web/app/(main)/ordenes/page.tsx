@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
@@ -19,22 +19,37 @@ import { MultiSelect } from 'primereact/multiselect';
 import { Tag } from 'primereact/tag';
 import { Timeline } from 'primereact/timeline';
 import { Toast } from 'primereact/toast';
-import { CatalogoDeLineasDeOrden, Cotizacion, OpcionDeProductoDeOrden, OpcionDeServicioDeOrden, OrdenDeTrabajo, RepuestoDeOrden, ServicioDeOrden, MecanicoAsignable, MecanicoDeOrden } from '@/types';
+import {
+    CatalogoDeLineasDeOrden,
+    Cotizacion,
+    OpcionDeProductoDeOrden,
+    OpcionDeServicioDeOrden,
+    OrdenDeTrabajo,
+    RepuestoDeOrden,
+    ServicioDeOrden,
+    MecanicoAsignable,
+    MecanicoDeOrden,
+    CambioDeEstadoDeOrden,
+    EstadoDeOrden
+} from '@/types';
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_BAJO_MINIMO,
     AVISO_COSTO_HORA_MANUAL,
     AVISO_COTIZACION_OBLIGATORIA,
+    AVISO_ESTADOS_CON_ACCION_PROPIA,
     AVISO_NO_DESCUENTA_INVENTARIO,
     AVISO_SIN_DESCUENTO_POR_LINEA,
     AVISO_UNA_ACTIVIDAD_POR_MECANICO,
     CONFIRMAR_APROBACION,
+    CONFIRMAR_CAMBIO_DE_ESTADO,
     CONFIRMAR_CONSUMO,
     CONFIRMAR_QUITAR_LINEA,
     CONFIRMAR_RETIRO,
     CONFIRMAR_RETIRO_CON_ACTIVIDAD,
     costoDeManoObra,
+    destinosDesde,
     DETALLE_APROBACION,
     DETALLE_AUTORIZACION_INVENTARIO,
     DETALLE_AUTORIZACION_REQUERIDA,
@@ -45,10 +60,16 @@ import {
     ESTADOS_DE_ACTIVIDAD,
     ESTADOS_DE_ORDEN,
     ETIQUETA_CONSUMIDO,
+    LARGO_OBSERVACION_ESTADO,
     lineaDeServicioParaOrden,
     MENSAJE_ACTIVIDAD_FALLIDA,
     MENSAJE_ACTIVIDAD_REGISTRADA,
     MENSAJE_ACTUALIZACION_FALLIDA,
+    MENSAJE_CAMBIO_ESTADO_FALLIDO,
+    MENSAJE_ESTADO_CAMBIADO,
+    MENSAJE_HISTORIAL_FALLIDO,
+    MENSAJE_OBSERVACION_REQUERIDA,
+    SIN_CAMBIOS_DE_ESTADO,
     MENSAJE_ALTA_EXITOSA,
     MENSAJE_ALTA_FALLIDA,
     MENSAJE_APROBACION_FALLIDA,
@@ -169,6 +190,20 @@ const OrdenesPage = () => {
     const [registrandoActividad, setRegistrandoActividad] = useState(false);
 
     const [consumiendo, setConsumiendo] = useState(false);
+
+    /*
+     * #71: el catálogo de estados **del servidor**. La constante del front traía ids 1..6 mientras la
+     * base los tiene en 1002 en adelante, así que el filtro consultaba un estado inexistente y la
+     * grilla salía vacía sin ningún error (§11.5 de la guía).
+     */
+    const [estados, setEstados] = useState<EstadoDeOrden[]>([]);
+    const [historial, setHistorial] = useState<CambioDeEstadoDeOrden[]>([]);
+    const [cargandoHistorial, setCargandoHistorial] = useState(false);
+    const [cambioVisible, setCambioVisible] = useState(false);
+    const [estadoDestino, setEstadoDestino] = useState<number | null>(null);
+    const [observacionEstado, setObservacionEstado] = useState('');
+    const [erroresEstado, setErroresEstado] = useState<{ estadoDestino?: string; observaciones?: string }>({});
+    const [cambiandoEstado, setCambiandoEstado] = useState(false);
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('ordenes');
@@ -364,6 +399,32 @@ const OrdenesPage = () => {
         };
     }, [detalleDe, soloLectura]);
 
+    /** El catálogo de estados, una sola vez: es un catálogo, no cambia mientras la pantalla vive. */
+    useEffect(() => {
+        let vivo = true;
+
+        const traer = async () => {
+            try {
+                const lista = await ordenesService.listarEstados();
+
+                if (vivo) {
+                    setEstados(lista);
+                }
+            } catch {
+                /* Sin catálogo el filtro y el diálogo quedan vacíos, pero la lista sigue sirviendo. */
+                if (vivo) {
+                    setEstados([]);
+                }
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, []);
+
     /**
      * El desplegable del criterio 1 del #67. Se pide **con la orden abierta** para que `asignado`
      * venga resuelto por el servidor y la pantalla no ofrezca duplicar una asignación que ya existe.
@@ -375,6 +436,37 @@ const OrdenesPage = () => {
     useEffect(() => {
         if (!detalleDe || soloLectura) {
             setAsignables([]);
+            return;
+        }
+
+        let vivo = true;
+
+        const traer = async () => {
+            try {
+                const lista = await ordenesService.listarMecanicosAsignables(detalleDe.id);
+
+                if (vivo) {
+                    setAsignables(lista);
+                }
+            } catch {
+                /* El desplegable es de apoyo: si falla, el detalle sigue sirviendo para leer. */
+                if (vivo) {
+                    setAsignables([]);
+                }
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, [detalleDe, soloLectura]);
+
+    /** Criterio 4 del #71: el historial se pide al abrir el detalle. */
+    useEffect(() => {
+        if (!detalleDe) {
+            setHistorial([]);
             return;
         }
 
@@ -699,6 +791,167 @@ const OrdenesPage = () => {
         });
     };
 
+    /** Criterio 4 del #71: el historial se pide al abrir el detalle. */
+    useEffect(() => {
+        if (!detalleDe) {
+            setHistorial([]);
+            return;
+        }
+
+        let vivo = true;
+        setCargandoHistorial(true);
+
+        const traer = async () => {
+            try {
+                const lista = await ordenesService.listarHistorial(detalleDe.id);
+
+                if (vivo) {
+                    setHistorial(lista);
+                }
+            } catch {
+                if (vivo) {
+                    setHistorial([]);
+                    toast.current?.show({ severity: 'warn', summary: MENSAJE_HISTORIAL_FALLIDO, life: 5000 });
+                }
+            } finally {
+                if (vivo) {
+                    setCargandoHistorial(false);
+                }
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, [detalleDe]);
+
+    /**
+     * Los destinos que la pantalla ofrece: **la tabla del front espejada con los ids del servidor**.
+     *
+     * `destinosDesde` decide por nombre —que es lo que la máquina del procedimiento usa— y acá se
+     * resuelve el id, para no volver a mandar un id inventado por el front.
+     */
+    const destinosPosibles = useMemo(() => {
+        const nombres = destinosDesde(detalleDe?.estado ?? null);
+
+        return estados.filter((estado) => nombres.some((nombre) => nombre.toLowerCase() === estado.nombre.toLowerCase()));
+    }, [detalleDe, estados]);
+
+    const cerrarCambio = () => {
+        setCambioVisible(false);
+        setEstadoDestino(null);
+        setObservacionEstado('');
+        setErroresEstado({});
+    };
+
+    /** Criterios 1, 2 y 5 del #71. */
+    const guardarCambioDeEstado = () => {
+        if (!detalleDe) {
+            return;
+        }
+
+        const nuevos: typeof erroresEstado = {};
+
+        if (!estadoDestino) {
+            nuevos.estadoDestino = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        /* Criterio 2: obligatoria por criterio, no por columna. */
+        if (!observacionEstado.trim()) {
+            nuevos.observaciones = MENSAJE_OBSERVACION_REQUERIDA;
+        }
+
+        setErroresEstado(nuevos);
+
+        if (Object.keys(nuevos).length > 0 || !estadoDestino) {
+            return;
+        }
+
+        confirmDialog({
+            message: CONFIRMAR_CAMBIO_DE_ESTADO,
+            header: 'Cambiar estado',
+            icon: 'pi pi-question-circle',
+            acceptLabel: 'Cambiar',
+            rejectLabel: 'Cancelar',
+            /* §11.1: `confirmDialog` no tiene tope de ancho propio. */
+            style: { maxWidth: '32rem' },
+            accept: async () => {
+                setCambiandoEstado(true);
+
+                try {
+                    const actualizada = await ordenesService.cambiarEstado(detalleDe.id, {
+                        estadoOrdenId: estadoDestino,
+                        observaciones: observacionEstado.trim()
+                    });
+
+                    setOrdenes((previas) => previas.map((item) => (item.id === actualizada.id ? actualizada : item)));
+                    setDetalleDe(actualizada);
+                    setHistorial(await ordenesService.listarHistorial(actualizada.id));
+
+                    toast.current?.show({ severity: 'success', summary: MENSAJE_ESTADO_CAMBIADO, detail: actualizada.estado ?? '', life: 4000 });
+                    cerrarCambio();
+                } catch (excepcion) {
+                    /*
+                     * Criterio 5: **el estado original se mantiene**. No hay nada que revertir en la
+                     * pantalla porque el estado local sólo se toca con la respuesta correcta.
+                     *
+                     * El 409 de una transición no permitida —o de un destino con acción propia— llega
+                     * con su literal y se muestra tal cual.
+                     */
+                    toast.current?.show({ severity: 'error', summary: MENSAJE_CAMBIO_ESTADO_FALLIDO, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+                } finally {
+                    setCambiandoEstado(false);
+                }
+            }
+        });
+    };
+
+    /** Criterios 1, 2 y 5 del #71: el cambio de estado, con su observación obligatoria. */
+    const aplicarCambioDeEstado = () => {
+        confirmDialog({
+            message: CONFIRMAR_CAMBIO_DE_ESTADO,
+            header: 'Cambiar estado de la orden',
+            icon: 'pi pi-question-circle',
+            acceptLabel: 'Cambiar',
+            rejectLabel: 'Cancelar',
+            style: { maxWidth: '32rem' },
+            accept: async () => {
+                if (!detalleDe || !estadoDestino) {
+                    return;
+                }
+
+                setCambiandoEstado(true);
+
+                try {
+                    const actualizada = await ordenesService.cambiarEstado(detalleDe.id, {
+                        estadoOrdenId: estadoDestino,
+                        observaciones: observacionEstado.trim()
+                    });
+
+                    setOrdenes((previas) => previas.map((item) => (item.id === actualizada.id ? actualizada : item)));
+                    setDetalleDe(actualizada);
+                    setHistorial(await ordenesService.listarHistorial(actualizada.id));
+
+                    toast.current?.show({ severity: 'success', summary: MENSAJE_ESTADO_CAMBIADO, detail: actualizada.estado ?? '', life: 4000 });
+                    cerrarCambio();
+                } catch (excepcion) {
+                    /*
+                     * Criterio 5: **el estado original se mantiene**. No hay nada que revertir en la
+                     * pantalla porque el estado local sólo se toca con la respuesta correcta.
+                     *
+                     * El 409 de una transición no permitida —o de un destino con acción propia— llega
+                     * con su literal y se muestra tal cual.
+                     */
+                    toast.current?.show({ severity: 'error', summary: MENSAJE_CAMBIO_ESTADO_FALLIDO, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+                } finally {
+                    setCambiandoEstado(false);
+                }
+            }
+        });
+    };
+
     /**
      * Abre el diálogo de actividad **con lo que la asignación ya tiene** (#69).
      *
@@ -787,11 +1040,12 @@ const OrdenesPage = () => {
                         <i className="pi pi-search" />
                         <InputText value={filtro} onChange={(evento) => setFiltro(evento.target.value)} placeholder="Buscar" />
                     </span>
+                    {/* §11.5: los ids del filtro **vienen del servidor**, no de una constante del front. */}
                     <Dropdown
                         value={estadoFiltrado}
-                        options={ESTADOS_DE_ORDEN}
+                        options={estados}
                         optionLabel="nombre"
-                        optionValue="id"
+                        optionValue="estadoOrdenId"
                         onChange={(evento) => setEstadoFiltrado(evento.value ?? null)}
                         placeholder="Todos los estados"
                         showClear
@@ -1008,6 +1262,15 @@ const OrdenesPage = () => {
                             <Tag value={detalleDe.prioridad} severity={severidadDePrioridad(detalleDe.prioridad)} />
                             {puedeAprobar && sePuedeAprobar(detalleDe.estado) && (
                                 <Button label="Aprobar" icon="pi pi-check" size="small" loading={aprobando} onClick={() => confirmarAprobacion(detalleDe)} className="ml-auto" />
+                            )}
+
+                            {/*
+                              * #71: el botón sólo cuando hay a dónde ir. En un estado terminal no se
+                              * muestra —`Entregada` y `Cancelada` no admiten más cambios— en vez de
+                              * abrir un diálogo con el desplegable vacío.
+                              */}
+                            {!soloLectura && destinosPosibles.length > 0 && (
+                                <Button label="Cambiar estado" icon="pi pi-sync" size="small" outlined className="ml-auto" onClick={() => setCambioVisible(true)} />
                             )}
                         </div>
                         <div className="grid">
@@ -1337,16 +1600,28 @@ const OrdenesPage = () => {
 
                         <Divider />
 
-                        {/* Criterio 4: el historial, que acá **sí** tiene tabla propia. */}
+                        {/*
+                          * Criterio 4 del #71: el historial con **estado anterior y nuevo**. El anterior
+                          * lo deriva la API con `LAG` —la tabla guarda uno solo por fila—, así que la
+                          * pantalla sólo lo muestra.
+                          *
+                          * §11.1: `Timeline` **reserva la mitad del ancho** para el contenido «opuesto»
+                          * aunque no se use, y por eso el detalle de cada evento va en una sola columna.
+                          */}
                         <h6 className="m-0">Historial de estados</h6>
-                        {detalleDe.historial.length === 0 ? (
-                            <span className="text-500">{SIN_HISTORIAL}</span>
+                        {cargandoHistorial ? (
+                            <span className="text-500">Cargando…</span>
+                        ) : historial.length === 0 ? (
+                            <span className="text-500">{SIN_CAMBIOS_DE_ESTADO}</span>
                         ) : (
                             <Timeline
-                                value={detalleDe.historial}
-                                content={(evento) => (
+                                value={historial}
+                                content={(evento: CambioDeEstadoDeOrden) => (
                                     <div className="flex flex-column">
-                                        <span className="font-medium">{evento.estado}</span>
+                                        <span className="font-medium">
+                                            {/* La primera fila no tiene anterior: el `Registrada` del #65 no viene de ningún estado. */}
+                                            {evento.estadoAnterior ? `${evento.estadoAnterior} → ${evento.estado}` : evento.estado}
+                                        </span>
                                         <small className="text-500">
                                             {enFechaHora(evento.fechaHora)}
                                             {evento.usuarioNombre ? ` · ${evento.usuarioNombre}` : ''}
@@ -1448,6 +1723,63 @@ const OrdenesPage = () => {
                             className="w-full"
                             autoResize
                         />
+                    </div>
+                </div>
+            </Dialog>
+
+            {/* --- Cambio de estado (#71, criterios 1, 2 y 5) --- */}
+            <Dialog
+                header="Cambiar estado de la orden"
+                visible={cambioVisible}
+                style={{ width: '32rem' }}
+                breakpoints={{ '960px': '95vw' }}
+                modal
+                onHide={cerrarCambio}
+                footer={
+                    <div className="flex justify-content-end gap-2">
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={cerrarCambio} disabled={cambiandoEstado} />
+                        <Button label="Continuar" icon="pi pi-check" onClick={guardarCambioDeEstado} loading={cambiandoEstado} />
+                    </div>
+                }
+            >
+                <div className="formgrid grid">
+                    <div className="col-12">
+                        {/* §2.e: se dice **por qué** faltan dos estados en el desplegable. */}
+                        <Message severity="info" className="w-full" text={AVISO_ESTADOS_CON_ACCION_PROPIA} />
+                    </div>
+
+                    <div className="field col-12">
+                        <label htmlFor="destino">Nuevo estado *</label>
+                        {/*
+                          * Sólo los destinos alcanzables desde el estado actual, con **el id del
+                          * servidor**. Ofrecer los diez daría un 409 por cada transición imposible.
+                          */}
+                        <Dropdown
+                            inputId="destino"
+                            value={estadoDestino}
+                            options={destinosPosibles}
+                            optionLabel="nombre"
+                            optionValue="estadoOrdenId"
+                            onChange={(evento) => setEstadoDestino(evento.value ?? null)}
+                            placeholder="Seleccione el estado"
+                            className="w-full"
+                        />
+                        {erroresEstado.estadoDestino && <small className="p-error block mt-1">{erroresEstado.estadoDestino}</small>}
+                    </div>
+
+                    <div className="field col-12">
+                        <label htmlFor="obsEstado">Observación *</label>
+                        {/* `maxLength` = el largo real de la columna. Un DTO más ancho daría un 500. */}
+                        <InputTextarea
+                            id="obsEstado"
+                            value={observacionEstado}
+                            onChange={(evento) => setObservacionEstado(evento.target.value)}
+                            rows={3}
+                            maxLength={LARGO_OBSERVACION_ESTADO}
+                            className="w-full"
+                            autoResize
+                        />
+                        {erroresEstado.observaciones && <small className="p-error block mt-1">{erroresEstado.observaciones}</small>}
                     </div>
                 </div>
             </Dialog>

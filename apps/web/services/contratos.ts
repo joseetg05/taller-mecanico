@@ -1,4 +1,65 @@
-import { ConversionEnOrden, FiltrosDeOrdenes, MecanicoAsignable, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo, CatalogoDeLineasDeOrden, LineaDeRepuestoNueva, LineaDeServicioNueva, ActividadDeOrden } from '@/types';
+import {
+    ConversionEnOrden,
+    FiltrosDeOrdenes,
+    MecanicoAsignable,
+    OrdenDeTrabajo,
+    OrdenDeTrabajoNueva,
+    ResolucionDeCotizacion,
+    CambiosDeCotizacion,
+    Cotizacion,
+    CotizacionNueva,
+    FiltrosDeCotizaciones,
+    PrecargaDeCotizacion,
+    CambiosDeDiagnostico,
+    EventoDeDiagnostico,
+    Diagnostico,
+    DiagnosticoNuevo,
+    FiltrosDeDiagnosticos,
+    FotoDeRecepcion,
+    FiltrosDeRecepciones,
+    Recepcion,
+    RecepcionNueva,
+    UltimoKilometraje,
+    DisponibilidadDelMecanico,
+    CambiosDeCita,
+    CambioDeEstadoDeCita,
+    CatalogosDeCitas,
+    Cita,
+    CitaNueva,
+    FiltrosDeCitas,
+    CambiosDeElemento,
+    ClaveDeCatalogo,
+    DefinicionDeCatalogo,
+    ElementoDeCatalogo,
+    ElementoNuevo,
+    CatalogosDeVehiculos,
+    Cliente,
+    HistorialDelVehiculo,
+    ClienteNuevo,
+    CompraDelCliente,
+    Vehiculo,
+    VehiculoNuevo,
+    ConsultaPermisos,
+    FacturaDelCliente,
+    FacturacionDelCliente,
+    ReparacionDelCliente,
+    VehiculoDelCliente,
+    Empleado,
+    PaginaDePermisos,
+    Permiso,
+    PermisoNuevo,
+    Rol,
+    RolNuevo,
+    Usuario,
+    UsuarioNuevo,
+    CatalogoDeLineasDeOrden,
+    LineaDeRepuestoNueva,
+    LineaDeServicioNueva,
+    ActividadDeOrden,
+    CambioDeEstadoDeOrden,
+    CambioDeEstadoDeOrdenNuevo,
+    EstadoDeOrden
+} from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -539,4 +600,20 @@ export interface OrdenesService {
      * veces.**
      */
     consumirRepuestos(id: number): Promise<OrdenDeTrabajo>;
+
+    /**
+     * El catálogo de estados (#71). **Del servidor**, no de una constante del front: los ids arrancan
+     * en 1002 y una lista numerada 1..10 consultaría estados que no existen (§11.5 de la guía).
+     */
+    listarEstados(): Promise<EstadoDeOrden[]>;
+
+    /** El historial con **estado anterior y nuevo** (#71, criterio 4). */
+    listarHistorial(id: number): Promise<CambioDeEstadoDeOrden[]>;
+
+    /**
+     * Cambio de estado (#71). La observación es **obligatoria**.
+     *
+     * `'Aprobada'` y `'Entregada'` **se rechazan**: tienen su propia acción (#66 y #76).
+     */
+    cambiarEstado(id: number, datos: CambioDeEstadoDeOrdenNuevo): Promise<OrdenDeTrabajo>;
 }
