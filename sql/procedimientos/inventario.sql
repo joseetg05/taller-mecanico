@@ -500,6 +500,18 @@ CREATE PROCEDURE dbo.sp_MovimientosInventario_Insertar
      * manda el suyo, el consumo del #70 el suyo y el traslado del #89 el del criterio 3 de ese tiquete.
      */
     @MensajeNegativo     VARCHAR(200) = NULL,
+    /**
+     * §2.c del #89 — **el único caso en que el signo no lo pone el tipo.**
+     *
+     * El traslado usa **un solo tipo** para sus **dos** filas —una salida del origen y una entrada al
+     * destino—, así que `fn_SignoMovimientoInventario` no puede resolverlo: devuelve `0` a propósito. El
+     * traslado manda `-1` para la salida y `+1` para la entrada.
+     *
+     * **Sólo `sp_MovimientosInventario_Trasladar` lo usa.** Cualquier otro llamador tiene que dejarlo en
+     * `NULL`: con el signo forzado desde la API, una compra podría restar, que es exactamente lo que la
+     * regla del signo-por-tipo evita.
+     */
+    @SignoForzado        SMALLINT     = NULL,
     /** Para que el llamador sepa qué escribió sin volver a leer. */
     @MovInventarioID     INT          = NULL OUTPUT,
     @ExistenciaAnterior  DECIMAL(9,2) = NULL OUTPUT,
@@ -533,12 +545,13 @@ BEGIN
         THROW 51514, 'El tipo de movimiento indicado no existe o está inactivo.', 1;
     END
 
-    DECLARE @Signo SMALLINT = dbo.fn_SignoMovimientoInventario(@TipoMovInventarioID);
+    DECLARE @Signo SMALLINT = ISNULL(@SignoForzado, dbo.fn_SignoMovimientoInventario(@TipoMovInventarioID));
 
     /*
      * §2.d del #87: el traslado toca **dos** bodegas y por lo tanto son **dos** movimientos. Acá se
      * rechaza en vez de registrar medio traslado, igual que el #71 rechaza `'Entregada'` en su endpoint
-     * genérico. El #89 es el que lo hace bien.
+     * genérico. El #89 es el que lo hace bien, y **es el único que llega con `@SignoForzado`**: por eso
+     * el rechazo mira el signo resuelto y no el tipo.
      */
     IF @Signo = 0
     BEGIN
@@ -1028,4 +1041,225 @@ FROM dbo.Roles r
 CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Nombre = 'inventario/ajustar') AS nuevo
 WHERE r.Nombre IN ('Administrador', 'Supervisor')
   AND NOT EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr WHERE pr.RolID = r.RolID AND pr.PermisoID = nuevo.PermisoID);
+GO
+
+/* ============================================================
+   Traslados entre bodegas — #89
+   ============================================================
+
+   Un traslado son **cuatro escrituras**: resta en la existencia del
+   origen, suma en la del destino y **dos filas** en
+   `MovimientosInventario`. Las cuatro o ninguna.
+
+   ------------------------------------------------------------
+   DOS FILAS, UN TIPO, Y CÓMO SE RECONOCE EL PAR
+   ------------------------------------------------------------
+
+   Los nueve tipos del #87 incluyen **uno**: «traslado entre
+   bodegas». Pero el traslado necesita dos filas —salida y entrada—
+   y las dos con el mismo tipo, así que **no hay forma de saber por
+   el tipo cuál es cuál**.
+
+   Se resuelve con dos cosas:
+
+     - **`DocumentoReferencia` liga el par**: el mismo
+       `TRA-<año>-<4 dígitos>` en las dos filas. Sin eso la lista de
+       movimientos muestra dos filas idénticas salvo la bodega y
+       nadie puede reconstruir el traslado;
+     - **`Observaciones` dice a dónde y desde dónde**, que es lo que
+       hace legible la pantalla del #87.
+
+   La alternativa —dos tipos, «traslado salida» y «traslado
+   entrada»— es más limpia pero **contradice la enumeración del
+   criterio 2 del #87**, que lista nueve. Se eligió un tipo y el
+   documento de referencia.
+
+   ------------------------------------------------------------
+   ACÁ NO HAY AUTORIZACIÓN QUE SALTE LA VALIDACIÓN
+   ------------------------------------------------------------
+
+   El #87 y el #88 permiten la existencia negativa con permiso. **Un
+   traslado, no**: si el material no estaba en el origen, no se
+   movió. No es una decisión de negocio, es aritmética.
+
+   Por eso `_Insertar` se llama **siempre con `@PermiteNegativo = 0`**
+   y este procedimiento **no tiene** ese parámetro. Está escrito acá
+   para que nadie lo «unifique» con los otros dos después.
+
+   ------------------------------------------------------------
+   EL ORDEN DE LOS CANDADOS EVITA UN DEADLOCK REAL
+   ------------------------------------------------------------
+
+   Si los candados se tomaran en orden origen→destino, dos traslados
+   cruzados simultáneos —A→B y B→A— bloquearían cada uno la fila que
+   el otro necesita: *deadlock*. Tomándolos **siempre por `BodegaID`
+   ascendente**, uno espera al otro y los dos terminan.
+
+   Es una línea de código y es la clase de error que sólo aparece en
+   producción.
+
+   Y una decisión que ya estaba tomada y este tiquete respeta
+   (§2.d del #86): **`Productos.BodegaID` no se toca.** Es la bodega
+   por omisión del producto, no dónde está; cambiarla dejaría un
+   producto que existe en dos bodegas diciendo que está en una.
+   ============================================================ */
+
+IF OBJECT_ID('dbo.sp_MovimientosInventario_Trasladar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_MovimientosInventario_Trasladar;
+GO
+
+CREATE PROCEDURE dbo.sp_MovimientosInventario_Trasladar
+    @ProductoID      INT,
+    @BodegaOrigenID  INT,
+    @BodegaDestinoID INT,
+    @Cantidad        DECIMAL(9, 2),
+    @UsuarioID       INT,
+    @Observaciones   VARCHAR(300) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Observaciones = NULLIF(LTRIM(RTRIM(ISNULL(@Observaciones, ''))), '');
+
+    /* Criterio 2, con el literal exacto. Es una comparación de dos enteros: no hay excusa para el front. */
+    IF @BodegaOrigenID = @BodegaDestinoID
+    BEGIN
+        THROW 51531, 'La bodega de origen y destino no pueden ser la misma.', 1;
+    END
+
+    IF ISNULL(@Cantidad, 0) <= 0
+    BEGIN
+        THROW 51532, 'La cantidad del traslado debe ser mayor que cero.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID AND Estado = 1)
+    BEGIN
+        THROW 51533, 'El producto seleccionado no existe o está inactivo.', 1;
+    END
+
+    /* Las dos bodegas activas: trasladar a una bodega dada de baja es mover material a la nada. */
+    IF NOT EXISTS (SELECT 1 FROM dbo.Bodegas WHERE BodegaID = @BodegaOrigenID AND Estado = 1)
+       OR NOT EXISTS (SELECT 1 FROM dbo.Bodegas WHERE BodegaID = @BodegaDestinoID AND Estado = 1)
+    BEGIN
+        THROW 51534, 'La bodega indicada no existe o está inactiva.', 1;
+    END
+
+    DECLARE @TipoID INT =
+        (SELECT TOP 1 TipoMovInventarioID FROM dbo.TiposMovimientosInventario
+         WHERE LOWER(Nombre) = 'traslado entre bodegas' AND Estado = 1
+         ORDER BY TipoMovInventarioID);
+
+    IF @TipoID IS NULL
+    BEGIN
+        THROW 51535, 'Falta el tipo de movimiento ''Traslado entre bodegas'' en el catálogo. Aplique sql/procedimientos/inventario.sql.', 1;
+    END
+
+    DECLARE @NombreOrigen  VARCHAR(100) = (SELECT Nombre FROM dbo.Bodegas WHERE BodegaID = @BodegaOrigenID);
+    DECLARE @NombreDestino VARCHAR(100) = (SELECT Nombre FROM dbo.Bodegas WHERE BodegaID = @BodegaDestinoID);
+
+    BEGIN TRANSACTION;
+
+    /*
+     * §2.a — **los candados en orden fijo, por `BodegaID` ascendente**, y no en orden origen→destino.
+     * Dos traslados cruzados simultáneos (A→B y B→A) se bloquearían mutuamente; con el orden fijo, uno
+     * espera al otro.
+     *
+     * Se toman **antes** de comprobar la existencia: comprobar primero y bloquear después deja pasar dos
+     * traslados simultáneos que juntos vacían más de lo que hay.
+     */
+    DECLARE @Primera INT = CASE WHEN @BodegaOrigenID < @BodegaDestinoID THEN @BodegaOrigenID ELSE @BodegaDestinoID END;
+    DECLARE @Segunda INT = CASE WHEN @BodegaOrigenID < @BodegaDestinoID THEN @BodegaDestinoID ELSE @BodegaOrigenID END;
+
+    DECLARE @Descartar DECIMAL(9, 2);
+
+    SELECT @Descartar = ex.ExistenciaActual
+    FROM dbo.ExistenciasProductos ex WITH (UPDLOCK, HOLDLOCK)
+    WHERE ex.ProductoID = @ProductoID AND ex.BodegaID = @Primera;
+
+    SELECT @Descartar = ex.ExistenciaActual
+    FROM dbo.ExistenciasProductos ex WITH (UPDLOCK, HOLDLOCK)
+    WHERE ex.ProductoID = @ProductoID AND ex.BodegaID = @Segunda;
+
+    /*
+     * Criterio 3, con el literal exacto. **Por bodega, no total** (§2.b): el producto puede tener 50
+     * unidades y sólo 2 en la bodega de la que se quiere sacar.
+     *
+     * `ISNULL(..., 0)` porque la fila del origen también puede no existir — y entonces no hay nada que
+     * trasladar.
+     */
+    DECLARE @EnOrigen DECIMAL(9, 2) =
+        ISNULL((SELECT ex.ExistenciaActual FROM dbo.ExistenciasProductos ex
+                WHERE ex.ProductoID = @ProductoID AND ex.BodegaID = @BodegaOrigenID), 0);
+
+    IF @EnOrigen < @Cantidad
+    BEGIN
+        ROLLBACK TRANSACTION;
+        THROW 51536, 'La bodega de origen no tiene existencia suficiente.', 1;
+    END
+
+    /*
+     * El consecutivo que **liga las dos filas** (§2.c), con el patrón de los cinco consecutivos del
+     * proyecto: `UPDLOCK, HOLDLOCK` y contador por año sobre el propio documento.
+     */
+    DECLARE @Anio CHAR(4) = CAST(YEAR(SYSUTCDATETIME()) AS CHAR(4));
+    DECLARE @Prefijo VARCHAR(12) = CONCAT('TRA-', @Anio, '-');
+
+    DECLARE @Siguiente INT =
+        ISNULL((SELECT MAX(CAST(RIGHT(DocumentoReferencia, 4) AS INT))
+                FROM dbo.MovimientosInventario WITH (UPDLOCK, HOLDLOCK)
+                WHERE DocumentoReferencia LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
+
+    DECLARE @Documento VARCHAR(50) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
+
+    /*
+     * Las dos filas, **delegando en `_Insertar`** (§2.a): el `MERGE`, la existencia anterior y posterior
+     * y el candado por par (producto, bodega) ya están resueltos allá. Copiarlos acá sería la cuarta
+     * versión del mismo código.
+     *
+     * `@SignoForzado` es el único caso del proyecto en que el signo no lo pone el tipo: el traslado usa
+     * un tipo para las dos direcciones (§2.c).
+     *
+     * **`@PermiteNegativo = 0` siempre**: acá no hay autorización que salte la validación.
+     */
+    EXEC dbo.sp_MovimientosInventario_Insertar
+            @ProductoID          = @ProductoID,
+            @BodegaID            = @BodegaOrigenID,
+            @TipoMovInventarioID = @TipoID,
+            @Cantidad            = @Cantidad,
+            @UsuarioID           = @UsuarioID,
+            @DocumentoReferencia = @Documento,
+            @Observaciones       = @Observaciones,
+            @PermiteNegativo     = 0,
+            @SignoForzado        = -1;
+
+    EXEC dbo.sp_MovimientosInventario_Insertar
+            @ProductoID          = @ProductoID,
+            @BodegaID            = @BodegaDestinoID,
+            @TipoMovInventarioID = @TipoID,
+            @Cantidad            = @Cantidad,
+            @UsuarioID           = @UsuarioID,
+            @DocumentoReferencia = @Documento,
+            @Observaciones       = @Observaciones,
+            @PermiteNegativo     = 0,
+            @SignoForzado        = 1;
+
+    /*
+     * Las observaciones de cada fila dicen la dirección: es lo único que hace legible el par en la lista
+     * del #87, porque el tipo es el mismo en las dos. Se escriben acá y no en el `_Insertar` para no
+     * ensuciar la vía general con un concepto que sólo existe en el traslado.
+     */
+    UPDATE dbo.MovimientosInventario
+    SET Observaciones = LEFT(CONCAT('Traslado a ', @NombreDestino, CASE WHEN @Observaciones IS NULL THEN '' ELSE CONCAT('. ', @Observaciones) END), 300)
+    WHERE DocumentoReferencia = @Documento AND BodegaID = @BodegaOrigenID;
+
+    UPDATE dbo.MovimientosInventario
+    SET Observaciones = LEFT(CONCAT('Traslado desde ', @NombreOrigen, CASE WHEN @Observaciones IS NULL THEN '' ELSE CONCAT('. ', @Observaciones) END), 300)
+    WHERE DocumentoReferencia = @Documento AND BodegaID = @BodegaDestinoID;
+
+    COMMIT TRANSACTION;
+
+    /* Las dos filas del par, para que el llamador pueda mostrar el traslado completo. */
+    EXEC dbo.sp_MovimientosInventario_Listar @MovInventarioID = NULL, @ProductoID = @ProductoID;
+END;
 GO

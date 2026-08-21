@@ -1,8 +1,8 @@
-import { AjusteDeInventario, BajaPorDanio, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
+import { AjusteDeInventario, BajaPorDanio, TrasladoEntreBodegas, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
 import { ErrorDeNegocio, MovimientosService } from '../contratos';
 import { demora } from './almacen';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
-import { MENSAJE_AJUSTE_CERO, MENSAJE_AJUSTE_SUPERA_EXISTENCIA, MENSAJE_CANTIDAD_INVALIDA, MENSAJE_EXISTENCIA_NEGATIVA, MENSAJE_MOTIVO_REQUERIDO, MENSAJE_USE_TRASLADO } from '../../data/inventario';
+import { MENSAJE_MISMA_BODEGA, MENSAJE_ORIGEN_SIN_EXISTENCIA, PREFIJO_TRASLADO, MENSAJE_AJUSTE_CERO, MENSAJE_AJUSTE_SUPERA_EXISTENCIA, MENSAJE_CANTIDAD_INVALIDA, MENSAJE_EXISTENCIA_NEGATIVA, MENSAJE_MOTIVO_REQUERIDO, MENSAJE_USE_TRASLADO } from '../../data/inventario';
 
 /**
  * Movimientos en memoria (#87).
@@ -212,5 +212,75 @@ export const movimientosLocal: MovimientosService = {
             cantidad: datos.cantidad,
             observaciones: datos.motivo.trim()
         });
+    },
+
+    /**
+     * Criterios 1 a 5 del #89. **Las mismas reglas que `sp_MovimientosInventario_Trasladar`**: origen
+     * distinto de destino, cantidad `> 0`, existencia suficiente **en el origen** y **sin autorización
+     * que lo salte**.
+     *
+     * **Más pobre que la API y anotado**: el mock tiene **una sola bodega** y una existencia por producto,
+     * así que el traslado no puede mover nada de verdad —no hay a dónde—. Se valida y se registran las dos
+     * filas ligadas por su documento, que es lo que la pantalla necesita para no mentir; el efecto sobre
+     * las existencias sólo se ve contra la base.
+     */
+    async registrarTraslado(datos: TrasladoEntreBodegas) {
+        if (datos.bodegaOrigenId === datos.bodegaDestinoId) {
+            throw new ErrorDeNegocio(MENSAJE_MISMA_BODEGA);
+        }
+
+        if (!(datos.cantidad > 0)) {
+            throw new ErrorDeNegocio(MENSAJE_CANTIDAD_INVALIDA);
+        }
+
+        const disponible = existencias[datos.productoId] ?? 0;
+
+        if (disponible < datos.cantidad) {
+            throw new ErrorDeNegocio(MENSAJE_ORIGEN_SIN_EXISTENCIA);
+        }
+
+        const producto = CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === datos.productoId);
+
+        if (!producto) {
+            throw new ErrorDeNegocio('El producto seleccionado no existe o está inactivo.');
+        }
+
+        /* El documento que **liga el par** (§2.c): sin él las dos filas son indistinguibles. */
+        const documento = `${PREFIJO_TRASLADO}${new Date().getFullYear()}-${String(movimientos.filter((item) => item.documentoReferencia?.startsWith(PREFIJO_TRASLADO)).length + 1).padStart(4, '0')}`;
+        const ahora = new Date().toISOString();
+        let siguienteId = movimientos.reduce((maximo, item) => Math.max(maximo, item.id), 0);
+
+        const fila = (bodegaId: number, signo: number, anterior: number, etiqueta: string): MovimientoDeInventario => {
+            siguienteId += 1;
+
+            return {
+                id: siguienteId,
+                productoId: datos.productoId,
+                producto: producto.nombre,
+                codigoProducto: producto.codigoInterno,
+                bodegaId,
+                bodega: bodegaId === BODEGA_UNICA.id ? BODEGA_UNICA.nombre : `Bodega ${bodegaId}`,
+                tipoMovimientoId: 9,
+                tipoMovimiento: 'Traslado entre bodegas',
+                signo,
+                cantidad: datos.cantidad,
+                fechaHora: ahora,
+                usuarioId: 0,
+                usuario: null,
+                documentoReferencia: documento,
+                existenciaAnterior: anterior,
+                existenciaPosterior: anterior + signo * datos.cantidad,
+                observaciones: `${etiqueta}${datos.observaciones ? `. ${datos.observaciones}` : ''}`
+            };
+        };
+
+        const salida = fila(datos.bodegaOrigenId, -1, disponible, `Traslado a bodega ${datos.bodegaDestinoId}`);
+        const entrada = fila(datos.bodegaDestinoId, 1, 0, `Traslado desde bodega ${datos.bodegaOrigenId}`);
+
+        /* El origen baja; el destino no se puede reflejar porque el mock tiene una sola existencia. */
+        existencias = { ...existencias, [datos.productoId]: disponible - datos.cantidad };
+        movimientos = [...movimientos, salida, entrada];
+
+        return demora([entrada, salida]);
     }
 };

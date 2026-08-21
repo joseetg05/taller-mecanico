@@ -91,3 +91,33 @@ export const PERMISO_AJUSTAR = 'inventario/ajustar';
 
 export const ACCION_AJUSTE = 'Ajuste de inventario';
 export const ACCION_DANIO = 'Baja por producto dañado';
+
+/* --- Traslados entre bodegas (#89) --- */
+
+/** Criterio 2 del #89, literal exacto. Es una comparación de dos enteros: la API la hace igual. */
+export const MENSAJE_MISMA_BODEGA = 'La bodega de origen y destino no pueden ser la misma.';
+
+/**
+ * Criterio 3 del #89, literal exacto.
+ *
+ * §2.b: **por bodega, no total.** El producto puede tener 50 unidades y sólo 2 en la bodega de la que se
+ * quiere sacar. Y acá **no hay autorización que salte la validación**: si el material no estaba en el
+ * origen, no se movió. No es una decisión de negocio, es aritmética.
+ */
+export const MENSAJE_ORIGEN_SIN_EXISTENCIA = 'La bodega de origen no tiene existencia suficiente.';
+
+/** Criterio 5 del #89, literal exacto. */
+export const MENSAJE_TRASLADO_REGISTRADO = 'Traslado registrado correctamente.';
+
+export const MENSAJE_CANTIDAD_TRASLADO_INVALIDA = 'La cantidad del traslado debe ser mayor que cero.';
+export const MENSAJE_BODEGA_INACTIVA = 'La bodega indicada no existe o está inactiva.';
+
+/**
+ * §2.c del #89 — **el traslado son dos filas con un solo tipo.**
+ *
+ * `DocumentoReferencia` es lo único que liga el par (`TRA-<año>-<4 dígitos>`): sin él, la lista muestra
+ * dos filas idénticas salvo la bodega y nadie puede reconstruir el traslado.
+ */
+export const PREFIJO_TRASLADO = 'TRA-';
+
+export const ACCION_TRASLADO = 'Traslado entre bodegas';

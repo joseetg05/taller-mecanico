@@ -4,6 +4,7 @@ import { InventarioService } from './inventario.service';
 import { ActualizarBodegaDto, CambiarEstadoBodegaDto, CrearBodegaDto } from './dto/bodega.dto';
 import { RegistrarMovimientoDto } from './dto/movimiento.dto';
 import { RegistrarAjusteDto, RegistrarDanioDto } from './dto/ajuste.dto';
+import { RegistrarTrasladoDto } from './dto/traslado.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -117,6 +118,21 @@ export class InventarioController {
     @Post('danios')
     registrarDanio(@Body() datos: RegistrarDanioDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.inventarioService.registrarDanio(datos, actual, direccionIpDe(peticion));
+    }
+
+    /**
+     * Traslado entre bodegas (#89).
+     *
+     * **La misma clave que el movimiento y el ajuste**: `inventario/ajustar`. Mover material entre
+     * bodegas es una escritura de inventario, no una capacidad aparte.
+     *
+     * Devuelve **las dos filas del par**: el traslado es una salida y una entrada ligadas por su
+     * documento, y mostrar sólo una haría creer que el material desapareció.
+     */
+    @RequierePermiso('inventario/ajustar')
+    @Post('traslados')
+    registrarTraslado(@Body() datos: RegistrarTrasladoDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.inventarioService.registrarTraslado(datos, actual.usuarioId, direccionIpDe(peticion));
     }
 
     @RequierePermiso('inventario/consultar')

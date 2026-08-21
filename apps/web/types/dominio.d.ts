@@ -162,6 +162,20 @@ export interface BajaPorDanio {
     motivo: string;
 }
 
+/**
+ * Lo que la pantalla manda para un traslado (#89).
+ *
+ * **Sin marca de «permitir negativo»**, y no por olvido: un traslado que deja el origen en negativo no
+ * tiene sentido —si el material no estaba, no se movió—.
+ */
+export interface TrasladoEntreBodegas {
+    productoId: number;
+    bodegaOrigenId: number;
+    bodegaDestinoId: number;
+    cantidad: number;
+    observaciones?: string;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

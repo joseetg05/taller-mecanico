@@ -3,10 +3,12 @@ import { DataSource } from 'typeorm';
 import { ActualizarBodegaDto, CambiarEstadoBodegaDto, CrearBodegaDto } from './dto/bodega.dto';
 import { RegistrarMovimientoDto } from './dto/movimiento.dto';
 import { RegistrarAjusteDto, RegistrarDanioDto } from './dto/ajuste.dto';
+import { RegistrarTrasladoDto } from './dto/traslado.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_AJUSTE,
+    ACCION_TRASLADO,
     ACCION_BODEGA_ALTA,
     ACCION_DANIO,
     ACCION_MOVIMIENTO,
@@ -22,7 +24,11 @@ import {
     MENSAJE_TIPO_INVALIDO,
     MENSAJE_AJUSTE_CERO,
     MENSAJE_FALTA_TIPO_AJUSTE,
+    MENSAJE_BODEGA_INACTIVA,
+    MENSAJE_CANTIDAD_TRASLADO_INVALIDA,
+    MENSAJE_MISMA_BODEGA,
     MENSAJE_MOTIVO_REQUERIDO,
+    MENSAJE_ORIGEN_SIN_EXISTENCIA,
     MENSAJE_USE_TRASLADO,
     MODULO_BITACORA,
     PERMISO_AUTORIZAR_NEGATIVO
@@ -516,6 +522,66 @@ export class InventarioService {
         });
     }
 
+    /**
+     * Traslado entre bodegas (#89, criterios 1 a 6).
+     *
+     * **Devuelve las dos filas del par**, no una: el traslado es una salida y una entrada ligadas por
+     * `DocumentoReferencia`, y mostrar sólo una haría creer que el material desapareció.
+     *
+     * La bitácora es best-effort: los dos movimientos **son** el registro —con usuario, fecha y las
+     * existencias de las dos bodegas— así que perder la fila de auditoría no deja el traslado sin
+     * responsable (§7.4 de la guía). A diferencia del ajuste del #88, acá no hay nada que «tapar»: la
+     * existencia total no cambia, y eso es justamente lo que el criterio 4 pide.
+     */
+    async registrarTraslado(datos: RegistrarTrasladoDto, usuarioId: number, direccionIp: string | null): Promise<MovimientoRespuesta[]> {
+        /* Criterio 2 también acá: la API no debería llegar al procedimiento con esto. */
+        if (datos.bodegaOrigenId === datos.bodegaDestinoId) {
+            throw new BadRequestException(MENSAJE_MISMA_BODEGA);
+        }
+
+        const filas: FilaMovimiento[] = await this.ejecutar('EXEC sp_MovimientosInventario_Trasladar @0, @1, @2, @3, @4, @5', [
+            datos.productoId,
+            datos.bodegaOrigenId,
+            datos.bodegaDestinoId,
+            datos.cantidad,
+            usuarioId,
+            datos.observaciones?.trim() || null
+        ]);
+
+        const movimientos = filas.map((fila) => this.deFilaMovimiento(fila));
+
+        /*
+         * El par se reconoce por el documento, que es lo único que las dos filas comparten (§2.c). Se
+         * toma el de la fila más reciente, que el procedimiento acaba de escribir.
+         */
+        const documento = movimientos[0]?.documentoReferencia ?? null;
+        const par = documento ? movimientos.filter((movimiento) => movimiento.documentoReferencia === documento) : movimientos.slice(0, 2);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_TRASLADO,
+            tipoOperacion: 'INSERT',
+            tablaAfectada: 'MovimientosInventario',
+            registroAfectadoId: par[0]?.id ?? 0,
+            valoresNuevos: JSON.stringify({
+                documento,
+                producto: par[0]?.producto,
+                cantidad: datos.cantidad,
+                /* Las dos bodegas con su antes y después: es lo que hace auditable el criterio 4. */
+                movimientos: par.map((movimiento) => ({
+                    bodega: movimiento.bodega,
+                    anterior: movimiento.existenciaAnterior,
+                    posterior: movimiento.existenciaPosterior
+                }))
+            }),
+            descripcion: `Traslado ${documento ?? ''} de ${datos.cantidad} unidades de ${par[0]?.producto ?? ''}.`
+        });
+
+        return par;
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -596,6 +662,35 @@ export class InventarioService {
 
         if (numero === 51522) {
             return new BadRequestException(message ?? MENSAJE_AJUSTE_CERO);
+        }
+
+        /* #89: los cinco rechazos del traslado. */
+        if (numero === 51531) {
+            return new BadRequestException(message ?? MENSAJE_MISMA_BODEGA);
+        }
+
+        if (numero === 51532) {
+            return new BadRequestException(message ?? MENSAJE_CANTIDAD_TRASLADO_INVALIDA);
+        }
+
+        if (numero === 51533) {
+            return new BadRequestException(message ?? MENSAJE_PRODUCTO_INVALIDO);
+        }
+
+        if (numero === 51534) {
+            return new NotFoundException(message ?? MENSAJE_BODEGA_INACTIVA);
+        }
+
+        if (numero === 51535) {
+            return new ConflictException(message ?? MENSAJE_FALTA_TIPO_AJUSTE);
+        }
+
+        /*
+         * Criterio 3 del #89. **409**: el cuerpo está bien; lo que no alcanza es la existencia de esa
+         * bodega. Y acá **no hay permiso que lo levante**: si el material no estaba, no se movió.
+         */
+        if (numero === 51536) {
+            return new ConflictException(message ?? MENSAJE_ORIGEN_SIN_EXISTENCIA);
         }
 
         if (numero === 51523) {

@@ -21,5 +21,8 @@ export const movimientosApi: MovimientosService = {
 
     /* #88. Endpoints aparte del movimiento general: **son dos hechos distintos del negocio**. */
     registrarAjuste: (datos) => pedir<MovimientoDeInventario>('/inventario/ajustes', { method: 'POST', body: JSON.stringify(datos) }),
-    registrarDanio: (datos) => pedir<MovimientoDeInventario>('/inventario/danios', { method: 'POST', body: JSON.stringify(datos) })
+    registrarDanio: (datos) => pedir<MovimientoDeInventario>('/inventario/danios', { method: 'POST', body: JSON.stringify(datos) }),
+
+    /* #89. Devuelve **las dos filas** del par, no una. */
+    registrarTraslado: (datos) => pedir<MovimientoDeInventario[]>('/inventario/traslados', { method: 'POST', body: JSON.stringify(datos) })
 };
