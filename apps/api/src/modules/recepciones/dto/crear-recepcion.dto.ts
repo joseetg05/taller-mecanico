@@ -11,7 +11,9 @@ const VacioEsAusente = () => Transform(({ value }) => (typeof value === 'string'
  */
 export class AccesorioDto {
     @IsString()
-    @MaxLength(200)
+    /* `RecepcionesAccesorios.Descripcion` es varchar(150): con 200 el DTO dejaba pasar un texto
+       que la columna rechaza, y el usuario recibía un 500 en vez del mensaje de validación. */
+    @MaxLength(150)
     @SinEtiquetas()
     descripcion: string;
 }
@@ -83,7 +85,10 @@ export class CrearRecepcionDto {
     @VacioEsAusente()
     @IsOptional()
     @IsString()
-    @MaxLength(20)
+    /* `Recepciones.NivelCombustible` es varchar(10). Las opciones de la pantalla —`Reserva`,
+       `1/4`, `1/2`, `3/4`, `Lleno`— entran de sobra; el tope de 20 dejaba pasar textos que la
+       columna rechazaba con un 500. */
+    @MaxLength(10)
     @SinEtiquetas()
     nivelCombustible?: string;
 
@@ -108,7 +113,8 @@ export class CrearRecepcionDto {
     @VacioEsAusente()
     @IsOptional()
     @IsString()
-    @MaxLength(500)
+    /* `Recepciones.Observaciones` es varchar(300), no 500. */
+    @MaxLength(300)
     @SinEtiquetas()
     observaciones?: string;
 

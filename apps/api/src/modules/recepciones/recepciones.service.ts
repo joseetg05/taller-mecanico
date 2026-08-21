@@ -91,6 +91,16 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
 const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
 
 /**
+ * Normaliza a UTC lo que llega en el cuerpo antes de que lo vea SQL Server.
+ *
+ * Mismo motivo que en citas (#49): `datetime2` no guarda desplazamiento, y al convertir una
+ * cadena con offset el motor lo **descarta en vez de aplicarlo** —`'...T08:00:00-06:00'` se
+ * guardaba como 08:00 en vez de 14:00—. El navegador manda siempre `Z` y no lo notaba; cualquier
+ * otro cliente escribía la hora equivocada en silencio.
+ */
+const aUtc = (valor: string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+
+/**
  * Todo pasa por los procedimientos de `sql/procedimientos/recepciones.sql` (criterio 6).
  *
  * El alta toca **cuatro tablas** —`Recepciones`, `RecepcionesAccesorios`, `RecepcionesDanios` y
@@ -192,11 +202,11 @@ export class RecepcionesService {
             datos.vehiculoId,
             datos.empleadoRecibeId,
             datos.kilometrajeActual,
-            datos.fechaHoraIngreso ?? null,
+            aUtc(datos.fechaHoraIngreso),
             datos.nivelCombustible?.trim() || null,
             datos.motivoVisita?.trim() || null,
             datos.descripcionProblema?.trim() || null,
-            datos.fechaEstimadaEntrega ?? null,
+            aUtc(datos.fechaEstimadaEntrega),
             datos.observaciones?.trim() || null,
             datos.accesorios && datos.accesorios.length > 0 ? JSON.stringify(datos.accesorios) : null,
             datos.danios && datos.danios.length > 0 ? JSON.stringify(datos.danios) : null,
