@@ -261,6 +261,40 @@ export function totalDeOrden(
 
     return sumarLineas(servicios) + sumarLineas(repuestos) + mecanicos.reduce((total, item) => total + costoDeManoObra(item), 0);
 }
+
+/* --- Consumo de repuestos (#70) --- */
+
+/** Criterio 4 del #70, literal exacto. */
+export const MENSAJE_CONSUMO_REGISTRADO = 'Repuestos consumidos correctamente.';
+
+export const MENSAJE_CONSUMO_FALLIDO = 'No se pudo registrar el consumo, intente nuevamente.';
+
+
+/** Lo que la pantalla explica cuando el criterio 2 rechaza: la autorización **es un permiso**. */
+export const DETALLE_AUTORIZACION_INVENTARIO = 'Se necesita autorización expresa para consumir por encima de la existencia disponible.';
+
+export const CONFIRMAR_CONSUMO = '¿Desea consumir los repuestos de esta orden y descontarlos del inventario?';
+
+/** Se dice **antes** de confirmar, porque el descuento no se deshace desde la pantalla. */
+export const DETALLE_CONSUMO = 'El descuento queda registrado como movimiento de inventario y no se revierte desde esta pantalla.';
+
+export const MENSAJE_SIN_PENDIENTES_DE_CONSUMO = 'No hay repuestos pendientes de consumir en esta orden.';
+
+/**
+ * §2.d del #70 — **la alerta del criterio 5 se muestra pero no se persiste.**
+ *
+ * No hay tabla de alertas: `Notificaciones` está vacía y es del #118/#119, y la alerta de existencia
+ * mínima es el #91. La señal viaja en la respuesta de la API y la pantalla la muestra acá; el día que
+ * el #91 exista, el dato que necesita ya está saliendo.
+ */
+export const AVISO_BAJO_MINIMO = 'quedó en o por debajo de su existencia mínima';
+
+export const MENSAJE_BAJO_MINIMO = 'Hay productos en o por debajo de su existencia mínima.';
+
+export const ETIQUETA_CONSUMIDO = 'Consumido';
+
+/** Las líneas que todavía no se descontaron: es lo que el botón va a consumir. */
+export const pendientesDeConsumo = <T extends { consumido: boolean }>(repuestos: T[]): T[] => repuestos.filter((linea) => !linea.consumido);
 export const MENSAJE_SIN_ORDENES = 'Todavía no hay órdenes de trabajo registradas.';
 export const MENSAJE_SIN_COINCIDENCIAS = 'No se encontraron órdenes con ese criterio.';
 export const MENSAJE_CARGA_FALLIDA = 'No se pudieron cargar las órdenes, intente nuevamente.';

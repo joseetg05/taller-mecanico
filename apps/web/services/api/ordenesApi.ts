@@ -49,5 +49,11 @@ export const ordenesApi: OrdenesService = {
     quitarRepuesto: (id, lineaId) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/repuestos/${lineaId}`, { method: 'DELETE' }),
 
     /* #69. `POST` aunque adentro sea un `UPDATE`: para el usuario es «registrar mi actividad». */
-    registrarActividad: (id, datos) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/actividad`, { method: 'POST', body: JSON.stringify(datos) })
+    registrarActividad: (id, datos) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/actividad`, { method: 'POST', body: JSON.stringify(datos) }),
+
+    /*
+     * #70. Sin cuerpo: la autorización del criterio 2 la resuelve el servidor con los permisos de la
+     * sesión, y qué líneas faltan lo deriva el procedimiento de los movimientos ya registrados.
+     */
+    consumirRepuestos: (id) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/consumos`, { method: 'POST' })
 };

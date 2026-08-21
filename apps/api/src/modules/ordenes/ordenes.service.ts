@@ -13,6 +13,7 @@ import {
     ACCION_ALTA,
     ACCION_APROBACION,
     ACCION_ASIGNACION_MECANICOS,
+    ACCION_CONSUMO,
     ACCION_LINEA_AGREGADA,
     ACCION_LINEA_QUITADA,
     ACCION_RETIRO_MECANICO,
@@ -23,6 +24,8 @@ import {
     MENSAJE_ESTADO_ACTIVIDAD_INVALIDO,
     MENSAJE_ESTADO_NO_APROBABLE,
     MENSAJE_EXISTENCIA_INSUFICIENTE,
+    MENSAJE_FALTA_BODEGA,
+    MENSAJE_FALTA_TIPO_MOVIMIENTO,
     MENSAJE_FECHAS_INVERTIDAS,
     MENSAJE_HORAS_INVALIDAS,
     MENSAJE_LINEA_INVALIDA,
@@ -55,8 +58,21 @@ export interface RepuestoDeOrden {
     codigoInterno: string | null;
     cantidad: number | null;
     precioUnitario: number | null;
-    /** Criterio 2 del #68: la existencia **sumada entre bodegas** (§2.b), no la de una sola. */
+    /** #70: la existencia **sumada entre bodegas**, para verla antes y después del consumo. */
     existencia: number | null;
+    existenciaMinima: number | null;
+    /**
+     * **La alerta del criterio 5 del #70.** No hay tabla de alertas —`Notificaciones` está vacía y es
+     * del #118/#119; el mínimo es el #91—, así que la señal **viaja en la respuesta y no se
+     * persiste**. Cuando el #91 exista, el dato que necesita ya sale de acá.
+     */
+    bajoMinimo: boolean;
+    /**
+     * #70 §2.e: la marca que el esquema no tiene. Se **deriva** de que exista un movimiento de «uso en
+     * orden de trabajo» con el código de la orden para ese producto, así que consumir dos veces no
+     * descuenta dos veces.
+     */
+    consumido: boolean;
 }
 
 /** Una opción del desplegable de líneas (#68, criterios 1 y 2). */
@@ -78,30 +94,6 @@ export interface OpcionDeProducto {
 export interface CatalogoDeLineas {
     servicios: OpcionDeServicio[];
     productos: OpcionDeProducto[];
-}
-
-/**
- * Un mecánico asignado a la orden (#67).
- *
- * Los campos de actividad —`actividad`, `fechaInicio`, `fechaFin`, `horasTrabajadas`, `costoHora`—
- * los llena el #69: acá viajan porque **son la misma fila** y porque el criterio 3 necesita saber si
- * hay actividad registrada antes de quitar a alguien.
- *
- * `estadoActividad === 'Retirado'` marca una asignación que se quitó **conservando sus horas**
- * (§2.c del #67): no cuenta como asignación vigente, pero su costo sigue siendo de la orden.
- */
-export interface MecanicoDeOrden {
-    id: number;
-    empleadoId: number;
-    nombre: string;
-    especialidad: string | null;
-    actividad: string | null;
-    fechaInicio: string | null;
-    fechaFin: string | null;
-    horasTrabajadas: number | null;
-    costoHora: number | null;
-    estadoActividad: string | null;
-    observaciones: string | null;
 }
 
 /** Una fila del desplegable de mecánicos (#67, criterio 1). */
@@ -301,7 +293,11 @@ export class OrdenesService {
                 codigoInterno: item.codigoInterno ?? null,
                 cantidad: numero(item.cantidad),
                 precioUnitario: numero(item.precioUnitario),
-                existencia: numero(item.existencia)
+                existencia: numero(item.existencia),
+                existenciaMinima: numero(item.existenciaMinima),
+                /* `FOR JSON PATH` entrega los `bit` como `true`/`false`, pero §11.2: la clave nula no viene. */
+                bajoMinimo: Boolean(item.bajoMinimo),
+                consumido: Boolean(item.consumido)
             })),
             /* §11.2: `FOR JSON PATH` omite las claves nulas, así que cada opcional necesita su `?? null`. */
             mecanicos: (JSON.parse(fila.Mecanicos ?? '[]') as MecanicoDeOrden[]).map((item) => ({
@@ -640,6 +636,14 @@ export class OrdenesService {
          * Best-effort: la actividad tiene su fila en `EmpleadosXOrdenTrabajo`, así que el «quién y
          * cuándo» no vive sólo en la bitácora (§7.4 de la guía). Lo que se anota es **quién registró
          * horas de quién**, que es el dato que alguien va a querer auditar cuando el total no cuadre.
+
+
+        const consumidos = orden.repuestos.filter((linea) => linea.consumido && !antes.repuestos.some((previa) => previa.id === linea.id && previa.consumido));
+
+        /*
+         * Best-effort **y no obligatoria**: el «quién y cuándo» del consumo tiene tabla propia
+         * —`MovimientosInventario` guarda usuario, fecha, existencia anterior y posterior—, así que
+         * perder este registro no deja el movimiento sin responsable (§7.4 de la guía).
          */
         await this.bitacoras.registrar({
             usuarioId: actual.usuarioId,
@@ -656,6 +660,59 @@ export class OrdenesService {
                 totalResultante: orden.total
             }),
             descripcion: `Actividad del empleado ${datos.empleadoId} en la orden ${orden.codigo}. Total ${orden.total ?? 0}.`
+        });
+
+        return orden;
+    }
+
+    /**
+     * Consumo de repuestos (#70, criterios 1 a 6).
+     *
+     * **No descuenta nada acá.** El descuento y el movimiento los hace
+     * `sp_MovimientosInventario_Insertar` —el único procedimiento que escribe
+     * `ExistenciasProductos`—, y `sp_OrdenesTrabajo_ConsumirRepuestos` abre la transacción que los
+     * envuelve. Escribir el descuento en el servicio, o un segundo procedimiento que lo repita, es lo
+     * que la trampa 1 del #70 pide no hacer: dos caminos a la misma tabla se desincronizan.
+     *
+     * La autorización del criterio 2 **sale de los permisos de la sesión**, no del cuerpo: si viajara
+     * en la petición, cualquiera se autorizaría solo.
+     *
+     * Consumir dos veces **no descuenta dos veces** (§2.e): el procedimiento saltea las líneas que ya
+     * tienen movimiento, y si no queda ninguna devuelve la orden sin tocar nada.
+     */
+    async consumirRepuestos(id: number, actual: { usuarioId: number; permisos: string[] }, direccionIp: string | null): Promise<OrdenRespuesta> {
+        const antes = await this.obtener(id);
+
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_ConsumirRepuestos @0, @1, @2, @3', [
+            id,
+            actual.usuarioId,
+            /* §2.b: `NULL` = cada línea sale de la bodega propia de su producto. Hoy hay una sola. */
+            null,
+            actual.permisos.includes(PERMISO_AUTORIZAR_NEGATIVO) ? 1 : 0
+        ]);
+
+        const orden = this.deFila(filas[0]);
+
+        const consumidos = orden.repuestos.filter((linea) => linea.consumido && !antes.repuestos.some((previa) => previa.id === linea.id && previa.consumido));
+
+        /*
+         * Best-effort **y no obligatoria**: el «quién y cuándo» del consumo tiene tabla propia
+         * —`MovimientosInventario` guarda usuario, fecha, existencia anterior y posterior—, así que
+         * perder este registro no deja el movimiento sin responsable (§7.4 de la guía).
+         */
+        await this.bitacoras.registrar({
+            usuarioId: actual.usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_CONSUMO,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'ExistenciasProductos',
+            registroAfectadoId: id,
+            valoresNuevos: JSON.stringify({
+                lineas: consumidos.map((linea) => ({ productoId: linea.productoId, cantidad: linea.cantidad, existencia: linea.existencia })),
+                bajoMinimo: orden.repuestos.filter((linea) => linea.bajoMinimo).map((linea) => linea.productoId)
+            }),
+            descripcion: `Consumo de ${consumidos.length} repuesto(s) de la orden ${orden.codigo}.`
         });
 
         return orden;
@@ -707,7 +764,6 @@ export class OrdenesService {
             descripcion: `Orden ${orden.codigo}: ${accion.toLowerCase()}. Total ${orden.total ?? 0}.`
         });
     }
-
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -826,6 +882,29 @@ export class OrdenesService {
 
         if (numero === 51018) {
             return new BadRequestException(message ?? MENSAJE_ESTADO_ACTIVIDAD_INVALIDO);
+        }
+
+        /* #70: el catálogo de tipos de movimiento sin sembrar, o un producto sin bodega propia. */
+        if (numero === 51019) {
+            return new ConflictException(MENSAJE_FALTA_TIPO_MOVIMIENTO);
+        }
+
+        if (numero === 51020) {
+            return new ConflictException(message ?? MENSAJE_FALTA_BODEGA);
+        }
+
+        /*
+         * Los 511xx son de `sql/procedimientos/inventario.sql`, que es **la vía general** y no sabe que
+         * la llama una orden. Por eso el 51106 —«dejaría la existencia en negativo», el literal del #87—
+         * se traduce **al literal del criterio 2 del #70**, que es el que el usuario de esta pantalla
+         * tiene que leer.
+         */
+        if (numero === 51106) {
+            return new ConflictException(MENSAJE_EXISTENCIA_INSUFICIENTE);
+        }
+
+        if (numero === 51101 || numero === 51102 || numero === 51103 || numero === 51104 || numero === 51105) {
+            return new BadRequestException(message ?? MENSAJE_CAMPOS_OBLIGATORIOS);
         }
 
         return error;

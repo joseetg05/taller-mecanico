@@ -530,4 +530,13 @@ export interface OrdenesService {
      * `ordenes/aprobar` se puede registrar la de otro. **La regla la impone la API**, no la pantalla.
      */
     registrarActividad(id: number, datos: ActividadDeOrden): Promise<OrdenDeTrabajo>;
+
+    /**
+     * Consumo de repuestos (#70). **Sin parámetros de línea**: consume lo que falte de la orden.
+     *
+     * Devuelve la orden con la existencia ya actualizada y la señal de existencia mínima, así que la
+     * pantalla no necesita una segunda llamada (criterio 4). **Consumir dos veces no descuenta dos
+     * veces.**
+     */
+    consumirRepuestos(id: number): Promise<OrdenDeTrabajo>;
 }

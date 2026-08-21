@@ -23,60 +23,69 @@ import { CatalogoDeLineasDeOrden, Cotizacion, OpcionDeProductoDeOrden, OpcionDeS
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
+    AVISO_BAJO_MINIMO,
     AVISO_COSTO_HORA_MANUAL,
     AVISO_COTIZACION_OBLIGATORIA,
     AVISO_NO_DESCUENTA_INVENTARIO,
     AVISO_SIN_DESCUENTO_POR_LINEA,
     AVISO_UNA_ACTIVIDAD_POR_MECANICO,
     CONFIRMAR_APROBACION,
+    CONFIRMAR_CONSUMO,
     CONFIRMAR_QUITAR_LINEA,
     CONFIRMAR_RETIRO,
     CONFIRMAR_RETIRO_CON_ACTIVIDAD,
     costoDeManoObra,
     DETALLE_APROBACION,
+    DETALLE_AUTORIZACION_INVENTARIO,
     DETALLE_AUTORIZACION_REQUERIDA,
+    DETALLE_CONSUMO,
     DETALLE_RETIRO_CON_ACTIVIDAD,
+    esAsignacionVigente,
     ESTADO_ACTIVIDAD_RETIRADO,
     ESTADOS_DE_ACTIVIDAD,
     ESTADOS_DE_ORDEN,
+    ETIQUETA_CONSUMIDO,
+    lineaDeServicioParaOrden,
     MENSAJE_ACTIVIDAD_FALLIDA,
     MENSAJE_ACTIVIDAD_REGISTRADA,
     MENSAJE_ACTUALIZACION_FALLIDA,
+    MENSAJE_ALTA_EXITOSA,
+    MENSAJE_ALTA_FALLIDA,
     MENSAJE_APROBACION_FALLIDA,
     MENSAJE_APROBADA,
     MENSAJE_ASIGNACION_FALLIDA,
+    MENSAJE_CAMPOS_OBLIGATORIOS,
+    MENSAJE_CARGA_FALLIDA,
+    MENSAJE_CONSUMO_FALLIDO,
+    MENSAJE_CONSUMO_REGISTRADO,
     MENSAJE_EXISTENCIA_INSUFICIENTE,
     MENSAJE_FECHAS_INVERTIDAS,
     MENSAJE_HORAS_INVALIDAS,
     MENSAJE_MECANICO_RETIRADO,
     MENSAJE_MECANICOS_ASIGNADOS,
+    MENSAJE_NO_SE_PUDO_LEER,
     MENSAJE_ORDEN_ACTUALIZADA,
     MENSAJE_ORDEN_NO_ASIGNABLE,
     MENSAJE_ORDEN_NO_EDITABLE,
     MENSAJE_RETIRO_FALLIDO,
-    SIN_ACTIVIDAD,
-    SIN_MECANICOS,
-    MENSAJE_ALTA_EXITOSA,
-    MENSAJE_ALTA_FALLIDA,
-    MENSAJE_CAMPOS_OBLIGATORIOS,
-    MENSAJE_CARGA_FALLIDA,
-    MENSAJE_NO_SE_PUDO_LEER,
     MENSAJE_SIN_COINCIDENCIAS,
     MENSAJE_SIN_COTIZACIONES_APROBADAS,
     MENSAJE_SIN_ORDENES,
-    PRIORIDADES,
+    MENSAJE_SIN_PENDIENTES_DE_CONSUMO,
+    pendientesDeConsumo,
     PRIORIDAD_POR_OMISION,
-    SIN_HISTORIAL,
-    SIN_REPUESTOS,
-    SIN_SERVICIOS,
-    esAsignacionVigente,
-    lineaDeServicioParaOrden,
+    PRIORIDADES,
     sePuedeAprobar,
     sePuedeEditarLineas,
     sePuedenCambiarAsignaciones,
     severidadDeEstado,
-    tieneActividad,
-    severidadDePrioridad
+    severidadDePrioridad,
+    SIN_ACTIVIDAD,
+    SIN_HISTORIAL,
+    SIN_MECANICOS,
+    SIN_REPUESTOS,
+    SIN_SERVICIOS,
+    tieneActividad
 } from '../../../data/ordenes';
 import { ErrorDeNegocio, ErrorHttp, cotizacionesService, ordenesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
@@ -158,6 +167,8 @@ const OrdenesPage = () => {
     const [observacionesActividad, setObservacionesActividad] = useState('');
     const [erroresActividad, setErroresActividad] = useState<{ actividadRealizada?: string; horasTrabajadas?: string; fechaFin?: string }>({});
     const [registrandoActividad, setRegistrandoActividad] = useState(false);
+
+    const [consumiendo, setConsumiendo] = useState(false);
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('ordenes');
@@ -391,6 +402,9 @@ const OrdenesPage = () => {
         };
     }, [detalleDe, soloLectura]);
 
+    /** #70: lo que el botón va a descontar. Vacío = ya se consumió todo (o no hay repuestos). */
+    const pendientes = useMemo(() => pendientesDeConsumo(detalleDe?.repuestos ?? []), [detalleDe]);
+
     /** #68: en los cuatro estados terminales las líneas se ven pero no se tocan. */
     const puedeEditarLineas = Boolean(detalleDe) && !soloLectura && sePuedeEditarLineas(detalleDe?.estado ?? null);
 
@@ -608,6 +622,78 @@ const OrdenesPage = () => {
                     });
                 } finally {
                     setAprobando(false);
+                }
+            }
+        });
+    };
+
+    /**
+     * Consumo de repuestos (#70, criterios 2, 4 y 5).
+     *
+     * La confirmación dice **que el descuento no se revierte desde la pantalla**, porque es cierto: lo
+     * que queda es un movimiento de inventario, y deshacerlo es otra operación.
+     *
+     * El literal del criterio 2 llega como 409 y se muestra con la explicación de que la autorización
+     * **es un permiso**: sin eso, el usuario reintenta esperando otro resultado.
+     *
+     * Y la alerta del criterio 5 sale de la respuesta —`bajoMinimo`—, que es lo único que hoy se puede
+     * hacer: **no hay tabla de alertas** y persistirla es el #91.
+     */
+    const confirmarConsumo = () => {
+        if (!detalleDe) {
+            return;
+        }
+        if (pendientes.length === 0) {
+            toast.current?.show({ severity: 'info', summary: MENSAJE_SIN_PENDIENTES_DE_CONSUMO, life: 4000 });
+            return;
+        }
+
+        confirmDialog({
+            message: (
+                <div className="flex flex-column gap-2">
+                    <span>{CONFIRMAR_CONSUMO}</span>
+                    <small className="text-500">{DETALLE_CONSUMO}</small>
+                </div>
+            ),
+            header: 'Consumir repuestos',
+            icon: 'pi pi-exclamation-triangle',
+            acceptLabel: 'Consumir',
+            rejectLabel: 'Cancelar',
+            /* §11.1: `confirmDialog` no tiene tope de ancho propio. */
+            style: { maxWidth: '32rem' },
+            accept: async () => {
+                setConsumiendo(true);
+
+                try {
+                    const actualizada = await ordenesService.consumirRepuestos(detalleDe.id);
+
+                    setOrdenes((previas) => previas.map((item) => (item.id === actualizada.id ? actualizada : item)));
+                    setDetalleDe((previa) => (previa && previa.id === actualizada.id ? actualizada : previa));
+
+                    toast.current?.show({ severity: 'success', summary: MENSAJE_CONSUMO_REGISTRADO, life: 4000 });
+
+                    /* Criterio 5: un aviso por producto que quedó en o bajo el mínimo. */
+                    actualizada.repuestos
+                        .filter((linea) => linea.bajoMinimo)
+                        .forEach((linea) => {
+                            toast.current?.show({
+                                severity: 'warn',
+                                summary: `${linea.nombre ?? 'El producto'} ${AVISO_BAJO_MINIMO}`,
+                                detail: `Existencia ${linea.existencia ?? 0} · mínimo ${linea.existenciaMinima ?? 0}`,
+                                life: 10000
+                            });
+                        });
+                } catch (excepcion) {
+                    const detalle = detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO);
+
+                    toast.current?.show({
+                        severity: 'error',
+                        summary: detalle === MENSAJE_EXISTENCIA_INSUFICIENTE ? MENSAJE_EXISTENCIA_INSUFICIENTE : MENSAJE_CONSUMO_FALLIDO,
+                        detail: detalle === MENSAJE_EXISTENCIA_INSUFICIENTE ? DETALLE_AUTORIZACION_INVENTARIO : detalle,
+                        life: 8000
+                    });
+                } finally {
+                    setConsumiendo(false);
                 }
             }
         });
@@ -1035,6 +1121,14 @@ const OrdenesPage = () => {
                             <h6 className="m-0">Repuestos</h6>
                             {/* §2.d del #68: agregar la línea **no descuenta**. Consumir es el #70. */}
                             <small className="text-500">{AVISO_NO_DESCUENTA_INVENTARIO}</small>
+                            {/*
+                              * #70: el botón sólo aparece con líneas pendientes. Un botón que no hace
+                              * nada —porque todo está consumido— es peor que no tenerlo: parece que la
+                              * acción falló.
+                              */}
+                            {!soloLectura && pendientes.length > 0 && (
+                                <Button label="Consumir repuestos" icon="pi pi-box" size="small" onClick={confirmarConsumo} loading={consumiendo} />
+                            )}
                         </div>
 
                         {puedeEditarLineas && (
@@ -1077,10 +1171,27 @@ const OrdenesPage = () => {
                             <DataTable value={detalleDe.repuestos} dataKey="id" responsiveLayout="scroll">
                                 <Column field="nombre" header="Repuesto" />
                                 <Column field="cantidad" header="Cantidad" />
-                                {/* Criterio 2: la existencia sumada entre bodegas, al lado de lo que la orden lleva. */}
-                                <Column header="Existencia" body={(fila: RepuestoDeOrden) => fila.existencia ?? '—'} />
+                                {/*
+                                  * Criterio 2 del #68: la existencia sumada entre bodegas. Criterio 4 y 5
+                                  * del #70: se actualiza con la respuesta del consumo **sin recargar**, y
+                                  * la marca de mínimo se muestra —hoy no se persiste (§2.d)—.
+                                  */}
+                                <Column
+                                    header="Existencia"
+                                    body={(fila: RepuestoDeOrden) => (
+                                        <div className="flex align-items-center gap-2">
+                                            <span>{fila.existencia ?? '—'}</span>
+                                            {fila.bajoMinimo && <Tag value={`mín. ${fila.existenciaMinima ?? 0}`} severity="warning" />}
+                                        </div>
+                                    )}
+                                />
                                 <Column header="Precio" body={(fila: RepuestoDeOrden) => enColones(fila.precioUnitario)} />
                                 <Column header="Importe" body={(fila: RepuestoDeOrden) => enColones((fila.cantidad ?? 0) * (fila.precioUnitario ?? 0))} />
+                                {/* §2.e del #70: la marca de consumido se **deriva** de los movimientos, no de una columna. */}
+                                <Column
+                                    header="Inventario"
+                                    body={(fila: RepuestoDeOrden) => (fila.consumido ? <Tag value={ETIQUETA_CONSUMIDO} severity="success" /> : <Tag value="Pendiente" />)}
+                                />
                                 <Column
                                     header=""
                                     headerStyle={{ width: '6rem' }}
@@ -1212,6 +1323,7 @@ const OrdenesPage = () => {
                                 />
                             </DataTable>
                         )}
+
 
                         {/*
                           * Criterio 4 del #69: el total **incluye la mano de obra**, y el mismo número

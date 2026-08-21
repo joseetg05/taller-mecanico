@@ -138,3 +138,14 @@ export const MENSAJE_ESTADO_ACTIVIDAD_INVALIDO = 'El estado de la actividad debe
 export const PERMISO_SUPERVISION = 'ordenes/aprobar';
 
 export const ACCION_ACTIVIDAD = 'Registro de actividad en la orden';
+
+/* --- Consumo de repuestos (#70) --- */
+
+/** Criterio 4 del #70, literal exacto. */
+export const MENSAJE_CONSUMO_REGISTRADO = 'Repuestos consumidos correctamente.';
+
+
+export const MENSAJE_FALTA_TIPO_MOVIMIENTO = 'Falta configurar el catálogo de tipos de movimiento de inventario.';
+export const MENSAJE_FALTA_BODEGA = 'Uno de los repuestos no tiene bodega asignada: indique la bodega de salida.';
+
+export const ACCION_CONSUMO = 'Consumo de repuestos de la orden';
