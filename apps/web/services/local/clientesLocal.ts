@@ -1,4 +1,5 @@
 import { Cliente, ClienteNuevo } from '@/types';
+import { comprasDelCliente, facturasDelCliente, reparacionesDelCliente, vehiculosDelCliente } from '../../data/historial-cliente';
 import { ClientesService, ErrorDeNegocio } from '../contratos';
 import { demora, escribirClientes, leerClientes, siguienteId } from './almacen';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CLIENTE_CON_INFORMACION, MENSAJE_CLIENTE_INEXISTENTE, MENSAJE_IDENTIFICACION_REPETIDA, TIPOS_DE_CLIENTE } from '../../data/clientes';
@@ -158,6 +159,52 @@ export const clientesLocal: ClientesService = {
         escribirClientes(clientes.filter((cliente) => cliente.id !== id));
 
         await demora(undefined);
+    },
+
+    /*
+     * Historial (#43). Las cuatro salen de `data/historial-cliente.ts`, con la misma forma
+     * que el fixture de la API, y **todas verifican que el cliente exista primero**: contra
+     * la API el 404 lo lanza el `THROW 50303` de cada procedimiento, y si el mock devolviera
+     * un arreglo vacío en vez de fallar sería más permisivo que la API.
+     *
+     * Lo que el mock **no** puede replicar es el 403 por pestaña: los permisos los resuelve
+     * el guard de la API, y en modo mock `usePermisos` decide sólo qué se muestra.
+     */
+    async listarVehiculos(id) {
+        exigirCliente(id);
+
+        return demora(vehiculosDelCliente(id));
+    },
+
+    async listarReparaciones(id) {
+        exigirCliente(id);
+
+        return demora(reparacionesDelCliente(id));
+    },
+
+    async listarCompras(id) {
+        exigirCliente(id);
+
+        return demora(comprasDelCliente(id));
+    },
+
+    async listarFacturacion(id) {
+        exigirCliente(id);
+
+        const facturas = facturasDelCliente(id);
+
+        // El mismo cálculo que hace la API: un solo total, no uno por fila.
+        return demora({
+            facturas,
+            totalAdeudado: facturas.reduce((suma, factura) => suma + factura.saldoPendiente, 0)
+        });
+    }
+};
+
+/** El 404 de los cuatro procedimientos del historial, antes de devolver nada. */
+const exigirCliente = (id: number): void => {
+    if (!leerClientes().some((cliente) => cliente.id === id)) {
+        throw clienteInexistente();
     }
 };
 

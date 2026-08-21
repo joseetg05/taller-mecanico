@@ -51,6 +51,57 @@ export class ClientesController {
         return this.clientesService.cambiarEstado(id, datos.activo);
     }
 
+    /* --- Historial del cliente (#43) --- */
+
+    /**
+     * Las cuatro pestañas del criterio 1. Cada una exige **el permiso de su módulo**, no
+     * `clientes/consultar`.
+     *
+     * El criterio 5 sólo nombra facturación, pero §2.d del documento lo dejaba planteado y
+     * hay que resolverlo: si las otras pestañas no pidieran nada, un usuario con sólo
+     * `clientes/consultar` vería todo el historial del cliente —sus órdenes, sus ventas—
+     * sin tener permiso para ninguno de esos módulos. La regla que se eligió es la
+     * conservadora y la que generaliza el criterio 5 en vez de tratarlo como excepción:
+     *
+     *   vehículos    → `vehiculos/consultar`
+     *   reparaciones → `ordenes/consultar`
+     *   compras      → `ventas/consultar`
+     *   facturas     → `facturas/consultar`   ← el que pide el criterio 5
+     *
+     * Los cuatro ya estaban en el catálogo (#22), así que no hubo que inventar ninguno.
+     *
+     * **Y el permiso se exige acá, no sólo escondiendo la pestaña**: esconderla es UX, y un
+     * `curl` la traería igual. Es la lección del criterio 4 del #33 (trampa 7).
+     */
+    @RequierePermiso('vehiculos/consultar')
+    @Get(':id/vehiculos')
+    listarVehiculos(@Param('id', ParseIntPipe) id: number) {
+        return this.clientesService.listarVehiculos(id);
+    }
+
+    @RequierePermiso('ordenes/consultar')
+    @Get(':id/reparaciones')
+    listarReparaciones(@Param('id', ParseIntPipe) id: number) {
+        return this.clientesService.listarReparaciones(id);
+    }
+
+    /**
+     * «Compras» para el usuario, `Ventas` en la base: la tabla `Compras` es a proveedores y
+     * no tiene `ClienteID`. Ver §2.b del documento del #43.
+     */
+    @RequierePermiso('ventas/consultar')
+    @Get(':id/compras')
+    listarCompras(@Param('id', ParseIntPipe) id: number) {
+        return this.clientesService.listarCompras(id);
+    }
+
+    /** Criterio 4: las facturas con sus pagos, y el total adeudado del cliente. */
+    @RequierePermiso('facturas/consultar')
+    @Get(':id/facturas')
+    listarFacturacion(@Param('id', ParseIntPipe) id: number) {
+        return this.clientesService.listarFacturacion(id);
+    }
+
     @RequierePermiso('clientes/desactivar')
     @Delete(':id')
     @HttpCode(HttpStatus.NO_CONTENT)

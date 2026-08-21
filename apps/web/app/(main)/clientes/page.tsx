@@ -33,6 +33,7 @@ import {
 } from '../../../data/clientes';
 import { ErrorDeNegocio, ErrorHttp, clientesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
+import HistorialDelCliente from './HistorialDelCliente';
 
 type Errores = Partial<Record<'tipoCliente' | 'identificacion' | 'nombre' | 'correo', string>>;
 
@@ -80,6 +81,8 @@ const ClientesPage = () => {
     const [activo, setActivo] = useState(true);
     const [errores, setErrores] = useState<Errores>({});
     const [guardando, setGuardando] = useState(false);
+    /** El cliente cuyo historial está abierto (#43), o `null`. */
+    const [historialDe, setHistorialDe] = useState<Cliente | null>(null);
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('clientes');
@@ -385,6 +388,12 @@ const ClientesPage = () => {
      */
     const columnaAcciones = (cliente: Cliente) => (
         <div className="flex gap-2 justify-content-end">
+            {/*
+              * Historial (#43). Sin condición de permiso acá: qué pestañas se ven lo decide
+              * el propio diálogo con el permiso de cada módulo, y si no puede ver ninguna lo
+              * dice. Esconder el botón obligaría a repetir esa cuenta en dos lugares.
+              */}
+            <Button icon="pi pi-history" rounded text severity="secondary" tooltip="Historial" tooltipOptions={{ position: 'top' }} onClick={() => setHistorialDe(cliente)} />
             <Button
                 icon={puedeModificar ? 'pi pi-pencil' : 'pi pi-eye'}
                 rounded
@@ -472,6 +481,7 @@ const ClientesPage = () => {
                 <div className="card">
                     <Toast ref={toast} />
                     <ConfirmDialog />
+                    <HistorialDelCliente cliente={historialDe} onHide={() => setHistorialDe(null)} />
 
                     {/*
                       * Criterio 5 de la #42: el mensaje en la pantalla, con qué reintentar.
@@ -510,7 +520,7 @@ const ClientesPage = () => {
                         <Column field="telefono" header="Teléfono" body={(cliente: Cliente) => columnaOpcional(cliente.telefono)} sortable style={{ width: '10rem' }} />
                         <Column field="correo" header="Correo" body={(cliente: Cliente) => columnaOpcional(cliente.correo)} sortable />
                         <Column header="Estado" sortable sortField="activo" body={columnaEstado} style={{ width: '8rem' }} />
-                        <Column body={columnaAcciones} style={{ width: '10rem' }} />
+                        <Column body={columnaAcciones} style={{ width: '13rem' }} />
                     </DataTable>
 
                     <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header={editando ? 'Editar cliente' : 'Nuevo cliente'} footer={pieDelDialogo} modal style={{ width: '44rem' }} breakpoints={{ '960px': '95vw' }} draggable={false}>

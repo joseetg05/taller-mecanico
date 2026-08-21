@@ -19,6 +19,88 @@ export interface ClienteRespuesta {
     fechaRegistro: string | null;
 }
 
+/* --- Historial del cliente (#43). Una forma por pestaña. --- */
+
+/** Criterio 2: placa, marca, modelo, año y estado. Marca y modelo ya vienen como texto. */
+export interface VehiculoDelCliente {
+    id: number;
+    placa: string;
+    marca: string;
+    modelo: string;
+    /** Admite NULL en la tabla. La pantalla muestra un guion; inventar un año es peor. */
+    anio: number | null;
+    activo: boolean;
+}
+
+/** Criterio 3: fecha, vehículo, estado y total de cada orden de trabajo. */
+export interface ReparacionDelCliente {
+    id: number;
+    codigo: string;
+    fechaApertura: string | null;
+    fechaEstimadaEntrega: string | null;
+    prioridad: string;
+    vehiculoId: number;
+    placa: string;
+    marca: string;
+    modelo: string;
+    estado: string;
+    /**
+     * La suma del detalle de la orden —repuestos + servicios—, **no** el total de la
+     * factura: ver el comentario de `sp_Clientes_ListarReparaciones`.
+     *
+     * `null` cuando la orden no tiene ningún detalle cargado. **No es 0**: un cero diría
+     * "este trabajo no cuesta nada", que es distinto de "todavía no se cargó qué lleva".
+     */
+    total: number | null;
+}
+
+export interface PagoDeFactura {
+    id: number;
+    monto: number;
+    fecha: string | null;
+    numeroReferencia: string | null;
+    formaPago: string | null;
+}
+
+/** Criterio 4: número, fecha, total, saldo y estado, con sus pagos. */
+export interface FacturaDelCliente {
+    id: number;
+    codigo: string;
+    fecha: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estado: string;
+    /** Anidados, no en un segundo recordset: `query()` sólo entrega el primero. */
+    pagos: PagoDeFactura[];
+}
+
+/** La pestaña «Compras» del criterio 1. En la base son `Ventas` — ver §2.b del #43. */
+export interface CompraDelCliente {
+    id: number;
+    codigo: string;
+    fecha: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    estado: string;
+    formaPago: string | null;
+}
+
+/**
+ * Lo que devuelve el endpoint de facturación. `totalAdeudado` es `SUM(SaldoPendiente)` y lo
+ * calcula la API sobre lo que ya recibió, en vez de venir repetido en cada fila: el mismo
+ * número en N filas invita a que alguien lea el de una fila cualquiera y lo tome por el
+ * total. El criterio 4 lo pide "visible", y así la pantalla no tiene que derivarlo.
+ */
+export interface FacturacionDelCliente {
+    facturas: FacturaDelCliente[];
+    totalAdeudado: number;
+}
+
 /** Fila de `Clientes` tal cual la devuelven los procedimientos. */
 interface FilaCliente {
     ClienteID: number;
@@ -31,6 +113,72 @@ interface FilaCliente {
     Estado: boolean;
     FechaRegistro: Date | null;
 }
+
+/* --- Las filas crudas del historial, tal cual salen de sus procedimientos. --- */
+
+interface FilaVehiculoDelCliente {
+    VehiculoID: number;
+    Placa: string;
+    Marca: string;
+    Modelo: string;
+    Anio: number | null;
+    Estado: boolean;
+}
+
+interface FilaReparacionDelCliente {
+    OrdenTrabajoID: number;
+    CodigoOrdenTrabajo: string;
+    FechaApertura: Date | null;
+    FechaEstimadaEntrega: Date | null;
+    Prioridad: string;
+    VehiculoID: number;
+    Placa: string;
+    Marca: string;
+    Modelo: string;
+    Estado: string;
+    /** `decimal` llega como cadena en algunos drivers; por eso el `Number()` al mapear. */
+    Total: number | string | null;
+}
+
+interface FilaPagoJson {
+    PagoFacturaID: number;
+    Monto: number | string;
+    FechaHora: string | null;
+    NumeroReferencia: string | null;
+    FormaPago: string | null;
+}
+
+interface FilaFacturaJson {
+    FacturaID: number;
+    CodigoFactura: string;
+    FechaHora: string | null;
+    Subtotal: number | string;
+    Impuestos: number | string;
+    Descuentos: number | string;
+    Total: number | string;
+    SaldoPendiente: number | string;
+    Estado: string;
+    Pagos: FilaPagoJson[];
+}
+
+interface FilaVentaJson {
+    VentaID: number;
+    CodigoVenta: string;
+    FechaHora: string | null;
+    Subtotal: number | string;
+    Impuestos: number | string;
+    Descuentos: number | string;
+    Total: number | string;
+    Estado: string;
+    FormaPago: string | null;
+}
+
+/**
+ * ISO 8601 con `Z`, o `null`. Un solo lugar para la conversión, por lo que costó el #31:
+ * la base guarda en UTC, la conexión lleva `useUTC: true` y de acá en adelante el instante
+ * es correcto. El navegador formatea con `toLocaleString()`.
+ */
+const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
 
 /**
  * El texto que redactó el `THROW` del procedimiento, para los errores cuyo mensaje es el
@@ -186,6 +334,127 @@ export class ClientesService {
      */
     async eliminar(id: number): Promise<void> {
         await this.ejecutar('EXEC sp_Clientes_Eliminar @0', [id]);
+    }
+
+    /* --- Historial del cliente (#43) --- */
+
+    /**
+     * Criterio 2 de la #43, por `sp_Clientes_ListarVehiculos`.
+     *
+     * Marca y modelo llegan **como texto**: en la tabla son `MarcaID` y `ModeloID`, y los
+     * `JOIN` los resuelve el procedimiento. Resolverlos acá pediría una consulta por fila.
+     *
+     * El 404 lo produce el `THROW 50303` del procedimiento, traducido por `ejecutar`.
+     */
+    async listarVehiculos(id: number): Promise<VehiculoDelCliente[]> {
+        const filas: FilaVehiculoDelCliente[] = await this.ejecutar('EXEC sp_Clientes_ListarVehiculos @0', [id]);
+
+        return filas.map((fila) => ({
+            id: fila.VehiculoID,
+            placa: fila.Placa,
+            marca: fila.Marca,
+            modelo: fila.Modelo,
+            anio: fila.Anio,
+            activo: Boolean(fila.Estado)
+        }));
+    }
+
+    /** Criterio 3 de la #43, por `sp_Clientes_ListarReparaciones`. */
+    async listarReparaciones(id: number): Promise<ReparacionDelCliente[]> {
+        const filas: FilaReparacionDelCliente[] = await this.ejecutar('EXEC sp_Clientes_ListarReparaciones @0', [id]);
+
+        return filas.map((fila) => ({
+            id: fila.OrdenTrabajoID,
+            codigo: fila.CodigoOrdenTrabajo,
+            fechaApertura: enIso(fila.FechaApertura),
+            fechaEstimadaEntrega: enIso(fila.FechaEstimadaEntrega),
+            prioridad: fila.Prioridad,
+            vehiculoId: fila.VehiculoID,
+            placa: fila.Placa,
+            marca: fila.Marca,
+            modelo: fila.Modelo,
+            estado: fila.Estado,
+            /*
+             * `Number(null)` es 0, así que la conversión se hace **sólo** si el valor vino:
+             * el null tiene que sobrevivir hasta la pantalla, que muestra un guion.
+             */
+            total: fila.Total === null || fila.Total === undefined ? null : Number(fila.Total)
+        }));
+    }
+
+    /**
+     * Criterio 4 de la #43, por `sp_Clientes_ListarFacturasYPagos`.
+     *
+     * El procedimiento devuelve **una fila con dos columnas JSON** —facturas con sus pagos
+     * anidados, y ventas—; este método se queda con la primera. Las ventas las sirve
+     * `listarCompras`, que llama al mismo procedimiento porque el criterio 6 nombra
+     * exactamente tres y ninguno es de ventas (ver §2.b del documento).
+     */
+    async listarFacturacion(id: number): Promise<FacturacionDelCliente> {
+        const { Facturas } = await this.leerFacturasYPagos(id);
+
+        const facturas: FacturaDelCliente[] = Facturas.map((factura) => ({
+            id: factura.FacturaID,
+            codigo: factura.CodigoFactura,
+            fecha: enIso(factura.FechaHora),
+            subtotal: Number(factura.Subtotal),
+            impuestos: Number(factura.Impuestos),
+            descuentos: Number(factura.Descuentos),
+            total: Number(factura.Total),
+            saldoPendiente: Number(factura.SaldoPendiente),
+            estado: factura.Estado,
+            pagos: (factura.Pagos ?? []).map((pago) => ({
+                id: pago.PagoFacturaID,
+                monto: Number(pago.Monto),
+                fecha: enIso(pago.FechaHora),
+                numeroReferencia: pago.NumeroReferencia,
+                formaPago: pago.FormaPago
+            }))
+        }));
+
+        return {
+            facturas,
+            totalAdeudado: facturas.reduce((suma, factura) => suma + factura.saldoPendiente, 0)
+        };
+    }
+
+    /**
+     * La pestaña «Compras» del criterio 1. **En la base son `Ventas`**: la tabla `Compras`
+     * es a proveedores y no tiene `ClienteID`, así que no es ésa. Lo que el cliente compró
+     * son las ventas — ver §2.b del documento.
+     *
+     * Sale del mismo procedimiento que la facturación, pero por un endpoint aparte con su
+     * propio permiso (`ventas/consultar`): que el dato viaje junto no significa que quien
+     * puede ver facturas pueda ver ventas.
+     */
+    async listarCompras(id: number): Promise<CompraDelCliente[]> {
+        const { Ventas } = await this.leerFacturasYPagos(id);
+
+        return Ventas.map((venta) => ({
+            id: venta.VentaID,
+            codigo: venta.CodigoVenta,
+            fecha: enIso(venta.FechaHora),
+            subtotal: Number(venta.Subtotal),
+            impuestos: Number(venta.Impuestos),
+            descuentos: Number(venta.Descuentos),
+            total: Number(venta.Total),
+            estado: venta.Estado,
+            formaPago: venta.FormaPago
+        }));
+    }
+
+    /**
+     * El procedimiento devuelve las dos columnas como **texto JSON**, así que hay que
+     * parsearlas. Vienen con `ISNULL(..., '[]')`, así que nunca son NULL: un cliente sin
+     * facturas trae un arreglo vacío y no hay dos casos que distinguir.
+     */
+    private async leerFacturasYPagos(id: number): Promise<{ Facturas: FilaFacturaJson[]; Ventas: FilaVentaJson[] }> {
+        const filas: { Facturas: string; Ventas: string }[] = await this.ejecutar('EXEC sp_Clientes_ListarFacturasYPagos @0', [id]);
+
+        return {
+            Facturas: JSON.parse(filas[0]?.Facturas ?? '[]') as FilaFacturaJson[],
+            Ventas: JSON.parse(filas[0]?.Ventas ?? '[]') as FilaVentaJson[]
+        };
     }
 
     /**

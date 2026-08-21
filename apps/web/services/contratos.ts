@@ -1,4 +1,4 @@
-import { Cliente, ClienteNuevo, ConsultaPermisos, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { Cliente, ClienteNuevo, CompraDelCliente, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -103,6 +103,26 @@ export interface ClientesService {
      * lo referencian.
      */
     eliminar(id: number): Promise<void>;
+
+    /* --- Historial del cliente (#43). Sólo lectura: una llamada por pestaña. --- */
+
+    /**
+     * Cada pestaña es su propio método y su propio endpoint, y **cada endpoint exige el
+     * permiso de su módulo** —`vehiculos/consultar`, `ordenes/consultar`,
+     * `ventas/consultar`, `facturas/consultar`—, no `clientes/consultar`. El criterio 5
+     * sólo nombra facturación, pero si las otras no pidieran nada, quien tiene sólo
+     * `clientes/consultar` vería todo el historial de módulos que no puede consultar.
+     *
+     * Por eso también se piden **por separado y no en un `Promise.all`**: un 403 en una
+     * pestaña no puede tumbar las otras tres. Es la lección del #34, donde los catálogos
+     * en un mismo `Promise.all` dejaban la grilla vacía a quien le faltaba un permiso.
+     */
+    listarVehiculos(id: number): Promise<VehiculoDelCliente[]>;
+    listarReparaciones(id: number): Promise<ReparacionDelCliente[]>;
+    /** «Compras» en la pantalla, `Ventas` en la base — ver `CompraDelCliente`. */
+    listarCompras(id: number): Promise<CompraDelCliente[]>;
+    /** Las facturas con sus pagos, y el total adeudado ya sumado por la API. */
+    listarFacturacion(id: number): Promise<FacturacionDelCliente>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */
