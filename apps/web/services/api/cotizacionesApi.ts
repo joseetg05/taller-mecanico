@@ -1,4 +1,4 @@
-import { Cotizacion, FiltrosDeCotizaciones, PrecargaDeCotizacion } from '@/types';
+import { Cotizacion, FiltrosDeCotizaciones, OrdenDeTrabajo, PrecargaDeCotizacion } from '@/types';
 import { CotizacionesService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -43,5 +43,11 @@ export const cotizacionesApi: CotizacionesService = {
      * #62. Un solo endpoint para las tres operaciones, como el procedimiento: el tipo va en el
      * cuerpo. Las listas son **identificadores de línea**, que la lectura ya devuelve.
      */
-    resolver: (id, resolucion) => pedir<Cotizacion>(`/cotizaciones/${id}/resolucion`, { method: 'POST', body: JSON.stringify(resolucion) })
+    resolver: (id, resolucion) => pedir<Cotizacion>(`/cotizaciones/${id}/resolucion`, { method: 'POST', body: JSON.stringify(resolucion) }),
+
+    /*
+     * #63. Devuelve **la orden**, no la cotización. Pide `ordenes/registrar`: lo que se crea es una
+     * orden, así que el permiso es el de abrir trabajo en el taller, no el de presupuestarlo.
+     */
+    convertirEnOrden: (id, datos) => pedir<OrdenDeTrabajo>(`/cotizaciones/${id}/convertir`, { method: 'POST', body: JSON.stringify(datos) })
 };

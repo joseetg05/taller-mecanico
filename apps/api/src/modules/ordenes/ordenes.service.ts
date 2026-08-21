@@ -127,7 +127,11 @@ export class OrdenesService {
         private readonly bitacoras: BitacorasService
     ) {}
 
-    private deFila(fila: FilaOrden): OrdenRespuesta {
+    /**
+     * `protected` y no `private` porque el #63 lo reusa: la orden que devuelve la conversión tiene que
+     * verse igual que la que devuelve `GET /ordenes/:id`.
+     */
+    protected deFila(fila: FilaOrden): OrdenRespuesta {
         const texto = (valor: string | null | undefined): string | null => valor ?? null;
 
         return {
