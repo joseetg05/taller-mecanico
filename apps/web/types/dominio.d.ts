@@ -1120,9 +1120,17 @@ export interface OrdenDeTrabajo {
     total: number | null;
     /** El desglose de la mano de obra, que es lo que hace revisable el total. */
     totalManoObra: number | null;
+    /**
+     * #72, criterio 3. **La calcula la base**: una orden sin fecha estimada no está atrasada, y las
+     * finalizadas, facturadas, entregadas y canceladas tampoco. El «hoy» es el del servidor.
+     */
+    estaAtrasada: boolean;
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
-    /** La asignación (#67) **y su actividad** (#69): el esquema las puso en la misma fila; incluye las retiradas. */
+    /**
+     * La asignación (#67) **y su actividad** (#69): el esquema las puso en la misma fila; incluye las
+     * retiradas. El #72 los muestra como chips en la grilla y filtra por ellos.
+     */
     mecanicos: MecanicoDeOrden[];
     historial: EventoDeOrden[];
 }
@@ -1213,6 +1221,13 @@ export interface ActividadDeOrden {
     observaciones?: string;
 }
 
+/** Un mecánico como lo muestra la grilla del #72: sólo lo que el chip necesita. */
+export interface MecanicoAsignadoALaOrden {
+    empleadoId: number;
+    nombre: string;
+    especialidad: string | null;
+}
+
 export interface LineaDeOrdenNueva {
     /** Uno de los dos según la lista. */
     servicioId?: number;
@@ -1276,8 +1291,11 @@ export interface FiltrosDeOrdenes {
     cotizacionId?: number;
     estadoOrdenId?: number;
     prioridad?: string;
+    /** Días del taller (`2026-08-20`), no instantes: la API traduce el borde a UTC (§2.b del #72). */
     desde?: string;
     hasta?: string;
+    /** #72: el mecánico **asignado**. Es también el filtro del atajo «mis órdenes». */
+    empleadoId?: number;
 }
 
 /**

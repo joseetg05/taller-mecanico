@@ -368,6 +368,32 @@ export const AVISO_ESTADOS_CON_ACCION_PROPIA = 'Aprobar y registrar la entrega t
 
 export const SIN_CAMBIOS_DE_ESTADO = 'Sin cambios de estado registrados.';
 export const MENSAJE_HISTORIAL_FALLIDO = 'No se pudo cargar el historial de la orden.';
+
+/* --- Lista, filtros y marca de atrasada (#72) --- */
+
+/** Criterio 5 del #72, literal exacto. */
+export const MENSAJE_CARGA_ORDENES_FALLIDA = 'No se pudieron cargar las órdenes, intente nuevamente.';
+
+/**
+ * Criterio 3 del #72. **La bandera la calcula la API** —`estaAtrasada`—; acá está el texto.
+ *
+ * Se muestra con **tag además de color**: el color solo no es accesible, que es lo que el #64 arregló
+ * en su lista.
+ */
+export const ETIQUETA_ATRASADA = 'Atrasada';
+export const LEYENDA_ATRASADA = 'Atrasada: pasó su fecha estimada de entrega y el trabajo no está cerrado.';
+
+/** Criterio 4 del #72: el atajo del Mecánico. */
+export const ETIQUETA_MIS_ORDENES = 'Mis órdenes';
+
+/**
+ * §2.d del #72: el atajo **no se ofrece** cuando el usuario no tiene empleado vinculado, y eso **no es
+ * un error**. `Usuarios.EmpleadoID` existe pero no es único, así que puede haber sesiones sin empleado.
+ */
+export const AVISO_SIN_EMPLEADO_VINCULADO = 'Su usuario no está vinculado a un empleado, así que no hay órdenes propias que filtrar.';
+
+export const SIN_MECANICOS_ASIGNADOS = 'Sin asignar';
+
 export const MENSAJE_SIN_ORDENES = 'Todavía no hay órdenes de trabajo registradas.';
 export const MENSAJE_SIN_COINCIDENCIAS = 'No se encontraron órdenes con ese criterio.';
 export const MENSAJE_CARGA_FALLIDA = 'No se pudieron cargar las órdenes, intente nuevamente.';

@@ -177,8 +177,14 @@ export interface OrdenRespuesta {
     total: number | null;
     /** El desglose de la mano de obra, que es lo que hace revisable el total. */
     totalManoObra: number | null;
+    /**
+     * #72, criterio 3. **Calculada por la base**: una orden sin fecha estimada no está atrasada, y las
+     * finalizadas, facturadas, entregadas y canceladas tampoco. El «hoy» es el del servidor de base.
+     */
+    estaAtrasada: boolean;
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
+    /** La asignación y su actividad (#67 y #69); el #72 los muestra como chips en la lista. */
     mecanicos: MecanicoDeOrden[];
     historial: EventoDeOrden[];
 }
@@ -220,8 +226,18 @@ export interface FiltrosDeOrdenes {
     cotizacionId?: number;
     estadoOrdenId?: number;
     prioridad?: string;
+    /** Días del taller (`2026-08-20`), no instantes: el procedimiento traduce el borde a UTC. */
     desde?: string;
     hasta?: string;
+    /** #72: **por asignación**, no por un responsable que la orden no tiene. */
+    empleadoId?: number;
+}
+
+/** Un mecánico asignado, tal como lo trae la lista (#72, criterio 1). */
+export interface MecanicoAsignadoALaOrden {
+    empleadoId: number;
+    nombre: string;
+    especialidad: string | null;
 }
 
 interface FilaOrden {
@@ -243,6 +259,8 @@ interface FilaOrden {
     Observaciones: string | null;
     Total: number | string | null;
     TotalManoObra: number | string | null;
+
+    EstaAtrasada: boolean;
     Servicios: string;
     Repuestos: string;
     Mecanicos: string;
@@ -316,6 +334,8 @@ export class OrdenesService {
             observaciones: texto(fila.Observaciones),
             total: numero(fila.Total),
             totalManoObra: numero(fila.TotalManoObra),
+
+            estaAtrasada: Boolean(fila.EstaAtrasada),
             servicios: (JSON.parse(fila.Servicios ?? '[]') as ServicioDeOrden[]).map((item) => ({
                 id: item.id,
                 servicioId: item.servicioId,
@@ -365,15 +385,21 @@ export class OrdenesService {
     }
 
     async listar(filtros: FiltrosDeOrdenes = {}): Promise<OrdenRespuesta[]> {
-        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_Listar @0, @1, @2, @3, @4, @5, @6, @7', [
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_Listar @0, @1, @2, @3, @4, @5, @6, @7, @8', [
             null,
             filtros.clienteId ?? null,
             filtros.vehiculoId ?? null,
             filtros.cotizacionId ?? null,
             filtros.estadoOrdenId ?? null,
             filtros.prioridad ?? null,
+            /*
+             * Los días viajan **como los mandó la pantalla**, sin `aUtc`: el procedimiento traduce el
+             * borde del día del taller a UTC con `AT TIME ZONE` (§2.b del #72). Normalizarlos acá
+             * también los correría dos veces.
+             */
             filtros.desde ?? null,
-            filtros.hasta ?? null
+            filtros.hasta ?? null,
+            filtros.empleadoId ?? null
         ]);
 
         return filas.map((fila) => this.deFila(fila));

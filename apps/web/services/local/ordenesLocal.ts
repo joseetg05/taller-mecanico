@@ -82,16 +82,28 @@ export const ordenesLocal: OrdenesService = {
             resultado = resultado.filter((item) => item.prioridad === filtros.prioridad);
         }
 
+        /* #72: **por asignación**, igual que el `EXISTS` del procedimiento. */
+        if (filtros.empleadoId) {
+            resultado = resultado.filter((item) => item.mecanicos.some((mecanico) => mecanico.empleadoId === filtros.empleadoId));
+        }
+
+        /*
+         * Los días llegan como `yyyy-mm-dd` en hora del taller. **Más pobre que la API y anotado**: el
+         * mock compara con la hora local del navegador en vez de traducir el borde con `AT TIME ZONE`,
+         * así que en un navegador con otra zona el borde del día puede correrse. No es más permisivo:
+         * el rango sigue siendo el mismo intervalo cerrado.
+         */
         if (filtros.desde) {
-            resultado = resultado.filter((item) => (item.fechaApertura ?? '') >= filtros.desde!);
+            const inicio = new Date(`${filtros.desde}T00:00:00`);
+            resultado = resultado.filter((item) => new Date(item.fechaApertura ?? 0) >= inicio);
         }
 
         if (filtros.hasta) {
-            const limite = new Date(filtros.hasta);
-            limite.setHours(0, 0, 0, 0);
+            /* El día `hasta` es **inclusivo**, con la misma convención que el procedimiento. */
+            const limite = new Date(`${filtros.hasta}T00:00:00`);
             limite.setDate(limite.getDate() + 1);
 
-            resultado = resultado.filter((item) => (item.fechaApertura ?? '') < limite.toISOString());
+            resultado = resultado.filter((item) => new Date(item.fechaApertura ?? 0) < limite);
         }
 
         resultado.sort((a, b) => (b.fechaApertura ?? '').localeCompare(a.fechaApertura ?? ''));
@@ -163,8 +175,14 @@ export const ordenesLocal: OrdenesService = {
             estado: estadoInicial?.nombre ?? ESTADO_INICIAL,
             observaciones: datos.observaciones?.trim() || null,
             /* #68: el total **se calcula**, igual que en la API. Ver `totalDeOrden`. */
-            total: null,
+            /*
+             * #69 y #72: el total **se calcula** —incluida la mano de obra— y la marca de atrasada
+             * también: una orden recién creada no está atrasada y nace sin mecánicos, así que la lista
+             * muestra «Sin asignar».
+             */
+            total: totalDeOrden(datos.servicios ?? [], datos.repuestos ?? [], []),
             totalManoObra: null,
+            estaAtrasada: false,
             servicios: (datos.servicios ?? []).map((linea, indice) => ({
                 id: indice + 1,
                 servicioId: linea.servicioId,
