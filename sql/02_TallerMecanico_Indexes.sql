@@ -2,7 +2,6 @@
    SCRIPT DE ÍNDICES NO CLÚSTER
    Base de datos: tiusr23pl_TallerMecanicoDB
    Script de Creación de INDICES para campos de búsqueda frecuentes
-   Índices organizados por los 9 módulos del sistema
    ============================================================================ */
 
 USE tiusr23pl_TallerMecanicoDB;
