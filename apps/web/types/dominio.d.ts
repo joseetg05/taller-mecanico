@@ -1097,7 +1097,41 @@ export interface OrdenDeTrabajo {
     observaciones: string | null;
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
+    /** #67. Incluye las retiradas, marcadas con `estadoActividad === 'Retirado'`. */
+    mecanicos: MecanicoDeOrden[];
     historial: EventoDeOrden[];
+}
+
+/**
+ * Un mecánico asignado a la orden (#67).
+ *
+ * Los campos de actividad son de la **misma fila** y los llena el #69; acá viajan porque el criterio 3
+ * necesita saber si hay actividad registrada antes de quitar a alguien.
+ *
+ * `estadoActividad === 'Retirado'` es una asignación que se quitó **conservando las horas** (§2.c del
+ * #67): no cuenta como asignación vigente, pero su costo sigue siendo de la orden.
+ */
+export interface MecanicoDeOrden {
+    id: number;
+    empleadoId: number;
+    nombre: string;
+    especialidad: string | null;
+    actividad: string | null;
+    fechaInicio: string | null;
+    fechaFin: string | null;
+    horasTrabajadas: number | null;
+    costoHora: number | null;
+    estadoActividad: string | null;
+    observaciones: string | null;
+}
+
+/** Una fila del desplegable de mecánicos asignables (#67, criterio 1). */
+export interface MecanicoAsignable {
+    empleadoId: number;
+    nombre: string;
+    puesto: string | null;
+    especialidad: string | null;
+    asignado: boolean;
 }
 
 export interface LineaDeOrdenNueva {

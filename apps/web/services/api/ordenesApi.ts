@@ -1,4 +1,4 @@
-import { FiltrosDeOrdenes, OrdenDeTrabajo } from '@/types';
+import { FiltrosDeOrdenes, MecanicoAsignable, OrdenDeTrabajo } from '@/types';
 import { OrdenesService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -24,5 +24,19 @@ export const ordenesApi: OrdenesService = {
      * #66. `POST` y no `PATCH`: aprobar es una acción de negocio. Sin cuerpo — el estado destino y la
      * observación del historial los decide el procedimiento.
      */
-    aprobar: (id) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/aprobar`, { method: 'POST' })
+    aprobar: (id) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/aprobar`, { method: 'POST' }),
+
+    /* #67. `catalogos/mecanicos` y no `mecanicos`: una ruta de un segmento competiría con `/ordenes/:id`. */
+    listarMecanicosAsignables: (ordenTrabajoId) =>
+        pedir<MecanicoAsignable[]>(`/ordenes/catalogos/mecanicos${ordenTrabajoId ? `?ordenTrabajoId=${ordenTrabajoId}` : ''}`),
+
+    asignarMecanicos: (id, empleadoIds) =>
+        pedir<OrdenDeTrabajo>(`/ordenes/${id}/mecanicos`, {
+            method: 'PATCH',
+            body: JSON.stringify({ mecanicos: empleadoIds.map((empleadoId) => ({ empleadoId })) })
+        }),
+
+    /* La confirmación viaja en la petición, no se queda en la pantalla: un `curl` la evadiría. */
+    quitarMecanico: (id, empleadoId, confirmado = false) =>
+        pedir<OrdenDeTrabajo>(`/ordenes/${id}/mecanicos/${empleadoId}${confirmado ? '?confirmar=true' : ''}`, { method: 'DELETE' })
 };

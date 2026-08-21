@@ -49,3 +49,30 @@ export const MENSAJE_ESTADO_NO_APROBABLE = 'Solo se puede aprobar una orden pend
 export const ESTADO_APROBADA = 'Aprobada';
 
 export const ACCION_APROBACION = 'Aprobación de orden de trabajo';
+
+/* --- Mecánicos de la orden (#67) --- */
+
+/** Criterio 2 del #67, literal exacto. §2.b: `EstadoLaboral` es `bit`, así que «suspendido» cae acá. */
+export const MENSAJE_EMPLEADO_INACTIVO = 'No se puede asignar un empleado inactivo.';
+
+export const MENSAJE_EMPLEADO_INEXISTENTE = 'El empleado indicado no existe.';
+
+/** Criterio 3 del #67, literal exacto. Viaja como 409 y la pantalla lo usa para pedir confirmación. */
+export const MENSAJE_MECANICO_CON_ACTIVIDAD = 'Este mecánico ya registró actividad. ¿Desea quitarlo de todos modos?';
+
+export const MENSAJE_MECANICO_NO_ASIGNADO = 'El mecánico no está asignado a esta orden.';
+
+/** Criterio 4 del #67: los cuatro estados finales, validados **por nombre** (§2.d). */
+export const MENSAJE_ORDEN_NO_ASIGNABLE = 'No se pueden cambiar las asignaciones de una orden finalizada, facturada, entregada o cancelada.';
+
+/** Criterio 5 del #67, literal exacto. */
+export const MENSAJE_MECANICOS_ASIGNADOS = 'Mecánicos asignados correctamente.';
+
+/**
+ * §2.c del #67: la asignación con actividad **no se borra**, se marca. El #69 y el #72 tienen que
+ * excluir las retiradas al listar y **sumarlas al calcular costos**.
+ */
+export const ESTADO_ACTIVIDAD_RETIRADO = 'Retirado';
+
+export const ACCION_ASIGNACION_MECANICOS = 'Asignación de mecánicos a la orden';
+export const ACCION_RETIRO_MECANICO = 'Retiro de un mecánico de la orden';

@@ -1,15 +1,22 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { CrearOrdenDto } from './dto/crear-orden.dto';
+import { AsignarMecanicosDto } from './dto/asignar-mecanicos.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
     ACCION_APROBACION,
+    ACCION_ASIGNACION_MECANICOS,
+    ACCION_RETIRO_MECANICO,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_COTIZACION_INVALIDA,
+    MENSAJE_EMPLEADO_INACTIVO,
     MENSAJE_ESTADO_NO_APROBABLE,
+    MENSAJE_MECANICO_CON_ACTIVIDAD,
+    MENSAJE_MECANICO_NO_ASIGNADO,
     MENSAJE_ORDEN_INEXISTENTE,
+    MENSAJE_ORDEN_NO_ASIGNABLE,
     MENSAJE_VEHICULO_INVALIDO,
     MODULO_BITACORA
 } from './mensajes';
@@ -31,6 +38,39 @@ export interface RepuestoDeOrden {
     codigoInterno: string | null;
     cantidad: number | null;
     precioUnitario: number | null;
+}
+
+/**
+ * Un mecánico asignado a la orden (#67).
+ *
+ * Los campos de actividad —`actividad`, `fechaInicio`, `fechaFin`, `horasTrabajadas`, `costoHora`—
+ * los llena el #69: acá viajan porque **son la misma fila** y porque el criterio 3 necesita saber si
+ * hay actividad registrada antes de quitar a alguien.
+ *
+ * `estadoActividad === 'Retirado'` marca una asignación que se quitó **conservando sus horas**
+ * (§2.c del #67): no cuenta como asignación vigente, pero su costo sigue siendo de la orden.
+ */
+export interface MecanicoDeOrden {
+    id: number;
+    empleadoId: number;
+    nombre: string;
+    especialidad: string | null;
+    actividad: string | null;
+    fechaInicio: string | null;
+    fechaFin: string | null;
+    horasTrabajadas: number | null;
+    costoHora: number | null;
+    estadoActividad: string | null;
+    observaciones: string | null;
+}
+
+/** Una fila del desplegable de mecánicos (#67, criterio 1). */
+export interface MecanicoDisponible {
+    empleadoId: number;
+    nombre: string;
+    puesto: string | null;
+    especialidad: string | null;
+    asignado: boolean;
 }
 
 /**
@@ -70,6 +110,7 @@ export interface OrdenRespuesta {
     observaciones: string | null;
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
+    mecanicos: MecanicoDeOrden[];
     historial: EventoDeOrden[];
 }
 
@@ -102,6 +143,7 @@ interface FilaOrden {
     Observaciones: string | null;
     Servicios: string;
     Repuestos: string;
+    Mecanicos: string;
     Historial: string;
 }
 
@@ -173,6 +215,24 @@ export class OrdenesService {
                 codigoInterno: item.codigoInterno ?? null,
                 cantidad: numero(item.cantidad),
                 precioUnitario: numero(item.precioUnitario)
+            })),
+            /*
+             * §11.2 de la guía: `FOR JSON PATH` **omite las claves nulas**, así que cada campo
+             * opcional necesita su `?? null` o el contrato prometería `string | null` y entregaría
+             * `undefined`.
+             */
+            mecanicos: (JSON.parse(fila.Mecanicos ?? '[]') as MecanicoDeOrden[]).map((item) => ({
+                id: item.id,
+                empleadoId: item.empleadoId,
+                nombre: item.nombre,
+                especialidad: item.especialidad ?? null,
+                actividad: item.actividad ?? null,
+                fechaInicio: enIso(item.fechaInicio),
+                fechaFin: enIso(item.fechaFin),
+                horasTrabajadas: numero(item.horasTrabajadas),
+                costoHora: numero(item.costoHora),
+                estadoActividad: item.estadoActividad ?? null,
+                observaciones: item.observaciones ?? null
             })),
             historial: (JSON.parse(fila.Historial ?? '[]') as EventoDeOrden[]).map((item) => ({
                 id: item.id,
@@ -295,6 +355,90 @@ export class OrdenesService {
         return aprobada;
     }
 
+    /**
+     * El desplegable del criterio 1 (#67).
+     *
+     * **El mismo filtro que el #49** —activo y con especialidad—, y no uno nuevo: si esta pantalla
+     * filtrara por `Puesto` y la de citas por especialidad, los dos desplegables mostrarían gente
+     * distinta y nadie entendería por qué (§2.a).
+     */
+    async listarMecanicos(ordenTrabajoId?: number): Promise<MecanicoDisponible[]> {
+        const filas: { EmpleadoID: number; Nombre: string; Puesto: string | null; Especialidad: string | null; Asignado: boolean }[] = await this.ejecutar(
+            'EXEC sp_EmpleadosXOrdenTrabajo_ListarMecanicos @0',
+            [ordenTrabajoId ?? null]
+        );
+
+        return filas.map((fila) => ({
+            empleadoId: fila.EmpleadoID,
+            nombre: fila.Nombre,
+            puesto: fila.Puesto ?? null,
+            especialidad: fila.Especialidad ?? null,
+            asignado: Boolean(fila.Asignado)
+        }));
+    }
+
+    /**
+     * Asignación de mecánicos (#67, criterios 1, 2, 4 y 6).
+     *
+     * **Aditiva**: la lista agrega, no reemplaza. La tabla guarda también las horas trabajadas, así
+     * que un reemplazo borraría actividad que nadie pidió borrar.
+     *
+     * La bitácora es best-effort: la asignación tiene su fila en `EmpleadosXOrdenTrabajo`, así que el
+     * dato no vive sólo en la auditoría (§7.4 de la guía).
+     */
+    async asignarMecanicos(id: number, datos: AsignarMecanicosDto, usuarioId: number, direccionIp: string | null): Promise<OrdenRespuesta> {
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_EmpleadosXOrdenTrabajo_Asignar @0, @1', [
+            id,
+            JSON.stringify(datos.mecanicos.map((linea) => ({ empleadoId: linea.empleadoId })))
+        ]);
+
+        const orden = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_ASIGNACION_MECANICOS,
+            tipoOperacion: 'INSERT',
+            tablaAfectada: 'EmpleadosXOrdenTrabajo',
+            registroAfectadoId: id,
+            valoresNuevos: JSON.stringify({ empleados: datos.mecanicos.map((linea) => linea.empleadoId) }),
+            descripcion: `Mecánicos asignados a la orden ${orden.codigo}.`
+        });
+
+        return orden;
+    }
+
+    /**
+     * Retiro de un mecánico (#67, criterios 3, 4 y 6).
+     *
+     * `confirmado` es **la advertencia del criterio 3 hecha regla**: sin ella, una asignación con
+     * actividad responde 409 con el literal. Una advertencia que sólo vive en la pantalla la evade un
+     * `curl`, y eso ya nos pasó.
+     *
+     * Con la confirmación **no se borra la fila**: se marca `'Retirado'`, porque las horas y su costo
+     * son plata que el #69 suma al total de la orden (§2.c).
+     */
+    async quitarMecanico(id: number, empleadoId: number, confirmado: boolean, usuarioId: number, direccionIp: string | null): Promise<OrdenRespuesta> {
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_EmpleadosXOrdenTrabajo_Quitar @0, @1, @2', [id, empleadoId, confirmado ? 1 : 0]);
+
+        const orden = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_RETIRO_MECANICO,
+            tipoOperacion: 'DELETE',
+            tablaAfectada: 'EmpleadosXOrdenTrabajo',
+            registroAfectadoId: id,
+            valoresAnteriores: JSON.stringify({ empleadoId }),
+            descripcion: `Mecánico ${empleadoId} retirado de la orden ${orden.codigo}.`
+        });
+
+        return orden;
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -335,6 +479,32 @@ export class OrdenesService {
 
         if (numero === 51005) {
             return new NotFoundException(MENSAJE_ORDEN_INEXISTENTE);
+        }
+
+        /* Criterio 4 del #67: la orden está en un estado que no admite cambios de asignación. */
+        if (numero === 51007) {
+            return new ConflictException(message ?? MENSAJE_ORDEN_NO_ASIGNABLE);
+        }
+
+        /*
+         * Criterio 2 del #67. **409 y no 400**: el `empleadoId` está bien formado y existe; lo que no
+         * admite la operación es su estado laboral. «Arreglá el dato» es 400; «no en este momento» es
+         * 409 (§4.3 de la guía).
+         */
+        if (numero === 51008) {
+            return new ConflictException(message ?? MENSAJE_EMPLEADO_INACTIVO);
+        }
+
+        if (numero === 51009) {
+            return new NotFoundException(message ?? MENSAJE_MECANICO_NO_ASIGNADO);
+        }
+
+        /*
+         * Criterio 3 del #67: **no es un error, es una pregunta**. Llega como 409 con el literal, y la
+         * pantalla lo convierte en el diálogo de confirmación que reintenta con `confirmar=true`.
+         */
+        if (numero === 51010) {
+            return new ConflictException(message ?? MENSAJE_MECANICO_CON_ACTIVIDAD);
         }
 
         /*

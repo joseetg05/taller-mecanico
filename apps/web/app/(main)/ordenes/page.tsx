@@ -14,19 +14,30 @@ import { FilterMatchMode } from 'primereact/api';
 import { InputText } from 'primereact/inputtext';
 import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
+import { MultiSelect } from 'primereact/multiselect';
 import { Tag } from 'primereact/tag';
 import { Timeline } from 'primereact/timeline';
 import { Toast } from 'primereact/toast';
-import { Cotizacion, OrdenDeTrabajo } from '@/types';
+import { Cotizacion, MecanicoAsignable, MecanicoDeOrden, OrdenDeTrabajo } from '@/types';
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_COTIZACION_OBLIGATORIA,
     CONFIRMAR_APROBACION,
+    CONFIRMAR_RETIRO,
+    CONFIRMAR_RETIRO_CON_ACTIVIDAD,
     DETALLE_APROBACION,
+    DETALLE_RETIRO_CON_ACTIVIDAD,
+    ESTADO_ACTIVIDAD_RETIRADO,
     ESTADOS_DE_ORDEN,
     MENSAJE_APROBACION_FALLIDA,
     MENSAJE_APROBADA,
+    MENSAJE_ASIGNACION_FALLIDA,
+    MENSAJE_MECANICO_RETIRADO,
+    MENSAJE_MECANICOS_ASIGNADOS,
+    MENSAJE_ORDEN_NO_ASIGNABLE,
+    MENSAJE_RETIRO_FALLIDO,
+    SIN_MECANICOS,
     MENSAJE_ALTA_EXITOSA,
     MENSAJE_ALTA_FALLIDA,
     MENSAJE_CAMPOS_OBLIGATORIOS,
@@ -40,9 +51,12 @@ import {
     SIN_HISTORIAL,
     SIN_REPUESTOS,
     SIN_SERVICIOS,
+    esAsignacionVigente,
     lineaDeServicioParaOrden,
     sePuedeAprobar,
+    sePuedenCambiarAsignaciones,
     severidadDeEstado,
+    tieneActividad,
     severidadDePrioridad
 } from '../../../data/ordenes';
 import { ErrorDeNegocio, ErrorHttp, cotizacionesService, ordenesService } from '../../../services';
@@ -100,6 +114,11 @@ const OrdenesPage = () => {
 
     const [detalleDe, setDetalleDe] = useState<OrdenDeTrabajo | null>(null);
     const [aprobando, setAprobando] = useState(false);
+
+    /* #67: el desplegable de mecánicos y la selección pendiente de guardar. */
+    const [asignables, setAsignables] = useState<MecanicoAsignable[]>([]);
+    const [seleccionados, setSeleccionados] = useState<number[]>([]);
+    const [asignando, setAsignando] = useState(false);
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('ordenes');
@@ -257,6 +276,122 @@ const OrdenesPage = () => {
         } finally {
             setGuardando(false);
         }
+    };
+
+    /**
+     * El desplegable del criterio 1 del #67. Se pide **con la orden abierta** para que `asignado`
+     * venga resuelto por el servidor y la pantalla no ofrezca duplicar una asignación que ya existe.
+     *
+     * §11.5 de la guía: el filtro de «quién es mecánico» **lo decide el servidor**, no una constante
+     * del front. Si esta pantalla armara su propia lista, mostraría gente distinta a la agenda de
+     * citas y nadie entendería por qué.
+     */
+    useEffect(() => {
+        if (!detalleDe || soloLectura) {
+            setAsignables([]);
+            return;
+        }
+
+        let vivo = true;
+
+        const traer = async () => {
+            try {
+                const lista = await ordenesService.listarMecanicosAsignables(detalleDe.id);
+
+                if (vivo) {
+                    setAsignables(lista);
+                }
+            } catch {
+                /* El desplegable es de apoyo: si falla, el detalle sigue sirviendo para leer. */
+                if (vivo) {
+                    setAsignables([]);
+                }
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, [detalleDe, soloLectura]);
+
+    /** Las asignaciones vigentes; las retiradas se muestran aparte porque conservan sus horas. */
+    const asignadosVigentes = useMemo(() => (detalleDe?.mecanicos ?? []).filter((item) => esAsignacionVigente(item.estadoActividad)), [detalleDe]);
+    const retirados = useMemo(() => (detalleDe?.mecanicos ?? []).filter((item) => !esAsignacionVigente(item.estadoActividad)), [detalleDe]);
+
+    /** Criterio 4 del #67: en los cuatro estados finales no se cambia nada. */
+    const puedeCambiarAsignaciones = Boolean(detalleDe) && !soloLectura && sePuedenCambiarAsignaciones(detalleDe?.estado ?? null);
+
+    /** La respuesta trae la orden completa: reemplazarla refresca el detalle **sin recargar** (criterio 5). */
+    const reemplazar = (orden: OrdenDeTrabajo) => {
+        setOrdenes((previas) => previas.map((item) => (item.id === orden.id ? orden : item)));
+        setDetalleDe((previa) => (previa && previa.id === orden.id ? orden : previa));
+    };
+
+    /** Criterios 1, 2 y 5 del #67. */
+    const asignarMecanicos = async () => {
+        if (!detalleDe || seleccionados.length === 0) {
+            return;
+        }
+
+        setAsignando(true);
+
+        try {
+            reemplazar(await ordenesService.asignarMecanicos(detalleDe.id, seleccionados));
+            setSeleccionados([]);
+            toast.current?.show({ severity: 'success', summary: MENSAJE_MECANICOS_ASIGNADOS, life: 4000 });
+        } catch (excepcion) {
+            /* El literal del criterio 2 llega como 409 y se muestra tal cual. */
+            toast.current?.show({ severity: 'error', summary: MENSAJE_ASIGNACION_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+        } finally {
+            setAsignando(false);
+        }
+    };
+
+    /**
+     * Criterio 3 del #67.
+     *
+     * La advertencia se decide **con el dato que la API ya mandó** —`tieneActividad`, la misma
+     * condición que el procedimiento— y la confirmación **viaja en la petición**: la pantalla no
+     * «acepta por su cuenta», le dice al servidor que el usuario aceptó. Sin eso, un `curl` evade el
+     * criterio.
+     */
+    const confirmarRetiro = (mecanico: MecanicoDeOrden) => {
+        if (!detalleDe) {
+            return;
+        }
+
+        const conActividad = tieneActividad(mecanico);
+
+        const quitar = async () => {
+            setAsignando(true);
+
+            try {
+                reemplazar(await ordenesService.quitarMecanico(detalleDe.id, mecanico.empleadoId, conActividad));
+                toast.current?.show({ severity: 'success', summary: MENSAJE_MECANICO_RETIRADO, detail: mecanico.nombre, life: 4000 });
+            } catch (excepcion) {
+                toast.current?.show({ severity: 'error', summary: MENSAJE_RETIRO_FALLIDO, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+            } finally {
+                setAsignando(false);
+            }
+        };
+
+        confirmDialog({
+            message: (
+                <div className="flex flex-column gap-2">
+                    <span>{conActividad ? CONFIRMAR_RETIRO_CON_ACTIVIDAD : CONFIRMAR_RETIRO}</span>
+                    {conActividad && <small className="text-500">{DETALLE_RETIRO_CON_ACTIVIDAD}</small>}
+                </div>
+            ),
+            header: 'Quitar mecánico',
+            icon: conActividad ? 'pi pi-exclamation-triangle' : 'pi pi-question-circle',
+            acceptLabel: 'Quitar',
+            rejectLabel: 'Cancelar',
+            /* §11.1: `confirmDialog` no tiene tope de ancho y el literal del criterio 3 es largo. */
+            style: { maxWidth: '32rem' },
+            accept: quitar
+        });
     };
 
     /**
@@ -594,6 +729,75 @@ const OrdenesPage = () => {
                                 <Column field="cantidad" header="Cantidad" />
                                 <Column header="Precio" body={(fila) => enColones(fila.precioUnitario)} />
                                 <Column header="Importe" body={(fila) => enColones((fila.cantidad ?? 0) * (fila.precioUnitario ?? 0))} />
+                            </DataTable>
+                        )}
+
+                        <Divider />
+
+                        {/* --- Mecánicos de la orden (#67) --- */}
+                        <h6 className="m-0">Mecánicos</h6>
+
+                        {/*
+                          * Criterio 4 del #67: en `Finalizada`, `Facturada`, `Entregada` o `Cancelada`
+                          * la asignación se muestra pero no se toca. Se dice **por qué** el control no
+                          * está, en vez de dejar botones que van a rebotar con un 409.
+                          */}
+                        {!puedeCambiarAsignaciones && !soloLectura && <Message severity="info" className="w-full" text={MENSAJE_ORDEN_NO_ASIGNABLE} />}
+
+                        {puedeCambiarAsignaciones && (
+                            <div className="flex flex-column sm:flex-row gap-2">
+                                <MultiSelect
+                                    value={seleccionados}
+                                    /* El desplegable no ofrece a los que ya están: asignar dos veces no haría nada. */
+                                    options={asignables.filter((item) => !item.asignado)}
+                                    optionLabel="nombre"
+                                    optionValue="empleadoId"
+                                    itemTemplate={(item: MecanicoAsignable) => (
+                                        <div className="flex flex-column">
+                                            <span>{item.nombre}</span>
+                                            {item.especialidad && <small className="text-500">{item.especialidad}</small>}
+                                        </div>
+                                    )}
+                                    onChange={(evento) => setSeleccionados((evento.value as number[]) ?? [])}
+                                    placeholder="Seleccione los mecánicos"
+                                    display="chip"
+                                    filter
+                                    className="w-full"
+                                />
+                                <Button label="Asignar" icon="pi pi-user-plus" onClick={asignarMecanicos} loading={asignando} disabled={seleccionados.length === 0} />
+                            </div>
+                        )}
+
+                        {asignadosVigentes.length === 0 ? (
+                            <span className="text-500">{SIN_MECANICOS}</span>
+                        ) : (
+                            <DataTable value={asignadosVigentes} dataKey="id" responsiveLayout="scroll">
+                                <Column field="nombre" header="Mecánico" />
+                                <Column field="especialidad" header="Especialidad" body={(fila: MecanicoDeOrden) => fila.especialidad ?? '—'} />
+                                {/* Las horas las llena el #69; acá se muestran porque deciden si el retiro pide confirmación. */}
+                                <Column field="horasTrabajadas" header="Horas" body={(fila: MecanicoDeOrden) => fila.horasTrabajadas ?? '—'} />
+                                <Column
+                                    header=""
+                                    headerStyle={{ width: '8rem' }}
+                                    body={(fila: MecanicoDeOrden) =>
+                                        puedeCambiarAsignaciones ? (
+                                            <Button label="Quitar" icon="pi pi-user-minus" size="small" text severity="danger" loading={asignando} onClick={() => confirmarRetiro(fila)} />
+                                        ) : null
+                                    }
+                                />
+                            </DataTable>
+                        )}
+
+                        {/*
+                          * §2.c del #67: las asignaciones retiradas **con horas** siguen acá porque su
+                          * costo es de la orden y el #69 lo suma. Esconderlas haría que el total no
+                          * cuadrara con lo que la pantalla muestra.
+                          */}
+                        {retirados.length > 0 && (
+                            <DataTable value={retirados} dataKey="id" responsiveLayout="scroll" className="opacity-70">
+                                <Column field="nombre" header="Retirado" />
+                                <Column field="horasTrabajadas" header="Horas trabajadas" body={(fila: MecanicoDeOrden) => fila.horasTrabajadas ?? '—'} />
+                                <Column header="" body={() => <Tag value={ESTADO_ACTIVIDAD_RETIRADO} severity="warning" />} />
                             </DataTable>
                         )}
 
