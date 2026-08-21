@@ -127,3 +127,73 @@ export const MENSAJE_HORARIO_LIBRE = 'El mecánico está libre en ese horario.';
  * alguien puede creer que el sistema garantiza que hay una bahía libre.
  */
 export const AVISO_SIN_ESPACIOS = 'Se valida solo la agenda del mecánico. El sistema no controla la disponibilidad de espacios o bahías.';
+
+/* --- #52: la agenda --- */
+
+/** Criterio 5 del #52. Con reintento en la pantalla, no en un toast. */
+export const MENSAJE_AGENDA_FALLIDA = 'No se pudo cargar la agenda, intente nuevamente.';
+
+export const MENSAJE_SIN_CITAS_EN_RANGO = 'No hay citas en el rango seleccionado.';
+
+/**
+ * Criterio 3: las citas canceladas y con cliente ausente se **diferencian visualmente**.
+ *
+ * No alcanza con el color del tag —que ya lo distingue— porque el criterio pide diferenciar **la
+ * cita**, no su estado: en una agenda con veinte filas, un tag rojo entre otros se pierde. Así
+ * que la fila entera va atenuada y con el texto tachado, que es lo que se lee de un vistazo como
+ * «esto no va a pasar».
+ */
+export const esCitaInactiva = (estado: string | null): boolean => ['cancelada', 'cliente ausente'].includes((estado ?? '').toLowerCase());
+
+/**
+ * Los rangos que ofrece el filtro del criterio 2, como atajos.
+ *
+ * El rango es **cerrado-abierto** —`>= desde`, `< hasta`— que es lo que hace que «hoy» sea de
+ * medianoche a medianoche sin tener que pensar en el último milisegundo del día. Es la misma
+ * convención del procedimiento.
+ */
+export const RANGOS_DE_AGENDA = [
+    { clave: 'hoy', etiqueta: 'Hoy', dias: 1 },
+    { clave: 'semana', etiqueta: 'Próximos 7 días', dias: 7 },
+    { clave: 'mes', etiqueta: 'Próximos 30 días', dias: 30 },
+    { clave: 'todo', etiqueta: 'Todas', dias: 0 }
+] as const;
+
+export type ClaveDeRango = (typeof RANGOS_DE_AGENDA)[number]['clave'];
+
+/** Medianoche local del día de `fecha`. El inicio del rango cerrado-abierto. */
+export const inicioDelDia = (fecha: Date): Date => {
+    const copia = new Date(fecha);
+    copia.setHours(0, 0, 0, 0);
+
+    return copia;
+};
+
+/** La clave de agrupación por día: `'2026-09-01'`. En hora **local**, no UTC. */
+export const claveDelDia = (iso: string | null): string => {
+    if (!iso) {
+        return 'sin-fecha';
+    }
+
+    const fecha = new Date(iso);
+    const mes = String(fecha.getMonth() + 1).padStart(2, '0');
+    const dia = String(fecha.getDate()).padStart(2, '0');
+
+    return `${fecha.getFullYear()}-${mes}-${dia}`;
+};
+
+/** El encabezado de un día en la agenda: `'martes 1 de septiembre de 2026'`. */
+export const etiquetaDelDia = (iso: string | null): string =>
+    iso ? new Date(iso).toLocaleDateString('es-CR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : 'Sin fecha';
+
+/** Sólo la hora: `'09:00'`. Es lo que se muestra dentro de un día ya agrupado. */
+export const soloHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleTimeString('es-CR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '—');
+
+/** El final del bloque de una cita, para dibujar `09:00 – 10:00`. */
+export const horaDeFin = (iso: string | null, duracionMin: number | null): string => {
+    if (!iso) {
+        return '—';
+    }
+
+    return soloHora(new Date(new Date(iso).getTime() + (duracionMin ?? 60) * 60000).toISOString());
+};

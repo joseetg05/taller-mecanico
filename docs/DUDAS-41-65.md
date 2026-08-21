@@ -1168,3 +1168,86 @@ exclusión de la propia cita, la duración nula, y el rechazo real en el alta y 
 Del navegador: el aviso de disponibilidad en el diálogo —que aparezca al elegir mecánico/fecha/duración,
 que muestre los conflictos, y que **no** deshabilite el guardado—. Y el modo mock, que replica la misma
 regla de intervalos abiertos y los mismos estados que no ocupan.
+
+---
+
+## #52 — Agenda de citas
+
+### 52.a El «calendario» es una agrupación por día, y **no se sumó ninguna dependencia** **[decisión]**
+
+§2.a era la decisión importante del tiquete: **PrimeReact no trae un componente de calendario de
+eventos** —su `Calendar` es un selector de fechas— y daba tres caminos. El documento recomendaba el
+tercero.
+
+→ Aplicado: la vista de calendario es una **agrupación por día**, con tarjetas que muestran
+`09:00 – 10:00` y los cuatro datos restantes del criterio 1. Cumple el espíritu —ver la ocupación de un
+vistazo— con el design system actual.
+
+**El camino que no tomé, y por qué:** sumar FullCalendar o similar sería **la primera dependencia de UI
+del proyecto** desde su arranque, que hasta ahora se sostiene con PrimeReact y nada más. Eso merece una
+decisión tuya, no un `npm install` al pasar. Una vista de cuadrícula completa —con arrastrar para
+reprogramar— **es un tiquete propio**, y ahí sí valdría la pena discutir la dependencia.
+
+Si preferís la cuadrícula ahora, decilo: la lógica de agrupación y el detalle ya están, cambia el
+dibujo.
+
+### 52.b Los filtros van al servidor — por primera vez desde el #22 **[decisión]**
+
+§2.b: en usuarios, roles, clientes y vehículos el filtrado quedó en el cliente porque **las listas son
+chicas**. Las citas son distintas: crecen sin techo con el tiempo, y el criterio 2 pide filtrar por
+**rango de fechas**, que es exactamente el filtro que evita traerlas todas.
+
+→ Los tres filtros del criterio 2 —rango, mecánico, estado— van a `sp_Citas_Listar`. Es el segundo
+procedimiento del proyecto que filtra del lado del servidor, después de `sp_Permisos_Listar` (#22).
+
+Dos detalles:
+
+- **El rango es cerrado-abierto** (`>= desde`, `< hasta`). Es lo que hace que «hoy» sea de medianoche a
+  medianoche sin pensar en el último milisegundo, y el mock usa la misma convención — si no, la agenda
+  se vería distinta según el modo.
+- **El rango arranca hoy a medianoche, no «ahora»**: una agenda de hoy tiene que incluir la cita de las
+  8 aunque ya sean las 10.
+
+**El buscador de texto sí quedó en el cliente**, y es deliberado: el criterio 2 no lo pide, y moverlo al
+servidor perdería el «sin acentos» gratis que el #42 documentó. Lo implementé con `normalize('NFD')`
+para que la vista de calendario —que no usa `DataTable`— busque igual que la lista.
+
+### 52.c El criterio 4 choca con el permiso único del #50
+
+El criterio dice «las acciones de estado disponibles **según sus permisos**», y §2.d proponía mostrar
+«Reprogramar» con `citas/modificar` y «Cancelar» con `citas/cancelar`.
+
+**No se puede hacer sin mentir.** El #50 puso los seis cambios de estado en **un solo endpoint** que
+pide `citas/cancelar` (ver §50.d): si la pantalla mostrara «Reprogramar» a alguien que tiene
+`citas/modificar` pero no `citas/cancelar`, el botón daría 403.
+
+→ El detalle muestra las acciones si el usuario tiene `citas/cancelar`, y si no lo tiene lo dice. **La
+pantalla refleja lo que la API permite, no lo que el documento imaginaba.**
+
+Si querés la separación de §2.d, hay que partir el endpoint del #50 en dos —uno para cancelar, otro para
+los demás estados— y entonces la pantalla puede distinguirlos. Es la misma pregunta que dejé abierta en
+§50.d; **las dos se resuelven con la misma decisión tuya.**
+
+### 52.d Los catálogos se piden también en modo lectura
+
+Igual que el ajuste que el #46 hizo con los clientes en vehículos: desde el #52 los catálogos alimentan
+**los filtros del criterio 2**, que un usuario de sólo lectura tiene todo el derecho de usar. Los
+clientes siguen siendo sólo para el diálogo de alta.
+
+### 52.e Un detalle de TypeScript que vale conocer
+
+`[...map.entries()]` **no compila** en este proyecto: el `target` del `tsconfig` no habilita
+`downlevelIteration`. Hay que usar `Array.from(map.entries())`. Vale para cualquier iterador de `Map` o
+`Set` en el front.
+
+### 52.f Lo que quedó sin verificar **[no verificado]**
+
+La API: los ocho casos de filtrado (solos y combinados), los seis datos resueltos en una sola consulta y
+el `execution_count` que confirma que no hay N+1.
+
+Del navegador —que en este tiquete es casi todo, porque es un tiquete de UI—: las dos vistas, el cambio
+de pestaña, los tres filtros dibujados, **la diferenciación visual del criterio 3**, el clic que abre el
+detalle, y el modo mock.
+
+Es el tiquete de la serie donde más pesa no haber abierto el navegador. Si vas a probar algo a mano,
+empezaría por acá.
