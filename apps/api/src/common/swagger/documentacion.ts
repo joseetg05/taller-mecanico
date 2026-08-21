@@ -23,7 +23,8 @@ const MODULOS: { nombre: string; descripcion: string }[] = [
     { nombre: 'Cotizaciones', descripcion: 'Presupuesto, envío al cliente, resolución y conversión en orden.' },
     { nombre: 'Órdenes de trabajo', descripcion: 'El trabajo autorizado que entra al taller.' },
     { nombre: 'Empleados', descripcion: 'Consulta de empleados para asignar mecánicos.' },
-    { nombre: 'Bitácoras', descripcion: 'La auditoría del sistema (AUD-01).' }
+    { nombre: 'Bitácoras', descripcion: 'La auditoría del sistema (AUD-01).' },
+    { nombre: 'Estado del servicio', descripcion: 'Chequeo de vida, sin sesión.' }
 ];
 
 const DESCRIPCION = `

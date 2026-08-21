@@ -55,6 +55,11 @@ export class DiagnosticosController {
      * como un id y el `ParseIntPipe` respondería 400.
      */
     @RequierePermiso('diagnosticos/consultar')
+    @ApiOperation({
+        summary: 'Catálogo de estados de diagnóstico',
+        description:
+            'Con los identificadores de la base. Existe porque tomarlos de una constante del cliente hacía que el filtro por estado consultara un estado distinto del elegido.'
+    })
     @Get('estados')
     listarEstados() {
         return this.diagnosticosService.listarEstados();
