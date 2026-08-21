@@ -50,6 +50,27 @@ export interface PaginaDePermisos {
 }
 
 /** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
+/**
+ * Un servicio del catálogo (#79).
+ *
+ * `usosEnOrdenes` y `usosEnCotizaciones` son **lo que el criterio 4 protege**: documentos que ya
+ * congelaron su copia del precio y no se van a mover al cambiar la tarifa.
+ */
+export interface Servicio {
+    id: number;
+    codigoInterno: string;
+    nombre: string;
+    descripcion: string | null;
+    categoriaId: number | null;
+    categoria: string | null;
+    precioBase: number | null;
+    impuestoId: number | null;
+    porcentajeImpuesto: number | null;
+    activo: boolean;
+    usosEnOrdenes: number;
+    usosEnCotizaciones: number;
+}
+
 export interface Empleado {
     id: number;
     identificacion: string;

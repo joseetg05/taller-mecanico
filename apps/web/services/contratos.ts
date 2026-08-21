@@ -1,4 +1,4 @@
-import { ConversionEnOrden, FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { ConversionEnOrden, FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, Servicio, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -45,6 +45,26 @@ export interface ContraseniaTemporal {
 export interface EmpleadosService {
     listar(): Promise<Empleado[]>;
     obtener(id: number): Promise<Empleado | null>;
+}
+
+/**
+ * Catálogo de servicios (#79).
+ *
+ * Sólo lo que el cambio de tarifa necesita: la lectura y el precio. **El alta y la edición general son
+ * el #78**, que extiende este contrato.
+ */
+export interface ServiciosService {
+    listar(): Promise<Servicio[]>;
+    obtener(id: number): Promise<Servicio | null>;
+
+    /**
+     * #79. Pide `servicios/modificar-precio`, que **no es `servicios/modificar`**: se puede poder
+     * corregir el nombre de un servicio sin poder cambiar su tarifa.
+     *
+     * El cambio queda en la bitácora **dentro de la misma transacción**: es el único registro del precio
+     * anterior.
+     */
+    actualizarPrecio(id: number, precioBase: number): Promise<Servicio>;
 }
 
 export interface RolesService {

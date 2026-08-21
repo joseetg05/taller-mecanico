@@ -51,7 +51,12 @@ export const MODULOS: Modulo[] = [
      * El módulo lo estrena el #65. Las claves `ordenes/*` **ya existían** en el catálogo desde el
      * #22, pero no estaban asignadas a ningún rol operativo: eso lo hace `ordenes.sql`.
      */
-    { modulo: 'ordenes', etiqueta: 'Órdenes de trabajo', ruta: '/ordenes' }
+    { modulo: 'ordenes', etiqueta: 'Órdenes de trabajo', ruta: '/ordenes' },
+    /*
+     * El módulo y sus **dos claves** los estrena el #79 (§2.a de su documento): el catálogo no tenía
+     * ninguna clave `servicios/*`, y `modificar-precio` es distinta de `modificar` a propósito.
+     */
+    { modulo: 'servicios', etiqueta: 'Servicios', ruta: '/servicios' }
 ];
 
 /**
@@ -73,6 +78,7 @@ const ETIQUETAS_DE_MODULO: Record<string, string> = {
     diagnosticos: 'Diagnósticos',
     cotizaciones: 'Cotizaciones',
     ordenes: 'Órdenes de trabajo',
+    servicios: 'Servicios',
     inventario: 'Inventario',
     compras: 'Compras',
     ventas: 'Ventas',

@@ -76,6 +76,9 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
      * `aplicar-descuento` es la del criterio 3 del #60: **una capacidad aparte de generar**, porque
      * si fuera la misma nadie podría cotizar sin poder descontar por encima del límite.
      */
+    /* Las dos de servicios las estrena el #79: el catálogo **no tenía módulo `servicios`**. */
+    { nombre: 'servicios/consultar', descripcion: 'Ver el catálogo de servicios y sus tarifas', modulo: 'servicios' },
+    { nombre: 'servicios/modificar-precio', descripcion: 'Modificar el precio base de un servicio', modulo: 'servicios' },
     { nombre: 'cotizaciones/consultar', descripcion: 'Ver cotizaciones', modulo: 'cotizaciones' },
     { nombre: 'cotizaciones/registrar', descripcion: 'Generar y modificar cotizaciones', modulo: 'cotizaciones' },
     { nombre: 'cotizaciones/resolver', descripcion: 'Aprobar o rechazar cotizaciones', modulo: 'cotizaciones' },
