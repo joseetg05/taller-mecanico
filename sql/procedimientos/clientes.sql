@@ -3,7 +3,10 @@
 
    Toda escritura sobre `Clientes` pasa por acá: la API no emite
    INSERT, UPDATE ni DELETE directos (RNF-004, criterio 6 de los
-   cuatro tiquetes del módulo).
+   cuatro tiquetes del módulo). Desde el #42 **las lecturas
+   también**: `sp_Clientes_Listar` sirve la grilla y la fila
+   suelta, así que el repositorio de TypeORM ya no se usa para
+   consultar.
 
    Los parámetros son siempre parámetros: no hay SQL dinámico por
    concatenación en ningún procedimiento de este archivo.
@@ -37,6 +40,62 @@
      edición, que es exactamente lo que le pasó al correo de usuarios
      en la #32. Comparación con `LOWER(...)`, como en usuarios y roles.
    ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Clientes_Listar  (#42, criterio 6)
+   La lectura del módulo. Sirve la grilla y, con `@ClienteID`, la
+   fila suelta: **una sola forma para las dos lecturas**, para que
+   haya un solo mapeo en el servicio. Es lo que el #34 aprendió a
+   fuerza de dejarlas distintas un rato.
+
+   **No filtra ni pagina.** El buscador del criterio 1 es del
+   cliente, y no por comodidad: PrimeReact filtra con
+   `FilterService.contains`, que aplica `removeAccents` y
+   `toLocaleLowerCase` de los dos lados, así que 'jose' encuentra
+   'José' —el ejemplo exacto del criterio 2— sin escribir una
+   línea. En SQL Server eso dependería del *collation* de la base.
+   Agregar un `@Busqueda` que nadie usa deja código muerto que el
+   próximo va a creer necesario (trampa 6).
+
+   **Las columnas van enumeradas una por una**, no `SELECT *`: así
+   agregar una columna a la tabla no la publica en la API sin que
+   alguien lo decida.
+
+   `ORDER BY ClienteID ASC` es el orden base y nada más: la grilla
+   ordena por cualquier columna en el cliente (criterio 3).
+
+   A diferencia de usuarios y roles, el cliente **no tiene listas
+   asociadas** que resolver en la fila —no hay roles ni permisos—,
+   así que no hace falta `FOR JSON PATH`. Es la lectura más simple
+   de las tres, y una sola consulta: la grilla no dispara una
+   consulta por cliente.
+
+   La cantidad de vehículos **no** se agrega: el criterio 1 de este
+   tiquete no la pide. Si el #43 la necesita, sale de acá y no de
+   una segunda lectura.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Clientes_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Clientes_Listar;
+GO
+
+CREATE PROCEDURE dbo.sp_Clientes_Listar
+    /**
+     * NULL devuelve la lista completa; un id devuelve esa fila, o
+     * ninguna si no existe —el 404 lo decide el servicio, que es
+     * quien sabe que la lectura era de una sola fila. Un THROW acá
+     * rompería el listado.
+     */
+    @ClienteID INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT ClienteID, TipoCliente, Identificacion, Nombre, Telefono, Correo, Direccion, Estado, FechaRegistro
+    FROM dbo.Clientes
+    WHERE @ClienteID IS NULL OR ClienteID = @ClienteID
+    ORDER BY ClienteID ASC;
+END;
+GO
 
 /* ------------------------------------------------------------
    sp_Clientes_Insertar  (#40, criterio 6)

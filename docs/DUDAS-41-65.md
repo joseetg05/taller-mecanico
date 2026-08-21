@@ -160,3 +160,88 @@ Para poder fabricar la asociación del criterio 4 hubo que sembrar a mano una fi
 
 Eso es trabajo del **#48 (catálogos de vehículos)**. Vale saberlo antes de llegar al #44, que
 necesita esos catálogos poblados para poder registrar un vehículo.
+
+---
+
+## #42 — Buscar clientes
+
+### 42.a Las ramas se encadenan, no salen de `main` **[decisión]** — afecta a toda la serie
+
+`feat/42` salía de un `main` que **no tiene el #40 ni el #41**: los dos son PR abiertos, sin mergear.
+Rebasar contra `main` habría dejado la rama sin el módulo de clientes, y el #42 no tiene dónde
+apoyarse.
+
+→ **Cada tiquete se rebasa sobre la rama del tiquete del que depende**, no sobre `main`. Para el #42
+eso fue `feat/41-modificar-y-cambiar-estado-cliente`.
+
+Consecuencia que hay que tener en cuenta al revisar: **los PR de una misma cadena se apilan**, así que
+el diff del #42 contra `main` incluye el #41 hasta que el #41 se mergee. Al mergear en orden
+(#40 → #41 → #42 → …) el ruido desaparece solo. Si se prefiere mergear en otro orden, avisá y se
+rebasan.
+
+Las cadenas de la serie: clientes (#40→#43), vehículos (#44→#47), citas (#49→#52), recepción
+(#53→#54), diagnóstico (#55→#59) y cotizaciones/órdenes (#60→#62→#65→#63→#64).
+
+### 42.b El buscador se queda en el cliente **[decisión]**
+
+El criterio 2 pide que `'jose'` encuentre `'José'`. Eso lo resuelve PrimeReact gratis
+—`FilterService.contains` aplica `removeAccents` + `toLocaleLowerCase` **de los dos lados**— y en SQL
+Server dependería del *collation* de la base, que no controlamos.
+
+→ **`sp_Clientes_Listar` no filtra ni pagina**, y no lleva un `@Busqueda` "por si acaso": un
+parámetro que nadie usa es código muerto que el próximo va a creer necesario (trampa 6 del documento).
+
+Lo verifiqué de verdad, no de palabra: corrí `FilterService.filters[CONTAINS]` con los
+`globalFilterFields` reales de la pantalla y las ocho búsquedas del documento. `jose`, `JOSE`, `pérez`
+y `PÉREZ` encuentran `'José Pérez'`; `zzz` no encuentra nada.
+
+**Si algún día el filtrado se mueve al servidor, el criterio 2 se rompe** salvo que se resuelva el
+collation. Vale saberlo antes de "optimizar" esta pantalla.
+
+### 42.c Las dos lecturas salen del mismo procedimiento **[decisión]**
+
+`sp_Clientes_Listar` tiene un `@ClienteID` opcional: `NULL` devuelve la lista, un id devuelve la fila.
+Así hay **un solo mapeo** (`deFila`) en vez de dos formas de la misma fila que se desincronizan cuando
+alguien agrega una columna — es lo que el #34 aprendió dejándolas distintas un rato.
+
+El 404 lo decide el **servicio**, no el procedimiento: un `THROW` dentro de `sp_Clientes_Listar`
+rompería el listado, y el que sabe que la lectura era de una sola fila es el método `obtener()`.
+
+Con esto el `Repository<Cliente>` de TypeORM dejó de usarse en el servicio. La entidad sigue
+registrada en el módulo (`TypeOrmModule.forFeature`), que es lo que le da a TypeORM la metadata de la
+tabla; lo que ya no hay es ninguna consulta por el ORM.
+
+### 42.d No se agregó la cuenta de vehículos al listado **[decisión]**
+
+§2.c lo dejaba abierto: el #37 sumó "cantidad de usuarios" por rol y quedó útil, y el equivalente acá
+sería la cantidad de vehículos.
+
+→ **No se agregó**: el criterio 1 del #42 no lo pide, y la opción conservadora es no publicar una
+columna que nadie pidió. Queda anotado en el procedimiento que si el **#43** la necesita, sale de ahí
+y no de una segunda lectura.
+
+### 42.e Lo que quedó sin verificar **[no verificado]**
+
+Lo de la base y la API se ejecutó. Lo del navegador, no — y en este tiquete pesa más que en el #41,
+porque **la trampa 1 dice explícitamente que leer el código no muestra el crash del buscador**:
+
+1. **Escribir en el buscador.** El defecto que apareció en `/usuarios` y `/roles` está descartado por
+   construcción —entrada `global` de `filters` + `useMemo`, nunca la prop `globalFilter`— y es la
+   tercera pantalla que sale del molde ya corregido. Pero no se tipeó en el navegador. **Si hay una
+   sola cosa de este tiquete que valga probar a mano, es ésta.**
+2. **Ordenar y paginar.** Las seis columnas llevan `sortable` y el estado ordena por `sortField`, no
+   por lo que muestra el `body`. En la base hay 5 clientes, así que la segunda página no se vio.
+3. **Un 5xx real y el clic en Reintentar.** El 403 de `qa_operador` recorre el mismo camino y confirma
+   que el fallo llega al bloque de error; el botón llama a `cargar`, el mismo del efecto inicial.
+4. **El modo mock.** Nada del buscador ni de los tres estados depende del modo —todo es del cliente—,
+   pero no se ejecutó.
+
+### 42.f Al margen: `/usuarios` y `/roles` siguen con el mensaje confundido
+
+En esas dos pantallas el `emptyMessage` es único, así que **buscar algo que no existe muestra
+'No hay usuarios cargados.'**, que es engañoso. Acá el criterio 4 lo pide explícito y esta pantalla
+nace con los tres estados separados.
+
+Arreglarlo allá es **la misma línea** (`mensajeDeGrillaVacia`), pero es otro tiquete: no lo toqué para
+no meter cambios ajenos en este PR. Da para un tiquete chico de consistencia, y lo menciona el propio
+documento del #42 en §7.

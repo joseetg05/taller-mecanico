@@ -1,7 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
-import { Cliente } from './cliente.entity';
+import { DataSource } from 'typeorm';
 import { ActualizarClienteDto } from './dto/actualizar-cliente.dto';
 import { CrearClienteDto } from './dto/crear-cliente.dto';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CLIENTE_CON_INFORMACION, MENSAJE_CLIENTE_INEXISTENTE, MENSAJE_IDENTIFICACION_REPETIDA, MENSAJE_TIPO_INVALIDO } from './mensajes';
@@ -46,39 +44,21 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
 }
 
 /**
- * Toda escritura sobre `Clientes` pasa por los procedimientos de
- * `sql/procedimientos/clientes.sql` (criterio 6 de la #40): el ORM no emite INSERT,
- * UPDATE ni DELETE.
+ * **Todo** lo que este servicio hace contra `Clientes` pasa por los procedimientos de
+ * `sql/procedimientos/clientes.sql`: las escrituras desde la #40 (criterio 6) y las
+ * lecturas desde la #42, que las pasó a `sp_Clientes_Listar`. El repositorio de TypeORM
+ * queda inyectado sólo por la entidad —el módulo la registra— y no emite ninguna consulta.
  *
- * Las lecturas todavía van por el repositorio. Es deliberado y transitorio: el criterio 6
- * de la #40 sólo nombra `sp_Clientes_Insertar`, y la #42 —que es el tiquete de consulta—
- * las pasa a `sp_Clientes_Listar` junto con `obtener()`, para que las dos lecturas del
- * módulo tengan un solo criterio. Es el mismo camino que recorrieron usuarios (#34) y
- * roles (#37).
+ * Que las dos lecturas —la lista y la fila suelta— salgan del **mismo** procedimiento es
+ * deliberado: un solo mapeo, `deFila`, y no dos formas de la misma fila que se
+ * desincronizan cuando alguien agrega una columna. Es el camino que recorrieron usuarios
+ * (#34) y roles (#37).
  *
  * Los valores viajan siempre como parámetros de `query`, nunca interpolados.
  */
 @Injectable()
 export class ClientesService {
-    constructor(
-        @InjectRepository(Cliente) private readonly clientes: Repository<Cliente>,
-        private readonly dataSource: DataSource
-    ) {}
-
-    /** De la entidad —o de la fila del procedimiento— a lo que consume el front. */
-    private aRespuesta(cliente: Cliente): ClienteRespuesta {
-        return {
-            id: cliente.id,
-            tipoCliente: cliente.tipoCliente,
-            identificacion: cliente.identificacion,
-            nombre: cliente.nombre,
-            telefono: cliente.telefono ?? null,
-            correo: cliente.correo ?? null,
-            direccion: cliente.direccion ?? null,
-            activo: Boolean(cliente.activo),
-            fechaRegistro: cliente.fechaRegistro ? new Date(cliente.fechaRegistro).toISOString() : null
-        };
-    }
+    constructor(private readonly dataSource: DataSource) {}
 
     private deFila(fila: FilaCliente): ClienteRespuesta {
         return {
@@ -95,25 +75,42 @@ export class ClientesService {
     }
 
     /**
-     * La lista completa. **No filtra por estado**: un cliente desactivado sigue visible
-     * en la grilla con su tag, porque desactivar no es borrar y su historial se conserva
-     * (criterio 3 de la #41). Los selectores de cliente de las pantallas futuras sí deben
-     * ofrecer sólo activos — ver `docs/CONTEXTO-DESARROLLO.md`.
+     * La lista completa, por `sp_Clientes_Listar` (criterio 6 de la #42).
+     *
+     * **Una sola consulta**: el cliente no tiene listas asociadas que resolver —a
+     * diferencia de un usuario con sus roles—, así que la grilla no dispara una consulta
+     * por fila.
+     *
+     * **No filtra ni pagina.** El buscador del criterio 1 de la #42 es del cliente:
+     * PrimeReact filtra con `removeAccents` de los dos lados, así que `'jose'` encuentra
+     * `'José'` sin escribir una línea, y en SQL Server eso dependería del *collation*.
+     *
+     * **Tampoco filtra por estado**: un cliente desactivado sigue visible en la grilla con
+     * su tag, porque desactivar no es borrar y su historial se conserva (criterio 3 de la
+     * #41). Los selectores de cliente de las pantallas futuras sí deben ofrecer sólo
+     * activos — ver `docs/CONTEXTO-DESARROLLO.md` §4.
      */
     async listar(): Promise<ClienteRespuesta[]> {
-        const clientes = await this.clientes.find({ order: { id: 'ASC' } });
+        const filas: FilaCliente[] = await this.ejecutar('EXEC sp_Clientes_Listar', []);
 
-        return clientes.map((cliente) => this.aRespuesta(cliente));
+        return filas.map((fila) => this.deFila(fila));
     }
 
+    /**
+     * La fila suelta, por el **mismo** procedimiento con `@ClienteID`.
+     *
+     * El 404 lo decide acá y no el procedimiento: un `THROW` dentro de
+     * `sp_Clientes_Listar` rompería el listado, y el que sabe que la lectura era de una
+     * sola fila es este método.
+     */
     async obtener(id: number): Promise<ClienteRespuesta> {
-        const cliente = await this.clientes.findOne({ where: { id } });
+        const filas: FilaCliente[] = await this.ejecutar('EXEC sp_Clientes_Listar @0', [id]);
 
-        if (!cliente) {
+        if (filas.length === 0) {
             throw new NotFoundException(MENSAJE_CLIENTE_INEXISTENTE);
         }
 
-        return this.aRespuesta(cliente);
+        return this.deFila(filas[0]);
     }
 
     /**

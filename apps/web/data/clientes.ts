@@ -73,3 +73,27 @@ export const MENSAJE_CLIENTE_CON_INFORMACION = 'No se puede eliminar: el cliente
 
 /** Respaldo del borrado cuando el fallo no es el del criterio 4 sino un 5xx o la red. */
 export const MENSAJE_BORRADO_FALLIDO = 'No se pudo eliminar el cliente, intente nuevamente.';
+
+/**
+ * Criterio 4 de la #42. **No es el mensaje de tabla vacía**: son tres estados distintos que
+ * la misma zona de la grilla tiene que distinguir, y en `/usuarios` y `/roles` quedaron
+ * confundidos —buscar `zzz` ahí muestra 'No hay usuarios cargados.', que es engañoso—.
+ *
+ *   sin clientes en la base   → MENSAJE_SIN_CLIENTES
+ *   con búsqueda y sin match  → MENSAJE_SIN_COINCIDENCIAS   ← el del criterio
+ *   la carga falló            → MENSAJE_CARGA_FALLIDA + reintento
+ */
+export const MENSAJE_SIN_COINCIDENCIAS = 'No se encontraron clientes con ese criterio.';
+
+/** El primero de los tres estados: la tabla está vacía y no hay búsqueda. */
+export const MENSAJE_SIN_CLIENTES = 'No hay clientes cargados.';
+
+/**
+ * Criterio 5 de la #42. Va acompañado de un **reintento en la propia grilla** y no de un
+ * toast: el toast se va solo y deja la pantalla vacía sin explicación, que es justo el
+ * estado que este mensaje viene a evitar. Mismo criterio que `data/usuarios.ts` (#34).
+ */
+export const MENSAJE_CARGA_FALLIDA = 'No se pudieron cargar los clientes, intente nuevamente.';
+
+/** El tercer estado, dentro de la grilla, mientras el mensaje de error está arriba. */
+export const MENSAJE_NO_SE_PUDO_LEER = 'No se pudo leer la lista de clientes.';

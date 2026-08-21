@@ -1,5 +1,5 @@
 import { Rol, Usuario } from '@/types';
-import { pedir } from './cliente';
+import { ErrorHttp, pedir } from './cliente';
 
 /** Respuesta de `POST /auth/login` y de `GET /auth/sesion`. */
 export interface SesionApi {
@@ -28,6 +28,21 @@ export const authApi = {
 
     logout: () => pedir<void>('/auth/logout', { method: 'POST' }, { redirigirEn401: false }),
 
-    /** `null` cuando no hay sesión: un 401 acá es la respuesta esperada, no un error. */
-    sesion: () => pedir<SesionApi>('/auth/sesion', {}, { redirigirEn401: false }).catch(() => null)
+    /**
+     * `null` cuando **no hay sesión**: un 401 acá es la respuesta esperada, no un error.
+     *
+     * Cualquier otro fallo —un 5xx, la base caída, la red cortada— **se propaga**. Antes
+     * se tragaba todo con un `.catch(() => null)`, y eso equiparaba «la base no responde»
+     * con «no hay sesión»: bastaba un hipo de la base para que el contexto pusiera el
+     * usuario en `null` y la guarda echara al login a alguien que estaba trabajando, con
+     * el formulario a medio llenar. La sesión vive en memoria de la API y seguía intacta.
+     */
+    sesion: () =>
+        pedir<SesionApi>('/auth/sesion', {}, { redirigirEn401: false }).catch((error: unknown) => {
+            if (error instanceof ErrorHttp && error.estado === 401) {
+                return null;
+            }
+
+            throw error;
+        })
 };
