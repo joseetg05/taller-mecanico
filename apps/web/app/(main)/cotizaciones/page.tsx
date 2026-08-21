@@ -15,8 +15,10 @@ import { InputTextarea } from 'primereact/inputtextarea';
 import { Calendar } from 'primereact/calendar';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
+import { SelectButton } from 'primereact/selectbutton';
+import { Checkbox } from 'primereact/checkbox';
 import { Toast } from 'primereact/toast';
-import { Cotizacion, Diagnostico, PrecargaDeCotizacion, RepuestoDeCotizacionNuevo, ServicioDeCotizacionNuevo } from '@/types';
+import { Cotizacion, Diagnostico, PrecargaDeCotizacion, RepuestoDeCotizacionNuevo, ServicioDeCotizacionNuevo, TipoDeResolucion } from '@/types';
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
@@ -25,6 +27,16 @@ import {
     DETALLE_ENVIO,
     MENSAJE_ACTUALIZACION_EXITOSA,
     MENSAJE_ACTUALIZACION_FALLIDA,
+    MENSAJE_APROBADA,
+    MENSAJE_MOTIVO_REQUERIDO,
+    MENSAJE_RECHAZADA,
+    MENSAJE_RESOLUCION_FALLIDA,
+    MENSAJE_SIN_LINEAS_APROBADAS,
+    MENSAJE_VENCIDA,
+    esResolvible,
+    estaResuelta,
+    estaVencida,
+    etiquetaDeLinea,
     MENSAJE_ENVIADA,
     MENSAJE_ENVIO_FALLIDO,
     esEditable,
@@ -97,6 +109,15 @@ const CotizacionesPage = () => {
     /** #61: el id que se está editando. `null` = alta. */
     const [editandoId, setEditandoId] = useState<number | null>(null);
     const [enviandoId, setEnviandoId] = useState<number | null>(null);
+
+    /* --- #62: la resolución --- */
+    const [resolviendo, setResolviendo] = useState<Cotizacion | null>(null);
+    const [tipoDeResolucion, setTipoDeResolucion] = useState<TipoDeResolucion>('total');
+    const [serviciosAprobados, setServiciosAprobados] = useState<number[]>([]);
+    const [repuestosAprobados, setRepuestosAprobados] = useState<number[]>([]);
+    const [motivo, setMotivo] = useState('');
+    const [errorDeResolucion, setErrorDeResolucion] = useState<string | null>(null);
+    const [registrandoResolucion, setRegistrandoResolucion] = useState(false);
 
     const [detalleDe, setDetalleDe] = useState<Cotizacion | null>(null);
 
@@ -347,6 +368,86 @@ const CotizacionesPage = () => {
         }
     };
 
+    const abrirResolucion = (cotizacion: Cotizacion) => {
+        setResolviendo(cotizacion);
+        setTipoDeResolucion('total');
+        /* La parcial arranca con **todo marcado**: desmarcar lo que el cliente no quiso es menos trabajo. */
+        setServiciosAprobados(cotizacion.servicios.map((linea) => linea.id));
+        setRepuestosAprobados(cotizacion.repuestos.map((linea) => linea.id));
+        setMotivo('');
+        setErrorDeResolucion(null);
+    };
+
+    const cerrarResolucion = () => {
+        setResolviendo(null);
+        setErrorDeResolucion(null);
+    };
+
+    /**
+     * #62, criterios 1 a 5.
+     *
+     * `confirmaVencida` se manda **cuando el usuario ya aceptó la advertencia**, no siempre: la
+     * pantalla pregunta primero (criterio 4) y la API vuelve a exigirlo por su cuenta, porque el
+     * criterio se cumpliría sólo de un lado si alguien llamara a la API directo.
+     */
+    const registrarResolucion = async (cotizacion: Cotizacion, confirmaVencida: boolean) => {
+        if (tipoDeResolucion === 'rechazo' && !motivo.trim()) {
+            setErrorDeResolucion(MENSAJE_MOTIVO_REQUERIDO);
+            return;
+        }
+
+        if (tipoDeResolucion === 'parcial' && serviciosAprobados.length + repuestosAprobados.length === 0) {
+            setErrorDeResolucion(MENSAJE_SIN_LINEAS_APROBADAS);
+            return;
+        }
+
+        setErrorDeResolucion(null);
+        setRegistrandoResolucion(true);
+
+        try {
+            const resuelta = await cotizacionesService.resolver(cotizacion.id, {
+                tipo: tipoDeResolucion,
+                servicios: tipoDeResolucion === 'parcial' ? serviciosAprobados : undefined,
+                repuestos: tipoDeResolucion === 'parcial' ? repuestosAprobados : undefined,
+                motivo: tipoDeResolucion === 'rechazo' ? motivo.trim() : undefined,
+                confirmaVencida: confirmaVencida || undefined
+            });
+
+            toast.current?.show({
+                severity: 'success',
+                summary: tipoDeResolucion === 'rechazo' ? MENSAJE_RECHAZADA : MENSAJE_APROBADA,
+                detail: `${resuelta.codigo} · ${resuelta.estado}`,
+                life: 4000
+            });
+            cerrarResolucion();
+            await cargar();
+        } catch (excepcion) {
+            toast.current?.show({ severity: 'error', summary: MENSAJE_RESOLUCION_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+        } finally {
+            setRegistrandoResolucion(false);
+        }
+    };
+
+    /**
+     * Criterio 4: **advertir y permitir continuar**. Si la cotización está vencida se pregunta y, si
+     * el usuario acepta, se llama con la confirmación explícita.
+     */
+    const resolver = (cotizacion: Cotizacion) => {
+        if (!estaVencida(cotizacion.fechaVencimiento, cotizacion.estado) && !cotizacion.estaVencida) {
+            void registrarResolucion(cotizacion, false);
+            return;
+        }
+
+        confirmDialog({
+            message: MENSAJE_VENCIDA,
+            header: 'Cotización vencida',
+            icon: 'pi pi-exclamation-triangle',
+            acceptLabel: 'Registrar de todos modos',
+            rejectLabel: 'Cancelar',
+            accept: () => void registrarResolucion(cotizacion, true)
+        });
+    };
+
     const encabezado = (
         <div className="flex flex-column gap-3">
             <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
@@ -453,6 +554,18 @@ const CotizacionesPage = () => {
                                             }}
                                         />
                                         <Button
+                                            icon="pi pi-check-square"
+                                            text
+                                            rounded
+                                            aria-label="Resolver la cotización"
+                                            tooltip="Aprobar o rechazar"
+                                            disabled={!esResolvible(fila.estado, fila.usuarioResuelveId)}
+                                            onClick={(evento) => {
+                                                evento.stopPropagation();
+                                                abrirResolucion(fila);
+                                            }}
+                                        />
+                                        <Button
                                             icon="pi pi-send"
                                             text
                                             rounded
@@ -467,7 +580,7 @@ const CotizacionesPage = () => {
                                         />
                                     </div>
                                 )}
-                                style={{ width: '8rem' }}
+                                style={{ width: '11rem' }}
                             />
                         )}
                     </DataTable>
@@ -710,6 +823,97 @@ const CotizacionesPage = () => {
                 </div>
             </Dialog>
 
+            {/* --- La resolución (#62, criterios 1 a 5) --- */}
+            <Dialog
+                header={`Resolver ${resolviendo?.codigo ?? ''}`}
+                visible={Boolean(resolviendo)}
+                style={{ width: '45rem' }}
+                breakpoints={{ '960px': '95vw' }}
+                modal
+                onHide={cerrarResolucion}
+                footer={
+                    <div className="flex justify-content-end gap-2">
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={cerrarResolucion} disabled={registrandoResolucion} />
+                        <Button
+                            label={tipoDeResolucion === 'rechazo' ? 'Rechazar' : 'Aprobar'}
+                            icon={tipoDeResolucion === 'rechazo' ? 'pi pi-times-circle' : 'pi pi-check'}
+                            severity={tipoDeResolucion === 'rechazo' ? 'danger' : undefined}
+                            loading={registrandoResolucion}
+                            onClick={() => resolviendo && resolver(resolviendo)}
+                        />
+                    </div>
+                }
+            >
+                {resolviendo && (
+                    <div className="flex flex-column gap-3">
+                        {(resolviendo.estaVencida || estaVencida(resolviendo.fechaVencimiento, resolviendo.estado)) && <Message severity="warn" className="w-full" text={MENSAJE_VENCIDA} />}
+
+                        <SelectButton
+                            value={tipoDeResolucion}
+                            options={[
+                                { label: 'Aprobar todo', value: 'total' },
+                                { label: 'Aprobar parte', value: 'parcial' },
+                                { label: 'Rechazar', value: 'rechazo' }
+                            ]}
+                            onChange={(evento) => evento.value && setTipoDeResolucion(evento.value as TipoDeResolucion)}
+                            allowEmpty={false}
+                        />
+
+                        {/* Criterio 1: qué líneas quedan autorizadas. Sólo en la parcial. */}
+                        {tipoDeResolucion === 'parcial' && (
+                            <div className="flex flex-column gap-2">
+                                {resolviendo.servicios.length > 0 && <h6 className="m-0">Mano de obra</h6>}
+                                {resolviendo.servicios.map((linea) => (
+                                    <div key={`s-${linea.id}`} className="flex align-items-center gap-2">
+                                        <Checkbox
+                                            inputId={`s-${linea.id}`}
+                                            checked={serviciosAprobados.includes(linea.id)}
+                                            onChange={(evento) =>
+                                                setServiciosAprobados(evento.checked ? [...serviciosAprobados, linea.id] : serviciosAprobados.filter((id) => id !== linea.id))
+                                            }
+                                        />
+                                        <label htmlFor={`s-${linea.id}`} className="flex-1">
+                                            {linea.nombre ?? `Servicio ${linea.servicioId}`}
+                                        </label>
+                                        <span className="text-500">{enColones(linea.costoManoObra)}</span>
+                                    </div>
+                                ))}
+
+                                {resolviendo.repuestos.length > 0 && <h6 className="m-0">Repuestos</h6>}
+                                {resolviendo.repuestos.map((linea) => (
+                                    <div key={`r-${linea.id}`} className="flex align-items-center gap-2">
+                                        <Checkbox
+                                            inputId={`r-${linea.id}`}
+                                            checked={repuestosAprobados.includes(linea.id)}
+                                            onChange={(evento) =>
+                                                setRepuestosAprobados(evento.checked ? [...repuestosAprobados, linea.id] : repuestosAprobados.filter((id) => id !== linea.id))
+                                            }
+                                        />
+                                        <label htmlFor={`r-${linea.id}`} className="flex-1">
+                                            {linea.nombre ?? `Repuesto ${linea.productoId}`} × {linea.cantidad}
+                                        </label>
+                                        <span className="text-500">{enColones((linea.cantidad ?? 0) * (linea.precioUnitario ?? 0))}</span>
+                                    </div>
+                                ))}
+
+                                {/* Lo no aprobado **queda en el documento** marcado como tal (§2.e), no se borra. */}
+                                <small className="text-500">Las líneas que queden sin marcar se conservan en la cotización como no aprobadas.</small>
+                            </div>
+                        )}
+
+                        {/* Criterio 3: el motivo, obligatorio al rechazar. */}
+                        {tipoDeResolucion === 'rechazo' && (
+                            <div className="field">
+                                <label htmlFor="motivo">Motivo del rechazo *</label>
+                                <InputTextarea id="motivo" value={motivo} onChange={(evento) => setMotivo(evento.target.value)} rows={3} maxLength={500} className="w-full" autoResize />
+                            </div>
+                        )}
+
+                        {errorDeResolucion && <small className="p-error">{errorDeResolucion}</small>}
+                    </div>
+                )}
+            </Dialog>
+
             {/* --- El detalle --- */}
             <Dialog header={detalleDe?.codigo ?? 'Cotización'} visible={Boolean(detalleDe)} style={{ width: '50rem' }} breakpoints={{ '960px': '95vw' }} modal onHide={() => setDetalleDe(null)}>
                 {detalleDe && (
@@ -753,6 +957,15 @@ const CotizacionesPage = () => {
                                 <Column field="nombre" header="Servicio" />
                                 <Column field="horasManoObra" header="Horas" />
                                 <Column header="Costo" body={(fila) => enColones(fila.costoManoObra)} />
+                                {/* #62, §2.a: un `false` significa «sin resolver» o «no aprobada» según la cabecera. */}
+                                <Column
+                                    header="Estado"
+                                    body={(fila) => {
+                                        const etiqueta = etiquetaDeLinea(fila.aprobado, estaResuelta(detalleDe.estado, detalleDe.usuarioResuelveId));
+
+                                        return <Tag value={etiqueta.texto} severity={etiqueta.severidad} />;
+                                    }}
+                                />
                             </DataTable>
                         )}
 
@@ -765,6 +978,14 @@ const CotizacionesPage = () => {
                                 <Column field="cantidad" header="Cantidad" />
                                 <Column header="Precio" body={(fila) => enColones(fila.precioUnitario)} />
                                 <Column header="Importe" body={(fila) => enColones((fila.cantidad ?? 0) * (fila.precioUnitario ?? 0))} />
+                                <Column
+                                    header="Estado"
+                                    body={(fila) => {
+                                        const etiqueta = etiquetaDeLinea(fila.aprobado, estaResuelta(detalleDe.estado, detalleDe.usuarioResuelveId));
+
+                                        return <Tag value={etiqueta.texto} severity={etiqueta.severidad} />;
+                                    }}
+                                />
                             </DataTable>
                         )}
 

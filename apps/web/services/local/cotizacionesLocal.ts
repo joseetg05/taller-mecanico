@@ -1,6 +1,7 @@
-import { CambiosDeCotizacion, Cotizacion, CotizacionNueva, PrecargaDeCotizacion } from '@/types';
+import { ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, PrecargaDeCotizacion } from '@/types';
 import { CotizacionesService, ErrorDeNegocio } from '../contratos';
 import { demora, permisosDeLaSesion } from './almacen';
+import { sesionGuardada } from './sesionGuardada';
 import { almacenDeDiagnosticos } from './diagnosticosLocal';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
 import {
@@ -12,6 +13,10 @@ import {
     MENSAJE_DESCUENTO_MAYOR_QUE_TOTAL,
     MENSAJE_NO_COTIZABLE,
     MENSAJE_NO_MODIFICABLE,
+    MENSAJE_MOTIVO_REQUERIDO,
+    MENSAJE_SIN_LINEAS_APROBADAS,
+    MENSAJE_VENCIDA,
+    esResolvible,
     ESTADOS_DE_COTIZACION as ESTADOS,
     esEditable,
     MENSAJE_SOLO_APROBADO,
@@ -331,6 +336,80 @@ export const cotizacionesLocal: CotizacionesService = {
         cotizaciones = cotizaciones.map((item) => (item.id === id ? actualizada : item));
 
         return demora(actualizada);
+    },
+
+    /**
+     * Criterios 1 a 5 del #62. **Las mismas reglas que el procedimiento**: resolver dos veces se
+     * rechaza con el literal del #61, el rechazo exige motivo, la parcial exige al menos una línea,
+     * la vencida pide confirmación explícita — y una parcial que abarca todas las líneas **queda
+     * `'Aprobada'`**, porque decir lo contrario le mentiría al #63.
+     *
+     * Las líneas no aprobadas **se conservan** marcadas en `false` (§2.e).
+     */
+    async resolver(id: number, resolucion: ResolucionDeCotizacion) {
+        const actual = cotizaciones.find((item) => item.id === id);
+
+        if (!actual) {
+            throw cotizacionInexistente();
+        }
+
+        if (!esResolvible(actual.estado, actual.usuarioResuelveId)) {
+            throw new ErrorDeNegocio(MENSAJE_NO_MODIFICABLE);
+        }
+
+        if (resolucion.tipo === 'rechazo' && !resolucion.motivo?.trim()) {
+            throw new ErrorDeNegocio(MENSAJE_MOTIVO_REQUERIDO);
+        }
+
+        const serviciosElegidos = resolucion.servicios ?? [];
+        const repuestosElegidos = resolucion.repuestos ?? [];
+
+        if (resolucion.tipo === 'parcial') {
+            const aprobables =
+                actual.servicios.filter((linea) => serviciosElegidos.includes(linea.id)).length +
+                actual.repuestos.filter((linea) => repuestosElegidos.includes(linea.id)).length;
+
+            if (aprobables === 0) {
+                throw new ErrorDeNegocio(MENSAJE_SIN_LINEAS_APROBADAS);
+            }
+        }
+
+        /* Criterio 4: la advertencia, que **no rechaza** si viene confirmada. */
+        if (!resolucion.confirmaVencida && estaVencida(actual.fechaVencimiento, actual.estado)) {
+            throw new ErrorDeNegocio(MENSAJE_VENCIDA);
+        }
+
+        const aprobada = (lineaId: number, elegidas: number[]) => (resolucion.tipo === 'total' ? true : resolucion.tipo === 'rechazo' ? false : elegidas.includes(lineaId));
+
+        const servicios = actual.servicios.map((linea) => ({ ...linea, aprobado: aprobada(linea.id, serviciosElegidos) }));
+        const repuestos = actual.repuestos.map((linea) => ({ ...linea, aprobado: aprobada(linea.id, repuestosElegidos) }));
+        const totalDeLineas = servicios.length + repuestos.length;
+        const totalAprobadas = [...servicios, ...repuestos].filter((linea) => linea.aprobado).length;
+
+        const nombre =
+            resolucion.tipo === 'rechazo' ? 'Rechazada' : resolucion.tipo === 'total' || totalAprobadas >= totalDeLineas ? 'Aprobada' : 'Aprobada parcialmente';
+        const estado = ESTADOS.find((item) => item.nombre === nombre);
+
+        /*
+         * `usuarioResuelveId` sale de la sesión del mock. Contra la API lo escribe el procedimiento
+         * con el usuario de la petición, y **queda en la tabla**: `Cotizacion` sí tiene esas columnas.
+         */
+        const sesion = sesionGuardada();
+
+        const resuelta: Cotizacion = {
+            ...actual,
+            estadoCotizacionId: estado?.id ?? actual.estadoCotizacionId,
+            estado: estado?.nombre ?? nombre,
+            usuarioResuelveId: sesion?.usuarioId ?? 0,
+            usuarioResuelveNombre: null,
+            fechaResolucion: new Date().toISOString(),
+            servicios,
+            repuestos
+        };
+
+        cotizaciones = cotizaciones.map((item) => (item.id === id ? resuelta : item));
+
+        return demora(resuelta);
     }
 };
 

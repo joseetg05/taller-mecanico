@@ -3,6 +3,7 @@ import { Request } from 'express';
 import { CotizacionesService } from './cotizaciones.service';
 import { CrearCotizacionDto } from './dto/crear-cotizacion.dto';
 import { ActualizarCotizacionDto } from './dto/actualizar-cotizacion.dto';
+import { ResolverCotizacionDto } from './dto/resolver-cotizacion.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -102,5 +103,22 @@ export class CotizacionesController {
     @Post(':id/envio')
     registrarEnvio(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.cotizacionesService.registrarEnvio(id, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Resolución (#62): aprobar total, aprobar parcial o rechazar.
+     *
+     * Pide **`cotizaciones/resolver`**, una de las cuatro claves que el #60 agregó al catálogo. No se
+     * reusó `cotizaciones/registrar`: **generar una cotización y decidir si el cliente la acepta no
+     * son la misma capacidad** — la historia pone lo primero en el mecánico y lo segundo en quien
+     * atiende al cliente. Está asignada a Administrador, Supervisor y Vendedor.
+     *
+     * `POST` y no `PATCH`, por lo mismo que la aprobación del #57 y el envío del #61: es una acción
+     * de negocio con su regla, su auditoría y su literal.
+     */
+    @RequierePermiso('cotizaciones/resolver')
+    @Post(':id/resolucion')
+    resolver(@Param('id', ParseIntPipe) id: number, @Body() datos: ResolverCotizacionDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.cotizacionesService.resolver(id, datos, actual, direccionIpDe(peticion));
     }
 }

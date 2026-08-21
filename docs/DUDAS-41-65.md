@@ -2176,3 +2176,116 @@ hueco — verificado.
 - **el modo mock**, por lo mismo. Sus reglas espejan el procedimiento —incluido el texto distinto de
   la vencida— pero no se ejecutaron. Y tiene una diferencia dicha en el código: **en el mock no hay
   bitácora**, así que la única señal del envío es el estado.
+
+---
+
+## #62 — Resolver la cotización (aprobar total, parcial o rechazar)
+
+### 62.a El estado de la aprobación parcial: `'Aprobada parcialmente'` `[decisión]`
+
+La decisión que §2.a pedía tomar antes de escribir código, porque condiciona el #63.
+
+Se sembró un sexto estado, **`'Aprobada parcialmente'`**. `'Aprobada'` a secas habría perdido el
+matiz, y el #63 necesita saber que sólo parte del documento está autorizada **antes** de copiarlo a
+una orden de trabajo.
+
+Y una regla que no estaba en el documento: **una parcial que abarca todas las líneas queda
+`'Aprobada'`**, no «parcialmente». El tipo que manda la pantalla es una intención; el estado que
+queda describe el hecho, y decir «parcialmente» cuando se aprobó todo le mentiría al #63. Verificado.
+
+### 62.b Los tres valores de `Aprobado` en dos bits `[bloqueado]`
+
+Ya anotado en 60.e y acá es donde muerde. `ServiciosXCotizaciones.Aprobado` y
+`ProductosXCotizaciones.Aprobado` son `bit NOT NULL`, y el flujo tiene **tres** valores: sin
+resolver, aprobada, no aprobada.
+
+La solución, que no tiene alternativa con este esquema: **el tercer valor sale del estado de la
+cabecera.** Mientras la cotización está `'Pendiente'` o `'Enviada'`, todos los `0` son «sin
+resolver»; una vez resuelta, los `0` son «no aprobada».
+
+Está escrito en tres lugares para que nadie lo redescubra: el encabezado del bloque SQL, `mensajes.ts`
+y la función `etiquetaDeLinea` del front, que es la que evita que una cotización recién generada
+muestre «no aprobada» en cada línea.
+
+**Lo correcto sería que la columna fuera `bit NULL`.** Es la segunda cosa que hay que pedirle al dueño
+del esquema, junto con `OrdenesTrabajo.CotizacionID` (T2).
+
+### 62.c Acá **sí** hay columnas de resolución, y es una inconsistencia del esquema
+
+`Cotizacion` tiene `UsuarioResuelveID` y `FechaResolucion`, así que el criterio 2 se cumple **en la
+tabla**. Es lo contrario del #57, donde `Diagnosticos` no las tenía y la bitácora era el único lugar
+donde el «quién y cuándo» existía.
+
+Consecuencia práctica en el código: **acá la bitácora es best-effort** (`registrar`), mientras en el
+#57 y en el envío del #61 es obligatoria y transaccional (`registrarObligatorio`). No es una
+incoherencia nuestra: es que en un caso el dato tiene columna y en el otro no.
+
+**Lo que sí sólo vive en la bitácora es el motivo del rechazo**: `Cotizacion` no tiene columna para
+él. Va en la descripción del registro.
+
+### 62.d La advertencia de vencimiento se pide **de los dos lados** (§2.c)
+
+El criterio 4 pide advertir **y permitir continuar**, así que el servidor no puede simplemente
+rechazar. La solución es la del kilometraje del #53: el `POST` acepta una **marca explícita**
+(`confirmaVencida`), y sin ella el procedimiento se niega con el literal exacto del criterio —signo
+de pregunta incluido, porque es una pregunta.
+
+Así el criterio se cumple aunque alguien llame a la API directo, que era el agujero que §2.c
+señalaba. La pantalla pregunta primero con un `confirmDialog` y sólo entonces manda la marca.
+
+Vencida se detecta **por fecha y por estado**: las dos cosas significan lo mismo para quien lee.
+
+### 62.e Resolver dos veces usa el literal del #61 `[decisión]`
+
+El intento de resolver una cotización ya resuelta responde
+`'No se puede modificar una cotización ya resuelta.'` — el mismo literal que el #61 usa para bloquear
+la edición.
+
+Es deliberado: para quien opera es la misma situación —el documento ya está cerrado— y dos textos
+distintos para la misma causa sólo confunden. Se verificó que después de resolver, la edición del #61
+también queda bloqueada.
+
+### 62.f Las listas son identificadores **de línea**, no de servicio ni de producto
+
+`{"tipo":"parcial","servicios":[3],"repuestos":[7]}` son `ServicioXCotizacionID` y
+`ProductoXCotizacionID`. La misma cotización puede tener dos líneas del mismo repuesto, y aprobar «el
+repuesto 5» sería ambiguo. La lectura ya devuelve ese `id` en cada línea, así que la pantalla lo
+tiene a mano.
+
+Y una regla propia: **una parcial sin ninguna línea marcada se rechaza** pidiendo que se registre un
+rechazo. Aprobar nada no es aprobar.
+
+### 62.g El permiso: `cotizaciones/resolver`
+
+La trampa 7 avisaba que no había claves de cotizaciones en el catálogo. El #60 ya las creó (ver
+60.b), así que acá sólo se usó **`cotizaciones/resolver`**.
+
+No se reusó `cotizaciones/registrar`: **generar una cotización y decidir si el cliente la acepta no
+son la misma capacidad**. La historia pone lo primero en el mecánico y lo segundo en quien atiende al
+cliente. Está en Administrador, Supervisor y Vendedor.
+
+### 62.h Lo verificado y lo que quedó sin verificar
+
+**Verificado, ejecutado por HTTP:**
+
+- criterio 1 **parcial**: aprobando sólo la línea de mano de obra, el servicio quedó en `true`, el
+  repuesto en `false` y la cabecera en `'Aprobada parcialmente'`;
+- criterio 1 **total**: todas las líneas en `true` y estado `'Aprobada'`;
+- una parcial que abarca **todas** las líneas quedó `'Aprobada'`, no «parcialmente»;
+- criterio 2: `UsuarioResuelveID` y `FechaResolucion` **en la tabla**, y el nombre resuelto en la
+  lectura;
+- criterio 3: el rechazo sin motivo responde 400 con el literal, y con motivo deja `'Rechazada'`, las
+  líneas en `false` y **el motivo en la bitácora**;
+- criterio 4: sin `confirmaVencida` responde 409 con el literal exacto; con la marca, continúa;
+- resolver dos veces → 409; y después de resolver, el `PATCH` del #61 también → 409;
+- una parcial sin líneas → 400; un tipo inválido → 400; una cotización inexistente → 404;
+- criterio 5: la bitácora con la acción, el estado anterior y el nuevo, y el conteo de aprobadas;
+- `tsc` y `lint` limpios; `sys.tables` en **76**; la ruta `/cotizaciones` responde 200.
+
+**Sin verificar `[no verificado]`:**
+
+- **el navegador**: el diálogo de resolución con sus tres modos, la lista de casillas de la parcial,
+  el motivo obligatorio, la confirmación de la vencida y las etiquetas por línea del detalle. Escrito
+  y compila, no visto;
+- **el modo mock**, por lo mismo. Impone las mismas reglas —incluido el ascenso de parcial a
+  `'Aprobada'` cuando se marca todo— pero no se ejecutó.

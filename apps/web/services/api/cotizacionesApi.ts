@@ -37,5 +37,11 @@ export const cotizacionesApi: CotizacionesService = {
      * #61, criterio 3. `POST` y no `PATCH`: es una acción de negocio con su regla, su auditoría
      * obligatoria y su literal. **No manda ningún correo**: registra la fecha y cambia el estado.
      */
-    registrarEnvio: (id) => pedir<Cotizacion>(`/cotizaciones/${id}/envio`, { method: 'POST' })
+    registrarEnvio: (id) => pedir<Cotizacion>(`/cotizaciones/${id}/envio`, { method: 'POST' }),
+
+    /*
+     * #62. Un solo endpoint para las tres operaciones, como el procedimiento: el tipo va en el
+     * cuerpo. Las listas son **identificadores de línea**, que la lectura ya devuelve.
+     */
+    resolver: (id, resolucion) => pedir<Cotizacion>(`/cotizaciones/${id}/resolucion`, { method: 'POST', body: JSON.stringify(resolucion) })
 };
