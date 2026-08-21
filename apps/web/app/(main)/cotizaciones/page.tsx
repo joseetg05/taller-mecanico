@@ -546,9 +546,41 @@ const CotizacionesPage = () => {
 
             toast.current?.show({ severity: 'success', summary: MENSAJE_ORDEN_GENERADA, detail: orden.codigo, life: 4000 });
             setConvirtiendo(null);
-            router.push('/ordenes');
+
+            /*
+             * Criterio 5: **al detalle** de la orden creada, no a la lista. El detalle es un diálogo
+             * dentro de `/ordenes`, así que se pide por la URL y esa pantalla lo abre. Sin el
+             * identificador, el usuario aterrizaba en una lista y tenía que buscar a mano la orden
+             * que acababa de generar.
+             */
+            router.push(`/ordenes?orden=${orden.id}`);
         } catch (excepcion) {
-            toast.current?.show({ severity: 'error', summary: MENSAJE_CONVERSION_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+            const detalle = detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO);
+
+            /*
+             * Criterio 4: el mensaje trae el código de la orden que ya existe —lo pone el
+             * procedimiento— y el criterio pide **ofrecer abrirla**. Se ofrece de verdad, con un
+             * diálogo que lleva a su detalle; decir el código y dejar al usuario buscándolo es la
+             * mitad del criterio.
+             */
+            const codigoExistente = detalle.match(/ORD-\d{4}-\d{4}/)?.[0];
+
+            if (codigoExistente) {
+                setConvirtiendo(null);
+                confirmDialog({
+                    message: `${detalle} ¿Desea abrirla?`,
+                    header: 'La cotización ya tiene orden',
+                    icon: 'pi pi-info-circle',
+                    style: { maxWidth: '32rem' },
+                    acceptLabel: 'Abrir la orden',
+                    rejectLabel: 'Cerrar',
+                    accept: () => router.push(`/ordenes?codigo=${codigoExistente}`)
+                });
+
+                return;
+            }
+
+            toast.current?.show({ severity: 'error', summary: MENSAJE_CONVERSION_FALLIDA, detail: detalle, life: 8000 });
         } finally {
             setGenerandoOrden(false);
         }

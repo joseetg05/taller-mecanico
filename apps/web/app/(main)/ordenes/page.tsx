@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Column } from 'primereact/column';
@@ -118,6 +119,36 @@ const OrdenesPage = () => {
     useEffect(() => {
         void cargar();
     }, [cargar]);
+
+    /**
+     * Abre el detalle de la orden que venga en la URL (`/ordenes?orden=12` o `?codigo=ORD-2026-0005`).
+     *
+     * Es lo que hace verdadero el «redirigir al detalle de la orden creada» del criterio 5 del #63:
+     * el detalle es un diálogo dentro de esta lista y no una ruta propia, así que sin esto la
+     * conversión dejaba al usuario en la lista teniendo que buscar a mano la orden que acababa de
+     * crear. También sirve para «ofrecer abrirla» cuando la cotización ya tenía una (criterio 4).
+     *
+     * Se hace una sola vez por identificador: si el usuario cierra el diálogo, no vuelve a abrirse.
+     */
+    const parametros = useSearchParams();
+    const ordenPedida = parametros?.get('orden') ?? null;
+    const codigoPedido = parametros?.get('codigo') ?? null;
+    const [abiertaPorUrl, setAbiertaPorUrl] = useState<string | null>(null);
+
+    useEffect(() => {
+        const referencia = ordenPedida ?? codigoPedido;
+
+        if (!referencia || ordenes.length === 0 || abiertaPorUrl === referencia) {
+            return;
+        }
+
+        const encontrada = ordenes.find((orden) => (ordenPedida ? String(orden.id) === ordenPedida : orden.codigo === codigoPedido));
+
+        if (encontrada) {
+            setDetalleDe(encontrada);
+            setAbiertaPorUrl(referencia);
+        }
+    }, [ordenPedida, codigoPedido, ordenes, abiertaPorUrl]);
 
     /**
      * Las cotizaciones aprobadas para el selector. Se excluyen las que **ya tienen orden**: convertir
