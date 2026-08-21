@@ -3,8 +3,13 @@
 Monorepo del proyecto. Arquitectura: **Next.js 13 (App Router) + PrimeReact** (cliente) que
 consumirá una **API NestJS** (Controller → Service → Repository, TypeORM) sobre **SQL Server**.
 
-> Fase actual: módulos de **Usuarios** y **Roles/Permisos** funcionando de punta a punta, con la
-> API NestJS sobre SQL Server. El mock de `localStorage` sigue disponible como modo alternativo.
+> Estado: **14 módulos** funcionando de punta a punta —seguridad, clientes, vehículos, citas,
+> recepción, diagnóstico, cotización y órdenes de trabajo— con la API NestJS sobre SQL Server. El
+> mock de `localStorage` sigue disponible como modo alternativo.
+
+> **¿Recién llegás al proyecto?** Empezá por **[`docs/GUIA-TECNICA.md`](docs/GUIA-TECNICA.md)**: la
+> estructura, cómo funciona cada capa, las convenciones y las trampas ya conocidas. La referencia
+> del API está en `http://localhost:3001/api/docs` con el entorno levantado.
 
 ## Estructura
 
