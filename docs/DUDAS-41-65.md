@@ -1350,3 +1350,112 @@ rechazo de `codigo`.
 Del navegador: el diálogo con sus doce campos, **los dos sub-formularios de accesorios y daños** —que es
 un patrón nuevo en el proyecto—, el aviso de kilometraje en el campo, el diálogo de confirmación, el
 detalle que se abre al registrar, y el modo mock.
+
+---
+
+## #54 — Fotografías y consulta de recepción
+
+### 54.a Los archivos van a disco, y **la limitación queda dicha** **[decisión + bloqueado a medias]**
+
+§2.a: `RecepcionesFotos.RutaArchivo` es texto, la base guarda **dónde está** la imagen, y el esquema no
+dice dónde es eso. Tres caminos, y el de `VARBINARY` **no se puede sin cambiar el DDL** — descartado.
+
+→ **Disco del servidor**, carpeta configurable por `FOTOS_RECEPCIONES_DIR` (por omisión
+`apps/api/almacen/recepciones/`, agregada al `.gitignore`), servida como estático en `/fotos/`.
+
+**Lo que hay que saber, y está escrito en cuatro lugares** (el almacén, el procedimiento,
+`CONTEXTO-DESARROLLO.md` §4 y el PR):
+
+- **Las fotos no están en git ni en la base.** Si el proyecto se entrega como repositorio + script SQL,
+  **no viajan**. En un hosting efímero se pierden en cada despliegue.
+- Eso es una consecuencia del esquema, no un descuido. **La alternativa real es pedir una columna
+  `VARBINARY`** al dueño del esquema, o sumar un servicio externo con credenciales que el proyecto hoy
+  no tiene.
+
+Lo anoto acá porque es el tipo de cosa que un revisor descubre en el peor momento.
+
+### 54.b El criterio 2 se verifica por los **primeros bytes**, no por la extensión
+
+`'Solo se permiten imágenes de hasta 5 MB.'` en el navegador y en la API. Pero en la API la
+verificación no es la obvia: **el `Content-Type` y la extensión los escribe quien sube el archivo.**
+
+→ `AlmacenDeFotos` mira los *magic numbers* —los primeros bytes— para JPEG, PNG, GIF y WEBP.
+
+Lo probé con el caso que importa: **un archivo `.jpg` cuyo contenido es `<?php system($_GET["c"]); ?>`**.
+Llega con `image/jpeg` y extensión válida, y se rechaza. Sin la verificación de bytes, ese archivo
+habría quedado en el disco del servidor.
+
+Y hubo que **envolver el `FileInterceptor`**: el `limits.fileSize` de multer respondía
+`413 'File too large'` — correcto como HTTP, pero no es el literal del criterio y el usuario vería un
+mensaje en inglés del middleware. La alternativa (subir el límite y dejar que el almacén rechace) habría
+cargado 500 MB en memoria antes de mirar nada. **El límite queda en el interceptor; lo que se cambia es
+el mensaje.**
+
+### 54.c El criterio 5 decide la forma del endpoint **[decisión]**
+
+«sin perder las ya cargadas» significa que **la subida es incremental**: un endpoint por foto, y la
+pantalla las sube **de a una y en serie**, agregando cada una al estado antes de intentar la siguiente.
+
+Consecuencia que vale marcar: **acá no hay transacción, al revés del #53.** Cada foto es una operación
+independiente — envolver tres subidas en una transacción sería exactamente lo contrario de lo que el
+criterio pide.
+
+En serie y no en paralelo, además: con `Promise.all` un fallo dejaría en duda cuáles llegaron, y el orden
+en que aparecen sería el del azar de la red.
+
+### 54.d Las imágenes son accesibles sin sesión **[decisión — revisá esto]**
+
+El estático de `/fotos/` **no pasa por el guard**: `GET /fotos/5/uuid.jpg` sin cookie devuelve **200**.
+Verificado.
+
+Es deliberado: son archivos y no endpoints, y el `ValidationPipe` y el guard de permisos no tienen nada
+que hacer con un JPEG. La URL es un UUID no adivinable, así que no está listada ni indexada — pero **no
+es un secreto**: quien tenga el link la ve.
+
+Para el alcance de este proyecto me parece aceptable y lo dejo explícito. **Si las fotos tienen que ser
+privadas** —y en un taller, la foto de un auto con su placa puede ser dato personal— hay que servirlas
+por un endpoint con el guard leyendo el archivo, y eso es un tiquete propio. Está escrito en `main.ts`.
+
+### 54.e Lo que el mock no puede replicar
+
+`recepcionesLocal.subirFoto` guarda un `data:` URL en memoria: no hay disco ni servidor. Replica las
+validaciones de **tamaño y tipo**, así que no es más permisivo en lo que se puede comparar.
+
+**Lo que no puede replicar es la verificación por los primeros bytes**: el navegador da el `type` que el
+sistema operativo declaró, no el contenido real. Contra la API un `.jpg` que es un script se rechaza; en
+modo mock pasaría. Está anotado en el propio archivo.
+
+### 54.f El orden de las dos mitades del borrado
+
+El criterio 4 borra **dos cosas**: la fila y el archivo. El orden importa:
+
+- **Primero la fila, después el archivo.** Al revés, si el borrado de la fila fallara, el detalle
+  mostraría una imagen rota — y una imagen rota es peor que un archivo de más en el disco.
+- **El procedimiento devuelve la ruta** para que la API sepa qué borrar. Sin eso, la fila se iría y el
+  archivo quedaría huérfano sin que nadie sepa cuál era.
+- **Si el archivo no se puede borrar, la operación no falla** (§2.e): la fila ya no está y el criterio se
+  cumplió. Va al log, igual que la bitácora best-effort del #26.
+
+Y en la subida el orden es el inverso, por la misma razón: **primero el archivo, después la fila**, y si
+la fila falla el archivo se borra. Una fila que apunta a un archivo inexistente es una imagen rota; un
+archivo sin fila es basura invisible.
+
+### 54.g Un input nativo y no el `FileUpload` de PrimeReact **[decisión]**
+
+`FileUpload` arma su propia petición y no deja poner `credentials: 'include'` sin pelear, que es lo que
+manda la cookie de sesión. Con un `<input type="file">` oculto, la subida la hace el servicio como
+cualquier otra llamada del proyecto.
+
+Y en `recepcionesApi.subirFoto` **no se usa el helper `pedir`**: ese pone
+`Content-Type: application/json`, y en un `multipart/form-data` el navegador tiene que poner el suyo
+**con el `boundary`**. Fijarlo a mano rompe la subida de una forma que el error no explica.
+
+### 54.h Lo que quedó sin verificar **[no verificado]**
+
+La API completa: las subidas válidas, los **tres** rechazos del criterio 2 (tipo real, extensión
+mentirosa y tamaño), el nombre generado, el detalle con los cuatro conjuntos, el borrado de la fila **y**
+del archivo, el 404 del segundo borrado, el estático sirviendo la imagen, y los 403.
+
+Del navegador: la galería, el botón de agregar, la subida en serie de varias fotos, el diálogo de
+confirmación del criterio 4, y el modo mock. Tampoco se provocó un fallo de disco para ver el
+best-effort del borrado del archivo.

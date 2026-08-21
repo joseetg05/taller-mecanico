@@ -2,11 +2,13 @@ import 'reflect-metadata';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import { join } from 'node:path';
 import { AppModule } from './app.module';
 import { FiltroDeExcepciones } from './common/filters/filtro-de-excepciones';
 
 async function bootstrap(): Promise<void> {
-    const app = await NestFactory.create(AppModule);
+    const app = await NestFactory.create<NestExpressApplication>(AppModule);
     const config = app.get(ConfigService);
 
     const puerto = config.getOrThrow<number>('puerto');
@@ -30,6 +32,22 @@ async function bootstrap(): Promise<void> {
     app.useGlobalFilters(new FiltroDeExcepciones());
 
     app.enableCors({ origin: origenes, credentials: true });
+
+    /*
+     * Las fotografías de recepción (#54). `RecepcionesFotos.RutaArchivo` guarda una ruta relativa y
+     * los archivos viven en disco, así que hay que servirlos: sin esto el detalle tendría las rutas
+     * y ninguna forma de mostrar la imagen.
+     *
+     * Va **fuera del prefijo de la API** (`/fotos/...` y no `/api/fotos/...`) porque son archivos
+     * estáticos y no endpoints: el guard de permisos y el `ValidationPipe` no tienen nada que hacer
+     * con un JPEG.
+     *
+     * **Consecuencia que hay que saber:** las imágenes quedan accesibles a quien tenga la URL, que
+     * es un UUID no adivinable pero no un secreto. Para el alcance de este proyecto alcanza; si las
+     * fotos tuvieran que ser privadas, habría que servirlas por un endpoint con el guard, y eso es
+     * un tiquete propio.
+     */
+    app.useStaticAssets(process.env.FOTOS_RECEPCIONES_DIR ?? join(process.cwd(), 'almacen', 'recepciones'), { prefix: '/fotos/' });
 
     await app.listen(puerto);
 

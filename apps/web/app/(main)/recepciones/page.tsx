@@ -17,10 +17,18 @@ import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
-import { Cliente, OpcionDeCita, Recepcion, RecepcionNueva, Vehiculo } from '@/types';
+import { Cliente, FotoDeRecepcion, OpcionDeCita, Recepcion, RecepcionNueva, Vehiculo } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
+    CONFIRMAR_BORRADO_DE_FOTO,
     CONFIRMAR_KILOMETRAJE_MENOR,
+    MENSAJE_ARCHIVO_INVALIDO,
+    MENSAJE_BORRADO_DE_FOTO_FALLIDO,
+    MENSAJE_SUBIDA_FALLIDA,
+    SIN_FOTOS,
+    TAMANIO_MAXIMO,
+    TIPOS_DE_IMAGEN,
+    urlDeFoto,
     MAXIMO_RENGLONES,
     MENSAJE_ALTA_EXITOSA,
     MENSAJE_ALTA_FALLIDA,
@@ -93,8 +101,15 @@ const RecepcionesPage = () => {
      */
     const [ultimoKilometraje, setUltimoKilometraje] = useState<number | null>(null);
 
-    /** El detalle de una recepción ya registrada. */
+    /**
+     * El detalle de una recepción ya registrada. **Se relee al abrirlo** (`obtener`), porque la
+     * lista no trae fotos —`sp_Recepciones_Listar` no las devuelve— y el criterio 3 pide mostrarlas.
+     */
     const [detalleDe, setDetalleDe] = useState<Recepcion | null>(null);
+    const [cargandoDetalle, setCargandoDetalle] = useState(false);
+    /** Cuántas fotos se están subiendo, para el estado del botón. */
+    const [subiendo, setSubiendo] = useState(0);
+    const entradaDeArchivos = useRef<HTMLInputElement>(null);
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('recepciones');
@@ -318,7 +333,7 @@ const RecepcionesPage = () => {
              */
             toast.current?.show({ severity: 'success', summary: MENSAJE_ALTA_EXITOSA, detail: creada.codigo, life: 4000 });
             cerrarDialogo();
-            setDetalleDe(creada);
+            abrirDetalle(creada);
         } catch (error) {
             mostrarError(error, MENSAJE_ALTA_FALLIDA);
         } finally {
@@ -361,6 +376,98 @@ const RecepcionesPage = () => {
         }
 
         enviar(false);
+    };
+
+    /* --- #54: fotografías --- */
+
+    /**
+     * Abre el detalle **releyéndolo** de la API: la lista no trae fotos y el criterio 3 pide
+     * mostrarlas. Si la relectura falla se muestra lo que ya se tenía —es mejor que un diálogo
+     * vacío— y el toast lo dice.
+     */
+    const abrirDetalle = async (recepcion: Recepcion) => {
+        setDetalleDe(recepcion);
+        setCargandoDetalle(true);
+
+        try {
+            const completa = await recepcionesService.obtener(recepcion.id);
+
+            if (completa) {
+                setDetalleDe(completa);
+            }
+        } catch (error) {
+            mostrarError(error);
+        } finally {
+            setCargandoDetalle(false);
+        }
+    };
+
+    /**
+     * Criterios 1, 2 y 5. Sube las fotos **de a una y en serie**, y **actualiza el estado después
+     * de cada una**: eso es lo que hace que el criterio 5 —«sin perder las ya cargadas»— se cumpla
+     * de verdad. Si la tercera falla, las dos primeras ya están en la lista y en la base.
+     *
+     * En serie y no en paralelo a propósito: con `Promise.all`, un fallo dejaría en duda cuáles
+     * llegaron, y el orden en que aparecen sería el del azar de la red.
+     *
+     * La validación local es **para no viajar al vacío**; la que manda es la de la API, que verifica
+     * los primeros bytes del archivo y no el `type` que declara el navegador.
+     */
+    const subirFotos = async (archivos: FileList | null) => {
+        if (!archivos || archivos.length === 0 || !detalleDe) {
+            return;
+        }
+
+        const recepcionId = detalleDe.id;
+        const lista = Array.from(archivos);
+
+        setSubiendo(lista.length);
+
+        for (const archivo of lista) {
+            /* El mismo literal que la API, para no mandar lo que va a rechazar. */
+            if (archivo.size > TAMANIO_MAXIMO || !TIPOS_DE_IMAGEN.includes(archivo.type)) {
+                toast.current?.show({ severity: 'warn', summary: MENSAJE_ARCHIVO_INVALIDO, detail: archivo.name, life: 5000 });
+                setSubiendo((previo) => previo - 1);
+                continue;
+            }
+
+            try {
+                const foto = await recepcionesService.subirFoto(recepcionId, archivo);
+
+                // Se agrega **ya**: si la siguiente falla, ésta no se pierde.
+                setDetalleDe((previo) => (previo && previo.id === recepcionId ? { ...previo, fotos: [...(previo.fotos ?? []), foto] } : previo));
+            } catch (error) {
+                mostrarError(error, MENSAJE_SUBIDA_FALLIDA);
+            } finally {
+                setSubiendo((previo) => previo - 1);
+            }
+        }
+
+        // El input se limpia o elegir el mismo archivo dos veces no dispara el evento.
+        if (entradaDeArchivos.current) {
+            entradaDeArchivos.current.value = '';
+        }
+    };
+
+    /** Criterio 4: confirmación con el literal, y todo el trabajo dentro de `accept`. */
+    const confirmarBorrarFoto = (foto: FotoDeRecepcion) => {
+        confirmDialog({
+            message: CONFIRMAR_BORRADO_DE_FOTO,
+            header: 'Eliminar fotografía',
+            icon: 'pi pi-exclamation-triangle',
+            acceptLabel: 'Eliminar',
+            rejectLabel: 'Cancelar',
+            acceptClassName: 'p-button-danger',
+            accept: async () => {
+                try {
+                    await recepcionesService.eliminarFoto(foto.id);
+                    setDetalleDe((previo) => (previo ? { ...previo, fotos: (previo.fotos ?? []).filter((item) => item.id !== foto.id) } : previo));
+                    toast.current?.show({ severity: 'success', summary: 'Fotografía eliminada', life: 3000 });
+                } catch (error) {
+                    mostrarError(error, MENSAJE_BORRADO_DE_FOTO_FALLIDO);
+                }
+            }
+        });
     };
 
     /* --- render --- */
@@ -471,7 +578,7 @@ const RecepcionesPage = () => {
                         emptyMessage={mensajeDeGrillaVacia}
                         responsiveLayout="scroll"
                         selectionMode="single"
-                        onSelectionChange={(e) => setDetalleDe(e.value as Recepcion)}
+                        onSelectionChange={(e) => abrirDetalle(e.value as Recepcion)}
                     >
                         <Column field="codigo" header="Código" sortable style={{ width: '11rem' }} />
                         <Column field="fechaHoraIngreso" header="Ingreso" sortable style={{ width: '13rem' }} body={(r: Recepcion) => enFechaHora(r.fechaHoraIngreso)} />
@@ -762,6 +869,81 @@ const RecepcionesPage = () => {
                                         <span>{detalleDe.observaciones}</span>
                                     </div>
                                 )}
+
+                                <Divider className="my-1" />
+
+                                {/* --- #54: las fotografías (criterios 1 a 5) --- */}
+                                <div>
+                                    <div className="flex align-items-center justify-content-between mb-2">
+                                        <span className="text-500 text-sm">Fotografías</span>
+                                        {!soloLectura && (
+                                            <Button
+                                                label="Agregar fotos"
+                                                icon="pi pi-camera"
+                                                size="small"
+                                                text
+                                                loading={subiendo > 0}
+                                                onClick={() => entradaDeArchivos.current?.click()}
+                                            />
+                                        )}
+                                    </div>
+
+                                    {/*
+                                      * Un `input` nativo y no el `FileUpload` de PrimeReact: ese
+                                      * componente arma su propia petición y no deja poner
+                                      * `credentials: 'include'` fácilmente, que es lo que manda la
+                                      * cookie de sesión. Con el input, la subida la hace el servicio
+                                      * como cualquier otra llamada.
+                                      *
+                                      * `multiple` sí, pero **se suben de a una**: el criterio 5 pide
+                                      * no perder las ya cargadas.
+                                      */}
+                                    <input
+                                        ref={entradaDeArchivos}
+                                        type="file"
+                                        accept={TIPOS_DE_IMAGEN.join(',')}
+                                        multiple
+                                        hidden
+                                        onChange={(e) => subirFotos(e.target.files)}
+                                    />
+
+                                    {cargandoDetalle && <small className="text-500">Cargando fotografías...</small>}
+
+                                    {!cargandoDetalle && (detalleDe.fotos ?? []).length === 0 && <small className="text-500">{SIN_FOTOS}</small>}
+
+                                    <div className="grid">
+                                        {(detalleDe.fotos ?? []).map((foto) => (
+                                            <div key={foto.id} className="col-6 md:col-4">
+                                                <div className="relative border-round overflow-hidden surface-100">
+                                                    {/*
+                                                      * `<img>` y no `next/image`: las rutas salen de
+                                                      * la base y apuntan al estático de la API, que
+                                                      * no está en la lista de dominios de Next — y
+                                                      * agregarlo ataría el front a la URL del back.
+                                                      */}
+                                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                    <img src={urlDeFoto(foto.ruta)} alt={`Fotografía ${foto.id} de la recepción ${detalleDe.codigo}`} style={{ width: '100%', height: '8rem', objectFit: 'cover', display: 'block' }} />
+
+                                                    {!soloLectura && (
+                                                        <Button
+                                                            icon="pi pi-trash"
+                                                            rounded
+                                                            severity="danger"
+                                                            size="small"
+                                                            className="absolute"
+                                                            style={{ top: '.25rem', right: '.25rem' }}
+                                                            tooltip="Eliminar"
+                                                            tooltipOptions={{ position: 'left' }}
+                                                            onClick={() => confirmarBorrarFoto(foto)}
+                                                        />
+                                                    )}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+
+                                    <small className="text-500 block mt-1">{MENSAJE_ARCHIVO_INVALIDO}</small>
+                                </div>
                             </div>
                         )}
                     </Dialog>

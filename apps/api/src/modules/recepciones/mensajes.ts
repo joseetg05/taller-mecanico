@@ -30,3 +30,20 @@ export const MENSAJE_ALTA_EXITOSA = 'Recepción registrada correctamente.';
 
 /** Criterio 5: el fallo. */
 export const MENSAJE_ALTA_FALLIDA = 'No se pudo registrar la recepción, intente nuevamente.';
+
+/* --- #54: fotografías --- */
+
+/** El 50707. */
+export const MENSAJE_FOTO_INEXISTENTE = 'La fotografía no existe.';
+
+/**
+ * Criterio 2 del #54, **literal exacto**. El mismo texto en el navegador y en la API: el navegador
+ * avisa antes de subir 20 MB al vacío, y la API es la que no se puede evadir.
+ *
+ * Vive también en `fotos.almacen.ts`, que es quien lo lanza: la validación del tipo real necesita
+ * los bytes del archivo y no puede estar en un DTO.
+ */
+export { MENSAJE_ARCHIVO_INVALIDO } from './fotos.almacen';
+
+/** Criterio 5 del #54: el fallo de la subida, **sin perder las ya cargadas**. */
+export const MENSAJE_SUBIDA_FALLIDA = 'No se pudo subir la fotografía, intente nuevamente.';

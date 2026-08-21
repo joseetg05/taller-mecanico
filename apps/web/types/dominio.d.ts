@@ -635,6 +635,23 @@ export interface Recepcion {
     observaciones: string | null;
     accesorios: AccesorioDeRecepcion[];
     danios: DanioDeRecepcion[];
+    /**
+     * Sólo el detalle (`obtener`) las trae; la lista no, para no pesar de más. `undefined` y no
+     * `[]` a propósito: «no se pidieron» es distinto de «no tiene».
+     */
+    fotos?: FotoDeRecepcion[];
+}
+
+/**
+ * Una fotografía de la recepción (#54).
+ *
+ * `ruta` es **relativa** —`'5/uuid.jpg'`— y la sirve el estático de la API en `/fotos/`. La base
+ * guarda la ruta, no la imagen: los archivos viven en disco del servidor.
+ */
+export interface FotoDeRecepcion {
+    id: number;
+    ruta: string;
+    fechaCarga: string | null;
 }
 
 /**
