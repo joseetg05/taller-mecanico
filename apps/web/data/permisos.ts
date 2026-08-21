@@ -51,7 +51,12 @@ export const MODULOS: Modulo[] = [
      * El módulo lo estrena el #65. Las claves `ordenes/*` **ya existían** en el catálogo desde el
      * #22, pero no estaban asignadas a ningún rol operativo: eso lo hace `ordenes.sql`.
      */
-    { modulo: 'ordenes', etiqueta: 'Órdenes de trabajo', ruta: '/ordenes' }
+    { modulo: 'ordenes', etiqueta: 'Órdenes de trabajo', ruta: '/ordenes' },
+    /*
+     * El módulo lo estrena el #86. Las claves `inventario/consultar` y `inventario/ajustar` **ya
+     * existían** desde el #22; `inventario/bodegas` la agrega ese tiquete.
+     */
+    { modulo: 'inventario', etiqueta: 'Inventario', ruta: '/inventario/bodegas' }
 ];
 
 /**
