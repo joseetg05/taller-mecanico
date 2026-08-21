@@ -6,7 +6,7 @@ import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
 import { ApiOperation, ApiTags, ApiQuery } from '@nestjs/swagger';
-import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
+import { ApiErrorDeConflicto, ApiErrorNoEncontrado, ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
 /**
  * Órdenes de trabajo (#65).
@@ -83,6 +83,13 @@ export class OrdenesController {
      * Sin cuerpo: la observación del historial la pone el procedimiento.
      */
     @RequierePermiso('ordenes/aprobar')
+    @ApiOperation({
+        summary: 'Aprobar una orden de trabajo',
+        description:
+            'Deja la orden en `Aprobada` y anota el cambio en su historial, en la misma transacción. Se aprueba desde `Registrada` o desde `Pendiente de aprobación`: el primero es el estado en el que nace la orden (#65) y sin él el botón no se podría usar nunca.'
+    })
+    @ApiErrorNoEncontrado('La orden de trabajo no existe.')
+    @ApiErrorDeConflicto('La orden no está en un estado que admita la aprobación —incluye el segundo intento sobre la misma orden—.')
     @Post(':id/aprobar')
     aprobar(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.ordenesService.aprobar(id, actual.usuarioId, direccionIpDe(peticion));
