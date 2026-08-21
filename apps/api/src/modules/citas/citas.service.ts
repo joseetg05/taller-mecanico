@@ -96,6 +96,22 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
 const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
 
 /**
+ * Normaliza a UTC lo que llega en el cuerpo antes de que lo vea SQL Server.
+ *
+ * `datetime2` **no guarda desplazamiento**, y al convertir una cadena con offset lo
+ * **descarta en vez de aplicarlo**: `'2027-01-15T10:30:00-06:00'` —16:30 UTC— se guardaba
+ * como `10:30`, seis horas corridas y sin ningún error. La pantalla no lo notaba porque
+ * `Date.toISOString()` manda siempre en `Z`; cualquier otro cliente —una app móvil, una
+ * integración, un `curl`— escribía la hora equivocada en silencio.
+ *
+ * Con esto las tres formas se comportan igual de predecible: `Z` queda como está, un
+ * offset se convierte, y una fecha sin zona se toma como hora local del servidor, que es
+ * lo que quiere decir quien la escribe a mano. El contenedor de la base corre en UTC, así
+ * que lo que se guarda es UTC y `SYSDATETIME()` compara contra la misma referencia.
+ */
+const aUtc = (valor: string): string => new Date(valor).toISOString();
+
+/**
  * Todo lo que este servicio hace contra `Citas` pasa por los procedimientos de
  * `sql/procedimientos/citas.sql` (criterio 6 del #49): las escrituras y las lecturas.
  *
@@ -190,7 +206,7 @@ export class CitasService {
             datos.vehiculoId,
             datos.servicioId,
             datos.empleadoAsignadoId,
-            datos.fechaHora,
+            aUtc(datos.fechaHora),
             datos.duracionEstimadaMin,
             datos.observaciones?.trim() || null
         ]);
