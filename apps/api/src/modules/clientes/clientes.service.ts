@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { ActualizarClienteDto } from './dto/actualizar-cliente.dto';
 import { CrearClienteDto } from './dto/crear-cliente.dto';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CLIENTE_CON_INFORMACION, MENSAJE_CLIENTE_INEXISTENTE, MENSAJE_IDENTIFICACION_REPETIDA, MENSAJE_TIPO_INVALIDO } from './mensajes';
+import { enIsoUtc } from '../../common/fechas';
 
 /** Forma que consume el front. Es la misma para todas las operaciones del módulo. */
 export interface ClienteRespuesta {
@@ -178,7 +179,11 @@ interface FilaVentaJson {
  * la base guarda en UTC, la conexión lleva `useUTC: true` y de acá en adelante el instante
  * es correcto. El navegador formatea con `toLocaleString()`.
  */
-const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+/*
+ * Las fechas que viajan dentro de un `FOR JSON PATH` llegan **sin zona**, y tomarlas como
+ * hora local corría el valor seis horas. Ver `common/fechas.ts`.
+ */
+const enIso = enIsoUtc;
 
 /**
  * El texto que redactó el `THROW` del procedimiento, para los errores cuyo mensaje es el
