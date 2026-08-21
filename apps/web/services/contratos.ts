@@ -1,4 +1,4 @@
-import { FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { ConversionEnOrden, FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -450,6 +450,15 @@ export interface CotizacionesService {
      * la confirmación.
      */
     resolver(id: number, resolucion: ResolucionDeCotizacion): Promise<Cotizacion>;
+    /**
+     * Criterios 1 a 5 del #63. **Devuelve la orden creada**, no la cotización: el criterio 5 redirige
+     * a su detalle.
+     *
+     * Sólo se copian las líneas **aprobadas** (criterio 2). Si la cotización no está aprobada, o ya
+     * tiene orden, falla con el literal de los criterios 3 y 4 — y el de la orden existente **trae su
+     * código**, para poder ofrecer abrirla.
+     */
+    convertirEnOrden(id: number, datos: ConversionEnOrden): Promise<OrdenDeTrabajo>;
 }
 
 /**

@@ -4,9 +4,11 @@ import { CotizacionesController } from './cotizaciones.controller';
 import { CotizacionesService } from './cotizaciones.service';
 import { Cotizacion } from './cotizacion.entity';
 import { BitacorasModule } from '../bitacoras/bitacoras.module';
+import { OrdenesModule } from '../ordenes/ordenes.module';
 
 @Module({
-    imports: [TypeOrmModule.forFeature([Cotizacion]), BitacorasModule],
+    /* `OrdenesModule` porque el #63 reusa el mapeo y el traductor de errores de ese módulo. */
+    imports: [TypeOrmModule.forFeature([Cotizacion]), BitacorasModule, OrdenesModule],
     controllers: [CotizacionesController],
     providers: [CotizacionesService],
     exports: [CotizacionesService]

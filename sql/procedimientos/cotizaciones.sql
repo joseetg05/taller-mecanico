@@ -1313,3 +1313,191 @@ BEGIN
     EXEC dbo.sp_Cotizaciones_Listar @CotizacionID = @CotizacionID;
 END;
 GO
+
+/* ============================================================
+   #63 — Convertir la cotización aprobada en orden de trabajo
+   ============================================================
+
+   **Este procedimiento no inserta en `OrdenesTrabajo`.** Valida lo
+   suyo, arma las líneas aprobadas y llama a
+   `sp_OrdenesTrabajo_Insertar` (#65), que es el único que escribe en
+   esa tabla. Así el consecutivo, el estado inicial y el primer
+   registro del historial se generan **en un solo lugar** — §2.b del
+   #65. Por eso el #65 se implementó antes, aunque tenga número
+   mayor.
+
+   Tres decisiones que valen leerse.
+
+   **1. Sólo las líneas con `Aprobado = 1`.** Es lo que le da sentido
+   al #62: si se copiaran todas, la aprobación parcial no habría
+   servido para nada (trampa 1).
+
+   **2. El mapeo de servicios no es 1 a 1.** En la cotización un
+   servicio tiene `HorasManoObra` y `CostoManoObra` **total**; en la
+   orden tiene `Cantidad` y `PrecioUnitario`. Se usa
+   **`Cantidad ← HorasManoObra`** y
+   **`PrecioUnitario ← CostoManoObra / HorasManoObra`**, que conserva
+   las horas — el dato que las órdenes por horas van a necesitar.
+
+   Con `HorasManoObra` nula o en cero —las dos son posibles— la
+   división no existe, así que la línea cae a **cantidad 1 con el
+   costo completo como precio unitario**, que conserva **el importe**.
+   Perder el importe sería peor que perder el detalle de las horas: el
+   importe es lo que el cliente aprobó.
+
+   **3. La carrera queda abierta, y es un riesgo conocido.** El
+   criterio 4 se valida leyendo `OrdenesTrabajo WHERE CotizacionID =
+   @CotizacionID`, pero **no hay índice único** en esa columna: dos
+   conversiones simultáneas podrían pasar las dos. Cerrarlo de verdad
+   es un `UNIQUE` de una línea, y **`sql/esquema` no es nuestro**. Lo
+   que sí se hizo: leer con `UPDLOCK, HOLDLOCK` dentro de la
+   transacción, que serializa a los que compiten por la misma
+   cotización. Anotado en `docs/DUDAS-41-65.md`.
+   ============================================================ */
+IF OBJECT_ID('dbo.sp_Cotizaciones_ConvertirEnOrden', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Cotizaciones_ConvertirEnOrden;
+GO
+
+CREATE PROCEDURE dbo.sp_Cotizaciones_ConvertirEnOrden
+    @CotizacionID         INT,
+    @UsuarioID            INT,
+    /** §2.e: la cotización no tiene prioridad, así que la conversión pone una. */
+    @Prioridad            VARCHAR(15)  = 'Media',
+    /**
+     * **Obligatoria**, aunque la columna sea nullable.
+     *
+     * §2.e de este documento decía que podía quedar vacía y completarse después; el **criterio 3 del
+     * #65** dice que ninguna orden se guarda sin fecha estimada de entrega. Es la misma tabla, así
+     * que gana la regla más estricta: dos puertas a `OrdenesTrabajo` con obligatorios distintos
+     * dejarían órdenes a medio llenar según por dónde entraron. El diálogo de conversión la pide.
+     */
+    @FechaEstimadaEntrega DATETIME2    = NULL,
+    @Observaciones        VARCHAR(300) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @Estado VARCHAR(50), @Resuelta INT, @VehiculoID INT, @Codigo VARCHAR(20), @Existe INT = 0;
+
+    SELECT @Existe     = 1,
+           @Estado     = ec.Nombre,
+           @Resuelta   = CASE WHEN co.UsuarioResuelveID IS NULL THEN 0 ELSE 1 END,
+           @VehiculoID = co.VehiculoID,
+           @Codigo     = co.CodigoCotizacion
+    FROM dbo.Cotizacion co
+    LEFT JOIN dbo.EstadosCotizaciones ec ON ec.EstadoCotizacionID = co.EstadoCotizacionID
+    WHERE co.CotizacionID = @CotizacionID;
+
+    IF @Existe = 0
+    BEGIN
+        THROW 50902, 'La cotización no existe.', 1;
+    END
+
+    /*
+     * Criterio 3. **`'Aprobada'` y `'Aprobada parcialmente'`**, las dos: el criterio 1 dice «aprobada
+     * total o parcialmente», y el #62 distingue los dos estados justamente para que acá se sepa.
+     */
+    IF LOWER(@Estado) NOT IN ('aprobada', 'aprobada parcialmente')
+    BEGIN
+        THROW 50908, 'Solo se puede convertir una cotización aprobada.', 1;
+    END
+
+    /*
+     * El criterio 3 del #65 vale también por esta puerta: el mensaje se da **acá** y no se deja para
+     * que lo lance `sp_OrdenesTrabajo_Insertar`, porque el literal genérico de los obligatorios no
+     * diría *qué* falta cuando el usuario cree que sólo está convirtiendo un documento.
+     */
+    IF @FechaEstimadaEntrega IS NULL
+    BEGIN
+        THROW 50901, 'Debe indicar la fecha estimada de entrega de la orden.', 1;
+    END
+
+    BEGIN TRANSACTION;
+
+    /*
+     * Criterio 4. El `UPDLOCK, HOLDLOCK` es lo único que tenemos contra dos conversiones simultáneas
+     * de la misma cotización, porque no hay índice único en `CotizacionID` (ver el encabezado).
+     */
+    DECLARE @OrdenExistente INT =
+        (SELECT TOP 1 OrdenTrabajoID
+         FROM dbo.OrdenesTrabajo WITH (UPDLOCK, HOLDLOCK)
+         WHERE CotizacionID = @CotizacionID
+         ORDER BY OrdenTrabajoID);
+
+    IF @OrdenExistente IS NOT NULL
+    BEGIN
+        /*
+         * El criterio pide **ofrecer abrirla**, así que el mensaje lleva el código de la orden: sin
+         * él, la pantalla tendría que hacer una segunda consulta para poder ofrecer el enlace.
+         */
+        DECLARE @CodigoExistente VARCHAR(20) =
+            (SELECT CodigoOrdenTrabajo FROM dbo.OrdenesTrabajo WHERE OrdenTrabajoID = @OrdenExistente);
+
+        DECLARE @Aviso VARCHAR(300) =
+            CONCAT('Esta cotización ya tiene una orden de trabajo asociada. Orden ', @CodigoExistente, '.');
+
+        ROLLBACK TRANSACTION;
+
+        THROW 50909, @Aviso, 1;
+    END
+
+    /*
+     * Criterio 2: **sólo lo autorizado.** El mapeo de servicios va acá, con la guarda de horas nulas
+     * o en cero descrita en el encabezado.
+     */
+    DECLARE @Servicios NVARCHAR(MAX) =
+        (SELECT sxc.ServicioID AS servicioId,
+                cantidad = CASE WHEN ISNULL(sxc.HorasManoObra, 0) > 0 THEN sxc.HorasManoObra ELSE 1 END,
+                precioUnitario = CASE WHEN ISNULL(sxc.HorasManoObra, 0) > 0
+                                      THEN CAST(ISNULL(sxc.CostoManoObra, 0) / sxc.HorasManoObra AS DECIMAL(18, 2))
+                                      ELSE ISNULL(sxc.CostoManoObra, 0) END
+         FROM dbo.ServiciosXCotizaciones sxc
+         WHERE sxc.CotizacionID = @CotizacionID AND sxc.Aprobado = 1
+         FOR JSON PATH);
+
+    DECLARE @Repuestos NVARCHAR(MAX) =
+        (SELECT pxc.ProductoID AS productoId, pxc.Cantidad AS cantidad, pxc.PrecioUnitario AS precioUnitario
+         FROM dbo.ProductosXCotizaciones pxc
+         WHERE pxc.CotizacionID = @CotizacionID AND pxc.Aprobado = 1
+         FOR JSON PATH);
+
+    IF @Servicios IS NULL AND @Repuestos IS NULL
+    BEGIN
+        ROLLBACK TRANSACTION;
+
+        /*
+         * Una cotización aprobada sin ninguna línea autorizada no debería existir —el #62 rechaza la
+         * parcial sin líneas— pero si llega, una orden vacía no le sirve a nadie.
+         */
+        THROW 50908, 'La cotización no tiene servicios ni repuestos autorizados: no hay nada que convertir en orden.', 1;
+    END
+
+    /*
+     * **El insert lo hace el #65.** Corre dentro de esta transacción, así que el `ROLLBACK` de acá
+     * también deshace la cabecera, las líneas y el historial que ese procedimiento escribe.
+     *
+     * `INSERT ... EXEC` no se usa: el procedimiento del #65 devuelve la orden con sus listas JSON, y
+     * lo que necesitamos acá es sólo saber que funcionó. El identificador se lee después por la
+     * llave, que es única para esta cotización porque acabamos de comprobarlo bajo lock.
+     */
+    EXEC dbo.sp_OrdenesTrabajo_Insertar
+        @VehiculoID           = @VehiculoID,
+        @FechaEstimadaEntrega = @FechaEstimadaEntrega,
+        @Prioridad            = @Prioridad,
+        @UsuarioID            = @UsuarioID,
+        @CotizacionID         = @CotizacionID,
+        @Observaciones        = @Observaciones,
+        @Servicios            = @Servicios,
+        @Repuestos            = @Repuestos,
+        @ObservacionHistorial = 'Orden generada desde la cotización aprobada.';
+
+    COMMIT TRANSACTION;
+
+    /* Se devuelve **la orden**, no la cotización: el criterio 5 redirige a su detalle. */
+    DECLARE @OrdenTrabajoID INT =
+        (SELECT TOP 1 OrdenTrabajoID FROM dbo.OrdenesTrabajo WHERE CotizacionID = @CotizacionID ORDER BY OrdenTrabajoID DESC);
+
+    EXEC dbo.sp_OrdenesTrabajo_Listar @OrdenTrabajoID = @OrdenTrabajoID;
+END;
+GO

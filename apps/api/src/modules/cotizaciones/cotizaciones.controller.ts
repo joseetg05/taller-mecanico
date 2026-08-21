@@ -4,6 +4,7 @@ import { CotizacionesService } from './cotizaciones.service';
 import { CrearCotizacionDto } from './dto/crear-cotizacion.dto';
 import { ActualizarCotizacionDto } from './dto/actualizar-cotizacion.dto';
 import { ResolverCotizacionDto } from './dto/resolver-cotizacion.dto';
+import { ConvertirCotizacionDto } from './dto/convertir-cotizacion.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -130,5 +131,20 @@ export class CotizacionesController {
     @Post(':id/resolucion')
     resolver(@Param('id', ParseIntPipe) id: number, @Body() datos: ResolverCotizacionDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.cotizacionesService.resolver(id, datos, actual, direccionIpDe(peticion));
+    }
+
+    /**
+     * Conversión en orden de trabajo (#63).
+     *
+     * Pide **`ordenes/registrar`** y no una clave de cotizaciones: lo que se está creando es una
+     * orden. Quien puede convertir es quien puede abrir trabajo en el taller, no quien puede
+     * presupuestarlo.
+     *
+     * Devuelve **la orden**, para que el front redirija a su detalle (criterio 5).
+     */
+    @RequierePermiso('ordenes/registrar')
+    @Post(':id/convertir')
+    convertirEnOrden(@Param('id', ParseIntPipe) id: number, @Body() datos: ConvertirCotizacionDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.cotizacionesService.convertirEnOrden(id, datos, actual.usuarioId, direccionIpDe(peticion));
     }
 }
