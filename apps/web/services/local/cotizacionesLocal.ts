@@ -23,6 +23,7 @@ import {
     PORCENTAJE_IMPUESTO_MOCK,
     calcularTotales,
     estaVencida,
+    finDelDia,
     mensajeDescuentoNoAutorizado,
     porcentajeDeDescuento,
     siguienteCodigo,
@@ -84,8 +85,11 @@ export const cotizacionesLocal: CotizacionesService = {
             resultado = resultado.filter((item) => (item.fechaEmision ?? '') >= filtros.desde!);
         }
 
+        /* `hasta` es un **día inclusivo**, igual que en el procedimiento (§2.b del #64). */
         if (filtros.hasta) {
-            resultado = resultado.filter((item) => (item.fechaEmision ?? '') < filtros.hasta!);
+            const limite = finDelDia(filtros.hasta);
+
+            resultado = resultado.filter((item) => (item.fechaEmision ?? '') < limite);
         }
 
         /* La bandera se recalcula en cada lectura: depende del reloj, igual que en el procedimiento. */

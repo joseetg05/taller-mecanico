@@ -18,13 +18,14 @@ import { Tag } from 'primereact/tag';
 import { SelectButton } from 'primereact/selectbutton';
 import { Checkbox } from 'primereact/checkbox';
 import { Toast } from 'primereact/toast';
-import { Cotizacion, Diagnostico, PrecargaDeCotizacion, RepuestoDeCotizacionNuevo, ServicioDeCotizacionNuevo, TipoDeResolucion } from '@/types';
+import { Cliente, Cotizacion, Diagnostico, PrecargaDeCotizacion, RepuestoDeCotizacionNuevo, ServicioDeCotizacionNuevo, TipoDeResolucion } from '@/types';
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_PRECIOS_SE_CONGELAN,
     CONFIRMAR_ENVIO,
     DETALLE_ENVIO,
+    LEYENDA_VENCIDAS,
     MENSAJE_ACTUALIZACION_EXITOSA,
     MENSAJE_ACTUALIZACION_FALLIDA,
     MENSAJE_APROBADA,
@@ -33,7 +34,9 @@ import {
     MENSAJE_RESOLUCION_FALLIDA,
     MENSAJE_SIN_LINEAS_APROBADAS,
     MENSAJE_VENCIDA,
+    claseDeFila,
     esResolvible,
+    soloFecha,
     estaResuelta,
     estaVencida,
     etiquetaDeLinea,
@@ -60,7 +63,7 @@ import {
     porcentajeDeDescuento,
     severidadDeEstado
 } from '../../../data/cotizaciones';
-import { ErrorDeNegocio, ErrorHttp, cotizacionesService, diagnosticosService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, clientesService, cotizacionesService, diagnosticosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
 function detalleDelFallo(excepcion: unknown, respaldo: string): string {
@@ -87,6 +90,11 @@ const CotizacionesPage = () => {
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
     const [estadoFiltrado, setEstadoFiltrado] = useState<number | null>(null);
+    /* #64, criterio 2: los otros dos filtros del criterio, que también van al servidor. */
+    const [clienteFiltrado, setClienteFiltrado] = useState<number | null>(null);
+    const [desde, setDesde] = useState<Date | null>(null);
+    const [hasta, setHasta] = useState<Date | null>(null);
+    const [clientes, setClientes] = useState<Cliente[]>([]);
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
 
     /** Los diagnósticos aprobados: los únicos que se pueden cotizar (criterio 5). */
@@ -134,7 +142,13 @@ const CotizacionesPage = () => {
         setCargando(true);
 
         try {
-            const lista = await cotizacionesService.listar({ estadoCotizacionId: estadoFiltrado ?? undefined });
+            const lista = await cotizacionesService.listar({
+                estadoCotizacionId: estadoFiltrado ?? undefined,
+                clienteId: clienteFiltrado ?? undefined,
+                desde: desde ? soloFecha(desde) : undefined,
+                /* El día `hasta` es **inclusivo**: lo cierra el procedimiento (§2.b del #64). */
+                hasta: hasta ? soloFecha(hasta) : undefined
+            });
             setCotizaciones(lista);
             setErrorDeCarga(null);
         } catch (excepcion) {
@@ -143,7 +157,7 @@ const CotizacionesPage = () => {
         } finally {
             setCargando(false);
         }
-    }, [estadoFiltrado]);
+    }, [estadoFiltrado, clienteFiltrado, desde, hasta]);
 
     useEffect(() => {
         void cargar();
@@ -176,6 +190,34 @@ const CotizacionesPage = () => {
             vivo = false;
         };
     }, [dialogoVisible]);
+
+    /**
+     * Los clientes para el filtro del criterio 2. Si falla, la pantalla sigue sirviendo: se pierde un
+     * filtro, no la lista. Por eso el fallo no toca `errorDeCarga`.
+     */
+    useEffect(() => {
+        let vivo = true;
+
+        const traer = async () => {
+            try {
+                const lista = await clientesService.listar();
+
+                if (vivo) {
+                    setClientes(lista);
+                }
+            } catch {
+                if (vivo) {
+                    setClientes([]);
+                }
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, []);
 
     const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
 
@@ -469,9 +511,43 @@ const CotizacionesPage = () => {
                     {!soloLectura && <Button label="Generar cotización" icon="pi pi-plus" onClick={() => setDialogoVisible(true)} />}
                 </div>
             </div>
-            <span className="text-500 text-sm">
-                {cotizaciones.length} {cotizaciones.length === 1 ? 'cotización' : 'cotizaciones'}
-            </span>
+            {/* #64, criterio 2: cliente y rango de fechas. Van al servidor, como en el #52 y el #59. */}
+            <div className="flex flex-wrap gap-2 align-items-center">
+                <Dropdown
+                    value={clienteFiltrado}
+                    options={clientes}
+                    optionLabel="nombre"
+                    optionValue="id"
+                    onChange={(evento) => setClienteFiltrado(evento.value ?? null)}
+                    placeholder="Todos los clientes"
+                    showClear
+                    filter
+                    className="w-full sm:w-14rem"
+                />
+                <Calendar value={desde} onChange={(evento) => setDesde((evento.value as Date) ?? null)} dateFormat="dd/mm/yy" showIcon placeholder="Emitidas desde" className="w-full sm:w-12rem" />
+                <Calendar value={hasta} onChange={(evento) => setHasta((evento.value as Date) ?? null)} dateFormat="dd/mm/yy" showIcon placeholder="hasta" className="w-full sm:w-12rem" />
+                {(clienteFiltrado || desde || hasta || estadoFiltrado) && (
+                    <Button
+                        label="Limpiar"
+                        icon="pi pi-filter-slash"
+                        text
+                        size="small"
+                        onClick={() => {
+                            setClienteFiltrado(null);
+                            setDesde(null);
+                            setHasta(null);
+                            setEstadoFiltrado(null);
+                        }}
+                    />
+                )}
+            </div>
+            <div className="flex flex-wrap gap-3 align-items-center">
+                <span className="text-500 text-sm">
+                    {cotizaciones.length} {cotizaciones.length === 1 ? 'cotización' : 'cotizaciones'}
+                </span>
+                {/* Criterio 3: la leyenda del resaltado, para que el color signifique algo. */}
+                {cotizaciones.some((item) => item.estaVencida) && <span className="text-500 text-sm">{LEYENDA_VENCIDAS}</span>}
+            </div>
         </div>
     );
 
@@ -516,6 +592,10 @@ const CotizacionesPage = () => {
                         responsiveLayout="scroll"
                         selectionMode="single"
                         onSelectionChange={(evento) => setDetalleDe(evento.value as Cotizacion)}
+                        /* Criterio 3: la clase la decide la bandera que calcula el servidor. */
+                        rowClassName={claseDeFila}
+                        sortField="fechaEmision"
+                        sortOrder={-1}
                     >
                         <Column field="codigo" header="Código" sortable />
                         <Column field="clienteNombre" header="Cliente" sortable />

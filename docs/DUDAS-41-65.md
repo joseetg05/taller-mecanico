@@ -2289,3 +2289,112 @@ cliente. Está en Administrador, Supervisor y Vendedor.
   y compila, no visto;
 - **el modo mock**, por lo mismo. Impone las mismas reglas —incluido el ascenso de parcial a
   `'Aprobada'` cuando se marca todo— pero no se ejecutó.
+
+---
+
+## #64 — Consultar cotizaciones
+
+Casi todo el tiquete ya estaba construido: el #60 escribió `sp_Cotizaciones_Listar` con sus dos listas
+anidadas y la pantalla con sus tres estados de grilla, y el #61 y el #62 le agregaron las acciones. Lo
+que este tiquete hizo fue **cerrar las cuatro cosas que faltaban**, y una de ellas cambió una regla ya
+escrita.
+
+### 64.a «Vencida sin resolución» ahora se mide con `UsuarioResuelveID IS NULL` `[decisión]`
+
+El #60 calculaba la bandera comparando la fecha **y** el nombre del estado
+(`IN ('pendiente', 'enviada')`). §2.c del #64 recomienda otra cosa, y tiene razón: se cambió a
+**`UsuarioResuelveID IS NULL`**, la columna que llena el #62.
+
+Dos motivos:
+
+1. **No depende de los nombres de los estados.** Si alguien renombra `'Enviada'`, la comparación por
+   nombre deja de destacar filas y nadie se entera.
+2. **Con el sexto estado del #62 la lista por nombre estaba incompleta**: faltaban
+   `'Aprobada parcialmente'` y `'Vencida'`, y una cotización en estado `'Vencida'` **sin resolver**
+   tiene que destacarse — con la regla anterior no lo hacía.
+
+Y lo que el criterio 3 pide de verdad: **una vencida ya resuelta no se destaca**. Verificado con dos
+cotizaciones vencidas, una resuelta y la otra no: `estaVencida` salió `false` y `true`
+respectivamente.
+
+El «hoy» es el del servidor de base, no el del navegador.
+
+### 64.b El día `hasta` es **inclusivo**, y eso rompe la convención de los tiquetes anteriores `[decisión]`
+
+El #52 y el #59 usaban rango **cerrado-abierto** con el front mandando el límite exclusivo
+(`>= desde`, `< hasta`).
+
+Acá no: el filtro es un calendario donde el usuario elige un día, y «hasta el 31» incluye el 31. El
+procedimiento cierra el rango con `< DATEADD(DAY, 1, CAST(@Hasta AS DATE))`, que es la trampa 2 del
+documento resuelta en el único lugar donde no se puede olvidar.
+
+**Es una inconsistencia deliberada** entre dos pantallas del mismo sistema, y la anoto porque un
+revisor la va a ver: en la agenda y en los diagnósticos el rango lo cierra el front; en cotizaciones
+lo cierra el procedimiento. La razón es la interfaz: allá el usuario elige «últimos 30 días», acá
+elige dos fechas. El mock hace lo mismo, con la función `finDelDia` compartida.
+
+### 64.c El reloj del contenedor no es el del navegador `[no verificado]` — y afecta al filtro
+
+Encontrado al verificar: `FechaEmision` la pone `SYSDATETIME()`, que en el contenedor
+`taller-sqlserver` corre en **UTC**, mientras el front manda la fecha **local del usuario**. Con el
+host en `2026-08-20 20:48` y la base en `2026-08-21 02:48`, filtrar «hoy» desde la pantalla **no
+traía la cotización recién creada**.
+
+No es un bug del filtro —se verificó correcto usando la fecha de la base— pero **sí es un problema
+real en cuanto el taller opere con un servidor en otra zona**: un usuario en Costa Rica que filtre
+«hoy» a las 7 de la noche no vería lo que acaba de emitir.
+
+No lo arreglé en este tiquete porque la solución no es local: hay que decidir **en qué zona guarda
+fechas el sistema** (`SYSDATETIME()` vs `SYSUTCDATETIME()`, y qué hace el front al mostrar), y esa
+decisión afecta a `Recepciones`, `Citas`, `Diagnosticos` y `Cotizacion` — los cuatro módulos de la
+fase. Es un tiquete de plataforma, no un ajuste de la lista de cotizaciones.
+
+### 64.d `sp_Cotizaciones_Obtener` existe y **delega**
+
+El criterio 6 lo nombra, así que existe; pero **no duplica la consulta** (§2.d, trampa 5): ejecuta
+`sp_Cotizaciones_Listar` con el identificador puesto. Mismo patrón que `sp_Vehiculos_Obtener` (#44) y
+`sp_Diagnosticos_Obtener` (#59).
+
+Existe igual porque un `GET /cotizaciones/:id` que ejecuta un procedimiento llamado «Listar» se lee
+mal, y porque si el detalle algún día necesita algo que la lista no trae, ese es el lugar donde
+agregarlo sin volver más caro el listado.
+
+### 64.e El total de la lista es `Cotizacion.Total`, sin recalcular
+
+La trampa 1: si la lista sumara las líneas, dos pantallas podrían mostrar cifras distintas para la
+misma cotización. `sp_Cotizaciones_Listar` **lee la cabecera y nada más**; los totales los
+materializó el #60 y los mantiene `sp_Cotizaciones_Recalcular`. Verificado comparando la respuesta
+del detalle con las cuatro columnas de la tabla.
+
+### 64.f El resaltado no es sólo un color
+
+La fila vencida sin resolver lleva fondo (`.fila-vencida`, con las variables del tema para que se vea
+igual en claro y en oscuro) **y** su etiqueta «Vencida» en la columna de estado, más una leyenda
+arriba de la grilla que explica qué significa el color.
+
+Un color solo no es accesible para quien no lo distingue, y un color sin leyenda no significa nada
+para quien entra por primera vez.
+
+### 64.g Lo verificado y lo que quedó sin verificar
+
+**Verificado, ejecutado por HTTP:**
+
+- criterio 1: las siete columnas en la respuesta, con el texto ya resuelto;
+- criterio 2: los tres filtros **combinados**; el rango con `hasta = hoy` trae lo emitido hoy y con
+  `hasta = ayer` no trae nada; un cliente inexistente devuelve lista vacía, no error;
+- criterio 3: de dos cotizaciones vencidas, la sin resolver marcó `estaVencida: true` y **la resuelta
+  `false`**;
+- criterio 4: el detalle por `sp_Cotizaciones_Obtener` con subtotal, impuestos, descuentos, total y
+  las dos listas;
+- §2.a: los cuatro montos de la respuesta coinciden con las cuatro columnas de la cabecera;
+- el 401 sin sesión;
+- `tsc` y `lint` limpios; `sys.tables` en **76**; la ruta `/cotizaciones` compila y responde 200 con
+  el dev server levantado.
+
+**Sin verificar `[no verificado]`:**
+
+- **el navegador**: el panel de filtros dibujado, el resaltado de la fila, el orden por total y por
+  fecha, la paginación, y el literal del criterio 5 con su botón de reintentar apagando la API. La
+  ruta compila y responde 200, pero no se vio la pantalla;
+- **el modo mock** con los filtros nuevos, incluido el `hasta` inclusivo;
+- **la zona horaria** (64.c), que es un problema real pero de plataforma.

@@ -239,8 +239,12 @@ export class CotizacionesService {
         return filas.map((fila) => this.deFila(fila));
     }
 
+    /**
+     * El detalle (#64, criterios 4 y 6), por `sp_Cotizaciones_Obtener` — que **delega** en
+     * `sp_Cotizaciones_Listar`: una sola consulta con el desglose completo y sus dos listas.
+     */
     async obtener(id: number): Promise<CotizacionRespuesta> {
-        const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_Listar @0', [id]);
+        const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_Obtener @0', [id]);
 
         if (filas.length === 0) {
             throw new NotFoundException(MENSAJE_COTIZACION_INEXISTENTE);
