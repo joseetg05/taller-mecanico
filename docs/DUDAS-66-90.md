@@ -1394,3 +1394,61 @@ columna en `nvarchar`: es esquema ajeno y el arreglo cuesta un carácter.
 - **La alerta de mínimo del #90 sólo se genera al cruzar**: la primera salida que dejó el producto en 2
   con mínimo 2 generó tres notificaciones (una por usuario con `inventario/consultar`) y la siguiente
   salida no generó ninguna más.
+
+---
+
+## Resoluciones de la ronda de dudas — 21 de agosto de 2026
+
+Lo que se consultó una por una después de la revisión, con la decisión tomada. Reemplaza lo que estas
+mismas entradas asumían más arriba.
+
+| # | Duda | Decisión |
+|---|---|---|
+| 1 | Se puede pasar a `En proceso` sin aprobar la orden (`Pendiente de aprobación → En proceso` existe en la tabla del #71) | **Se dejan los dos caminos.** La aprobación del #66 registra quién autorizó y **no bloquea** el arranque del trabajo |
+| 2 | `EstadoLaboral` es `bit` y los criterios piden tres estados | **Se queda el `bit`.** «Suspendido» se registra como motivo en bitácora u observaciones, sin columna nueva |
+| 3 | El descuento por línea del criterio 1 del #68 no tiene columna | **Alcanza el descuento de la cotización**, a nivel documento. Editar el criterio para que no prometa el campo |
+| 4 | El signo del movimiento depende de ids fijos de la semilla | **Se pide `TiposMovimientosInventario.Naturaleza char(1)`** |
+| 5 | De qué bodega sale el consumo cuando el producto está en varias | **El mecánico elige la bodega**: desplegable con las bodegas con existencia. Cambia el #70 |
+| 6 | La entrega muestra el plazo de garantía y no registra la garantía | **Se espera al #114.** Queda informativo |
+| 7 | El motivo de la entrega autorizada vive sólo en bitácora | **Se piden las cuatro columnas** de autorización en `EntregasVehiculos` |
+| 8 | Un solo rango de años por producto y modelo | **Un rango alcanza.** No se pide el cambio de llave |
+| 9 | `Usuarios.EmpleadoID` es `NOT NULL` y no es único | **Se piden las dos cosas**: nullable y índice único |
+| 10 | Registrar actividad dos veces reemplaza las horas de la primera | **Acumula.** El registro suma a lo ya cargado. Cambia el #69 |
+| 11 | El costo por hora se escribe a mano en cada actividad | **Se pide tarifa de referencia en `Empleados`** |
+| 12 | La alerta de mínimo se duplica una vez por usuario | **Se deja por usuario.** Se revisa si la bandeja del #118 crece |
+| 13 | `Bodegas` no tiene `Descripcion` | **Alcanza la ubicación.** Editar el criterio 1 del #86 |
+| 14 | No queda registro de quién confirmó los trabajos realizados | **Alcanza con que la entrega exista.** Editar el criterio 1 del #76 |
+| 15 | El histórico de precios vive sólo en la bitácora | **Alcanza la bitácora.** Se consultará cuando exista la bandeja (#118/#119) |
+| 16 | La observación del cambio de estado es obligatoria siempre | **Obligatoria siempre.** Una sola regla, historial sin huecos |
+| 17 | «Ser mecánico» depende de un texto libre | **Catálogo de especialidades.** Tiquete creado: **#220** |
+| 18 | El filtro de compatibilidad viene apagado | **Nunca automático**: el buscador marca compatible / sin datos y la casilla queda a mano de quien busca |
+| 19 | Las bodegas no se pueden eliminar | **Sin borrado.** Editar el criterio 4 del #86 para que hable de desactivar |
+
+### Peticiones de esquema que quedan vigentes
+
+De las 16 de la lista original, se piden **cinco**:
+
+| # original | Cambio | Duda |
+|---|---|---|
+| 1 | `Usuarios.EmpleadoID` **nullable** | 9 |
+| 2 | `Usuarios.EmpleadoID` con **índice único** | 9 |
+| 4 | Tarifa de referencia por hora en `Empleados` | 11 |
+| 8 | `TiposMovimientosInventario.Naturaleza char(1)` | 4 |
+| 12 | Las cuatro columnas de autorización en `EntregasVehiculos` | 7 |
+
+Se descartan la 3, 5, 7, 11, 13, 14 y 15. Siguen pendientes de consultar la 6 y la 10 —los dos índices
+únicos que evitan filas duplicadas en `EmpleadosXOrdenTrabajo` y `EntregasVehiculos`—, la 9
+(`RepuestosXOrdenTrabajo.Consumido`, hoy derivado y funcionando) y la 16
+(`OrdenesTrabajo.CotizacionID` nullable, heredada del #63 y del #65).
+
+### Cambios de código que salen de esta ronda
+
+1. **#69** — el registro de actividad **acumula** horas en vez de reemplazarlas (duda 10).
+2. **#70** — el consumo pide **la bodega de salida** en vez de usar la de defecto (duda 5).
+3. **#74** — al elegir «Suspendido» se registra el motivo en bitácora u observaciones (duda 2).
+
+### Criterios de tiquete que conviene editar
+
+Para que ninguno prometa algo que el sistema no hace: **#68** (descuento por línea), **#76** (garantía y
+confirmación de trabajos), **#86** (descripción de bodega y borrado) y **#74** (los tres estados
+laborales).
