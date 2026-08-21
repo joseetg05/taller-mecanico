@@ -1057,6 +1057,20 @@ export interface RepuestoDeOrden {
     codigoInterno: string | null;
     cantidad: number | null;
     precioUnitario: number | null;
+    /** #70: la existencia **sumada entre bodegas**, para verla antes y después del consumo. */
+    existencia: number | null;
+    existenciaMinima: number | null;
+    /**
+     * **La alerta del criterio 5 del #70**, que hoy **no se persiste**: no hay tabla de alertas
+     * —`Notificaciones` es del #118/#119 y el mínimo es el #91—, así que la señal viaja en la respuesta
+     * y la pantalla la muestra. Cuando el #91 exista, el dato ya sale de la API.
+     */
+    bajoMinimo: boolean;
+    /**
+     * #70 §2.e: la marca que el esquema no tiene. Se **deriva** de que ya exista un movimiento de «uso
+     * en orden de trabajo» con el código de la orden, así que consumir dos veces no descuenta dos veces.
+     */
+    consumido: boolean;
 }
 
 /**

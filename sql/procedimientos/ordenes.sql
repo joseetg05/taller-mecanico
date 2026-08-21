@@ -171,7 +171,29 @@ BEGIN
         Repuestos = ISNULL((
             SELECT rxo.RepuestoXOrdenTrabajoID AS id, rxo.ProductoID AS productoId,
                    pr.Nombre AS nombre, pr.CodigoInterno AS codigoInterno,
-                   rxo.Cantidad AS cantidad, rxo.PrecioUnitario AS precioUnitario
+                   rxo.Cantidad AS cantidad, rxo.PrecioUnitario AS precioUnitario,
+                   /*
+                    * #70: lo que la pantalla necesita **antes y después** del consumo.
+                    *
+                    * `existencia` sumada entre bodegas, con el criterio del #55 y del #68.
+                    * `bajoMinimo` es **la alerta del criterio 5**, que no tiene tabla donde vivir
+                    * (§2.d): viaja en la respuesta y la pantalla la muestra; **no se persiste** hasta
+                    * que exista el #91.
+                    * `consumido` es la marca que el esquema no tiene (§2.e): se deriva de que ya haya
+                    * un movimiento de «uso en orden de trabajo» con el código de esta orden.
+                    */
+                   existencia = ISNULL((SELECT SUM(ex.ExistenciaActual) FROM dbo.ExistenciasProductos ex
+                                        WHERE ex.ProductoID = rxo.ProductoID), 0),
+                   existenciaMinima = pr.ExistenciaMinima,
+                   bajoMinimo = CAST(CASE WHEN ISNULL((SELECT SUM(ex.ExistenciaActual) FROM dbo.ExistenciasProductos ex
+                                                       WHERE ex.ProductoID = rxo.ProductoID), 0) <= ISNULL(pr.ExistenciaMinima, 0)
+                                          THEN 1 ELSE 0 END AS BIT),
+                   consumido = CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.MovimientosInventario mi
+                                                      INNER JOIN dbo.TiposMovimientosInventario tm ON tm.TipoMovInventarioID = mi.TipoMovInventarioID
+                                                      WHERE mi.DocumentoReferencia = ot.CodigoOrdenTrabajo
+                                                        AND mi.ProductoID = rxo.ProductoID
+                                                        AND LOWER(tm.Nombre) = 'uso en orden de trabajo')
+                                         THEN 1 ELSE 0 END AS BIT)
             FROM dbo.RepuestosXOrdenTrabajo rxo
             LEFT JOIN dbo.Productos pr ON pr.ProductoID = rxo.ProductoID
             WHERE rxo.OrdenTrabajoID = ot.OrdenTrabajoID
@@ -399,6 +421,186 @@ BEGIN
     VALUES
         (@OrdenTrabajoID, @Registrada, @UsuarioID, SYSDATETIME(),
          ISNULL(NULLIF(LTRIM(RTRIM(@ObservacionHistorial)), ''), 'Orden registrada.'));
+
+    COMMIT TRANSACTION;
+
+    EXEC dbo.sp_OrdenesTrabajo_Listar @OrdenTrabajoID = @OrdenTrabajoID;
+END;
+GO
+
+/* ============================================================
+   Consumo de repuestos — #70
+   ============================================================
+
+   El #68 **anota** los repuestos que la orden va a llevar; este
+   tiquete es el que los **descuenta**. Son dos operaciones
+   distintas a propósito: si agregar la línea descontara, el
+   consumo descontaría por segunda vez.
+
+   ------------------------------------------------------------
+   NO ESCRIBE SU PROPIO DESCUENTO
+   ------------------------------------------------------------
+
+   Trampa 1 del #70: el descuento vive en
+   `sp_MovimientosInventario_Insertar`
+   (`sql/procedimientos/inventario.sql`), que es **el único
+   procedimiento que toca `ExistenciasProductos`** en todo el
+   proyecto. Acá se abre la transacción, se recorren las líneas y
+   **se delega**: el candado, el `MERGE`, la existencia anterior y
+   posterior y la validación del negativo son de allá.
+
+   El patrón de transacción anidada está explicado en
+   `inventario.sql`, y es lo que hace posible el `ROLLBACK`
+   completo del criterio 3: si la línea número tres falla, las dos
+   primeras se deshacen **junto con sus movimientos**.
+
+   ------------------------------------------------------------
+   TRES DECISIONES QUE EL ISSUE NO TOMA
+   ------------------------------------------------------------
+
+   **1. De qué bodega sale el repuesto** (§2.b). La orden no tiene
+   bodega: `RepuestosXOrdenTrabajo` guarda producto, cantidad y
+   precio. Se usa **`Productos.BodegaID`**, la bodega propia del
+   producto, y el procedimiento acepta `@BodegaID` opcional para el
+   día que la pantalla quiera elegir. Hoy hay **una sola bodega**,
+   así que cualquier otra cosa sería trabajo que no se puede ni
+   probar. El #89 (traslados) es donde esto empieza a importar.
+
+   **2. Qué pasa si se consume dos veces** (§2.e). La tabla **no
+   tiene columna que diga si la línea ya se consumió**, así que se
+   **deriva de `MovimientosInventario`**: si ya hay un movimiento de
+   tipo «uso en orden de trabajo» con `DocumentoReferencia` = el
+   código de la orden **para ese producto**, esa línea está
+   consumida y se saltea. Consumir dos veces no descuenta dos veces
+   —y el rastro queda donde alguien lo va a buscar—.
+
+   Petición de esquema si se prefiere lo correcto:
+   `RepuestosXOrdenTrabajo.Consumido bit` o `FechaConsumo`.
+
+   **3. La alerta del criterio 5 no tiene dónde vivir** (§2.d). No
+   hay tabla de alertas: `Notificaciones` está vacía y es del
+   #118/#119, y la alerta de mínimo es el #91. Así que el
+   procedimiento **devuelve la señal** —qué productos quedaron en o
+   bajo `ExistenciaMinima`— y la pantalla la muestra. **No persiste
+   nada.** Cuando el #91 llegue, el dato que necesita ya está
+   saliendo de acá.
+   ============================================================ */
+
+IF OBJECT_ID('dbo.sp_OrdenesTrabajo_ConsumirRepuestos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_OrdenesTrabajo_ConsumirRepuestos;
+GO
+
+CREATE PROCEDURE dbo.sp_OrdenesTrabajo_ConsumirRepuestos
+    @OrdenTrabajoID  INT,
+    @UsuarioID       INT,
+    /** Opcional (§2.b): con `NULL` cada línea sale de la bodega propia de su producto. */
+    @BodegaID        INT = NULL,
+    /** `1` **sólo** si la API comprobó `inventario/autorizar-negativo` (§2.c). */
+    @PermiteNegativo BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @Codigo VARCHAR(20) = (SELECT CodigoOrdenTrabajo FROM dbo.OrdenesTrabajo WHERE OrdenTrabajoID = @OrdenTrabajoID);
+
+    IF @Codigo IS NULL
+    BEGIN
+        THROW 51005, 'La orden de trabajo no existe.', 1;
+    END
+
+    DECLARE @TipoUso INT =
+        (SELECT TOP 1 TipoMovInventarioID FROM dbo.TiposMovimientosInventario
+         WHERE LOWER(Nombre) = 'uso en orden de trabajo' AND Estado = 1
+         ORDER BY TipoMovInventarioID);
+
+    IF @TipoUso IS NULL
+    BEGIN
+        THROW 51019, 'Falta el tipo de movimiento ''Uso en orden de trabajo''. Aplique sql/procedimientos/inventario.sql.', 1;
+    END
+
+    /*
+     * Las líneas **que faltan consumir** (§2.e). El `NOT EXISTS` contra `MovimientosInventario` es la
+     * marca que el esquema no tiene: mismo producto, mismo documento, mismo tipo.
+     *
+     * Se materializa antes de la transacción porque el cursor la recorre mientras inserta movimientos
+     * —y esos movimientos cambiarían la condición del `NOT EXISTS` a mitad del recorrido—.
+     */
+    DECLARE @Pendientes TABLE (
+        ProductoID INT PRIMARY KEY,
+        Cantidad   DECIMAL(9, 2),
+        BodegaID   INT
+    );
+
+    INSERT INTO @Pendientes (ProductoID, Cantidad, BodegaID)
+    SELECT rxo.ProductoID, SUM(rxo.Cantidad), ISNULL(@BodegaID, MIN(pr.BodegaID))
+    FROM dbo.RepuestosXOrdenTrabajo rxo
+    INNER JOIN dbo.Productos pr ON pr.ProductoID = rxo.ProductoID
+    WHERE rxo.OrdenTrabajoID = @OrdenTrabajoID
+      AND NOT EXISTS (SELECT 1 FROM dbo.MovimientosInventario mi
+                      WHERE mi.DocumentoReferencia = @Codigo
+                        AND mi.ProductoID = rxo.ProductoID
+                        AND mi.TipoMovInventarioID = @TipoUso)
+    GROUP BY rxo.ProductoID;
+
+    IF NOT EXISTS (SELECT 1 FROM @Pendientes)
+    BEGIN
+        /*
+         * Nada que consumir **no es un error**: puede ser una orden sin repuestos o una que ya se
+         * consumió. La orden vuelve igual y la pantalla dice que no había nada pendiente. Lanzar un
+         * error acá haría que el segundo clic pareciera una falla.
+         */
+        EXEC dbo.sp_OrdenesTrabajo_Listar @OrdenTrabajoID = @OrdenTrabajoID;
+        RETURN;
+    END
+
+    IF EXISTS (SELECT 1 FROM @Pendientes WHERE BodegaID IS NULL)
+    BEGIN
+        THROW 51020, 'Uno de los repuestos no tiene bodega asignada: indique la bodega de salida.', 1;
+    END
+
+    DECLARE @ProductoID INT, @Cantidad DECIMAL(9, 2), @Bodega INT;
+
+    BEGIN TRANSACTION;
+
+    /*
+     * Criterio 3: **una sola transacción para todas las líneas.** El cursor no es una elegancia —el
+     * `MERGE` y el candado por producto están dentro de `sp_MovimientosInventario_Insertar`, y hay que
+     * llamarlo una vez por producto—, pero el `ROLLBACK` es uno: si la tercera línea falla, las dos
+     * primeras se deshacen con sus movimientos.
+     *
+     * `LOCAL FAST_FORWARD`: sólo hacia adelante y sólo lectura, que es lo que hace falta.
+     */
+    DECLARE lineas CURSOR LOCAL FAST_FORWARD FOR
+        SELECT ProductoID, Cantidad, BodegaID FROM @Pendientes ORDER BY ProductoID;
+
+    OPEN lineas;
+    FETCH NEXT FROM lineas INTO @ProductoID, @Cantidad, @Bodega;
+
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        /*
+         * Criterios 1 y 2: **el descuento y el movimiento los hace el procedimiento del inventario**.
+         * Acá no hay ningún `UPDATE` a `ExistenciasProductos`, y eso es a propósito (trampa 1).
+         *
+         * El literal del criterio 2 del #70 —`'La existencia disponible es insuficiente.'`— se traduce
+         * en el servicio desde el 51106 de `_Insertar`, que dice lo mismo con las palabras del #87.
+         */
+        EXEC dbo.sp_MovimientosInventario_Insertar
+                @ProductoID          = @ProductoID,
+                @BodegaID            = @Bodega,
+                @TipoMovInventarioID = @TipoUso,
+                @Cantidad            = @Cantidad,
+                @UsuarioID           = @UsuarioID,
+                @DocumentoReferencia = @Codigo,
+                @Observaciones       = 'Consumo de repuestos de la orden de trabajo.',
+                @PermiteNegativo     = @PermiteNegativo;
+
+        FETCH NEXT FROM lineas INTO @ProductoID, @Cantidad, @Bodega;
+    END
+
+    CLOSE lineas;
+    DEALLOCATE lineas;
 
     COMMIT TRANSACTION;
 

@@ -8,6 +8,7 @@ import {
     ESTADO_INICIAL,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_COTIZACION_REQUERIDA_POR_ESQUEMA,
+    MENSAJE_EXISTENCIA_INSUFICIENTE,
     MENSAJE_ORDEN_INEXISTENTE,
     MENSAJE_PRIORIDAD_INVALIDA,
     PRIORIDADES,
@@ -138,7 +139,12 @@ export const ordenesLocal: OrdenesService = {
                 nombre: CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === linea.productoId)?.nombre ?? null,
                 codigoInterno: CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === linea.productoId)?.codigoInterno ?? null,
                 cantidad: linea.cantidad,
-                precioUnitario: linea.precioUnitario
+                precioUnitario: linea.precioUnitario,
+                /* #70: la existencia de la semilla del mock, la misma que ve el aviso del #55. */
+                existencia: CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === linea.productoId)?.existenciaDisponible ?? null,
+                existenciaMinima: null,
+                bajoMinimo: false,
+                consumido: false
             })),
             /* Criterio 4: el primer registro del historial, que acá **sí** tiene tabla propia. */
             historial: [
@@ -157,6 +163,59 @@ export const ordenesLocal: OrdenesService = {
         ordenes = [...ordenes, nueva];
 
         return demora(nueva);
+    },
+
+    /**
+     * Consumo de repuestos (#70, criterios 1 a 4). **Las mismas reglas que
+     * `sp_OrdenesTrabajo_ConsumirRepuestos`**, y el mock no es más permisivo:
+     *
+     *   - sólo descuenta **las líneas que faltan** (`consumido`), así que consumir dos veces no
+     *     descuenta dos veces;
+     *   - si la existencia no alcanza, **rechaza** con el literal del criterio 2;
+     *   - marca la línea como consumida y baja la existencia visible.
+     *
+     * **Más pobre que la API en tres cosas, y anotado**: no hay tabla de movimientos —así que no queda
+     * rastro con existencia anterior y posterior—, no conoce los permisos de la sesión —así que
+     * **nunca autoriza** consumir por encima de la existencia, que es lo más estricto— y la existencia
+     * baja sólo en la orden abierta, no en la semilla compartida.
+     */
+    async consumirRepuestos(id: number) {
+        const orden = ordenes.find((item) => item.id === id);
+
+        if (!orden) {
+            throw new ErrorDeNegocio(MENSAJE_ORDEN_INEXISTENTE);
+        }
+
+        const pendientes = orden.repuestos.filter((linea) => !linea.consumido);
+
+        if (pendientes.length === 0) {
+            /* Nada que consumir **no es un error**: el segundo clic no debe parecer una falla. */
+            return demora(orden);
+        }
+
+        if (pendientes.some((linea) => Number(linea.cantidad ?? 0) > Number(linea.existencia ?? 0))) {
+            throw new ErrorDeNegocio(MENSAJE_EXISTENCIA_INSUFICIENTE);
+        }
+
+        const repuestos = orden.repuestos.map((linea) => {
+            if (linea.consumido) {
+                return linea;
+            }
+
+            const existencia = Number(linea.existencia ?? 0) - Number(linea.cantidad ?? 0);
+
+            return {
+                ...linea,
+                existencia,
+                consumido: true,
+                bajoMinimo: existencia <= Number(linea.existenciaMinima ?? 0)
+            };
+        });
+
+        const actualizada: OrdenDeTrabajo = { ...orden, repuestos };
+        ordenes = ordenes.map((item) => (item.id === id ? actualizada : item));
+
+        return demora(actualizada);
     }
 };
 

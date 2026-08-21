@@ -6,7 +6,7 @@ import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
 import { ApiOperation, ApiTags, ApiQuery } from '@nestjs/swagger';
-import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
+import { ApiErrorDeConflicto, ApiErrorNoEncontrado, ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
 /**
  * Órdenes de trabajo (#65).
@@ -70,5 +70,28 @@ export class OrdenesController {
     @Post()
     crear(@Body() datos: CrearOrdenDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.ordenesService.crear(datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Consumo de repuestos (#70).
+     *
+     * **Sin cuerpo**: consume **todo lo que falte** de la orden. Pedir las líneas permitiría consumir
+     * media orden dos veces y volvería la idempotencia del §2.e mucho más frágil; el procedimiento ya
+     * sabe qué falta porque lo deriva de los movimientos.
+     *
+     * La autorización del criterio 2 **no viaja acá**: la resuelve el servicio con los permisos de la
+     * sesión.
+     */
+    @RequierePermiso('ordenes/registrar')
+    @ApiOperation({
+        summary: 'Consumir los repuestos de la orden y descontar el inventario',
+        description:
+            'Descuenta las líneas **que falten** —consumir dos veces no descuenta dos veces— y registra un movimiento `Uso en orden de trabajo` por producto, con existencia anterior y posterior, **todo en una transacción**. Sin existencia suficiente responde `La existencia disponible es insuficiente.` salvo que el usuario tenga `inventario/autorizar-negativo`. La respuesta trae la existencia actualizada y **la señal de existencia mínima**, que hoy se muestra pero **no se persiste** (la alerta es el #91).'
+    })
+    @ApiErrorNoEncontrado('La orden de trabajo no existe.')
+    @ApiErrorDeConflicto('La existencia disponible es insuficiente, o falta configuración de inventario.')
+    @Post(':id/consumos')
+    consumirRepuestos(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.ordenesService.consumirRepuestos(id, actual, direccionIpDe(peticion));
     }
 }

@@ -475,4 +475,13 @@ export interface OrdenesService {
     listar(filtros?: FiltrosDeOrdenes): Promise<OrdenDeTrabajo[]>;
     obtener(id: number): Promise<OrdenDeTrabajo | null>;
     crear(datos: OrdenDeTrabajoNueva): Promise<OrdenDeTrabajo>;
+
+    /**
+     * Consumo de repuestos (#70). **Sin parámetros de línea**: consume lo que falte de la orden.
+     *
+     * Devuelve la orden con la existencia ya actualizada y la señal de existencia mínima, así que la
+     * pantalla no necesita una segunda llamada (criterio 4). **Consumir dos veces no descuenta dos
+     * veces.**
+     */
+    consumirRepuestos(id: number): Promise<OrdenDeTrabajo>;
 }
