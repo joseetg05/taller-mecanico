@@ -16,16 +16,21 @@ import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Timeline } from 'primereact/timeline';
 import { Toast } from 'primereact/toast';
-import { Cotizacion, OrdenDeTrabajo } from '@/types';
+import { Cliente, Cotizacion, Empleado, OrdenDeTrabajo } from '@/types';
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_COTIZACION_OBLIGATORIA,
+    AVISO_SIN_EMPLEADO_VINCULADO,
+    ETIQUETA_ATRASADA,
+    ETIQUETA_MIS_ORDENES,
     ESTADOS_DE_ORDEN,
+    LEYENDA_ATRASADA,
+    MENSAJE_CARGA_ORDENES_FALLIDA,
+    SIN_MECANICOS_ASIGNADOS,
     MENSAJE_ALTA_EXITOSA,
     MENSAJE_ALTA_FALLIDA,
     MENSAJE_CAMPOS_OBLIGATORIOS,
-    MENSAJE_CARGA_FALLIDA,
     MENSAJE_NO_SE_PUDO_LEER,
     MENSAJE_SIN_COINCIDENCIAS,
     MENSAJE_SIN_COTIZACIONES_APROBADAS,
@@ -39,8 +44,9 @@ import {
     severidadDeEstado,
     severidadDePrioridad
 } from '../../../data/ordenes';
-import { ErrorDeNegocio, ErrorHttp, cotizacionesService, ordenesService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, clientesService, cotizacionesService, empleadosService, ordenesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
+import { useSesion } from '../../../layout/context/sesioncontext';
 
 function detalleDelFallo(excepcion: unknown, respaldo: string): string {
     if (excepcion instanceof ErrorHttp) {
@@ -79,6 +85,13 @@ const OrdenesPage = () => {
     const [filtro, setFiltro] = useState('');
     const [estadoFiltrado, setEstadoFiltrado] = useState<number | null>(null);
     const [prioridadFiltrada, setPrioridadFiltrada] = useState<string | null>(null);
+
+    /* #72: los tres filtros que faltaban. Los días son del **taller**; la API traduce el borde a UTC. */
+    const [clienteFiltrado, setClienteFiltrado] = useState<number | null>(null);
+    const [mecanicoFiltrado, setMecanicoFiltrado] = useState<number | null>(null);
+    const [rango, setRango] = useState<(Date | null)[] | null>(null);
+    const [clientes, setClientes] = useState<Cliente[]>([]);
+    const [mecanicos, setMecanicos] = useState<Empleado[]>([]);
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
 
     /** Las cotizaciones que se pueden convertir: aprobadas —total o parcialmente— y sin orden. */
@@ -98,23 +111,49 @@ const OrdenesPage = () => {
     const permisos = usePermisos('ordenes');
     const soloLectura = !permisos.tiene('ordenes/registrar');
 
+    /**
+     * Criterio 2 del #72: **los filtros van al servidor**, no se aplican sobre la lista traída.
+     *
+     * Filtrar en el navegador daría números distintos con paginación —la página siguiente ya vendría
+     * filtrada por otra cosa— y es lo que las cinco listas anteriores decidieron igual.
+     *
+     * El día viaja como `yyyy-mm-dd`, **sin hora**: el procedimiento traduce el borde del día del
+     * taller a UTC con `AT TIME ZONE`. Mandar un instante local acá lo correría seis horas, que es el
+     * defecto que el #64 pagó.
+     */
     const cargar = useCallback(async () => {
         setCargando(true);
+
+        const soloFecha = (valor: Date | null | undefined): string | undefined => {
+            if (!valor) {
+                return undefined;
+            }
+
+            const mes = String(valor.getMonth() + 1).padStart(2, '0');
+            const dia = String(valor.getDate()).padStart(2, '0');
+
+            return `${valor.getFullYear()}-${mes}-${dia}`;
+        };
 
         try {
             const lista = await ordenesService.listar({
                 estadoOrdenId: estadoFiltrado ?? undefined,
-                prioridad: prioridadFiltrada ?? undefined
+                prioridad: prioridadFiltrada ?? undefined,
+                clienteId: clienteFiltrado ?? undefined,
+                empleadoId: mecanicoFiltrado ?? undefined,
+                desde: soloFecha(rango?.[0]),
+                hasta: soloFecha(rango?.[1])
             });
             setOrdenes(lista);
             setErrorDeCarga(null);
         } catch (excepcion) {
+            /* Criterio 5: el literal del #72 y el botón `Reintentar` del banner. */
+            setErrorDeCarga(detalleDelFallo(excepcion, MENSAJE_CARGA_ORDENES_FALLIDA));
             setOrdenes([]);
-            setErrorDeCarga(detalleDelFallo(excepcion, MENSAJE_CARGA_FALLIDA));
         } finally {
             setCargando(false);
         }
-    }, [estadoFiltrado, prioridadFiltrada]);
+    }, [estadoFiltrado, prioridadFiltrada, clienteFiltrado, mecanicoFiltrado, rango]);
 
     useEffect(() => {
         void cargar();
@@ -179,9 +218,62 @@ const OrdenesPage = () => {
         };
     }, [dialogoVisible, ordenes]);
 
+    /**
+     * Los catálogos de los dos filtros nuevos. Una sola vez: son catálogos.
+     *
+     * Los «mecánicos» son los empleados activos, el mismo criterio con el que el resto del sistema
+     * arma sus desplegables de mecánico. Si fallan, el filtro no se ofrece y la lista sigue sirviendo.
+     */
+    useEffect(() => {
+        let vivo = true;
+
+        const traer = async () => {
+            const [listaClientes, listaEmpleados] = await Promise.all([
+                clientesService.listar().catch(() => [] as Cliente[]),
+                empleadosService.listar().catch(() => [] as Empleado[])
+            ]);
+
+            if (vivo) {
+                setClientes(listaClientes.filter((cliente) => cliente.activo));
+                setMecanicos(listaEmpleados.filter((empleado) => empleado.activo));
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, []);
+
+    /**
+     * Criterio 4 del #72: el atajo del Mecánico.
+     *
+     * **No es un filtro distinto**: precarga el mismo `empleadoId`, así que en el procedimiento hay un
+     * solo camino y el atajo es sólo comodidad. Y si el usuario no tiene empleado vinculado, **no se
+     * ofrece**: eso no es un error (§2.d).
+     */
+    const { usuario } = useSesion();
+    const empleadoPropio = usuario?.empleadoId ?? null;
+    const misOrdenesActivo = Boolean(empleadoPropio) && mecanicoFiltrado === empleadoPropio;
+
+    const alternarMisOrdenes = () => {
+        if (!empleadoPropio) {
+            return;
+        }
+
+        setMecanicoFiltrado(misOrdenesActivo ? null : empleadoPropio);
+    };
+
     const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
 
-    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_ORDENES;
+        /*
+     * Los **tres estados de grilla** distinguidos, como en las cinco listas anteriores: la carga que
+     * falló no dice lo mismo que «no hay órdenes», y ninguna de las dos dice lo mismo que «tu filtro no
+     * encontró nada».
+     */
+    const hayFiltroActivo = Boolean(filtro.trim() || estadoFiltrado || prioridadFiltrada || clienteFiltrado || mecanicoFiltrado || rango?.[0]);
+    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : hayFiltroActivo ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_ORDENES;
 
     const elegida = useMemo(() => aprobadas.find((item) => item.id === cotizacionId) ?? null, [aprobadas, cotizacionId]);
 
@@ -269,12 +361,68 @@ const OrdenesPage = () => {
                         placeholder="Toda prioridad"
                         showClear
                     />
+                    {/* #72, criterio 2: cliente, mecánico y rango, los tres que faltaban. */}
+                    <Dropdown
+                        value={clienteFiltrado}
+                        options={clientes}
+                        optionLabel="nombre"
+                        optionValue="id"
+                        onChange={(evento) => setClienteFiltrado(evento.value ?? null)}
+                        placeholder="Todo cliente"
+                        showClear
+                        filter
+                    />
+                    <Dropdown
+                        value={mecanicoFiltrado}
+                        options={mecanicos}
+                        optionLabel="nombre"
+                        optionValue="id"
+                        onChange={(evento) => setMecanicoFiltrado(evento.value ?? null)}
+                        placeholder="Todo mecánico"
+                        showClear
+                        filter
+                    />
+                    {/*
+                      * El calendario manda **días**, no instantes: la API traduce el borde del día del
+                      * taller a UTC. Ver el comentario de `cargar`.
+                      */}
+                    <Calendar
+                        value={rango as Date[] | null}
+                        onChange={(evento) => setRango((evento.value as (Date | null)[]) ?? null)}
+                        selectionMode="range"
+                        readOnlyInput
+                        showIcon
+                        dateFormat="dd/mm/yy"
+                        placeholder="Rango de apertura"
+                    />
+                    {/*
+                      * Criterio 4: el atajo del Mecánico. **No se ofrece** si el usuario no tiene
+                      * empleado vinculado, y eso no es un error (§2.d).
+                      */}
+                    {empleadoPropio ? (
+                        <Button
+                            label={ETIQUETA_MIS_ORDENES}
+                            icon="pi pi-user"
+                            outlined={!misOrdenesActivo}
+                            onClick={alternarMisOrdenes}
+                            tooltip={misOrdenesActivo ? 'Quitar el filtro' : undefined}
+                        />
+                    ) : null}
                     {!soloLectura && <Button label="Nueva orden" icon="pi pi-plus" onClick={() => setDialogoVisible(true)} />}
                 </div>
             </div>
-            <span className="text-500 text-sm">
-                {ordenes.length} {ordenes.length === 1 ? 'orden' : 'órdenes'}
-            </span>
+            <div className="flex flex-wrap align-items-center gap-3">
+                <span className="text-500 text-sm">
+                    {ordenes.length} {ordenes.length === 1 ? 'orden' : 'órdenes'}
+                </span>
+                {/*
+                  * §2.c: **leyenda además del tag**. Un resaltado sin explicación obliga a adivinar qué
+                  * significa el color, y el color solo no es accesible —lo que el #64 arregló en su
+                  * lista—.
+                  */}
+                {ordenes.some((orden) => orden.estaAtrasada) && <span className="text-500 text-sm">{LEYENDA_ATRASADA}</span>}
+                {!empleadoPropio && <span className="text-500 text-sm">{AVISO_SIN_EMPLEADO_VINCULADO}</span>}
+            </div>
         </div>
     );
 
@@ -304,6 +452,12 @@ const OrdenesPage = () => {
                         header={encabezado}
                         filters={filtros}
                         globalFilterFields={['codigo', 'clienteNombre', 'placa', 'codigoCotizacion', 'estado', 'prioridad']}
+                        /*
+                          * Criterio 3: el resaltado de la fila. Va junto con el tag de la columna de
+                          * estado —el color solo no alcanza— y la clase se define en el tema, no con un
+                          * estilo suelto.
+                          */
+                        rowClassName={(fila: OrdenDeTrabajo) => (fila.estaAtrasada ? 'surface-100' : '')}
                         paginator
                         rows={10}
                         rowsPerPageOptions={[10, 25, 50]}
@@ -320,7 +474,38 @@ const OrdenesPage = () => {
                         <Column field="fechaApertura" header="Apertura" body={(fila: OrdenDeTrabajo) => enFecha(fila.fechaApertura)} sortable />
                         <Column field="fechaEstimadaEntrega" header="Entrega estimada" body={(fila: OrdenDeTrabajo) => enFecha(fila.fechaEstimadaEntrega)} sortable />
                         <Column field="prioridad" header="Prioridad" body={(fila: OrdenDeTrabajo) => <Tag value={fila.prioridad} severity={severidadDePrioridad(fila.prioridad)} />} sortable />
-                        <Column field="estado" header="Estado" body={(fila: OrdenDeTrabajo) => <Tag value={fila.estado ?? '—'} severity={severidadDeEstado(fila.estado)} />} sortable />
+                        {/*
+                          * Criterio 1: los mecánicos asignados. Como chips y no como texto: la API los
+                          * manda en arreglo justamente para esto (§2.a).
+                          */}
+                        <Column
+                            header="Mecánicos"
+                            body={(fila: OrdenDeTrabajo) =>
+                                fila.mecanicos.length === 0 ? (
+                                    <span className="text-500">{SIN_MECANICOS_ASIGNADOS}</span>
+                                ) : (
+                                    <div className="flex flex-wrap gap-1">
+                                        {fila.mecanicos.map((mecanico) => (
+                                            <Tag key={mecanico.empleadoId} value={mecanico.nombre} />
+                                        ))}
+                                    </div>
+                                )
+                            }
+                        />
+                        {/* Criterio 1: el total, **calculado por la API** con la fórmula del #43 y el #47. */}
+                        <Column field="total" header="Total" body={(fila: OrdenDeTrabajo) => enColones(fila.total)} sortable />
+                        <Column
+                            field="estado"
+                            header="Estado"
+                            body={(fila: OrdenDeTrabajo) => (
+                                <div className="flex flex-wrap align-items-center gap-1">
+                                    <Tag value={fila.estado ?? '—'} severity={severidadDeEstado(fila.estado)} />
+                                    {/* Criterio 3: **tag además del color de la fila**, por accesibilidad. */}
+                                    {fila.estaAtrasada && <Tag value={ETIQUETA_ATRASADA} severity="danger" icon="pi pi-clock" />}
+                                </div>
+                            )}
+                            sortable
+                        />
                         <Column field="codigoCotizacion" header="Cotización" body={(fila: OrdenDeTrabajo) => fila.codigoCotizacion ?? '—'} />
                     </DataTable>
                 </div>

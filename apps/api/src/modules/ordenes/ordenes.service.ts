@@ -66,6 +66,18 @@ export interface OrdenRespuesta {
     estadoOrdenId: number;
     estado: string | null;
     observaciones: string | null;
+    /**
+     * #72, criterio 1. **No es una columna**: se calcula con la misma fórmula que el historial del
+     * cliente (#43) y del vehículo (#47) —servicios, repuestos y mano de obra—, o las tres pantallas
+     * se contradicen. `null` cuando no hay nada que sumar.
+     */
+    total: number | null;
+    /**
+     * #72, criterio 3. **Calculada por la base**: una orden sin fecha estimada no está atrasada, y las
+     * finalizadas, facturadas, entregadas y canceladas tampoco. El «hoy» es el del servidor de base.
+     */
+    estaAtrasada: boolean;
+    mecanicos: MecanicoAsignadoALaOrden[];
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
     historial: EventoDeOrden[];
@@ -77,8 +89,18 @@ export interface FiltrosDeOrdenes {
     cotizacionId?: number;
     estadoOrdenId?: number;
     prioridad?: string;
+    /** Días del taller (`2026-08-20`), no instantes: el procedimiento traduce el borde a UTC. */
     desde?: string;
     hasta?: string;
+    /** #72: **por asignación**, no por un responsable que la orden no tiene. */
+    empleadoId?: number;
+}
+
+/** Un mecánico asignado, tal como lo trae la lista (#72, criterio 1). */
+export interface MecanicoAsignadoALaOrden {
+    empleadoId: number;
+    nombre: string;
+    especialidad: string | null;
 }
 
 interface FilaOrden {
@@ -98,6 +120,9 @@ interface FilaOrden {
     EstadoOrdenID: number;
     Estado: string | null;
     Observaciones: string | null;
+    Total: number | string | null;
+    EstaAtrasada: boolean;
+    Mecanicos: string;
     Servicios: string;
     Repuestos: string;
     Historial: string;
@@ -156,6 +181,14 @@ export class OrdenesService {
             estadoOrdenId: fila.EstadoOrdenID,
             estado: texto(fila.Estado),
             observaciones: texto(fila.Observaciones),
+            total: numero(fila.Total),
+            estaAtrasada: Boolean(fila.EstaAtrasada),
+            /* §11.2: `FOR JSON PATH` omite las claves nulas, así que `especialidad` necesita su `?? null`. */
+            mecanicos: (JSON.parse(fila.Mecanicos ?? '[]') as MecanicoAsignadoALaOrden[]).map((item) => ({
+                empleadoId: item.empleadoId,
+                nombre: item.nombre,
+                especialidad: item.especialidad ?? null
+            })),
             servicios: (JSON.parse(fila.Servicios ?? '[]') as ServicioDeOrden[]).map((item) => ({
                 id: item.id,
                 servicioId: item.servicioId,
@@ -185,15 +218,21 @@ export class OrdenesService {
     }
 
     async listar(filtros: FiltrosDeOrdenes = {}): Promise<OrdenRespuesta[]> {
-        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_Listar @0, @1, @2, @3, @4, @5, @6, @7', [
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_Listar @0, @1, @2, @3, @4, @5, @6, @7, @8', [
             null,
             filtros.clienteId ?? null,
             filtros.vehiculoId ?? null,
             filtros.cotizacionId ?? null,
             filtros.estadoOrdenId ?? null,
             filtros.prioridad ?? null,
+            /*
+             * Los días viajan **como los mandó la pantalla**, sin `aUtc`: el procedimiento traduce el
+             * borde del día del taller a UTC con `AT TIME ZONE` (§2.b del #72). Normalizarlos acá
+             * también los correría dos veces.
+             */
             filtros.desde ?? null,
-            filtros.hasta ?? null
+            filtros.hasta ?? null,
+            filtros.empleadoId ?? null
         ]);
 
         return filas.map((fila) => this.deFila(fila));

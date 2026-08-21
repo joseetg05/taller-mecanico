@@ -136,10 +136,37 @@ CREATE PROCEDURE dbo.sp_OrdenesTrabajo_Listar
     @EstadoOrdenID  INT       = NULL,
     @Prioridad      VARCHAR(15) = NULL,
     @Desde          DATETIME2 = NULL,
-    @Hasta          DATETIME2 = NULL
+    @Hasta          DATETIME2 = NULL,
+    /**
+     * #72, §2.b. **La orden no tiene mecánico responsable**: el filtro va por
+     * `EmpleadosXOrdenTrabajo`. Filtrar por un responsable inexistente dejaría afuera a todos los
+     * asignados — es el caso que el #59 resolvió igual con los diagnósticos.
+     */
+    @EmpleadoID     INT       = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
+
+    /*
+     * #72, §2.b — **el rango de fechas y las seis horas.**
+     *
+     * La pantalla manda días sueltos (`desde=2026-08-20`), y `FechaApertura` se guarda en UTC porque el
+     * contenedor de la base corre en UTC. Comparar el día tal cual toma las 00:00 **UTC** como borde,
+     * que en hora del taller son las 18:00 del día anterior: seis horas de órdenes en el día
+     * equivocado. Es el defecto que el #64 pagó.
+     *
+     * `AT TIME ZONE` traduce el borde del día **del taller** a UTC. El día `Hasta` sigue siendo
+     * **inclusivo**, con la misma convención del #64 y del #65.
+     */
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+                                       ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+                                       ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
 
     SELECT
         ot.OrdenTrabajoID,
@@ -178,6 +205,53 @@ BEGIN
             ORDER BY rxo.RepuestoXOrdenTrabajoID ASC
             FOR JSON PATH
         ), '[]'),
+        /*
+         * #72, criterio 1: **el total**, con la misma fórmula que `sp_Clientes_ListarReparaciones`
+         * (#43) y `sp_Vehiculos_ListarHistorial` (#47) — servicios + repuestos + la mano de obra que
+         * el #69 registra—. Si acá se sumara distinto, la misma orden mostraría dos números según la
+         * pantalla que se abra, y es el error más probable de este tiquete.
+         *
+         * `NULL` cuando no hay nada que sumar. `NULL` no es `0`.
+         */
+        Total = (SELECT CASE WHEN t.Repuestos IS NULL AND t.Servicios IS NULL AND t.ManoObra IS NULL
+                             THEN NULL ELSE ISNULL(t.Repuestos, 0) + ISNULL(t.Servicios, 0) + ISNULL(t.ManoObra, 0) END
+                 FROM (SELECT
+                          (SELECT SUM(r.Cantidad * r.PrecioUnitario) FROM dbo.RepuestosXOrdenTrabajo r WHERE r.OrdenTrabajoID = ot.OrdenTrabajoID) AS Repuestos,
+                          (SELECT SUM(sx.Cantidad * sx.PrecioUnitario) FROM dbo.ServiciosXOrdenTrabajo sx WHERE sx.OrdenTrabajoID = ot.OrdenTrabajoID) AS Servicios,
+                          (SELECT SUM(e.HorasTrabajadas * e.CostoHora) FROM dbo.EmpleadosXOrdenTrabajo e WHERE e.OrdenTrabajoID = ot.OrdenTrabajoID) AS ManoObra) t),
+        /*
+         * #72, criterio 3 — **la marca de atrasada, calculada.**
+         *
+         * Tres cuidados que el criterio no dice:
+         *
+         *   - `FechaEstimadaEntrega` es **nullable**: una orden sin fecha **no está atrasada**. Sin el
+         *     `IS NOT NULL`, `NULL < GETDATE()` no es verdadero pero tampoco es falso de forma obvia, y
+         *     la intención se pierde al leer.
+         *   - «sin estar finalizada» son **cuatro** estados cerrados, en una lista explícita: comparar
+         *     por un nombre suelto se rompe en silencio el día que alguien agrega un estado (§2.c).
+         *   - el «hoy» es **el del servidor de base**, no el del navegador, y en UTC como la columna.
+         *
+         * Se devuelve como bandera y no como color para que el resaltado y cualquier filtro futuro
+         * usen **la misma definición**, igual que `EstaVencida` del #60.
+         */
+        EstaAtrasada = CAST(CASE WHEN ot.FechaEstimadaEntrega IS NOT NULL
+                                  AND ot.FechaEstimadaEntrega < SYSUTCDATETIME()
+                                  AND LOWER(ISNULL(eo.Nombre, '')) NOT IN ('finalizada', 'facturada', 'entregada', 'cancelada')
+                                 THEN 1 ELSE 0 END AS BIT),
+        /*
+         * #72, criterio 1: **los mecánicos asignados**, como arreglo y no como texto.
+         *
+         * `FOR JSON PATH` y no `STRING_AGG` porque el criterio 4 filtra por mecánico y la pantalla
+         * muestra chips: de un texto `'Luis Mora, Ana Solís'` no se saca ni una cosa ni la otra.
+         */
+        Mecanicos = ISNULL((
+            SELECT exo.EmpleadoID AS empleadoId, em.Nombre AS nombre, em.Especialidad AS especialidad
+            FROM dbo.EmpleadosXOrdenTrabajo exo
+            INNER JOIN dbo.Empleados em ON em.EmpleadoID = exo.EmpleadoID
+            WHERE exo.OrdenTrabajoID = ot.OrdenTrabajoID
+            ORDER BY em.Nombre ASC
+            FOR JSON PATH
+        ), '[]'),
         /* El historial del criterio 4, para que el detalle lo muestre sin una segunda llamada. */
         Historial = ISNULL((
             SELECT h.HistorialEstadoOTID AS id, h.EstadoOrdenTrabajoID AS estadoOrdenId,
@@ -205,9 +279,12 @@ BEGIN
       AND (@CotizacionID   IS NULL OR ot.CotizacionID   = @CotizacionID)
       AND (@EstadoOrdenID  IS NULL OR ot.EstadoOrdenID  = @EstadoOrdenID)
       AND (@Prioridad      IS NULL OR ot.Prioridad      = @Prioridad)
-      AND (@Desde          IS NULL OR ot.FechaApertura >= @Desde)
-      /* El día `Hasta` es **inclusivo**, con la misma convención del #64. */
-      AND (@Hasta          IS NULL OR ot.FechaApertura <  DATEADD(DAY, 1, CAST(@Hasta AS DATE)))
+      AND (@DesdeUtc       IS NULL OR ot.FechaApertura >= @DesdeUtc)
+      AND (@HastaUtc       IS NULL OR ot.FechaApertura <  @HastaUtc)
+      /* §2.b del #72: por asignación, no por un responsable que la tabla no tiene. */
+      AND (@EmpleadoID     IS NULL OR EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenTrabajo exo
+                                              WHERE exo.OrdenTrabajoID = ot.OrdenTrabajoID
+                                                AND exo.EmpleadoID = @EmpleadoID))
     ORDER BY ot.FechaApertura DESC, ot.OrdenTrabajoID DESC;
 END;
 GO

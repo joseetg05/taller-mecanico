@@ -31,6 +31,11 @@ export class OrdenesController {
     @ApiQuery({ name: 'prioridad', required: false, type: String })
     @ApiQuery({ name: 'desde', required: false, type: String })
     @ApiQuery({ name: 'hasta', required: false, type: String })
+    /*
+     * `required: false` en todos: sin eso **Swagger los marca obligatorios** y la documentación miente.
+     * Lo aprendimos montando la documentación del API.
+     */
+    @ApiQuery({ name: 'empleadoId', required: false, type: String, description: 'Mecánico **asignado** a la orden. Es el filtro que usa el atajo «mis órdenes» del criterio 4.' })
     @Get()
     listar(
         @Query('clienteId') clienteId?: string,
@@ -39,7 +44,8 @@ export class OrdenesController {
         @Query('estadoOrdenId') estadoOrdenId?: string,
         @Query('prioridad') prioridad?: string,
         @Query('desde') desde?: string,
-        @Query('hasta') hasta?: string
+        @Query('hasta') hasta?: string,
+        @Query('empleadoId') empleadoId?: string
     ) {
         return this.ordenesService.listar({
             clienteId: clienteId ? Number(clienteId) : undefined,
@@ -48,7 +54,8 @@ export class OrdenesController {
             estadoOrdenId: estadoOrdenId ? Number(estadoOrdenId) : undefined,
             prioridad,
             desde,
-            hasta
+            hasta,
+            empleadoId: empleadoId ? Number(empleadoId) : undefined
         });
     }
 

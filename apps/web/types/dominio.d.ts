@@ -1095,9 +1095,27 @@ export interface OrdenDeTrabajo {
     estadoOrdenId: number;
     estado: string | null;
     observaciones: string | null;
+    /**
+     * #72, criterio 1. **No es una columna**: la API lo calcula con la misma fórmula que el historial
+     * del cliente (#43) y del vehículo (#47). `null` cuando la orden no tiene nada que sumar.
+     */
+    total: number | null;
+    /**
+     * #72, criterio 3. **La calcula la base**: una orden sin fecha estimada no está atrasada, y las
+     * finalizadas, facturadas, entregadas y canceladas tampoco. El «hoy» es el del servidor.
+     */
+    estaAtrasada: boolean;
+    /** Los mecánicos asignados, como arreglo: el criterio 4 filtra por ellos y la grilla los muestra. */
+    mecanicos: MecanicoAsignadoALaOrden[];
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
     historial: EventoDeOrden[];
+}
+
+export interface MecanicoAsignadoALaOrden {
+    empleadoId: number;
+    nombre: string;
+    especialidad: string | null;
 }
 
 export interface LineaDeOrdenNueva {
@@ -1133,8 +1151,11 @@ export interface FiltrosDeOrdenes {
     cotizacionId?: number;
     estadoOrdenId?: number;
     prioridad?: string;
+    /** Días del taller (`2026-08-20`), no instantes: la API traduce el borde a UTC (§2.b del #72). */
     desde?: string;
     hasta?: string;
+    /** #72: el mecánico **asignado**. Es también el filtro del atajo «mis órdenes». */
+    empleadoId?: number;
 }
 
 /**
