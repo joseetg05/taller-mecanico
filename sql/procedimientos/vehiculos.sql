@@ -862,18 +862,26 @@ BEGIN
                 eo.Nombre AS Estado,
                 /*
                  * El total de la orden, con el mismo criterio que el #43: la suma del
-                 * detalle —repuestos + servicios—, y NULL cuando no hay ninguno de los
-                 * dos. `NULL` no es `0`.
+                 * detalle —repuestos + servicios— **más la mano de obra** que el #69
+                 * registra en `EmpleadosXOrdenTrabajo`, y NULL cuando no hay ninguno de
+                 * los tres. `NULL` no es `0`.
+                 *
+                 * §2.b del #69: las **tres** fórmulas del total cambian en el mismo
+                 * tiquete —acá, en `sp_Clientes_ListarReparaciones` y en
+                 * `sp_OrdenesTrabajo_Listar`— o la misma orden muestra dos números
+                 * distintos según la pantalla que se abra.
                  */
                 Total = (
                     SELECT CASE
-                        WHEN r.T IS NULL AND s.T IS NULL THEN NULL
-                        ELSE ISNULL(r.T, 0) + ISNULL(s.T, 0)
+                        WHEN r.T IS NULL AND s.T IS NULL AND m.T IS NULL THEN NULL
+                        ELSE ISNULL(r.T, 0) + ISNULL(s.T, 0) + ISNULL(m.T, 0)
                     END
                     FROM (SELECT SUM(Cantidad * PrecioUnitario) AS T
                           FROM dbo.RepuestosXOrdenTrabajo WHERE OrdenTrabajoID = o.OrdenTrabajoID) r
                     CROSS JOIN (SELECT SUM(Cantidad * PrecioUnitario) AS T
                           FROM dbo.ServiciosXOrdenTrabajo WHERE OrdenTrabajoID = o.OrdenTrabajoID) s
+                    CROSS JOIN (SELECT SUM(HorasTrabajadas * CostoHora) AS T
+                          FROM dbo.EmpleadosXOrdenTrabajo WHERE OrdenTrabajoID = o.OrdenTrabajoID) m
                 ),
                 /* Servicios: el precio también es el de la línea, no el `PrecioBase` de hoy. */
                 Servicios = ISNULL((

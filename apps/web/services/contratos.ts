@@ -1,4 +1,4 @@
-import { ConversionEnOrden, FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { ActividadDeOrden, ConversionEnOrden, FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -475,4 +475,15 @@ export interface OrdenesService {
     listar(filtros?: FiltrosDeOrdenes): Promise<OrdenDeTrabajo[]>;
     obtener(id: number): Promise<OrdenDeTrabajo | null>;
     crear(datos: OrdenDeTrabajoNueva): Promise<OrdenDeTrabajo>;
+
+    /**
+     * Registro de actividad y horas (#69).
+     *
+     * **Actualiza** la asignación del #67, no agrega una fila. Devuelve la orden completa con el total
+     * ya recalculado, para que el detalle muestre el número nuevo sin recargar (criterio 4).
+     *
+     * Un mecánico sólo puede registrar **la suya y en órdenes que tiene asignadas** (criterio 5); con
+     * `ordenes/aprobar` se puede registrar la de otro. **La regla la impone la API**, no la pantalla.
+     */
+    registrarActividad(id: number, datos: ActividadDeOrden): Promise<OrdenDeTrabajo>;
 }

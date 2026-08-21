@@ -58,6 +58,80 @@ export const ESTADOS_DE_ORDEN = [
     { id: 6, nombre: 'Cancelada' }
 ];
 
+/* --- Actividad y horas del empleado (#69) --- */
+
+/** Criterio 4 del #69, literal exacto. */
+export const MENSAJE_ACTIVIDAD_REGISTRADA = 'Actividad registrada correctamente.';
+
+export const MENSAJE_ACTIVIDAD_FALLIDA = 'No se pudo registrar la actividad, intente nuevamente.';
+
+/** Criterio 2 del #69, literal exacto. */
+export const MENSAJE_FECHAS_INVERTIDAS = 'La fecha de finalización no puede ser anterior a la de inicio.';
+
+/** Criterio 3 del #69, literal exacto. */
+export const MENSAJE_HORAS_INVALIDAS = 'Las horas trabajadas deben ser mayores a cero.';
+
+/** Criterio 5 del #69, literal exacto. **La regla la impone la API**; acá está para poder mostrarla. */
+export const MENSAJE_NO_ASIGNADO = 'No está asignado a esta orden de trabajo.';
+
+/**
+ * §2.d del #69: `EstadoActividad` es `varchar(20)` sin CHECK ni catálogo, así que la lista la sostiene
+ * el código. **La misma que en `mensajes.ts` de la API**, o el desplegable ofrecería un valor que el
+ * procedimiento rechaza.
+ */
+export const ESTADOS_DE_ACTIVIDAD = [
+    { etiqueta: 'Pendiente', valor: 'Pendiente' },
+    { etiqueta: 'En proceso', valor: 'En proceso' },
+    { etiqueta: 'Finalizada', valor: 'Finalizada' }
+];
+
+export const MENSAJE_ESTADO_ACTIVIDAD_INVALIDO = 'El estado de la actividad debe ser Pendiente, En proceso o Finalizada.';
+
+/**
+ * §2.a del #69, dicho donde el usuario lo pueda leer: **una actividad por mecánico y por orden**.
+ *
+ * La asignación y la actividad son la misma fila del esquema, así que volver a registrar **corrige** lo
+ * anterior en vez de agregar una jornada nueva. Sin este aviso, alguien registraría dos veces
+ * esperando que se sumen.
+ */
+export const AVISO_UNA_ACTIVIDAD_POR_MECANICO = 'Cada mecánico tiene una actividad por orden: volver a registrar corrige la anterior.';
+
+/**
+ * **No hay costo de hora de referencia en `Empleados`** —medido: la tabla no tiene esa columna—, así
+ * que el costo se escribe a mano cada vez. Si el negocio lo quiere precargado, es una columna nueva.
+ */
+export const AVISO_COSTO_HORA_MANUAL = 'El costo de la hora se escribe a mano: el catálogo de empleados no guarda una tarifa de referencia.';
+
+export const SIN_ACTIVIDAD = 'Sin actividad registrada.';
+export const SIN_MECANICOS = 'Sin mecánicos asignados.';
+
+/** El costo de mano de obra de una asignación, con la misma cuenta que la base. */
+export const costoDeManoObra = (mecanico: { horasTrabajadas: number | null; costoHora: number | null }): number =>
+    Number(mecanico.horasTrabajadas ?? 0) * Number(mecanico.costoHora ?? 0);
+
+/**
+ * El total del criterio 4 del #69, con **la misma fórmula que la API, el #43 y el #47**: servicios +
+ * repuestos + mano de obra, y `null` cuando no hay nada que sumar.
+ *
+ * Si el mock sumara distinto, la misma orden mostraría dos números según haya API o no.
+ */
+export function totalDeOrden(
+    servicios: { cantidad: number | null; precioUnitario: number | null }[],
+    repuestos: { cantidad: number | null; precioUnitario: number | null }[],
+    mecanicos: { horasTrabajadas: number | null; costoHora: number | null }[]
+): number | null {
+    const conManoObra = mecanicos.filter((item) => costoDeManoObra(item) > 0);
+
+    if (servicios.length === 0 && repuestos.length === 0 && conManoObra.length === 0) {
+        return null;
+    }
+
+    const sumarLineas = (lineas: { cantidad: number | null; precioUnitario: number | null }[]) =>
+        lineas.reduce((total, linea) => total + Number(linea.cantidad ?? 0) * Number(linea.precioUnitario ?? 0), 0);
+
+    return sumarLineas(servicios) + sumarLineas(repuestos) + mecanicos.reduce((total, item) => total + costoDeManoObra(item), 0);
+}
+
 export const MENSAJE_SIN_ORDENES = 'Todavía no hay órdenes de trabajo registradas.';
 export const MENSAJE_SIN_COINCIDENCIAS = 'No se encontraron órdenes con ese criterio.';
 export const MENSAJE_CARGA_FALLIDA = 'No se pudieron cargar las órdenes, intente nuevamente.';

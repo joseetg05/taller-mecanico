@@ -1095,9 +1095,54 @@ export interface OrdenDeTrabajo {
     estadoOrdenId: number;
     estado: string | null;
     observaciones: string | null;
+    /**
+     * #69, criterio 4. **No es una columna**: la API lo calcula sumando servicios, repuestos **y la
+     * mano de obra**. La misma fórmula está en el historial del cliente (#43) y del vehículo (#47).
+     * `null` cuando no hay nada que sumar — que no es lo mismo que `0`.
+     */
+    total: number | null;
+    /** El desglose de la mano de obra, que es lo que hace revisable el total. */
+    totalManoObra: number | null;
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
+    /** La asignación (#67) **y su actividad** (#69): el esquema las puso en la misma fila. */
+    mecanicos: MecanicoDeOrden[];
     historial: EventoDeOrden[];
+}
+
+/**
+ * La asignación de un mecánico a la orden **con su actividad**.
+ *
+ * §2.a del #69: registrar actividad **actualiza** esta fila en vez de agregar otra, así que un mecánico
+ * tiene **una** actividad por orden. Varias jornadas por mecánico pedirían una tabla de detalle.
+ */
+export interface MecanicoDeOrden {
+    id: number;
+    empleadoId: number;
+    nombre: string;
+    especialidad: string | null;
+    actividad: string | null;
+    fechaInicio: string | null;
+    fechaFin: string | null;
+    horasTrabajadas: number | null;
+    costoHora: number | null;
+    /** `'Pendiente'`, `'En proceso'` o `'Finalizada'`: la columna es `varchar(20)` sin CHECK. */
+    estadoActividad: string | null;
+    observaciones: string | null;
+    /** `horasTrabajadas * costoHora`, ya resuelto por la base: es lo que entra en el total. */
+    costoManoObra: number | null;
+}
+
+/** Lo que la pantalla manda para registrar actividad (#69, criterio 1). */
+export interface ActividadDeOrden {
+    empleadoId: number;
+    actividadRealizada: string;
+    fechaInicio?: string;
+    fechaFin?: string;
+    horasTrabajadas: number;
+    costoHora: number;
+    estadoActividad?: string;
+    observaciones?: string;
 }
 
 export interface LineaDeOrdenNueva {

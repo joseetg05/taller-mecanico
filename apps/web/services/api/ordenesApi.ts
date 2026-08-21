@@ -18,5 +18,8 @@ export const ordenesApi: OrdenesService = {
      * #65. El consecutivo, el estado `'Registrada'` y el primer registro del historial los pone el
      * procedimiento. El cliente **no viaja**: se deriva del vehículo.
      */
-    crear: (datos) => pedir<OrdenDeTrabajo>('/ordenes', { method: 'POST', body: JSON.stringify(datos) })
+    crear: (datos) => pedir<OrdenDeTrabajo>('/ordenes', { method: 'POST', body: JSON.stringify(datos) }),
+
+    /* #69. `POST` aunque adentro sea un `UPDATE`: para el usuario es «registrar mi actividad». */
+    registrarActividad: (id, datos) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/actividad`, { method: 'POST', body: JSON.stringify(datos) })
 };
