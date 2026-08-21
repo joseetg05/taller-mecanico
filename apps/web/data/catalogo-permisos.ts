@@ -76,6 +76,11 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
      * `aplicar-descuento` es la del criterio 3 del #60: **una capacidad aparte de generar**, porque
      * si fuera la misma nadie podría cotizar sin poder descontar por encima del límite.
      */
+    /* Las cuatro de empleados las estrena el #73: el catálogo **no tenía módulo `empleados`**. */
+    { nombre: 'empleados/consultar', descripcion: 'Ver y consultar empleados', modulo: 'empleados' },
+    { nombre: 'empleados/registrar', descripcion: 'Registrar empleados', modulo: 'empleados' },
+    { nombre: 'empleados/modificar', descripcion: 'Modificar empleados', modulo: 'empleados' },
+    { nombre: 'empleados/desactivar', descripcion: 'Cambiar el estado laboral de un empleado', modulo: 'empleados' },
     { nombre: 'cotizaciones/consultar', descripcion: 'Ver cotizaciones', modulo: 'cotizaciones' },
     { nombre: 'cotizaciones/registrar', descripcion: 'Generar y modificar cotizaciones', modulo: 'cotizaciones' },
     { nombre: 'cotizaciones/resolver', descripcion: 'Aprobar o rechazar cotizaciones', modulo: 'cotizaciones' },

@@ -1,0 +1,62 @@
+/**
+ * Reglas y literales del módulo de empleados (#73, #74 y #75).
+ *
+ * Las mismas reglas que `sql/procedimientos/empleados.sql`: si el mock fuera más permisivo, la pantalla
+ * parecería andar sin API y fallaría con ella.
+ */
+
+/** Criterio 5 del #73, literal exacto. */
+export const MENSAJE_ALTA_EXITOSA = 'Empleado creado correctamente.';
+export const MENSAJE_ALTA_FALLIDA = 'No se pudo crear el empleado, intente nuevamente.';
+
+/** Criterio 2 del #73: el literal compartido de todo el proyecto. */
+export const MENSAJE_CAMPOS_OBLIGATORIOS = 'Debe completar los campos obligatorios.';
+
+/** Criterio 3 del #73, literal exacto. **No hay índice único**: lo sostiene el procedimiento. */
+export const MENSAJE_IDENTIFICACION_REPETIDA = 'Ya existe un empleado con esa identificación.';
+
+export const MENSAJE_EMPLEADO_INEXISTENTE = 'El empleado no existe.';
+
+/**
+ * **El hallazgo del #73 que su documento no anticipaba: `Usuarios.EmpleadoID` es `NOT NULL`.**
+ *
+ * No existe ningún usuario sin empleado, así que **vincular un usuario al crear el empleado no es
+ * representable hoy**: cualquier usuario que se elija ya tiene uno, y vincularlo sería *moverlo* — justo
+ * lo que el criterio 4 prohíbe.
+ *
+ * El campo se conserva **opcional por diseño**, como el #65 hizo con la cotización de la orden: el día
+ * que la columna admita nulos, deja de rechazar y no hay nada que reescribir.
+ */
+export const AVISO_VINCULO_NO_DISPONIBLE =
+    'Hoy todo usuario del sistema ya tiene un empleado asociado —la columna Usuarios.EmpleadoID no admite nulos—, así que el vínculo se hace desde la pantalla de usuarios.';
+
+/** Los topes reales de las columnas. Un campo más ancho que su columna da un 500 en vez de un 400. */
+export const LARGOS_DE_EMPLEADO = {
+    identificacion: 20,
+    nombre: 150,
+    telefono: 20,
+    correo: 100,
+    direccion: 200,
+    puesto: 50,
+    especialidad: 100
+};
+
+/**
+ * §2.d del #73 — **la convención que este módulo no cambia.**
+ *
+ * `Puesto` y `Especialidad` son texto libre sin CHECK ni catálogo, y hoy «es mecánico» significa
+ * «tiene especialidad y está activo»: así lo filtra la agenda de citas (#49) y así lo usa la asignación
+ * de la orden (#67). Un catálogo cerrado acá cambiaría esa regla sin que nadie lo pidiera.
+ *
+ * Lo que sí se hace es **sugerir los valores ya usados**, para que no convivan `'Mecanico'`,
+ * `'Mecánico'` y `'mecanico'` como tres puestos distintos.
+ */
+export const AVISO_PUESTO_TEXTO_LIBRE = 'Puesto y especialidad son texto libre: elija uno de los ya usados para no crear variantes del mismo.';
+
+export const MENSAJE_SIN_EMPLEADOS = 'Todavía no hay empleados registrados.';
+export const MENSAJE_SIN_COINCIDENCIAS = 'No se encontraron empleados con ese criterio.';
+export const MENSAJE_CARGA_FALLIDA = 'No se pudieron cargar los empleados, intente nuevamente.';
+export const MENSAJE_NO_SE_PUDO_LEER = 'No se pudo leer la lista de empleados.';
+
+/** `EstadoLaboral` es `bit`: dos valores. «Suspendido» es del #74 y necesita otra columna. */
+export const ESTADO_LABORAL = { activo: 'Activo', inactivo: 'Inactivo' };
