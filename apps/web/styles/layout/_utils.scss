@@ -25,3 +25,20 @@
         top: 100px;
     }
 }
+
+/*
+ * Cotizaciones vencidas sin resolver (#64, criterio 3).
+ *
+ * El color sale de las variables del tema, no de un hex: la pantalla tiene que verse igual en claro
+ * y en oscuro, y el proyecto ya cambia de tema desde el menú de configuración.
+ *
+ * **El fondo no es la única señal**: la fila también lleva su etiqueta «Vencida» en la columna de
+ * estado, porque un color solo no es accesible para quien no lo distingue.
+ */
+.p-datatable .p-datatable-tbody > tr.fila-vencida {
+    background: var(--red-50);
+
+    > td {
+        border-color: var(--red-100);
+    }
+}
