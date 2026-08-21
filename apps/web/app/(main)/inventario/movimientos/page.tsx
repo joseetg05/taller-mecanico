@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Column } from 'primereact/column';
+import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
@@ -17,7 +18,17 @@ import { Toast } from 'primereact/toast';
 import { Bodega, ExistenciaDeProducto, MovimientoDeInventario, TipoDeMovimiento } from '@/types';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_ERROR_INESPERADO } from '../../../../data/errores';
 import {
+    AVISO_AJUSTE_AUDITADO,
     AVISO_AUTORIZACION_NEGATIVO,
+    CONFIRMAR_AJUSTE,
+    CONFIRMAR_DANIO,
+    LARGO_MOTIVO_AJUSTE,
+    MENSAJE_AJUSTE_CERO,
+    MENSAJE_AJUSTE_FALLIDO,
+    MENSAJE_AJUSTE_REGISTRADO,
+    MENSAJE_DANIO_REGISTRADO,
+    MENSAJE_MOTIVO_REQUERIDO,
+    esMovimientoDeRevision,
     AVISO_CANTIDAD_POSITIVA,
     MENSAJE_CANTIDAD_INVALIDA,
     MENSAJE_CARGA_MOVIMIENTOS_FALLIDA,
@@ -101,7 +112,14 @@ const MovimientosPage = () => {
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('inventario');
+    /* #88, criterio 2: **la misma clave** para el movimiento general, el ajuste y la baja. */
     const puedeRegistrar = permisos.tiene('inventario/ajustar');
+
+    /* #88: el diálogo de ajuste y de baja. Uno solo, con dos modos: el motivo y las reglas son iguales. */
+    const [ajusteVisible, setAjusteVisible] = useState(false);
+    const [modoDanio, setModoDanio] = useState(false);
+    const [motivo, setMotivo] = useState('');
+    const [erroresAjuste, setErroresAjuste] = useState<{ productoId?: string; bodegaId?: string; cantidad?: string; motivo?: string }>({});
 
     const cargar = useCallback(async () => {
         setCargando(true);
@@ -291,6 +309,90 @@ const MovimientosPage = () => {
         }
     };
 
+    const abrirAjuste = (danio: boolean) => {
+        setModoDanio(danio);
+        setProductoId(null);
+        setBodegaId(bodegas.length === 1 ? bodegas[0].id : null);
+        setCantidad(null);
+        setMotivo('');
+        setErroresAjuste({});
+        setAjusteVisible(true);
+    };
+
+    /**
+     * Criterios 1, 3 y 5 del #88.
+     *
+     * **Un diálogo con dos modos** y no dos diálogos: el motivo, la cantidad y la existencia visible son
+     * los mismos; lo que cambia es el signo —la baja siempre resta— y el endpoint.
+     */
+    const guardarAjuste = () => {
+        const nuevos: typeof erroresAjuste = {};
+
+        if (!productoId) {
+            nuevos.productoId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!bodegaId) {
+            nuevos.bodegaId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        /* En la baja la cantidad es positiva; en el ajuste, cualquiera salvo cero. */
+        if (!cantidad || (modoDanio && cantidad <= 0)) {
+            nuevos.cantidad = modoDanio ? MENSAJE_CANTIDAD_INVALIDA : MENSAJE_AJUSTE_CERO;
+        }
+
+        /* Criterio 1: el motivo **siempre**. */
+        if (!motivo.trim()) {
+            nuevos.motivo = MENSAJE_MOTIVO_REQUERIDO;
+        }
+
+        setErroresAjuste(nuevos);
+
+        if (Object.keys(nuevos).length > 0 || !productoId || !bodegaId || !cantidad) {
+            return;
+        }
+
+        confirmDialog({
+            message: (
+                <div className="flex flex-column gap-2">
+                    <span>{modoDanio ? CONFIRMAR_DANIO : CONFIRMAR_AJUSTE}</span>
+                    {/* §2.c: se dice **dónde queda** el registro, porque es la razón de que sea obligatorio. */}
+                    <small className="text-500">{AVISO_AJUSTE_AUDITADO}</small>
+                </div>
+            ),
+            header: modoDanio ? 'Baja por producto dañado' : 'Ajuste de inventario',
+            icon: 'pi pi-exclamation-triangle',
+            acceptLabel: modoDanio ? 'Registrar baja' : 'Aplicar ajuste',
+            rejectLabel: 'Cancelar',
+            /* §11.1: `confirmDialog` no tiene tope de ancho propio. */
+            style: { maxWidth: '32rem' },
+            accept: async () => {
+                setGuardando(true);
+
+                try {
+                    const registrado = modoDanio
+                        ? await movimientosService.registrarDanio({ productoId, bodegaId, cantidad, motivo: motivo.trim() })
+                        : await movimientosService.registrarAjuste({ productoId, bodegaId, cantidad, motivo: motivo.trim() });
+
+                    toast.current?.show({
+                        severity: 'success',
+                        summary: modoDanio ? MENSAJE_DANIO_REGISTRADO : MENSAJE_AJUSTE_REGISTRADO,
+                        detail: `${registrado.producto}: ${registrado.existenciaAnterior} → ${registrado.existenciaPosterior}`,
+                        life: 6000
+                    });
+
+                    setAjusteVisible(false);
+                    await cargar();
+                } catch (excepcion) {
+                    /* El 409 del criterio 5 llega con **su** literal, distinto del del movimiento general. */
+                    toast.current?.show({ severity: 'error', summary: MENSAJE_AJUSTE_FALLIDO, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+                } finally {
+                    setGuardando(false);
+                }
+            }
+        });
+    };
+
     const encabezado = (
         <div className="flex flex-column gap-3">
             <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
@@ -338,7 +440,14 @@ const MovimientosPage = () => {
                         dateFormat="dd/mm/yy"
                         placeholder="Rango de fechas"
                     />
-                    {puedeRegistrar && <Button label="Nuevo movimiento" icon="pi pi-plus" onClick={() => setDialogoVisible(true)} />}
+                    {puedeRegistrar && (
+                        <>
+                            <Button label="Nuevo movimiento" icon="pi pi-plus" onClick={() => setDialogoVisible(true)} />
+                            {/* #88, criterio 2: las dos acciones **con la misma clave**, ocultas sin ella. */}
+                            <Button label="Ajuste" icon="pi pi-sliders-h" outlined onClick={() => abrirAjuste(false)} />
+                            <Button label="Producto dañado" icon="pi pi-exclamation-triangle" outlined severity="warning" onClick={() => abrirAjuste(true)} />
+                        </>
+                    )}
                 </div>
             </div>
             <span className="text-500 text-sm">
@@ -352,6 +461,7 @@ const MovimientosPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
+                    <ConfirmDialog />
 
                     {errorDeCarga && (
                         <Message
@@ -386,9 +496,17 @@ const MovimientosPage = () => {
                             field="tipoMovimiento"
                             header="Tipo"
                             body={(fila: MovimientoDeInventario) => (
-                                <div className="flex flex-column">
+                                <div className="flex flex-column gap-1">
                                     <span>{fila.tipoMovimiento}</span>
-                                    <Tag value={etiquetaDeSigno(fila.signo)} severity={severidadDeSigno(fila.signo)} />
+                                    <div className="flex flex-wrap gap-1">
+                                        <Tag value={etiquetaDeSigno(fila.signo)} severity={severidadDeSigno(fila.signo)} />
+                                        {/*
+                                          * §4 del #88: **los ajustes y las bajas se distinguen a la
+                                          * vista.** Es lo que alguien va a buscar cuando el inventario no
+                                          * cuadre, y filtrar por tipo obliga a saber ya qué se busca.
+                                          */}
+                                        {esMovimientoDeRevision(fila.tipoMovimiento) && <Tag value="Revisar" severity="warning" icon="pi pi-flag" />}
+                                    </div>
                                 </div>
                             )}
                             sortable
@@ -535,6 +653,105 @@ const MovimientosPage = () => {
                             className="w-full"
                             autoResize
                         />
+                    </div>
+                </div>
+            </Dialog>
+
+            {/* --- Ajuste y baja por daño (#88, criterios 1, 3 y 5) --- */}
+            <Dialog
+                header={modoDanio ? 'Baja por producto dañado' : 'Ajuste de inventario'}
+                visible={ajusteVisible}
+                style={{ width: '36rem' }}
+                breakpoints={{ '960px': '95vw' }}
+                modal
+                onHide={() => setAjusteVisible(false)}
+                footer={
+                    <div className="flex justify-content-end gap-2">
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setAjusteVisible(false)} disabled={guardando} />
+                        <Button label="Continuar" icon="pi pi-check" onClick={guardarAjuste} loading={guardando} />
+                    </div>
+                }
+            >
+                <div className="formgrid grid">
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="productoAjuste">Producto *</label>
+                        <Dropdown
+                            inputId="productoAjuste"
+                            value={productoId}
+                            options={productos}
+                            optionLabel="producto"
+                            optionValue="productoId"
+                            onChange={(evento) => setProductoId(evento.value ?? null)}
+                            placeholder="Producto"
+                            className="w-full"
+                            filter
+                        />
+                        {erroresAjuste.productoId && <small className="p-error block mt-1">{erroresAjuste.productoId}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="bodegaAjuste">Bodega *</label>
+                        <Dropdown
+                            inputId="bodegaAjuste"
+                            value={bodegaId}
+                            options={bodegas}
+                            optionLabel="nombre"
+                            optionValue="id"
+                            onChange={(evento) => setBodegaId(evento.value ?? null)}
+                            placeholder="Bodega"
+                            className="w-full"
+                        />
+                        {erroresAjuste.bodegaId && <small className="p-error block mt-1">{erroresAjuste.bodegaId}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="cantidadAjuste">{modoDanio ? 'Cantidad dañada *' : 'Ajuste *'}</label>
+                        {/*
+                          * En el ajuste la cantidad va **con signo** —positiva suma, negativa resta— y el
+                          * tipo lo elige el servidor. En la baja siempre resta, así que el mínimo es
+                          * positivo. §11.1: `onValueChange`, porque `InputNumber` confirma en el blur.
+                          */}
+                        <InputNumber
+                            inputId="cantidadAjuste"
+                            value={cantidad}
+                            onValueChange={(evento) => setCantidad(evento.value ?? null)}
+                            min={modoDanio ? 0.01 : undefined}
+                            maxFractionDigits={2}
+                            className="w-full"
+                        />
+                        <small className="text-500 block mt-1">
+                            {modoDanio ? 'La baja siempre descuenta.' : 'Positivo suma, negativo resta: el sistema elige el tipo de ajuste.'}
+                        </small>
+                        {erroresAjuste.cantidad && <small className="p-error block mt-1">{erroresAjuste.cantidad}</small>}
+                    </div>
+
+                    {/* Criterio 5: la existencia actual **antes** de confirmar, igual que en el alta general. */}
+                    {existenciaActual && (
+                        <div className="field col-12 md:col-6">
+                            <label>Existencia actual</label>
+                            <div className="pt-2">
+                                <strong>{existenciaActual.existenciaActual}</strong> en {existenciaActual.bodega}
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="field col-12">
+                        <label htmlFor="motivo">Motivo *</label>
+                        {/* §2.e: obligatorio **siempre**, y con el largo real de la columna. */}
+                        <InputTextarea
+                            id="motivo"
+                            value={motivo}
+                            onChange={(evento) => setMotivo(evento.target.value)}
+                            rows={2}
+                            maxLength={LARGO_MOTIVO_AJUSTE}
+                            className="w-full"
+                            autoResize
+                        />
+                        {erroresAjuste.motivo && <small className="p-error block mt-1">{erroresAjuste.motivo}</small>}
+                    </div>
+
+                    <div className="col-12">
+                        <Message severity="info" className="w-full" text={AVISO_AJUSTE_AUDITADO} />
                     </div>
                 </div>
             </Dialog>

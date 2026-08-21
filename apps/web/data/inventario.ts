@@ -90,3 +90,41 @@ export const MENSAJE_CARGA_MOVIMIENTOS_FALLIDA = 'No se pudieron cargar los movi
 /** Cómo se lee el signo de un tipo, para no repetir el `switch` en la pantalla. */
 export const etiquetaDeSigno = (signo: number): string => (signo > 0 ? 'Entrada' : signo < 0 ? 'Salida' : 'Traslado');
 export const severidadDeSigno = (signo: number): 'success' | 'danger' | 'info' => (signo > 0 ? 'success' : signo < 0 ? 'danger' : 'info');
+
+/* --- Ajustes y producto dañado (#88) --- */
+
+/**
+ * Criterio 5 del #88, literal exacto.
+ *
+ * §2.d: **es la misma validación que el criterio 4 del #87 con otro texto**, y por eso el literal viaja
+ * al procedimiento general en vez de escribirse dos veces. Acá está para poder reconocerlo.
+ */
+export const MENSAJE_AJUSTE_SUPERA_EXISTENCIA = 'El ajuste supera la existencia disponible.';
+
+export const MENSAJE_MOTIVO_REQUERIDO = 'Debe indicar el motivo del ajuste.';
+export const MENSAJE_AJUSTE_CERO = 'El ajuste debe ser distinto de cero.';
+
+export const MENSAJE_AJUSTE_REGISTRADO = 'Ajuste registrado correctamente.';
+export const MENSAJE_DANIO_REGISTRADO = 'Baja por producto dañado registrada.';
+export const MENSAJE_AJUSTE_FALLIDO = 'No se pudo registrar el ajuste, intente nuevamente.';
+
+export const CONFIRMAR_AJUSTE = '¿Desea aplicar este ajuste de inventario?';
+export const CONFIRMAR_DANIO = '¿Desea registrar la baja por producto dañado?';
+
+/**
+ * §2.c del #88: **la bitácora es obligatoria acá**, aunque `MovimientosInventario` ya guarde el usuario y
+ * las existencias. Un ajuste es justamente la operación que alguien podría usar para tapar un faltante,
+ * y la bitácora es donde eso se mira. Se dice en el formulario.
+ */
+export const AVISO_AJUSTE_AUDITADO = 'El ajuste queda en la bitácora con su motivo, el usuario y las existencias anterior y posterior.';
+
+/** §2.e: el motivo es obligatorio **siempre**, y el tope es el real de la columna. */
+export const LARGO_MOTIVO_AJUSTE = 300;
+
+/**
+ * Los tipos que hay que **distinguir visualmente** en la lista (§4 del #88): es lo que alguien va a
+ * buscar cuando el inventario no cuadre.
+ */
+export const TIPOS_DE_REVISION = ['Ajuste positivo', 'Ajuste negativo', 'Producto dañado'];
+
+export const esMovimientoDeRevision = (tipo: string): boolean => TIPOS_DE_REVISION.includes(tipo);
