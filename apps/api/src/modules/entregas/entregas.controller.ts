@@ -3,6 +3,7 @@ import { Request } from 'express';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { EntregasService } from './entregas.service';
 import { RegistrarEntregaDto } from './dto/registrar-entrega.dto';
+import { AutorizarEntregaDto } from './dto/autorizar-entrega.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -76,5 +77,53 @@ export class EntregasController {
         @Req() peticion: Request
     ) {
         return this.entregasService.registrar(id, datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Los pendientes de la orden (#77, §2.a).
+     *
+     * Pide `ordenes/consultar` y no la clave de autorización: ver qué falta es información, no una
+     * excepción. Y la pantalla lo necesita **antes** de mostrar el botón de autorizar.
+     */
+    @RequierePermiso('ordenes/consultar')
+    @ApiOperation({
+        summary: 'Requisitos pendientes de la orden',
+        description:
+            'La **misma lista** que bloquea la entrega normal: la orden que no está terminada, las actividades sin cerrar y la factura con saldo. La de factura **hoy no devuelve nada** porque `Facturas` está vacía —la facturación es el #105— y eso es correcto: el día que exista, funciona sin tocar nada.'
+    })
+    @ApiErrorNoEncontrado('La orden de trabajo no existe.')
+    @Get(':id/pendientes')
+    listarPendientes(@Param('id', ParseIntPipe) id: number) {
+        return this.entregasService.listarPendientes(id);
+    }
+
+    /**
+     * Autorización de entrega con pendientes (#77).
+     *
+     * **Clave propia, `ordenes/autorizar-entrega`**, y no `ordenes/cerrar`: quien puede registrar una
+     * entrega normal no es por eso quien puede autorizar la excepción, y si compartieran clave el
+     * criterio 2 sería indistinguible del #76.
+     *
+     * El motivo es obligatorio y **su único registro es la bitácora** (§2.c): `EntregasVehiculos` no
+     * tiene columna para él. Por eso acá la bitácora entra en la transacción y un fallo suyo deshace la
+     * entrega.
+     */
+    @RequierePermiso('ordenes/autorizar-entrega')
+    @ApiOperation({
+        summary: 'Autorizar la entrega de un vehículo con pendientes',
+        description:
+            'Hace lo mismo que la entrega normal **salteando la lista de pendientes**, y deja el motivo en la bitácora **dentro de la misma transacción**: sin registro no hay autorización. El motivo queda además en el historial de la orden, para que la excepción no sea invisible en el detalle mientras las columnas de autorización no existan.'
+    })
+    @ApiErrorDeValidacion('Falta el motivo, faltan las confirmaciones, o el kilometraje es menor al de ingreso.')
+    @ApiErrorNoEncontrado('La orden de trabajo no existe.')
+    @ApiErrorDeConflicto('La orden ya tiene una entrega registrada.')
+    @Post(':id/entrega/autorizar')
+    autorizar(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: AutorizarEntregaDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.entregasService.autorizarConPendientes(id, datos, actual.usuarioId, direccionIpDe(peticion));
     }
 }

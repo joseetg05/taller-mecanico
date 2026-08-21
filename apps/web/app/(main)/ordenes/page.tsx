@@ -19,7 +19,7 @@ import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Timeline } from 'primereact/timeline';
 import { Toast } from 'primereact/toast';
-import { ContextoDeEntrega, Cotizacion, EntregaDeVehiculo, OrdenDeTrabajo } from '@/types';
+import { ContextoDeEntrega, Cotizacion, EntregaDeVehiculo, OrdenDeTrabajo, PendienteDeOrden } from '@/types';
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
@@ -44,7 +44,14 @@ import {
 } from '../../../data/ordenes';
 import { ErrorDeNegocio, ErrorHttp, cotizacionesService, entregasService, ordenesService } from '../../../services';
 import {
+    ACCION_AUTORIZAR,
+    AVISO_AUTORIZACION_EN_BITACORA,
     AVISO_CONFIRMACION_SIN_REGISTRO,
+    MENSAJE_AUTORIZACION_FALLIDA,
+    MENSAJE_ENTREGA_AUTORIZADA,
+    MENSAJE_MOTIVO_REQUERIDO,
+    MENSAJE_TIENE_PENDIENTES,
+    esPendienteDeFactura,
     CONFIRMAR_ENTREGA,
     DETALLE_ENTREGA,
     ETIQUETA_ACEPTACION_CLIENTE,
@@ -122,7 +129,11 @@ const OrdenesPage = () => {
     const [observacionesEntrega, setObservacionesEntrega] = useState('');
     const [recomendaciones, setRecomendaciones] = useState('');
     const [proximaFechaServicio, setProximaFechaServicio] = useState<Date | null>(null);
-    const [erroresEntrega, setErroresEntrega] = useState<{ kilometrajeSalida?: string; personaRecibe?: string; estadoPagoId?: string; confirmaciones?: string }>({});
+    const [erroresEntrega, setErroresEntrega] = useState<{ kilometrajeSalida?: string; personaRecibe?: string; estadoPagoId?: string; confirmaciones?: string; motivo?: string }>({});
+    /* #77: los pendientes de la orden abierta y el motivo de la excepción. */
+    const [pendientes, setPendientes] = useState<PendienteDeOrden[]>([]);
+    const [modoAutorizacion, setModoAutorizacion] = useState(false);
+    const [motivoAutorizacion, setMotivoAutorizacion] = useState('');
     const [registrandoEntrega, setRegistrandoEntrega] = useState(false);
 
     const toast = useRef<Toast>(null);
@@ -133,6 +144,11 @@ const OrdenesPage = () => {
      * responsabilidad—, no `ordenes/registrar`.
      */
     const puedeEntregar = permisos.tiene('ordenes/cerrar');
+    /*
+     * #77, criterio 2: **clave propia**. Con `ordenes/cerrar` se registra una entrega normal; autorizar
+     * la excepción es otra capacidad, y por eso la acción no se muestra sin esta clave.
+     */
+    const puedeAutorizarEntrega = permisos.tiene('ordenes/autorizar-entrega');
 
     const cargar = useCallback(async () => {
         setCargando(true);
@@ -296,14 +312,17 @@ const OrdenesPage = () => {
         let vivo = true;
 
         const traer = async () => {
-            const [registrada, contexto] = await Promise.all([
+            const [registrada, contexto, listaPendientes] = await Promise.all([
                 entregasService.obtenerPorOrden(detalleDe.id).catch(() => null),
-                puedeEntregar ? entregasService.obtenerContexto(detalleDe.id).catch(() => null) : Promise.resolve(null)
+                puedeEntregar ? entregasService.obtenerContexto(detalleDe.id).catch(() => null) : Promise.resolve(null),
+                /* #77: los pendientes son información, así que se piden con `ordenes/consultar`. */
+                entregasService.listarPendientes(detalleDe.id).catch(() => [] as PendienteDeOrden[])
             ]);
 
             if (vivo) {
                 setEntrega(registrada);
                 setContextoEntrega(contexto);
+                setPendientes(listaPendientes);
             }
         };
 
@@ -314,7 +333,9 @@ const OrdenesPage = () => {
         };
     }, [detalleDe, puedeEntregar]);
 
-    const abrirEntrega = () => {
+    const abrirEntrega = (autorizando = false) => {
+        setModoAutorizacion(autorizando);
+        setMotivoAutorizacion('');
         /* El mínimo del campo sale del contexto, así que se precarga con el kilometraje de ingreso. */
         setKilometrajeSalida(contextoEntrega?.kilometrajeIngreso ?? null);
         setPersonaRecibe('');
@@ -335,6 +356,11 @@ const OrdenesPage = () => {
         }
 
         const nuevos: typeof erroresEntrega = {};
+
+        /* Criterio 3 del #77: el motivo, sólo en el modo autorización. */
+        if (modoAutorizacion && !motivoAutorizacion.trim()) {
+            nuevos.motivo = MENSAJE_MOTIVO_REQUERIDO;
+        }
 
         if (kilometrajeSalida === null) {
             nuevos.kilometrajeSalida = MENSAJE_CAMPOS_OBLIGATORIOS;
@@ -379,7 +405,7 @@ const OrdenesPage = () => {
                 setRegistrandoEntrega(true);
 
                 try {
-                    const registrada = await entregasService.registrar(detalleDe.id, {
+                    const comun = {
                         kilometrajeSalida,
                         personaRecibe: personaRecibe.trim(),
                         estadoPagoId,
@@ -388,11 +414,24 @@ const OrdenesPage = () => {
                         observaciones: observacionesEntrega.trim() || undefined,
                         recomendaciones: recomendaciones.trim() || undefined,
                         proximaFechaServicio: proximaFechaServicio ? proximaFechaServicio.toISOString().slice(0, 10) : undefined
-                    });
+                    };
+
+                    /*
+                     * **Dos endpoints, un formulario.** La autorización no es otra operación: es la
+                     * misma con una excepción encima, y por eso el diálogo es el mismo con un campo más.
+                     */
+                    const registrada = modoAutorizacion
+                        ? await entregasService.autorizarConPendientes(detalleDe.id, { ...comun, motivoAutorizacion: motivoAutorizacion.trim() })
+                        : await entregasService.registrar(detalleDe.id, comun);
 
                     setEntrega(registrada);
                     setEntregaVisible(false);
-                    toast.current?.show({ severity: 'success', summary: MENSAJE_ENTREGA_REGISTRADA, detail: registrada.codigoOrden, life: 4000 });
+                    toast.current?.show({
+                        severity: 'success',
+                        summary: modoAutorizacion ? MENSAJE_ENTREGA_AUTORIZADA : MENSAJE_ENTREGA_REGISTRADA,
+                        detail: registrada.codigoOrden,
+                        life: 4000
+                    });
 
                     /* Criterio 4: la orden quedó `'Entregada'`, así que la lista se refresca. */
                     await cargar();
@@ -401,7 +440,12 @@ const OrdenesPage = () => {
                      * Criterio 5: el literal **y los datos intactos** — el diálogo no se cierra, que es
                      * lo que el #53 y el #60 ya hacen.
                      */
-                    toast.current?.show({ severity: 'error', summary: MENSAJE_ENTREGA_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+                    toast.current?.show({
+                        severity: 'error',
+                        summary: modoAutorizacion ? MENSAJE_AUTORIZACION_FALLIDA : MENSAJE_ENTREGA_FALLIDA,
+                        detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                        life: 8000
+                    });
                 } finally {
                     setRegistrandoEntrega(false);
                 }
@@ -680,8 +724,54 @@ const OrdenesPage = () => {
                               * segunda entrega de la misma orden se rechaza (§2.e), así que ofrecerla
                               * sería ofrecer un 409.
                               */}
-                            {puedeEntregar && !entrega && <Button label="Registrar entrega" icon="pi pi-flag" size="small" onClick={abrirEntrega} />}
+                            {puedeEntregar && !entrega && (
+                                <div className="flex flex-wrap gap-2">
+                                    {/*
+                                      * Con pendientes, la entrega normal va a rebotar con el 409 del
+                                      * criterio 1 del #77, así que el botón se deshabilita y **se dice
+                                      * por qué** en vez de dejar que el usuario descubra el rechazo.
+                                      */}
+                                    <Button
+                                        label="Registrar entrega"
+                                        icon="pi pi-flag"
+                                        size="small"
+                                        onClick={() => abrirEntrega(false)}
+                                        disabled={pendientes.length > 0}
+                                        tooltip={pendientes.length > 0 ? MENSAJE_TIENE_PENDIENTES : undefined}
+                                    />
+                                    {/* Criterio 2 del #77: la acción **sólo con su clave** y sólo si hay algo que autorizar. */}
+                                    {puedeAutorizarEntrega && pendientes.length > 0 && (
+                                        <Button label={ACCION_AUTORIZAR} icon="pi pi-shield" size="small" severity="warning" onClick={() => abrirEntrega(true)} />
+                                    )}
+                                </div>
+                            )}
                         </div>
+
+                        {/*
+                          * #77, criterio 1: **qué está pendiente**, no sólo que hay pendientes. El
+                          * criterio pide un literal fijo, pero quien va a firmar la excepción tiene que
+                          * ver qué firma.
+                          */}
+                        {!entrega && pendientes.length > 0 && (
+                            <Message
+                                severity="warn"
+                                className="w-full"
+                                content={
+                                    <div className="flex flex-column gap-1">
+                                        <span>{MENSAJE_TIENE_PENDIENTES}</span>
+                                        <ul className="m-0 pl-4">
+                                            {pendientes.map((pendiente) => (
+                                                <li key={`${pendiente.clave}-${pendiente.detalle}`}>
+                                                    {pendiente.detalle}
+                                                    {/* Criterio 4 del #77: la factura con saldo se destaca. */}
+                                                    {esPendienteDeFactura(pendiente) && <Tag className="ml-2" value="Pago pendiente" severity="danger" />}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                }
+                            />
+                        )}
 
                         {entrega ? (
                             <div className="grid">
@@ -751,7 +841,7 @@ const OrdenesPage = () => {
 
             {/* --- El registro de la entrega (#76, criterios 1 a 5) --- */}
             <Dialog
-                header={`Entrega de ${detalleDe?.codigo ?? ''}`}
+                header={`${modoAutorizacion ? ACCION_AUTORIZAR : 'Entrega'} · ${detalleDe?.codigo ?? ''}`}
                 visible={entregaVisible}
                 style={{ width: '45rem' }}
                 breakpoints={{ '960px': '95vw' }}
@@ -760,7 +850,7 @@ const OrdenesPage = () => {
                 footer={
                     <div className="flex justify-content-end gap-2">
                         <Button label="Cancelar" icon="pi pi-times" text onClick={() => setEntregaVisible(false)} disabled={registrandoEntrega} />
-                        <Button label="Registrar entrega" icon="pi pi-check" onClick={guardarEntrega} loading={registrandoEntrega} />
+                        <Button label={modoAutorizacion ? 'Autorizar y entregar' : 'Registrar entrega'} icon="pi pi-check" onClick={guardarEntrega} loading={registrandoEntrega} />
                     </div>
                 }
             >
@@ -857,6 +947,44 @@ const OrdenesPage = () => {
                             autoResize
                         />
                     </div>
+
+                    {/* #77: en modo autorización, la lista de pendientes y el motivo. */}
+                    {modoAutorizacion && (
+                        <>
+                            <div className="col-12">
+                                <Message
+                                    severity="warn"
+                                    className="w-full"
+                                    content={
+                                        <div className="flex flex-column gap-1">
+                                            <span>{MENSAJE_TIENE_PENDIENTES}</span>
+                                            <ul className="m-0 pl-4">
+                                                {pendientes.map((pendiente) => (
+                                                    <li key={`autorizar-${pendiente.clave}-${pendiente.detalle}`}>{pendiente.detalle}</li>
+                                                ))}
+                                            </ul>
+                                        </div>
+                                    }
+                                />
+                            </div>
+
+                            <div className="field col-12">
+                                <label htmlFor="motivo">Motivo de la autorización *</label>
+                                <InputTextarea
+                                    id="motivo"
+                                    value={motivoAutorizacion}
+                                    onChange={(evento) => setMotivoAutorizacion(evento.target.value)}
+                                    rows={2}
+                                    maxLength={300}
+                                    className="w-full"
+                                    autoResize
+                                />
+                                {/* §2.c: **no hay columna**; el motivo vive en la bitácora y en el historial. */}
+                                <small className="text-500 block mt-1">{AVISO_AUTORIZACION_EN_BITACORA}</small>
+                                {erroresEntrega.motivo && <small className="p-error block mt-1">{erroresEntrega.motivo}</small>}
+                            </div>
+                        </>
+                    )}
 
                     {/* Criterio 3: las dos confirmaciones, **sin las cuales no se guarda**. */}
                     <div className="field col-12 flex flex-column gap-2">

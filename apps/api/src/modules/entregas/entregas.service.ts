@@ -1,15 +1,19 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { RegistrarEntregaDto } from './dto/registrar-entrega.dto';
+import { AutorizarEntregaDto } from './dto/autorizar-entrega.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
+    ACCION_AUTORIZACION_BITACORA,
     ACCION_ENTREGA,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_ENTREGA_DUPLICADA,
     MENSAJE_FALTAN_CONFIRMACIONES,
     MENSAJE_KILOMETRAJE_MENOR,
+    MENSAJE_MOTIVO_REQUERIDO,
     MENSAJE_ORDEN_INEXISTENTE,
+    MENSAJE_TIENE_PENDIENTES,
     MODULO_BITACORA
 } from './mensajes';
 
@@ -49,6 +53,18 @@ export interface ContextoDeEntrega {
     plazoGarantiaDias: number | null;
     yaTieneEntrega: boolean;
     estadosPago: { estadoPagoId: number; nombre: string }[];
+}
+
+/**
+ * Un requisito pendiente de la orden (#77, §2.a).
+ *
+ * La lista la calcula `sp_OrdenesTrabajo_ListarPendientes`, **la misma** que bloquea la entrega normal:
+ * dos definiciones distintas de «pendiente» dejarían un hueco por el que se cuela una entrega sin
+ * autorizar.
+ */
+export interface PendienteDeOrden {
+    clave: string;
+    detalle: string;
 }
 
 interface FilaEntrega {
@@ -197,6 +213,98 @@ export class EntregasService {
         return entrega;
     }
 
+    /**
+     * Los pendientes de la orden (#77, §2.a).
+     *
+     * La pantalla los muestra en el diálogo de autorización: el criterio 1 pide un literal fijo, pero
+     * **quien firma la excepción tiene que ver qué firma**.
+     */
+    async listarPendientes(ordenTrabajoId: number): Promise<PendienteDeOrden[]> {
+        const filas: { Clave: string; Detalle: string }[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_ListarPendientes @0', [ordenTrabajoId]);
+
+        return filas.map((fila) => ({ clave: fila.Clave, detalle: fila.Detalle }));
+    }
+
+    /**
+     * Autorización de entrega con pendientes (#77, criterios 3, 5 y 6).
+     *
+     * **La transacción la abre el servicio y no el procedimiento**, y es el único caso del módulo: la
+     * bitácora del criterio 5 tiene que entrar en la misma transacción que la entrega, y la bitácora la
+     * escribe la API —el usuario y la IP los conoce la petición, no la base—.
+     *
+     * `registrarObligatorio` y no `registrar`: mientras no existan las columnas de autorización (§2.c),
+     * **la bitácora es el registro de la excepción**. Si falla, `ROLLBACK` completo: sin registro no hay
+     * autorización. Es el molde del #29, #57, #58 y #61.
+     */
+    async autorizarConPendientes(
+        ordenTrabajoId: number,
+        datos: AutorizarEntregaDto,
+        usuarioId: number,
+        direccionIp: string | null
+    ): Promise<EntregaRespuesta> {
+        /* Los pendientes se leen **antes** de la transacción: es lo que queda escrito en la bitácora. */
+        const pendientes = await this.listarPendientes(ordenTrabajoId);
+
+        return this.dataSource.transaction(async (manager) => {
+            let filas: FilaEntrega[];
+
+            try {
+                filas = (await manager.query('EXEC sp_EntregasVehiculos_AutorizarConPendientes @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11', [
+                    ordenTrabajoId,
+                    usuarioId,
+                    datos.kilometrajeSalida,
+                    datos.personaRecibe.trim(),
+                    datos.estadoPagoId,
+                    datos.aceptacionCliente ? 1 : 0,
+                    datos.trabajosConfirmados ? 1 : 0,
+                    datos.motivoAutorizacion.trim(),
+                    datos.fechaHoraEntrega ? new Date(datos.fechaHoraEntrega).toISOString() : null,
+                    datos.observaciones?.trim() || null,
+                    datos.recomendaciones?.trim() || null,
+                    datos.proximaFechaServicio ?? null
+                ])) as FilaEntrega[];
+            } catch (error) {
+                /*
+                 * `traducir` y no `ejecutar`: `ejecutar` usa `this.dataSource` y acá la sentencia tiene
+                 * que ir por el `manager` de la transacción, o la escritura quedaría fuera de ella y la
+                 * atomicidad se perdería sin que nada lo avise.
+                 */
+                throw this.traducir(error);
+            }
+
+            /*
+             * El procedimiento de autorización no devuelve la entrega —su último `SELECT` es el del
+             * historial—, así que se lee dentro de la misma transacción.
+             */
+            const creadas = (await manager.query('EXEC sp_EntregasVehiculos_Listar @0, @1', [null, ordenTrabajoId])) as FilaEntrega[];
+            const entrega = this.deFila(creadas[0] ?? filas[0]);
+
+            await this.bitacoras.registrarObligatorio(
+                {
+                    usuarioId,
+                    direccionIp,
+                    modulo: MODULO_BITACORA,
+                    accion: ACCION_AUTORIZACION_BITACORA,
+                    tipoOperacion: 'INSERT',
+                    tablaAfectada: 'EntregasVehiculos',
+                    registroAfectadoId: entrega.id,
+                    valoresNuevos: JSON.stringify({
+                        orden: entrega.codigoOrden,
+                        motivo: datos.motivoAutorizacion.trim(),
+                        /* Lo que se autorizó, no sólo que se autorizó: es la mitad útil del registro. */
+                        pendientes: pendientes.map((pendiente) => pendiente.detalle),
+                        kilometrajeSalida: entrega.kilometrajeSalida,
+                        personaRecibe: entrega.personaRecibe
+                    }),
+                    descripcion: `Entrega de la orden ${entrega.codigoOrden} autorizada con ${pendientes.length} pendiente(s). Motivo: ${datos.motivoAutorizacion.trim()}`
+                },
+                manager
+            );
+
+            return entrega;
+        });
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -233,6 +341,19 @@ export class EntregasService {
          */
         if (numero === 51204) {
             return new BadRequestException(message ?? MENSAJE_KILOMETRAJE_MENOR);
+        }
+
+        /*
+         * Criterio 1 del #77. **409**: el cuerpo está bien; lo que no admite la entrega es el estado de
+         * la orden. Y con el permiso hay una ruta que sí la admite, así que no es una negativa
+         * definitiva — es la que abre el diálogo de autorización.
+         */
+        if (numero === 51206) {
+            return new ConflictException(message ?? MENSAJE_TIENE_PENDIENTES);
+        }
+
+        if (numero === 51207) {
+            return new BadRequestException(message ?? MENSAJE_MOTIVO_REQUERIDO);
         }
 
         /* §2.e: **409**. El cuerpo está bien; lo que no admite otra entrega es el estado del sistema. */

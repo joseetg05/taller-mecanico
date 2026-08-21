@@ -1,4 +1,4 @@
-import { ContextoDeEntrega, ConversionEnOrden, EntregaDeVehiculo, EntregaNueva, FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { AutorizacionDeEntrega, ContextoDeEntrega, ConversionEnOrden, EntregaDeVehiculo, EntregaNueva, PendienteDeOrden, FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -489,6 +489,22 @@ export interface EntregasService {
      * que advierte y permite continuar—.
      */
     registrar(ordenTrabajoId: number, datos: EntregaNueva): Promise<EntregaDeVehiculo>;
+
+    /**
+     * #77. Los requisitos pendientes de la orden: **la misma lista** que bloquea la entrega normal.
+     *
+     * La pantalla los muestra en el diálogo de autorización porque el criterio 1 pide un literal fijo,
+     * pero **quien firma la excepción tiene que ver qué firma**.
+     */
+    listarPendientes(ordenTrabajoId: number): Promise<PendienteDeOrden[]>;
+
+    /**
+     * #77. Registra la entrega **salteando la lista de pendientes**, con el motivo obligatorio.
+     *
+     * Pide `ordenes/autorizar-entrega`, que **no es `ordenes/cerrar`**: quien registra una entrega
+     * normal no es por eso quien autoriza la excepción.
+     */
+    autorizarConPendientes(ordenTrabajoId: number, datos: AutorizacionDeEntrega): Promise<EntregaDeVehiculo>;
 }
 
 export interface OrdenesService {
