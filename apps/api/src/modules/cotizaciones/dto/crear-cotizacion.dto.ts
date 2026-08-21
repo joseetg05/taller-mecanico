@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsDateString, IsDefined, IsInt, IsNumber, IsOptional, IsPositive, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS } from '../mensajes';
@@ -22,15 +23,18 @@ const MAXIMO_LINEAS = 50;
 export class ServicioDeCotizacionDto {
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     servicioId: number;
 
     @IsNumber()
     @Min(0)
     @Max(9999)
+    @ApiProperty({ type: Number, required: true })
     horasManoObra: number;
 
     @IsNumber()
     @Min(0)
+    @ApiProperty({ type: Number, required: true })
     costoManoObra: number;
 }
 
@@ -38,16 +42,19 @@ export class ServicioDeCotizacionDto {
 export class RepuestoDeCotizacionDto {
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     productoId: number;
 
     /** `decimal` en la tabla: hay repuestos que se miden en litros. */
     @IsNumber()
     @Min(0.01)
     @Max(100000)
+    @ApiProperty({ type: Number, required: true, description: '`decimal` en la tabla: hay repuestos que se miden en litros.' })
     cantidad: number;
 
     @IsNumber()
     @Min(0)
+    @ApiProperty({ type: Number, required: true })
     precioUnitario: number;
 }
 
@@ -68,11 +75,13 @@ export class CrearCotizacionDto {
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     diagnosticoId: number;
 
     /** Si no viene, el procedimiento pone quince días (ver su comentario). */
     @IsOptional()
     @IsDateString()
+    @ApiProperty({ type: String, required: false, description: 'Si no viene, el procedimiento pone quince días (ver su comentario).' })
     fechaVencimiento?: string;
 
     @VacioEsAusente()
@@ -80,6 +89,7 @@ export class CrearCotizacionDto {
     @IsString()
     @MaxLength(500)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     condiciones?: string;
 
     /**
@@ -90,6 +100,7 @@ export class CrearCotizacionDto {
     @IsOptional()
     @IsNumber()
     @Min(0)
+    @ApiProperty({ type: Number, required: false, description: 'El descuento del criterio 3, en **monto**, no en porcentaje: así es la columna (`Cotizacion.Descuentos` es `decimal`). El límite configurado sí es un porcentaje, y el procedimiento hace la comparación.' })
     descuentos?: number;
 
     @IsOptional()
@@ -97,6 +108,7 @@ export class CrearCotizacionDto {
     @ArrayMaxSize(MAXIMO_LINEAS)
     @ValidateNested({ each: true })
     @Type(() => ServicioDeCotizacionDto)
+    @ApiProperty({ type: () => ServicioDeCotizacionDto, isArray: true, required: false })
     servicios?: ServicioDeCotizacionDto[];
 
     @IsOptional()
@@ -104,5 +116,6 @@ export class CrearCotizacionDto {
     @ArrayMaxSize(MAXIMO_LINEAS)
     @ValidateNested({ each: true })
     @Type(() => RepuestoDeCotizacionDto)
+    @ApiProperty({ type: () => RepuestoDeCotizacionDto, isArray: true, required: false })
     repuestos?: RepuestoDeCotizacionDto[];
 }

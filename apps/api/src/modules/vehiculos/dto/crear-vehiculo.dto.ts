@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsDefined, IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, Max, MaxLength, Min } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS } from '../mensajes';
@@ -50,6 +51,7 @@ export class CrearVehiculoDto {
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true, description: 'El literal del criterio 3 también acá, y no el texto por omisión de class-validator: el criterio dice que **sin cliente, placa o marca y modelo** el mensaje es \'Debe completar los campos obligatorios.\', y un `\'clienteId must be a positive number\'` no cumple ese criterio aunque el efecto —no guardar— sea el mismo. `IsDefined` va explícito porque `IsInt` no se queja de un campo ausente si el `whitel' })
     clienteId: number;
 
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
@@ -57,31 +59,37 @@ export class CrearVehiculoDto {
     @IsNotEmpty({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @MaxLength(20)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: true })
     placa: string;
 
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     marcaId: number;
 
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     modeloId: number;
 
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     tipoVehiculoId: number;
 
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     tipoCombustibleId: number;
 
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number, required: true })
     categoriaVehiculoId: number;
 
     /*
@@ -93,12 +101,14 @@ export class CrearVehiculoDto {
     @IsString()
     @MaxLength(50)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: 'El VIN es opcional de verdad: la columna admite NULL, y **dos vehículos sin VIN no son un duplicado** — el procedimiento sólo lo compara si viene.' })
     vin?: string;
 
     @IsOptional()
     @IsInt()
     @Min(ANIO_MINIMO)
     @Max(ANIO_MAXIMO)
+    @ApiProperty({ type: Number, required: false })
     anio?: number;
 
     @VacioEsAusente()
@@ -106,6 +116,7 @@ export class CrearVehiculoDto {
     @IsString()
     @MaxLength(30)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     color?: string;
 
     /** Texto y no número: en la tabla es `varchar` ('1.8L', '2000cc'). */
@@ -114,12 +125,14 @@ export class CrearVehiculoDto {
     @IsString()
     @MaxLength(20)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: 'Texto y no número: en la tabla es `varchar` (\'1.8L\', \'2000cc\').' })
     cilindraje?: string;
 
     /** Un kilometraje negativo no existe; `0` sí, para un vehículo nuevo. */
     @IsOptional()
     @IsInt()
     @Min(0)
+    @ApiProperty({ type: Number, required: false, description: 'Un kilometraje negativo no existe; `0` sí, para un vehículo nuevo.' })
     kilometrajeActual?: number;
 
     @VacioEsAusente()
@@ -127,9 +140,11 @@ export class CrearVehiculoDto {
     @IsString()
     @MaxLength(500)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     observaciones?: string;
 
     @IsOptional()
     @IsBoolean()
+    @ApiProperty({ type: Boolean, required: false })
     activo?: boolean;
 }

@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsDateString, IsNumber, IsOptional, IsString, Min, MaxLength, ValidateNested } from 'class-validator';
 import { RepuestoDeCotizacionDto, ServicioDeCotizacionDto } from './crear-cotizacion.dto';
@@ -24,6 +25,7 @@ const MAXIMO_LINEAS = 50;
 export class ActualizarCotizacionDto {
     @IsOptional()
     @IsDateString()
+    @ApiProperty({ type: String, required: false })
     fechaVencimiento?: string;
 
     /** `''` limpia las condiciones; ausente las conserva. Por eso **no** lleva `VacioEsAusente`. */
@@ -31,11 +33,13 @@ export class ActualizarCotizacionDto {
     @IsString()
     @MaxLength(500)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: '`\'\'` limpia las condiciones; ausente las conserva. Por eso **no** lleva `VacioEsAusente`.' })
     condiciones?: string;
 
     @IsOptional()
     @IsNumber()
     @Min(0)
+    @ApiProperty({ type: Number, required: false })
     descuentos?: number;
 
     @IsOptional()
@@ -43,6 +47,7 @@ export class ActualizarCotizacionDto {
     @ArrayMaxSize(MAXIMO_LINEAS)
     @ValidateNested({ each: true })
     @Type(() => ServicioDeCotizacionDto)
+    @ApiProperty({ type: () => ServicioDeCotizacionDto, isArray: true, required: false })
     servicios?: ServicioDeCotizacionDto[];
 
     @IsOptional()
@@ -50,5 +55,6 @@ export class ActualizarCotizacionDto {
     @ArrayMaxSize(MAXIMO_LINEAS)
     @ValidateNested({ each: true })
     @Type(() => RepuestoDeCotizacionDto)
+    @ApiProperty({ type: () => RepuestoDeCotizacionDto, isArray: true, required: false })
     repuestos?: RepuestoDeCotizacionDto[];
 }
