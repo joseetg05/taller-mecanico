@@ -112,6 +112,12 @@ export interface FiltrosDeDiagnosticos {
     vehiculoId?: number;
     desde?: string;
     hasta?: string;
+    /**
+     * El mecánico (#59, criterio 2). Filtra por **el responsable o cualquiera de los asignados**: si
+     * sólo mirara al responsable, «los diagnósticos de Ana» dejaría afuera los que Ana trabajó sin
+     * ser la responsable.
+     */
+    empleadoId?: number;
 }
 
 interface FilaDiagnostico {
@@ -213,20 +219,38 @@ export class DiagnosticosService {
 
     /** La lista, con los filtros que el #59 necesita. Las tres listas vienen anidadas. */
     async listar(filtros: FiltrosDeDiagnosticos = {}): Promise<DiagnosticoRespuesta[]> {
-        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_Listar @0, @1, @2, @3, @4, @5', [
+        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_Listar @0, @1, @2, @3, @4, @5, @6', [
             null,
             filtros.recepcionId ?? null,
             filtros.estadoDiagnosticoId ?? null,
             filtros.vehiculoId ?? null,
             filtros.desde ?? null,
-            filtros.hasta ?? null
+            filtros.hasta ?? null,
+            filtros.empleadoId ?? null
         ]);
 
         return filas.map((fila) => this.deFila(fila));
     }
 
+    /**
+     * El catálogo de estados con **los ids reales de la base** (#59).
+     *
+     * La pantalla los necesita para dos cosas: el filtro por estado del criterio 2 y los botones de
+     * transición del #56. Los tomaba de una constante del front numerada 1..5, y en la base son los
+     * `IDENTITY` que quedaron al sembrarlos —3..7—, así que pedía un estado y recibía otro.
+     */
+    async listarEstados(): Promise<{ id: number; nombre: string; activo: boolean }[]> {
+        const filas: { Id: number; Nombre: string; Estado: boolean }[] = await this.ejecutar('EXEC sp_Diagnosticos_ListarEstados', []);
+
+        return filas.map((fila) => ({ id: fila.Id, nombre: fila.Nombre, activo: Boolean(fila.Estado) }));
+    }
+
+    /**
+     * El detalle (#59, criterios 3 y 6), por `sp_Diagnosticos_Obtener` — que **delega** en
+     * `sp_Diagnosticos_Listar`: una sola consulta con sus cinco `JOIN` y sus tres listas.
+     */
     async obtener(id: number): Promise<DiagnosticoRespuesta> {
-        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_Listar @0', [id]);
+        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_Obtener @0', [id]);
 
         if (filas.length === 0) {
             throw new NotFoundException(MENSAJE_DIAGNOSTICO_INEXISTENTE);

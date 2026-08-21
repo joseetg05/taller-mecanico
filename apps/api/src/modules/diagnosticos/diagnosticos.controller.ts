@@ -26,15 +26,27 @@ export class DiagnosticosController {
         @Query('estadoDiagnosticoId') estadoDiagnosticoId?: string,
         @Query('vehiculoId') vehiculoId?: string,
         @Query('desde') desde?: string,
-        @Query('hasta') hasta?: string
+        @Query('hasta') hasta?: string,
+        @Query('empleadoId') empleadoId?: string
     ) {
         return this.diagnosticosService.listar({
             recepcionId: recepcionId ? Number(recepcionId) : undefined,
             estadoDiagnosticoId: estadoDiagnosticoId ? Number(estadoDiagnosticoId) : undefined,
             vehiculoId: vehiculoId ? Number(vehiculoId) : undefined,
             desde,
-            hasta
+            hasta,
+            empleadoId: empleadoId ? Number(empleadoId) : undefined
         });
+    }
+
+    /**
+     * El catálogo de estados. **Va declarado antes de `:id`**: al revés, Nest tomaría `estados`
+     * como un id y el `ParseIntPipe` respondería 400.
+     */
+    @RequierePermiso('diagnosticos/consultar')
+    @Get('estados')
+    listarEstados() {
+        return this.diagnosticosService.listarEstados();
     }
 
     @RequierePermiso('diagnosticos/consultar')

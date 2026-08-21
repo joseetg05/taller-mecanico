@@ -158,7 +158,14 @@ CREATE PROCEDURE dbo.sp_Diagnosticos_Listar
     @EstadoDiagnosticoID INT      = NULL,
     @VehiculoID          INT      = NULL,
     @Desde               DATETIME2 = NULL,
-    @Hasta               DATETIME2 = NULL
+    @Hasta               DATETIME2 = NULL,
+    /**
+     * El mecánico, para el criterio 2 del #59. Filtra por **el responsable o cualquiera de los
+     * asignados**: si sólo mirara `EmpleadoResponsableID`, «los diagnósticos de Ana» dejaría afuera
+     * los que Ana trabajó sin ser la responsable — y el criterio 4 del #55 existe justamente porque
+     * un diagnóstico puede tener varios mecánicos.
+     */
+    @EmpleadoID          INT      = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -241,6 +248,10 @@ BEGIN
       AND (@VehiculoID          IS NULL OR re.VehiculoID         = @VehiculoID)
       AND (@Desde               IS NULL OR d.FechaHora          >= @Desde)
       AND (@Hasta               IS NULL OR d.FechaHora          <  @Hasta)
+      AND (@EmpleadoID          IS NULL
+           OR d.EmpleadoResponsableID = @EmpleadoID
+           OR EXISTS (SELECT 1 FROM dbo.MecanicosXDiagnosticos mx
+                      WHERE mx.DiagnosticoID = d.DiagnosticoID AND mx.EmpleadoID = @EmpleadoID))
     ORDER BY d.FechaHora DESC, d.DiagnosticoID DESC;
 END;
 GO
@@ -366,6 +377,33 @@ BEGIN
         INSERT INTO dbo.MecanicosXDiagnosticos (DiagnosticoID, EmpleadoID)
         VALUES (@DiagnosticoID, @EmpleadoID);
     END
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Diagnosticos_ListarEstados  (#59)
+
+   El catálogo de estados, para que la pantalla arme sus filtros
+   y sus botones de transición con **los ids reales de la base**.
+
+   Sin esto el front los tomaba de una constante propia numerada
+   1..5, mientras la base los tenía en 3..7 —los IDENTITY que
+   quedaron al sembrarlos—, así que el filtro por estado pedía uno
+   y recibía otro: elegir «Rechazado por el cliente» consultaba
+   «Finalizado» y la lista salía vacía.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Diagnosticos_ListarEstados', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Diagnosticos_ListarEstados;
+GO
+
+CREATE PROCEDURE dbo.sp_Diagnosticos_ListarEstados
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT EstadoDiagnosticoID AS Id, Nombre, Estado
+    FROM dbo.EstadosDiagnosticos
+    ORDER BY EstadoDiagnosticoID ASC;
 END;
 GO
 
@@ -1302,4 +1340,35 @@ WHERE EXISTS (
   AND NOT EXISTS (
         SELECT 1 FROM dbo.PermisosXRoles pr
         WHERE pr.RolID = r.RolID AND pr.PermisoID = nuevo.PermisoID);
+GO
+
+/* ------------------------------------------------------------
+   sp_Diagnosticos_Obtener  (#59, criterio 6)
+
+   El criterio 6 nombra **dos** procedimientos de lectura, y la fila
+   suelta ya la servía `sp_Diagnosticos_Listar @DiagnosticoID`. Así
+   que este existe con el nombre que el criterio pide y **delega**,
+   igual que `sp_Vehiculos_Obtener` en el #46.
+
+   Una sola consulta con sus cinco `JOIN` y sus tres listas JSON, un
+   solo lugar donde agregar una columna, y las dos lecturas devuelven
+   la misma forma — que es lo que hace que el servicio tenga un solo
+   `deFila`.
+
+   Que sea de una línea es la señal de que está bien: si mañana la
+   lista y el detalle necesitan formas distintas, acá se separan sin
+   tocar a quien lo llama.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Diagnosticos_Obtener', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Diagnosticos_Obtener;
+GO
+
+CREATE PROCEDURE dbo.sp_Diagnosticos_Obtener
+    @DiagnosticoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    EXEC dbo.sp_Diagnosticos_Listar @DiagnosticoID = @DiagnosticoID;
+END;
 GO
