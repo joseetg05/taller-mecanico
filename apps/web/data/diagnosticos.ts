@@ -152,3 +152,35 @@ export const esAprobable = (estado: string | null): boolean => (estado ?? '').to
  * 2). Las dos cosas importan antes de confirmar.
  */
 export const DETALLE_APROBACION = 'Una vez aprobado, el diagnóstico ya no se puede modificar y queda listo para cotizar.';
+
+/* --- #58: rechazo del cliente --- */
+
+/** Criterio 4 del #58: el literal del registro correcto. */
+export const MENSAJE_RECHAZO_REGISTRADO = 'Rechazo registrado correctamente.';
+
+/** Criterio 5 del #58: el fallo, **manteniendo el estado original**. */
+export const MENSAJE_RECHAZO_FALLIDO = 'No se pudo registrar el rechazo, intente nuevamente.';
+
+/**
+ * Criterio 3 del #58, **literal exacto**.
+ *
+ * **No se muestra en esta pantalla**: la regla se aplica cuando alguien intenta **cotizar** (#60), y
+ * el literal vive acá porque el criterio es de este tiquete. `sp_Diagnosticos_ValidarCotizable` lo
+ * redacta del lado del servidor.
+ */
+export const MENSAJE_NO_COTIZABLE = 'No se puede cotizar un diagnóstico rechazado.';
+
+export const MENSAJE_MOTIVO_DE_RECHAZO_REQUERIDO = 'Debe indicar el motivo del rechazo del cliente.';
+
+/**
+ * Los estados desde los que se puede registrar el rechazo (§2.d del #58, que el issue no define).
+ *
+ * `'Finalizado'` porque el cliente rechaza algo que ya se le presentó, y **`'Aprobado'` también**
+ * porque el cliente puede cambiar de opinión después de haber aprobado — y si no se permitiera, el
+ * único camino sería un diagnóstico nuevo y se perdería la relación con el original.
+ *
+ * **No** desde `'Pendiente'` ni `'En revisión'`: ahí no hay nada que el cliente haya visto.
+ */
+export const ESTADOS_RECHAZABLES = ['finalizado', 'aprobado'];
+
+export const esRechazable = (estado: string | null): boolean => ESTADOS_RECHAZABLES.includes((estado ?? '').toLowerCase());

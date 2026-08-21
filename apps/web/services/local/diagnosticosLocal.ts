@@ -2,7 +2,7 @@ import { Diagnostico, DiagnosticoNuevo, EventoDeDiagnostico } from '@/types';
 import { DiagnosticosService, ErrorDeNegocio } from '../contratos';
 import { demora } from './almacen';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
-import { ESTADO_INICIAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_DIAGNOSTICO_INEXISTENTE, MENSAJE_NO_MODIFICABLE, MENSAJE_SOLO_FINALIZADO, esAprobable, esEditable, transicionesDe } from '../../data/diagnosticos';
+import { ESTADO_INICIAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_DIAGNOSTICO_INEXISTENTE, MENSAJE_NO_MODIFICABLE, MENSAJE_MOTIVO_DE_RECHAZO_REQUERIDO, MENSAJE_SOLO_FINALIZADO, esAprobable, esEditable, esRechazable, transicionesDe } from '../../data/diagnosticos';
 import { almacenDeRecepciones } from './recepcionesLocal';
 
 /**
@@ -296,6 +296,38 @@ export const diagnosticosLocal: DiagnosticosService = {
         registrar(id, 'Aprobación de diagnóstico', `Diagnóstico de ${aprobado.codigoRecepcion} aprobado.`);
 
         return demora(aprobado);
+    },
+
+    /**
+     * Rechazo (#58). Simétrico a `aprobar`: la misma forma, el motivo obligatorio y los dos estados
+     * de §2.d.
+     *
+     * **Lo que el mock no puede replicar** es la atomicidad ni el usuario real: contra la API el
+     * cambio de estado y el registro del motivo van en la misma transacción con
+     * `registrarObligatorio`, porque el motivo sólo existe en la bitácora.
+     */
+    async registrarRechazo(id, motivo) {
+        const actual = diagnosticos.find((item) => item.id === id);
+
+        if (!actual) {
+            throw diagnosticoInexistente();
+        }
+
+        if (!motivo || motivo.trim().length < 5) {
+            throw new ErrorDeNegocio(`${MENSAJE_MOTIVO_DE_RECHAZO_REQUERIDO} Debe tener al menos 5 caracteres.`);
+        }
+
+        if (!esRechazable(actual.estado)) {
+            throw new ErrorDeNegocio(`Solo se puede registrar el rechazo de un diagnóstico finalizado o aprobado. Este está en '${actual.estado}'.`);
+        }
+
+        const estadoRechazado = CATALOGOS_DE_DIAGNOSTICOS.estados.find((estado) => estado.nombre === 'Rechazado por el cliente');
+        const rechazado: Diagnostico = { ...actual, estadoDiagnosticoId: estadoRechazado?.id ?? actual.estadoDiagnosticoId, estado: 'Rechazado por el cliente' };
+
+        diagnosticos = diagnosticos.map((item) => (item.id === id ? rechazado : item));
+        registrar(id, 'Rechazo del cliente', `Diagnóstico de ${rechazado.codigoRecepcion} rechazado por el cliente. Motivo: ${motivo.trim()}`);
+
+        return demora(rechazado);
     },
 
     async listarHistorial(id) {

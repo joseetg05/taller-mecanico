@@ -63,3 +63,29 @@ export const MENSAJE_APROBACION_FALLIDA = 'No se pudo aprobar el diagnóstico, i
  * estado: es la misma decisión que el #29 tomó con el restablecimiento de contraseña.
  */
 export const ACCION_APROBACION = 'Aprobación de diagnóstico';
+
+/* --- #58: rechazo del cliente --- */
+
+/** Criterio 4 del #58: el literal del registro correcto. */
+export const MENSAJE_RECHAZO_REGISTRADO = 'Rechazo registrado correctamente.';
+
+/** Criterio 5 del #58: el fallo, **manteniendo el estado original**. */
+export const MENSAJE_RECHAZO_FALLIDO = 'No se pudo registrar el rechazo, intente nuevamente.';
+
+/**
+ * Criterio 3 del #58, **literal exacto**. Lo lanza `sp_Diagnosticos_ValidarCotizable` con el 50811.
+ *
+ * **La regla no se aplica en el #58**: se aplica en el #60, cuando alguien intenta cotizar. Este
+ * módulo la *escribe* como procedimiento para que el #60 la llame y no tenga que redescubrir el
+ * texto.
+ */
+export const MENSAJE_NO_COTIZABLE = 'No se puede cotizar un diagnóstico rechazado.';
+
+/** El 50810: los estados desde los que se puede rechazar (§2.d del #58). */
+export const MENSAJE_NO_RECHAZABLE = 'Solo se puede registrar el rechazo de un diagnóstico finalizado o aprobado.';
+
+/**
+ * La acción del rechazo en `Bitacoras`. **Tampoco es best-effort**, por lo mismo que la aprobación
+ * del #57: el motivo y el «quién» que el criterio 2 pide guardar **sólo existen ahí**.
+ */
+export const ACCION_RECHAZO = 'Rechazo del cliente';

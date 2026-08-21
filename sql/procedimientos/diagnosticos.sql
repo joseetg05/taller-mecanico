@@ -1084,3 +1084,222 @@ BEGIN
     EXEC dbo.sp_Diagnosticos_Listar @DiagnosticoID = @DiagnosticoID;
 END;
 GO
+
+/* ============================================================
+   EL RECHAZO DEL CLIENTE (#58)
+   ============================================================
+
+   Simétrico al #57 y resuelto igual a propósito: si los dos
+   tiquetes lo hicieran distinto, el módulo quedaría con dos formas
+   de contar la misma historia.
+
+   | | #57 Aprobar | #58 Rechazar |
+   |---|---|---|
+   | Desde | `Finalizado` | `Finalizado` **y `Aprobado`** (§2.d) |
+   | Pide | confirmación | **el motivo** |
+   | Permiso | `diagnosticos/aprobar` | **`diagnosticos/rechazar`** (nueva) |
+   | Auditoría | obligatoria y transaccional | igual |
+
+   **Desde qué estados se rechaza (§2.d, que el issue no define):**
+
+   - **`Finalizado`**, como el #57: el cliente rechaza algo que ya se
+     le presentó.
+   - **`Aprobado`** también: el cliente puede cambiar de opinión
+     después de haber aprobado, y eso pasa. Si no se permitiera, el
+     único camino sería un diagnóstico nuevo y se perdería la
+     relación con el original.
+   - **No** desde `'Pendiente'` ni `'En revisión'`: ahí no hay nada
+     que el cliente haya visto, así que no hay nada que pueda
+     rechazar. Un diagnóstico que el taller abandona a mitad de
+     camino no es un rechazo del cliente.
+
+   **El motivo (criterios 1 y 2) no tiene columna.** Tercera vez en
+   estas fases —el motivo de cancelación del #50 y el «quién aprobó»
+   del #57— y se resuelve como el #57: **`Bitacoras`, obligatoria y
+   en la misma transacción**. Ahí van el usuario, la fecha, la IP y
+   el motivo, y `GET /diagnosticos/:id/historial` (#56) los muestra.
+
+   La otra opción era meter el motivo en
+   `Diagnosticos.Recomendaciones`, y ensuciar un campo de negocio con
+   otra cosa es peor que consultarlo en la bitácora.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Diagnosticos_RegistrarRechazo  (#58, criterios 2 y 6)
+
+   El **único** camino a `'Rechazado por el cliente'`: el #56 cerró
+   ese destino en su endpoint genérico, igual que hizo con
+   `'Aprobado'`.
+
+   El motivo **es obligatorio** (criterio 1) y se valida acá, no sólo
+   en el diálogo: un `POST` a mano sin motivo dejaría un rechazo sin
+   explicación, y el motivo es justamente lo que el criterio pide
+   guardar.
+
+   **No abre transacción propia**: corre dentro de la que abre el
+   servicio, que es la que abarca el `UPDATE` y el `INSERT` de la
+   bitácora. Abrir una acá dejaría la bitácora afuera y el motivo se
+   podría perder.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Diagnosticos_RegistrarRechazo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Diagnosticos_RegistrarRechazo;
+GO
+
+CREATE PROCEDURE dbo.sp_Diagnosticos_RegistrarRechazo
+    @DiagnosticoID INT,
+    /** Criterio 1. Obligatorio: un rechazo sin motivo no explica nada. */
+    @Motivo        VARCHAR(500)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    DECLARE @Actual VARCHAR(50) =
+        (SELECT ed.Nombre
+         FROM dbo.Diagnosticos d
+         INNER JOIN dbo.EstadosDiagnosticos ed ON ed.EstadoDiagnosticoID = d.EstadoDiagnosticoID
+         WHERE d.DiagnosticoID = @DiagnosticoID);
+
+    IF @Actual IS NULL
+    BEGIN
+        THROW 50802, 'El diagnóstico no existe.', 1;
+    END
+
+    IF @Motivo IS NULL
+    BEGIN
+        THROW 50801, 'Debe indicar el motivo del rechazo del cliente.', 1;
+    END
+
+    /*
+     * §2.d: desde `'Finalizado'` o `'Aprobado'`. Ver el bloque de arriba para el porqué de cada
+     * uno — y de los dos que quedan afuera.
+     */
+    IF LOWER(@Actual) NOT IN ('finalizado', 'aprobado')
+    BEGIN
+        DECLARE @Aviso VARCHAR(300) =
+            CONCAT('Solo se puede registrar el rechazo de un diagnóstico finalizado o aprobado. Este está en ''', @Actual, '''.');
+
+        THROW 50810, @Aviso, 1;
+    END
+
+    DECLARE @EstadoRechazado INT =
+        (SELECT TOP 1 EstadoDiagnosticoID FROM dbo.EstadosDiagnosticos
+         WHERE LOWER(Nombre) = 'rechazado por el cliente' ORDER BY EstadoDiagnosticoID);
+
+    IF @EstadoRechazado IS NULL
+    BEGIN
+        THROW 50806, 'Falta el estado ''Rechazado por el cliente'' en el catálogo. Ejecute sp_Diagnosticos_SembrarEstados.', 1;
+    END
+
+    UPDATE dbo.Diagnosticos
+    SET EstadoDiagnosticoID = @EstadoRechazado
+    WHERE DiagnosticoID = @DiagnosticoID;
+
+    EXEC dbo.sp_Diagnosticos_Listar @DiagnosticoID = @DiagnosticoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Diagnosticos_ValidarCotizable  (#58, criterio 3)
+
+   El criterio 3 dice que un diagnóstico rechazado **no se puede
+   cotizar**, y §2.b es explícito: **esa validación no vive en este
+   tiquete, vive en el #60** (`sp_Cotizacion_Insertar`).
+
+   Pero dejarla como una nota habría sido dejar el criterio 3 sin
+   cumplir. Así que este tiquete **escribe la regla como
+   procedimiento** —con el literal exacto— y el #60 la llama. Así el
+   criterio queda implementado acá y el #60 no tiene que redescubrir
+   el texto.
+
+   Lo que **no** sirve es esconder el botón «Cotizar» y considerarlo
+   cumplido: es la lección de siempre (#33, #36, #51).
+
+   Y valida las dos condiciones, no una: un diagnóstico rechazado no
+   se cotiza, y uno que **no está aprobado** tampoco — cotizar es lo
+   que la aprobación del #57 habilita.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Diagnosticos_ValidarCotizable', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Diagnosticos_ValidarCotizable;
+GO
+
+CREATE PROCEDURE dbo.sp_Diagnosticos_ValidarCotizable
+    @DiagnosticoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Actual VARCHAR(50) =
+        (SELECT ed.Nombre
+         FROM dbo.Diagnosticos d
+         INNER JOIN dbo.EstadosDiagnosticos ed ON ed.EstadoDiagnosticoID = d.EstadoDiagnosticoID
+         WHERE d.DiagnosticoID = @DiagnosticoID);
+
+    IF @Actual IS NULL
+    BEGIN
+        THROW 50802, 'El diagnóstico no existe.', 1;
+    END
+
+    /* El literal exacto del criterio 3 del #58. Va primero: es el caso que el criterio nombra. */
+    IF LOWER(@Actual) = 'rechazado por el cliente'
+    BEGIN
+        THROW 50811, 'No se puede cotizar un diagnóstico rechazado.', 1;
+    END
+
+    /*
+     * La otra mitad: cotizar es lo que **habilita** la aprobación del #57. Un diagnóstico en
+     * `'Pendiente'`, `'En revisión'` o `'Finalizado'` todavía no está aprobado, así que tampoco se
+     * cotiza — el criterio 3 nombra el rechazo porque es el caso que le importa, pero la
+     * precondición real es la aprobación.
+     */
+    IF LOWER(@Actual) <> 'aprobado'
+    BEGIN
+        DECLARE @Aviso VARCHAR(300) =
+            CONCAT('Solo se puede cotizar un diagnóstico aprobado. Este está en ''', @Actual, '''.');
+
+        THROW 50811, @Aviso, 1;
+    END
+END;
+GO
+
+/* ------------------------------------------------------------
+   El permiso que faltaba  (#58, §2.d)
+
+   El catálogo tenía `diagnosticos/consultar`, `registrar`,
+   `aprobar` y `modificar` (esta última la agregó el #55), pero
+   **ninguna para el rechazo**.
+
+   Las opciones eran reusar `diagnosticos/registrar` —que es la del
+   mecánico que escribe el diagnóstico, no la de quien atiende al
+   cliente— o `diagnosticos/aprobar`, que sería decir que aprobar y
+   rechazar son la misma capacidad. **No lo son**: la historia de
+   usuario pone el rechazo en el Recepcionista, que es quien habla
+   con el cliente, y la aprobación en el Supervisor.
+
+   → **`diagnosticos/rechazar`**, nueva. Sexta vez en estas fases que
+   un tiquete se topa con un permiso que no existe (#45, #47, #48,
+   #53, #55).
+
+   Asignación: a los roles que ya tienen **`diagnosticos/aprobar`**
+   —los que hoy resuelven diagnósticos— **más los que tienen
+   `recepciones/registrar`**, que son los que atienden el mostrador y
+   reciben el «no» del cliente. Medido, no supuesto.
+   ------------------------------------------------------------ */
+INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+SELECT 'diagnosticos/rechazar', 'Registrar el rechazo del cliente', 'diagnosticos', 1
+WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos WHERE Nombre = 'diagnosticos/rechazar');
+GO
+
+INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
+SELECT r.RolID, nuevo.PermisoID
+FROM dbo.Roles r
+CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Nombre = 'diagnosticos/rechazar') AS nuevo
+WHERE EXISTS (
+        SELECT 1 FROM dbo.PermisosXRoles pr
+        INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
+        WHERE pr.RolID = r.RolID AND p.Nombre IN ('diagnosticos/aprobar', 'recepciones/registrar'))
+  AND NOT EXISTS (
+        SELECT 1 FROM dbo.PermisosXRoles pr
+        WHERE pr.RolID = r.RolID AND pr.PermisoID = nuevo.PermisoID);
+GO

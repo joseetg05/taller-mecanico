@@ -1,10 +1,12 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ActualizarDiagnosticoDto, CambiarEstadoDiagnosticoDto } from './dto/actualizar-diagnostico.dto';
+import { RechazarDiagnosticoDto } from './dto/rechazar-diagnostico.dto';
 import { CrearDiagnosticoDto } from './dto/crear-diagnostico.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import {
     ACCION_APROBACION,
+    ACCION_RECHAZO,
     ACCION_CAMBIO_DE_ESTADO,
     ACCION_MODIFICACION,
     MENSAJE_CAMPOS_OBLIGATORIOS,
@@ -14,6 +16,8 @@ import {
     MENSAJE_ESTADO_INVALIDO,
     MENSAJE_NO_MODIFICABLE,
     MENSAJE_RECEPCION_INEXISTENTE,
+    MENSAJE_NO_COTIZABLE,
+    MENSAJE_NO_RECHAZABLE,
     MENSAJE_SOLO_FINALIZADO,
     MODULO_BITACORA
 } from './mensajes';
@@ -408,6 +412,54 @@ export class DiagnosticosService {
     }
 
     /**
+     * Rechazo del cliente (#58, criterios 1 a 6), por `sp_Diagnosticos_RegistrarRechazo`.
+     *
+     * **Simétrico a `aprobar` a propósito**: la misma transacción, el mismo
+     * `registrarObligatorio`, el mismo motivo. Si los dos se resolvieran distinto, el módulo quedaría
+     * con dos formas de contar la misma historia.
+     *
+     * Y por la misma razón que el #57 la auditoría es obligatoria: **el motivo y el «quién» que el
+     * criterio 2 pide guardar sólo existen en `Bitacoras`** —`Diagnosticos` no tiene esas columnas—.
+     * Perder el registro dejaría un diagnóstico rechazado sin explicación, y esa explicación es lo
+     * único que dice por qué el trabajo no se hizo.
+     */
+    async registrarRechazo(id: number, datos: RechazarDiagnosticoDto, usuarioId: number, direccionIp: string | null): Promise<DiagnosticoRespuesta> {
+        const anterior = await this.obtener(id);
+        const motivo = datos.motivo.trim();
+
+        return this.dataSource.transaction(async (manager) => {
+            let filas: FilaDiagnostico[];
+
+            try {
+                filas = (await manager.query('EXEC sp_Diagnosticos_RegistrarRechazo @0, @1', [id, motivo])) as FilaDiagnostico[];
+            } catch (error) {
+                throw this.traducir(error);
+            }
+
+            const rechazado = this.deFila(filas[0]);
+
+            await this.bitacoras.registrarObligatorio(
+                {
+                    usuarioId,
+                    direccionIp,
+                    modulo: MODULO_BITACORA,
+                    accion: ACCION_RECHAZO,
+                    tipoOperacion: 'UPDATE',
+                    tablaAfectada: 'Diagnosticos',
+                    registroAfectadoId: id,
+                    valoresAnteriores: JSON.stringify({ estado: anterior.estado }),
+                    valoresNuevos: JSON.stringify({ estado: rechazado.estado }),
+                    /* El motivo va en la descripción: es el campo que se lee sin parsear JSON. */
+                    descripcion: `Diagnóstico de ${rechazado.codigoRecepcion} rechazado por el cliente. Motivo: ${motivo}`
+                },
+                manager
+            );
+
+            return rechazado;
+        });
+    }
+
+    /**
      * El historial de estados (#56, criterio 4), leído de `Bitacoras`.
      *
      * Es la otra mitad de esa decisión: si el «quién y cuándo» vive en la bitácora, la pantalla
@@ -498,6 +550,19 @@ export class DiagnosticosService {
         /* Criterio 3 del #57: sólo se aprueba desde `'Finalizado'`. */
         if (numero === 50809) {
             return new ConflictException(message ?? MENSAJE_SOLO_FINALIZADO);
+        }
+
+        /* §2.d del #58: sólo se rechaza desde `'Finalizado'` o `'Aprobado'`. */
+        if (numero === 50810) {
+            return new ConflictException(message ?? MENSAJE_NO_RECHAZABLE);
+        }
+
+        /*
+         * Criterio 3 del #58, que **se aplica en el #60**: cotizar un diagnóstico rechazado o no
+         * aprobado. El mapeo vive acá porque el procedimiento que lo lanza es de este módulo.
+         */
+        if (numero === 50811) {
+            return new ConflictException(message ?? MENSAJE_NO_COTIZABLE);
         }
 
         return error;

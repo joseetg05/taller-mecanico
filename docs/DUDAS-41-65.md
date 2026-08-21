@@ -1742,3 +1742,95 @@ y los dos 403.
 Del navegador: el botón, el diálogo de confirmación, y el modo mock. **Y no se provocó un fallo de la
 bitácora** para ver la atomicidad — está por construcción, con el mismo patrón que el #29, pero no
 forzada.
+
+---
+
+## #58 — Rechazo del cliente
+
+### 58.a Simétrico al #57, a propósito
+
+Las dos acciones se parecen tanto que resolverlas distinto habría dejado el módulo **con dos formas de
+contar la misma historia**. Así que el rechazo copia el #57: `POST` de acción, procedimiento propio,
+transacción, `registrarObligatorio`, y el mismo tratamiento del error.
+
+Lo único que cambia es lo que el criterio pide de más: **el motivo**.
+
+### 58.b Desde qué estados se rechaza — el issue no lo define **[decisión]**
+
+§2.d marcaba el hueco. El #57 exige `Finalizado`; acá el issue no dice nada.
+
+→ **`Finalizado` y `Aprobado`**:
+
+- **`Finalizado`**, como el #57: el cliente rechaza algo que ya se le presentó.
+- **`Aprobado` también**, y es la parte que vale explicar: el cliente **puede cambiar de opinión después
+  de haber aprobado**, y eso pasa. Si no se permitiera, el único camino sería crear un diagnóstico nuevo
+  y se perdería la relación con el original.
+- **No** desde `'Pendiente'` ni `'En revisión'`: ahí no hay nada que el cliente haya visto, así que no
+  hay nada que pueda rechazar. Un diagnóstico que el taller abandona a mitad de camino **no es un rechazo
+  del cliente** — eso sería otro estado, y no está pedido.
+
+Verificado: los dos que se permiten y los dos que no, con un mensaje que dice en qué estado está.
+
+### 58.c El criterio 3 se aplica en el #60 — así que acá se escribe como procedimiento **[decisión]**
+
+§2.b es explícito: *«esa validación no vive acá: vive en `sp_Cotizacion_Insertar` (#60)»*.
+
+Podría haberlo dejado como una nota. **No lo hice**, porque una nota no es un criterio cumplido. En su
+lugar, este tiquete **escribe la regla como procedimiento** —`sp_Diagnosticos_ValidarCotizable`, con el
+literal exacto— y el #60 la llama. Así el criterio 3 queda implementado y verificado acá, y el #60 no
+tiene que redescubrir el texto.
+
+Y valida **dos** condiciones, no una:
+
+| Estado | Resultado |
+|---|---|
+| `Rechazado por el cliente` | `'No se puede cotizar un diagnóstico rechazado.'` ← el literal del criterio |
+| `Pendiente` / `En revisión` / `Finalizado` | `'Solo se puede cotizar un diagnóstico aprobado. Este está en …'` |
+| `Aprobado` | pasa |
+
+El criterio 3 nombra el rechazo porque es el caso que le importa, pero **la precondición real es la
+aprobación** — cotizar es justamente lo que el #57 habilita. Si sólo validara el rechazo, se podría
+cotizar un diagnóstico en `Pendiente`.
+
+### 58.d El motivo, tercera vez sin columna
+
+Van tres en estas fases: el motivo de cancelación de la cita (#50), el «quién aprobó» (#57) y ahora el
+motivo del rechazo. **`Diagnosticos` no tiene dónde guardarlo.**
+
+→ `Bitacoras`, obligatoria y transaccional, **igual que el #57**. La otra opción era
+`Diagnosticos.Recomendaciones`, y ensuciar un campo de negocio con otra cosa es peor que consultarlo en
+la bitácora. Se lee desde `GET /diagnosticos/:id/historial`, que el #56 ya había agregado para esto.
+
+Nota que vale para el dueño del esquema: **entre el #50, el #56, el #57 y el #58, el patrón es que las
+tablas de este esquema no tienen columnas de resolución** (quién, cuándo, por qué), salvo `Cotizacion`,
+que sí las tiene. Si se quisiera unificar, serían tres o cuatro columnas por tabla.
+
+### 58.e El permiso: `diagnosticos/rechazar`, y por qué no se reusó `aprobar` **[decisión]**
+
+Sexta vez que falta una clave (#45, #47, #48, #53, #55, #58).
+
+Las opciones eran reusar `diagnosticos/registrar` —la del mecánico que escribe el diagnóstico, no la de
+quien atiende al cliente— o `diagnosticos/aprobar`, que sería decir que **aprobar y rechazar son la misma
+capacidad**. No lo son: la historia de usuario pone el rechazo en el **Recepcionista** —quien habla con
+el cliente— y la aprobación en el **Supervisor**.
+
+→ Clave nueva, asignada a los roles que tienen `diagnosticos/aprobar` **más** los que tienen
+`recepciones/registrar`. Resultado medido: `Administrador`, `Supervisor` y `Recepcionista`.
+
+### 58.f Un detalle de `stopAtFirstError` que vale conocer
+
+El `ValidationPipe` global tiene `stopAtFirstError: true`, así que informa **el primer validador que
+falla** — y con un cuerpo vacío ése no es necesariamente el que uno espera. `{ }` respondía
+`'motivo must be shorter than or equal to 500 characters'`: cierto e incomprensible.
+
+Se arregla poniendo **`@IsDefined` con su propio mensaje y primero**. Vale para cualquier DTO donde el
+campo ausente tenga que dar un mensaje entendible.
+
+### 58.g Lo que quedó sin verificar **[no verificado]**
+
+La API completa: los tres casos del motivo, los dos estados que permiten y los dos que no, el evento en
+`Bitacoras` con el motivo y el usuario, el cierre del endpoint genérico, los tres caminos que un
+rechazado ya no admite, los tres casos de `ValidarCotizable`, y los dos 403.
+
+Del navegador: el botón, **el diálogo del motivo** —que es lo propio de este tiquete—, y el modo mock.
+Tampoco se provocó un fallo de la bitácora para ver la atomicidad.
