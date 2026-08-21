@@ -134,7 +134,7 @@ export class ServiciosService {
                     registroAfectadoId: id,
                     valoresAnteriores: JSON.stringify({ precioBase: Number(cambio.PrecioAnterior) }),
                     valoresNuevos: JSON.stringify({ precioBase: Number(cambio.PrecioNuevo) }),
-                    descripcion: `Precio del servicio ${id}: ${Number(cambio.PrecioAnterior)} → ${Number(cambio.PrecioNuevo)}.`
+                    descripcion: `Precio del servicio ${id}: ${Number(cambio.PrecioAnterior)} -> ${Number(cambio.PrecioNuevo)}.`
                 },
                 manager
             );
