@@ -741,3 +741,123 @@ histórico contra un producto reprecidado, el vehículo sin historial, el 404 y 
 
 Del navegador: el diálogo, expandir una orden, las tres pestañas, el clic en Reintentar, y el modo mock
 —que replica la misma forma, incluido el repuesto cuyo precio aplicado difiere del de hoy—.
+
+---
+
+## #48 — Catálogos de vehículos
+
+El más grande de la serie hasta acá: cinco CRUD, **treinta procedimientos** y tres claves de permiso
+nuevas.
+
+### 48.a Veinticinco procedimientos escritos uno por uno **[decisión]**
+
+El criterio 6 pide `Listar`, `Insertar`, `Actualizar` y `CambiarEstado` **para cada** catálogo, más
+`Eliminar` que el criterio 4 restringe: **veinticinco**. Y §2.b advertía de la tentación obvia —un
+genérico con el nombre de la tabla por parámetro— que sería **SQL dinámico por concatenación, que el
+criterio 6 del #39 prohíbe explícitamente**.
+
+→ Están los veinticinco, cada uno con su tabla literal. Más cinco `sp_<Catalogo>_Validar` compartidos
+por `Insertar` y `Actualizar`, porque las dos reglas del criterio 3 escritas dos veces por catálogo se
+desincronizan a la tercera. **Treinta en total.**
+
+Del lado del front sí hay **un solo componente** con cinco pestañas y **un solo servicio** con la clave
+como parámetro: ahí la repetición no compra seguridad, sólo cinco lugares donde arreglar el mismo bug.
+
+Lo único que se compone es el **nombre** del procedimiento (`sp_<Entidad>_<Operacion>`), a partir de una
+constante del código, y **la clave que llega por la URL se valida contra una lista blanca antes de
+llegar al servicio**. Ése es el detalle que lo separa del SQL dinámico: no hay ningún camino por el que
+algo que escriba el usuario termine dentro de la sentencia. Verificado:
+`/catalogos-vehiculos/inventado` → 404.
+
+### 48.b Las dependencias del criterio 4, medidas: aparece una que el criterio no nombra
+
+El criterio dice «vehículos o productos». `sys.foreign_keys` dice:
+
+| Catálogo | Lo referencian |
+|---|---|
+| `MarcasVehiculos` | `Vehiculos`, **`ModelosVehiculos`**, `ProductosXVehiculosCompatibles` |
+| `ModelosVehiculos` | `Vehiculos`, `ProductosXVehiculosCompatibles` |
+| `TiposVehiculos` | `Vehiculos` |
+| `TiposCombustible` | `Vehiculos` |
+| `CategoriasVehiculos` | `Vehiculos` |
+
+Dos cosas:
+
+- **`ProductosXVehiculosCompatibles` es el «productos» del criterio.** No hay que adivinar: está medido.
+- **Las marcas dependen de sus propios modelos**, y eso el criterio no lo nombra. Borrar una marca con
+  modelos no es «información histórica», pero la FK lo rechaza igual. Verificado: 400 con `'Tiene 3
+  modelo(s).'` — sin contarlo, un 547 crudo.
+
+Es la **tercera vez** en la serie que el conteo real supera al del criterio: el #41 (siete donde decía
+tres), el #45 (cuatro donde decía dos) y ahora éste. **A esta altura lo doy por patrón**: en cada
+módulo con borrado, medir las FK antes de escribir el `Eliminar`.
+
+### 48.c Tres claves de permiso nuevas **[decisión]**
+
+§2.f: el catálogo de `Permisos` tenía claves de `vehiculos` y de `inventario`, **ninguna de catálogos**.
+
+→ Se agregan **tres**, con la granularidad del resto del proyecto: `catalogos/consultar`,
+`catalogos/registrar`, `catalogos/desactivar`.
+
+Colgar la pantalla de `vehiculos/modificar` habría sido más corto, pero la historia de usuario habla de
+«Administrador o **Encargado de inventario**», y eso diría que un encargado de inventario necesita
+permiso de vehículos para agregar una marca.
+
+Asignación, medida y no supuesta: `consultar` y `registrar` **a los roles que ya tienen
+`vehiculos/registrar`** (`Administrador` y `Recepcionista`); `desactivar` a los que ya tienen
+`vehiculos/desactivar` (sólo `Administrador`), siguiendo el criterio del #45.
+
+Es la **cuarta vez** en esta serie que un tiquete se topa con un permiso que no existe (#44, #45, #47,
+#48). Y con `cotizaciones/*` de T1 va a ser la quinta. La nota que vale repetir: **agregar la clave no
+alcanza, hay que asignarla** — `Permisos` es el catálogo y `PermisosXRoles` es quién puede.
+
+### 48.d El criterio 5, verificado cruzando dos tiquetes
+
+«No ofrecerlo en altas pero seguir mostrándolo donde ya se usa» son **dos lecturas con dos propósitos**,
+y confundirlas es el error fácil:
+
+- `sp_<Catalogo>_Listar` (#48) **no filtra por estado**: la pantalla de administración tiene que ver los
+  inactivos para poder reactivarlos.
+- `sp_Vehiculos_ListarCatalogos` (#44) **sí filtra**, y agrega el ya asignado por `@VehiculoID`.
+
+Verificado de punta a punta: desactivé un tipo de vehículo y `GET /catalogos-vehiculos/tipos` **siguió
+mostrándolo** (con `activo:false`) mientras `GET /vehiculos/catalogos` **ya no lo ofrecía**.
+
+### 48.e Una diferencia conocida del mock **[no verificado]**
+
+En modo mock los catálogos viven en memoria del módulo `catalogosVehiculosLocal`, mientras
+`vehiculosLocal` lee su copia de sólo lectura de `data/vehiculos.ts`. Consecuencia honesta: **un
+catálogo agregado en la pantalla de catálogos no aparece en el alta de vehículos hasta recargar**.
+Contra la API sí aparece.
+
+No lo unifiqué porque implicaría mover los catálogos a `localStorage` y reescribir el mock del #44, y el
+mock es andamio: lo que importa es que **no sea más permisivo** que la API, y no lo es. Está anotado en
+el propio archivo.
+
+### 48.f Un `Msg 113` que vale conocer
+
+Escribir `modulo` seguido de asterisco dentro de un comentario **abre un comentario anidado en T-SQL** y
+rompe el archivo (`Missing end comment mark '*/'`). Pasó documentando las claves de permiso, y el
+archivo se aplicó "sin error" salvo esa línea — el `INSERT` de los permisos no corrió y lo noté porque
+las claves no aparecían.
+
+Vale para todo el proyecto: **al documentar claves de permiso en un comentario SQL, no usar el asterisco
+como comodín.**
+
+### 48.g Este tiquete y el #44 se pisan, y quedó resuelto
+
+§2.a decía que este tiquete desbloquea el #44 (los cinco catálogos vacíos). El #44 fue primero y los
+**sembró** por `sp_Vehiculos_SembrarCatalogos`, con `NOT EXISTS` por nombre. Este tiquete **administra
+lo sembrado** y no vuelve a sembrar nada: los dos conviven, y la semilla sigue siendo idempotente.
+
+Si preferís que la semilla viva acá y no en `vehiculos.sql`, es mover un procedimiento de archivo.
+
+### 48.h Lo que quedó sin verificar **[no verificado]**
+
+La API completa: los cinco catálogos, las dos reglas del criterio 3, la unicidad por marca del criterio
+2 en los dos sentidos, el modelo sin marca, el `marcaId` de más, las etiquetas HTML, el borrado con y
+sin uso, la marca con modelos, la clave inventada, el criterio 5 cruzado con el #44, y los 403 de las
+tres claves.
+
+Del navegador: las cinco pestañas, cambiar de pestaña, el diálogo con y sin desplegable de marca, los
+diálogos de confirmación, y el modo mock.

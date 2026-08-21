@@ -46,6 +46,15 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
      * necesariamente puede sacar un vehículo de circulación.
      */
     { nombre: 'vehiculos/desactivar', descripcion: 'Desactivar o eliminar vehículos', modulo: 'vehiculos' },
+    /*
+     * Las tres claves de catálogos las estrena el #48 (§2.f): el catálogo tenía claves de
+     * vehículos y de inventario, pero ninguna de catálogos. La historia de usuario habla de
+     * «Administrador o Encargado de inventario», así que colgar la pantalla de
+     * `vehiculos/modificar` habría exigido permiso de vehículos para agregar una marca.
+     */
+    { nombre: 'catalogos/consultar', descripcion: 'Ver los catálogos de vehículos', modulo: 'catalogos' },
+    { nombre: 'catalogos/registrar', descripcion: 'Registrar y editar elementos de catálogo', modulo: 'catalogos' },
+    { nombre: 'catalogos/desactivar', descripcion: 'Desactivar o eliminar elementos de catálogo', modulo: 'catalogos' },
 
     // Taller
     { nombre: 'citas/consultar', descripcion: 'Ver la agenda de citas', modulo: 'citas' },
