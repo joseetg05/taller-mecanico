@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
+import { MENSAJE_CAMPOS_OBLIGATORIOS } from '../../common/mensajes';
 import { Permiso } from './permiso.entity';
 import { ActualizarPermisoDto } from './dto/actualizar-permiso.dto';
 import { ConsultarPermisosDto } from './dto/consultar-permisos.dto';
@@ -164,7 +165,7 @@ export class PermisosService {
             }
 
             if (numero === 50001) {
-                throw new BadRequestException('Debe completar los campos obligatorios.');
+                throw new BadRequestException(MENSAJE_CAMPOS_OBLIGATORIOS);
             }
 
             throw error;

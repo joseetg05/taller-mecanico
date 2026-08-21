@@ -9,8 +9,13 @@
  * modo mock y el modo API muestran lo mismo (trampa 4 del contexto).
  */
 
-/** Criterio 2 de la #32: resumen del diálogo cuando falta algún obligatorio. */
-export const MENSAJE_CAMPOS_OBLIGATORIOS = 'Debe completar los campos obligatorios.';
+/**
+ * Criterio 2 de la #32: resumen del diálogo cuando falta algún obligatorio.
+ *
+ * Desde la #40 el texto vive en `data/errores.ts`: lo piden también roles, permisos y
+ * clientes. Se sigue exportando desde acá para que el módulo se lea completo.
+ */
+export { MENSAJE_CAMPOS_OBLIGATORIOS } from './errores';
 
 /** Criterio 3 de la #32: un solo mensaje para el nombre y para el correo repetidos. */
 export const MENSAJE_USUARIO_O_CORREO_REPETIDO = 'El usuario o correo ya está registrado.';

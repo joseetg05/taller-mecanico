@@ -1,4 +1,4 @@
-import { ConsultaPermisos, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { Cliente, ClienteNuevo, ConsultaPermisos, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -71,6 +71,37 @@ export interface PermisosService {
     obtener(id: number): Promise<Permiso | null>;
     crear(datos: PermisoNuevo): Promise<Permiso>;
     actualizar(id: number, cambios: Partial<PermisoNuevo>): Promise<Permiso>;
+    eliminar(id: number): Promise<void>;
+}
+
+/**
+ * Clientes (#40 a #43). Mismo reparto que roles: los datos van por `actualizar` y el
+ * estado por su propio método, porque la API los separó en dos endpoints y el PATCH
+ * general responde 400 si le llega `activo`.
+ */
+export interface ClientesService {
+    /**
+     * La lista completa, **sin filtrar por estado**: un cliente inactivo sigue visible con
+     * su tag, porque desactivar no es borrar y su historial se conserva (criterio 3 de la
+     * #41). Los selectores de cliente de las pantallas futuras —citas, recepciones, ventas
+     * y facturas— son los que deben ofrecer sólo activos; ver `docs/CONTEXTO-DESARROLLO.md`.
+     */
+    listar(): Promise<Cliente[]>;
+    obtener(id: number): Promise<Cliente | null>;
+    crear(datos: ClienteNuevo): Promise<Cliente>;
+    /**
+     * Los datos del cliente (#41, criterio 1). **No** el estado: `activo` queda fuera del
+     * tipo porque la API lo pasó a `PATCH /clientes/:id/estado` y el PATCH general responde
+     * 400 si le llega. Es `Partial`: lo que no viaja no se toca.
+     */
+    actualizar(id: number, cambios: Partial<Omit<ClienteNuevo, 'activo'>>): Promise<Cliente>;
+    /** Activar o desactivar (#41, criterio 2). La pantalla confirma antes de llamar. */
+    cambiarEstado(id: number, activo: boolean): Promise<Cliente>;
+    /**
+     * Borrado físico (#41, criterio 4). Lanza `ErrorDeNegocio` con el literal del criterio
+     * cuando el cliente tiene información asociada en cualquiera de las siete tablas que
+     * lo referencian.
+     */
     eliminar(id: number): Promise<void>;
 }
 

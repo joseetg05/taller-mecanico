@@ -1,4 +1,5 @@
 import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { MENSAJE_CAMPOS_OBLIGATORIOS } from '../../../common/mensajes';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
 
 /**
@@ -8,7 +9,8 @@ import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorato
  * arriba y el pipe corta en el primer error, así que `IsNotEmpty` va último para que
  * un campo vacío no responda con el error de longitud.
  */
-const OBLIGATORIO = 'Debe completar los campos obligatorios.';
+// El literal compartido (#40): no se vuelve a redactar en cada módulo.
+const OBLIGATORIO = MENSAJE_CAMPOS_OBLIGATORIOS;
 
 export class CrearPermisoDto {
     @MaxLength(100)

@@ -44,6 +44,7 @@ docs/    requerimientos, enunciado, plantilla de tiquetes
 
 - **Frontend**: shell de layout, login, guardas por ruta, menú filtrado por permisos, y los
   módulos de **Usuarios** y **Roles** completos (lista + diálogo de alta/edición/borrado).
+  Desde la #40 se suma **Clientes**, que estrena la Fase 2.
 - **API**: scaffold NestJS con config tipada, `ValidationPipe` global, CORS, filtro de errores
   unificado, `GET /api/health`, CRUD de usuarios y roles, `GET /api/empleados` y
   `POST /api/auth/login` con bcrypt, que acepta **nombre de usuario o correo** (#26) y
@@ -257,6 +258,26 @@ está declarado en su PR en vez de marcado como hecho.
   git genera solos, y se puede saltear a propósito con `PERMITIR_COMMIT_EN_MAIN=1` o con
   `--no-verify`.
 - **En git no se sube nada relacionado con la herramienta de IA** (ni en commits ni en PRs).
+- **Los selectores de entidades desactivables ofrecen sólo activos, más el ya asignado.**
+  Regla escrita en la #41 (criterio 3) porque la mitad que le tocaba cumplir no era la suya:
+  cuando un cliente queda desactivado, **las pantallas de citas, recepciones, ventas y facturas
+  no deben ofrecerlo** para operaciones nuevas — pero su historial se conserva y sigue visible.
+
+  Lo que eso significa en concreto, y vale para cliente, vehículo, empleado y todo lo que tenga
+  `Estado`:
+
+  - La **grilla del módulo dueño** (`/clientes`) **no filtra por estado**: los inactivos siguen
+    listados con su tag. Desactivar no es borrar, y `#43` (historial del cliente) depende de que
+    se los pueda seguir abriendo. `GET /api/clientes` devuelve `activo` y tampoco filtra.
+  - Los **selectores de otras pantallas** sí filtran: `opciones = activos ∪ { el ya asignado }`.
+    El `∪` no es decorativo — al **editar** una cita vieja cuyo cliente se desactivó después, si
+    el selector no incluye el asignado el formulario se abre en blanco y guardar lo cambia por
+    otro. Es el patrón de `rolesDisponibles` y `empleadosDisponibles` de la #32.
+  - El filtrado va **en la consulta que llena el selector**, no en el `INSERT`: un cliente
+    inactivo que ya estaba asignado tiene que poder guardarse otra vez.
+
+  Si esto no queda acá, la primera pantalla de citas lo resuelve de otra manera y a la tercera hay
+  tres criterios distintos para lo mismo.
 
 ---
 
@@ -312,7 +333,9 @@ npm run db:up          # SQL Server en Docker
 docker cp sql/01_TallerMecanico_Schema.sql taller-sqlserver:/tmp/schema.sql
 docker exec taller-sqlserver /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P 'Taller_2026!' -C -i /tmp/schema.sql
-# y los procedimientos de cada tiquete (permisos.sql, roles.sql, usuarios.sql):
+# y los procedimientos de cada tiquete (permisos.sql, roles.sql, usuarios.sql,
+# clientes.sql). El bucle recorre el directorio, así que un archivo nuevo entra solo:
+# lo único que hay que recordar es volver a correrlo al cambiar de branch.
 for archivo in sql/procedimientos/*.sql; do
   docker cp "$archivo" taller-sqlserver:/tmp/sp.sql
   docker exec taller-sqlserver /opt/mssql-tools18/bin/sqlcmd \

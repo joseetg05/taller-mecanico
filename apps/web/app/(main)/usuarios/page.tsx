@@ -21,7 +21,7 @@ import { ErrorDeNegocio, ErrorHttp, empleadosService, rolesService, usuariosServ
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
 import { CONFIRMAR_RESTABLECIMIENTO, LARGO_MINIMO_CONTRASENIA, MENSAJE_LARGO_MINIMO_CONTRASENIA, mensajeContraseniaTemporal } from '../../../data/contrasenia';
-import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
+import { MENSAJE_CORREO_INVALIDO, MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     CONFIRMAR_CAMBIO_DE_ESTADO,
     MENSAJE_ACTUALIZACION_FALLIDA,
@@ -283,7 +283,7 @@ const UsuariosPage = () => {
             nuevos.correo = 'El correo es obligatorio.';
             vacios.push('correo');
         } else if (!FORMATO_CORREO.test(formulario.correo.trim())) {
-            nuevos.correo = 'El correo no tiene un formato válido.';
+            nuevos.correo = MENSAJE_CORREO_INVALIDO;
         }
 
         // En edición se permite dejarla vacía para conservar la actual.

@@ -1,4 +1,4 @@
-import { Empleado, Permiso, Rol, Usuario } from '@/types';
+import { Cliente, Empleado, Permiso, Rol, Usuario } from '@/types';
 import { CATALOGO_PERMISOS } from '../../data/catalogo-permisos';
 import { ROLES_DE_SEMILLA } from '../../data/roles-semilla';
 import { ordenarClaves } from '../../data/permisos';
@@ -12,6 +12,7 @@ export const CLAVE_USUARIOS = 'taller.usuarios';
 export const CLAVE_ROLES = 'taller.roles';
 export const CLAVE_EMPLEADOS = 'taller.empleados';
 export const CLAVE_PERMISOS = 'taller.permisos';
+export const CLAVE_CLIENTES = 'taller.clientes';
 
 /**
  * Lo que se guarda de un usuario. `nombre` queda afuera a propósito: igual que en la
@@ -89,6 +90,50 @@ const USUARIOS_SEMILLA: UsuarioAlmacenado[] = [
     }
 ];
 
+/**
+ * Semilla de clientes del mock (#40).
+ *
+ * Sin esto la pantalla se desarrolla contra una lista vacía y los criterios 3 y 4 no se
+ * pueden ver sin base (trampa 4 del contexto). Los datos están elegidos para probar el
+ * buscador de la #42: un nombre con acento —`'jose'` tiene que encontrar `'José'`— y una
+ * razón social, más un inactivo para ver que desactivar no es borrar (#41).
+ */
+const CLIENTES_SEMILLA: Cliente[] = [
+    {
+        id: 1,
+        tipoCliente: 'Fisico',
+        identificacion: '111222333',
+        nombre: 'José Pérez',
+        telefono: '88881111',
+        correo: 'jose.perez@correo.com',
+        direccion: 'San José, Costa Rica',
+        activo: true,
+        fechaRegistro: null
+    },
+    {
+        id: 2,
+        tipoCliente: 'Juridico',
+        identificacion: '3101999888',
+        nombre: 'Taller Hermanos S.A.',
+        telefono: '22223333',
+        correo: 'info@hermanos.cr',
+        direccion: 'Heredia, Costa Rica',
+        activo: true,
+        fechaRegistro: null
+    },
+    {
+        id: 3,
+        tipoCliente: 'Fisico',
+        identificacion: '204450678',
+        nombre: 'María Rodríguez',
+        telefono: null,
+        correo: null,
+        direccion: null,
+        activo: false,
+        fechaRegistro: null
+    }
+];
+
 /** `localStorage` no existe durante el render del servidor. */
 const hayNavegador = () => typeof window !== 'undefined';
 
@@ -161,6 +206,9 @@ export const escribirUsuarios = (usuarios: UsuarioAlmacenado[]) => escribir(CLAV
 export const leerEmpleados = () => leer<Empleado>(CLAVE_EMPLEADOS, EMPLEADOS_SEMILLA);
 
 export const leerPermisos = () => leer<Permiso>(CLAVE_PERMISOS, PERMISOS_SEMILLA);
+
+export const leerClientes = () => leer<Cliente>(CLAVE_CLIENTES, CLIENTES_SEMILLA);
+export const escribirClientes = (clientes: Cliente[]) => escribir(CLAVE_CLIENTES, clientes);
 export const escribirPermisos = (permisos: Permiso[]) => escribir(CLAVE_PERMISOS, permisos);
 
 /**
@@ -233,4 +281,5 @@ export function reiniciarDatos(): void {
     escribir(CLAVE_ROLES, ROLES_SEMILLA);
     escribir(CLAVE_EMPLEADOS, EMPLEADOS_SEMILLA);
     escribir(CLAVE_USUARIOS, USUARIOS_SEMILLA);
+    escribir(CLAVE_CLIENTES, CLIENTES_SEMILLA);
 }

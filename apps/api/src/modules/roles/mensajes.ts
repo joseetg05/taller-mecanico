@@ -16,8 +16,11 @@ export const MENSAJE_NOMBRE_REQUERIDO = 'Debe ingresar el nombre del rol.';
 /** Criterio 3 de la #35. Lo lanza `sp_Roles_Insertar` con el código 50102. */
 export const MENSAJE_NOMBRE_REPETIDO = 'Ya existe un rol con ese nombre.';
 
-/** El 50101 de los procedimientos: el genérico, para cuando falta más que el nombre. */
-export const MENSAJE_CAMPOS_OBLIGATORIOS = 'Debe completar los campos obligatorios.';
+/**
+ * El 50101 de los procedimientos: el genérico, para cuando falta más que el nombre.
+ * El literal vive en `common/mensajes.ts` desde la #40 — lo comparten cuatro módulos.
+ */
+export { MENSAJE_CAMPOS_OBLIGATORIOS } from '../../common/mensajes';
 
 /** El 50103: es el que produce el 404 del que dependen todas las operaciones del módulo. */
 export const MENSAJE_ROL_INEXISTENTE = 'El rol no existe.';

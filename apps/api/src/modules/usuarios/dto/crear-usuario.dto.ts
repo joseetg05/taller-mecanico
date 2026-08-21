@@ -1,5 +1,6 @@
 import { ArrayNotEmpty, IsArray, IsBoolean, IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { LARGO_MINIMO_CONTRASENIA, MENSAJE_LARGO_MINIMO_CONTRASENIA } from '../../../common/contrasenia';
+import { MENSAJE_CORREO_INVALIDO } from '../../../common/mensajes';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
 
 export class CrearUsuarioDto {
@@ -9,7 +10,7 @@ export class CrearUsuarioDto {
     @SinEtiquetas()
     usuario: string;
 
-    @IsEmail({}, { message: 'El correo no tiene un formato válido.' })
+    @IsEmail({}, { message: MENSAJE_CORREO_INVALIDO })
     @MaxLength(100)
     correo: string;
 
