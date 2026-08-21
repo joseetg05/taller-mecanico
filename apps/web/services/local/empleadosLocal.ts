@@ -1,7 +1,7 @@
-import { Empleado, EmpleadoNuevo } from '@/types';
+import { CambiosDeEmpleado, Empleado, EmpleadoNuevo } from '@/types';
 import { EmpleadosService, ErrorDeNegocio } from '../contratos';
 import { demora, leerEmpleados } from './almacen';
-import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_IDENTIFICACION_REPETIDA } from '../../data/empleados';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_EMPLEADO_INEXISTENTE, MENSAJE_IDENTIFICACION_REPETIDA } from '../../data/empleados';
 
 /**
  * Empleados en memoria (#73).
@@ -72,6 +72,86 @@ export const empleadosLocal: EmpleadosService = {
         empleados = [...lista(), nuevo];
 
         return demora(nuevo);
+    },
+
+    /**
+     * Edición (#74, criterios 1 y 5). **Parcial**, con las mismas reglas del procedimiento:
+     *
+     *   - lo que no viaja no se toca;
+     *   - `null` o cadena vacía en un opcional **lo borran**;
+     *   - los obligatorios no se pueden vaciar;
+     *   - la identificación repetida se rechaza **excluyendo al propio empleado**.
+     */
+    async actualizar(id: number, cambios: CambiosDeEmpleado) {
+        const actual = lista().find((empleado) => empleado.id === id);
+
+        if (!actual) {
+            throw new ErrorDeNegocio(MENSAJE_EMPLEADO_INEXISTENTE);
+        }
+
+        const obligatorio = (nuevo: string | undefined, previo: string): string => {
+            if (nuevo === undefined) {
+                return previo;
+            }
+
+            if (!nuevo.trim()) {
+                throw new ErrorDeNegocio(MENSAJE_CAMPOS_OBLIGATORIOS);
+            }
+
+            return nuevo.trim();
+        };
+
+        /** `undefined` conserva; `null` o `''` borran. Es lo que hacen los interruptores del SP. */
+        const opcional = (nuevo: string | null | undefined, previo: string | null | undefined): string | null => {
+            if (nuevo === undefined) {
+                return previo ?? null;
+            }
+
+            return nuevo === null || nuevo.trim() === '' ? null : nuevo.trim();
+        };
+
+        const identificacion = obligatorio(cambios.identificacion, actual.identificacion);
+
+        /* §2.d: **excluyendo al propio empleado**, o guardar sin cambiarla fallaría. */
+        if (lista().some((empleado) => empleado.id !== id && empleado.identificacion.trim().toLowerCase() === identificacion.toLowerCase())) {
+            throw new ErrorDeNegocio(MENSAJE_IDENTIFICACION_REPETIDA);
+        }
+
+        const actualizado: Empleado = {
+            ...actual,
+            identificacion,
+            nombre: obligatorio(cambios.nombre, actual.nombre),
+            puesto: obligatorio(cambios.puesto, actual.puesto ?? ''),
+            telefono: opcional(cambios.telefono, actual.telefono),
+            correo: opcional(cambios.correo, actual.correo),
+            direccion: opcional(cambios.direccion, actual.direccion),
+            fechaContratacion: opcional(cambios.fechaContratacion, actual.fechaContratacion),
+            especialidad: opcional(cambios.especialidad, actual.especialidad)
+        };
+
+        empleados = lista().map((empleado) => (empleado.id === id ? actualizado : empleado));
+
+        return demora(actualizado);
+    },
+
+    /**
+     * Estado laboral (#74, criterios 2 y 4).
+     *
+     * **Más pobre que la API y anotado**: el mock de empleados no ve los usuarios del mock de usuarios
+     * —son dos almacenes—, así que **`tieneUsuarioActivo` siempre es `false`** y el aviso del criterio 4
+     * no aparece sin API. No es más permisivo: la señal sólo abre una pregunta.
+     */
+    async cambiarEstadoLaboral(id: number, activo: boolean) {
+        const actual = lista().find((empleado) => empleado.id === id);
+
+        if (!actual) {
+            throw new ErrorDeNegocio(MENSAJE_EMPLEADO_INEXISTENTE);
+        }
+
+        const actualizado: Empleado = { ...actual, activo };
+        empleados = lista().map((empleado) => (empleado.id === id ? actualizado : empleado));
+
+        return demora({ empleado: actualizado, tieneUsuarioActivo: false, usuarioId: null, nombreUsuario: null });
     },
 
     /** Las sugerencias salen de lo que ya hay, igual que `sp_Empleados_ListarPuestos`. */

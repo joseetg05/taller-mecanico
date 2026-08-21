@@ -372,3 +372,205 @@ BEGIN
     EXEC dbo.sp_Empleados_Listar @EmpleadoID = @EmpleadoID;
 END;
 GO
+
+/* ============================================================
+   Edición y estado laboral — #74
+   ============================================================
+
+   ------------------------------------------------------------
+   EL CRITERIO 2 PIDE TRES ESTADOS Y LA COLUMNA ES UN `bit`
+   ------------------------------------------------------------
+
+   Medido: **`Empleados.EstadoLaboral bit NOT NULL`**. El criterio 2
+   pide **Activo, Inactivo y Suspendido**, y con un `bit` hay dos.
+
+   Lo que se hizo, que es la salida (b) del documento: **dos
+   estados, y decirlo.** El sistema no promete distinguir
+   «Suspendido».
+
+   Lo que **no** se hizo, y es la parte importante: **no se mapea
+   «Suspendido» a `0` para mostrarlo como si existiera.** El #67
+   rechaza igual a un inactivo y a un suspendido, así que
+   funcionalmente no cambia nada — pero la pantalla estaría
+   mintiendo sobre el dato, y el día que alguien haga un reporte por
+   estado laboral no habría forma de separarlos.
+
+   Tampoco se guarda el tercer estado en otra columna: ensuciar
+   `Puesto` u `Observaciones` con un estado es peor que no tenerlo.
+
+   **Petición de esquema, y este es el tiquete que la necesita:**
+   `EstadoLaboral` a `TINYINT` con un catálogo chico
+   (`1 Activo · 2 Inactivo · 3 Suspendido`) o una FK a una tabla de
+   estados laborales. El código está escrito para que ese día sólo
+   haya que ensanchar un parámetro.
+
+   ------------------------------------------------------------
+   EL CRITERIO 3 YA SE CUMPLE, Y HAY QUE VERIFICARLO
+   ------------------------------------------------------------
+
+   Esta vez las dos pantallas existen:
+
+     - `sp_Citas_ListarCatalogos` (#49) **ya filtra
+       `EstadoLaboral = 1`** —medido— y conserva al ya asignado con
+       `OR em.EmpleadoID = @Empleado`. Es la regla
+       `activos ∪ { el ya asignado }` de
+       `docs/CONTEXTO-DESARROLLO.md` §4;
+     - el #67 ya rechaza asignar un empleado inactivo a una orden.
+
+   Así que **este tiquete no toca ninguno de los dos**: lo que hace
+   es verificarlos de punta a punta, que es lo que el #41 no pudo
+   hacer con su criterio 3.
+
+   ------------------------------------------------------------
+   EL CRITERIO 4 CRUZA DOS MÓDULOS, Y NO SE DUPLICA
+   ------------------------------------------------------------
+
+   *«¿Desea desactivar también su acceso al sistema?»* es un **aviso
+   con acción opcional**, no una validación —el mismo patrón del
+   kilometraje del #53, la cotización vencida del #62 y el mecánico
+   con horas del #67—.
+
+   Así que este procedimiento **sólo devuelve la señal**: si el
+   empleado tiene un usuario activo. Desactivar el acceso es una
+   **segunda llamada** al endpoint que el #33 ya tiene
+   (`PATCH /usuarios/:id/estado`), y no se reimplementa acá: esa
+   lógica incluye la regla de que **nadie puede desactivarse a sí
+   mismo**, y copiarla la dejaría desincronizada.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Empleados_Actualizar  (#74, criterios 1, 5 y 6)
+
+   El `PATCH` parcial del proyecto: **lo que no viaja no se toca.**
+
+   Cada parámetro en `NULL` conserva el valor, con el molde de
+   `sp_Clientes_Actualizar` (#41). Y para los opcionales que **sí**
+   se tienen que poder borrar hace falta un interruptor aparte:
+   `NULL` ya significa «no lo mandes», así que no puede significar
+   también «borralo».
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Empleados_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Empleados_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_Empleados_Actualizar
+    @EmpleadoID        INT,
+    @Identificacion    VARCHAR(20)  = NULL,
+    @Nombre            VARCHAR(150) = NULL,
+    @Puesto            VARCHAR(50)  = NULL,
+    @Telefono          VARCHAR(20)  = NULL,
+    @Correo            VARCHAR(100) = NULL,
+    @Direccion         VARCHAR(200) = NULL,
+    @FechaContratacion DATE         = NULL,
+    @Especialidad      VARCHAR(100) = NULL,
+    /**
+     * Los interruptores de limpieza. Sin ellos no habría forma de **borrar** un opcional: `NULL` ya
+     * significa «no vino». Es el patrón que el #45 usó para el año y el kilometraje del vehículo.
+     */
+    @LimpiarTelefono          BIT = 0,
+    @LimpiarCorreo            BIT = 0,
+    @LimpiarDireccion         BIT = 0,
+    @LimpiarFechaContratacion BIT = 0,
+    @LimpiarEspecialidad      BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Empleados WHERE EmpleadoID = @EmpleadoID)
+    BEGIN
+        THROW 51105, 'El empleado no existe.', 1;
+    END
+
+    SET @Identificacion = NULLIF(LTRIM(RTRIM(ISNULL(@Identificacion, ''))), '');
+    SET @Nombre         = NULLIF(LTRIM(RTRIM(ISNULL(@Nombre, ''))), '');
+    SET @Puesto         = NULLIF(LTRIM(RTRIM(ISNULL(@Puesto, ''))), '');
+
+    /*
+     * §2.d: **excluyendo al propio empleado.** Sin el `@EmpleadoID`, guardar sin cambiar la
+     * identificación fallaría diciendo que ya existe — el detalle que el #41 resolvió en clientes.
+     */
+    IF @Identificacion IS NOT NULL
+    BEGIN
+        EXEC dbo.sp_Empleados_ValidarIdentificacion @Identificacion = @Identificacion, @EmpleadoID = @EmpleadoID;
+    END
+
+    /*
+     * Los obligatorios **no se pueden vaciar**. Mandar `''` en `nombre` no es «borrar el nombre», es un
+     * error: el DTO lo convierte en ausente y acá el `NULL` conserva. Lo que sí se impide es que el
+     * llamador los ponga en blanco por otra vía.
+     */
+    UPDATE dbo.Empleados
+    SET Identificacion    = ISNULL(@Identificacion, Identificacion),
+        Nombre            = ISNULL(@Nombre, Nombre),
+        Puesto            = ISNULL(@Puesto, Puesto),
+        Telefono          = CASE WHEN @LimpiarTelefono = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Telefono, ''))), ''), Telefono) END,
+        Correo            = CASE WHEN @LimpiarCorreo = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), ''), Correo) END,
+        Direccion         = CASE WHEN @LimpiarDireccion = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Direccion, ''))), ''), Direccion) END,
+        FechaContratacion = CASE WHEN @LimpiarFechaContratacion = 1 THEN NULL ELSE ISNULL(@FechaContratacion, FechaContratacion) END,
+        Especialidad      = CASE WHEN @LimpiarEspecialidad = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Especialidad, ''))), ''), Especialidad) END
+    WHERE EmpleadoID = @EmpleadoID;
+
+    EXEC dbo.sp_Empleados_Listar @EmpleadoID = @EmpleadoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Empleados_CambiarEstadoLaboral  (#74, criterios 2, 4 y 6)
+
+   **Endpoint aparte del `PATCH` general**, como en usuarios, roles,
+   clientes y vehículos: el estado tiene **un solo camino**. El DTO
+   general **no declara** `estadoLaboral`, así que mandarlo por ahí
+   responde 400 en vez de colarse.
+
+   Devuelve además **la señal del criterio 4**: si el empleado tiene
+   un usuario activo. La pantalla pregunta y, si el usuario acepta,
+   llama al endpoint del #33. Acá no se toca `Usuarios`.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Empleados_CambiarEstadoLaboral', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Empleados_CambiarEstadoLaboral;
+GO
+
+CREATE PROCEDURE dbo.sp_Empleados_CambiarEstadoLaboral
+    @EmpleadoID    INT,
+    /**
+     * `BIT` porque la columna es `bit` (§2.a). El día que sea `TINYINT` con su catálogo, este parámetro
+     * se ensancha y **nada más cambia**: el resto del procedimiento no interpreta el valor.
+     */
+    @EstadoLaboral BIT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Empleados WHERE EmpleadoID = @EmpleadoID)
+    BEGIN
+        THROW 51105, 'El empleado no existe.', 1;
+    END
+
+    IF @EstadoLaboral IS NULL
+    BEGIN
+        THROW 51101, 'Debe completar los campos obligatorios.', 1;
+    END
+
+    UPDATE dbo.Empleados
+    SET EstadoLaboral = @EstadoLaboral
+    WHERE EmpleadoID = @EmpleadoID;
+
+    /*
+     * La señal del criterio 4, **en la misma respuesta**: se calcula después del `UPDATE` porque el
+     * aviso sólo tiene sentido cuando el empleado quedó inactivo, y el llamador ya sabe a qué estado lo
+     * dejó. Es un `SELECT` aparte de la lectura general porque `sp_Empleados_Listar` es la forma
+     * canónica del empleado y no conviene ensancharla con un dato de una sola operación.
+     */
+    SELECT
+        e.EmpleadoID,
+        e.EstadoLaboral,
+        /* `TOP 1`: `Usuarios.EmpleadoID` no es único, así que un `JOIN` podría devolver dos filas. */
+        UsuarioID          = (SELECT TOP 1 u.UsuarioID FROM dbo.Usuarios u WHERE u.EmpleadoID = e.EmpleadoID AND u.Estado = 1 ORDER BY u.UsuarioID),
+        NombreUsuario      = (SELECT TOP 1 u.NombreUsuario FROM dbo.Usuarios u WHERE u.EmpleadoID = e.EmpleadoID AND u.Estado = 1 ORDER BY u.UsuarioID),
+        TieneUsuarioActivo = CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.Usuarios u WHERE u.EmpleadoID = e.EmpleadoID AND u.Estado = 1) THEN 1 ELSE 0 END AS BIT)
+    FROM dbo.Empleados e
+    WHERE e.EmpleadoID = @EmpleadoID;
+END;
+GO
