@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ActualizarVehiculoDto } from './dto/actualizar-vehiculo.dto';
 import { CrearVehiculoDto } from './dto/crear-vehiculo.dto';
-import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CATALOGO_INVALIDO, MENSAJE_CLIENTE_INVALIDO, MENSAJE_PLACA_O_VIN_REPETIDO, MENSAJE_VEHICULO_INEXISTENTE } from './mensajes';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CATALOGO_INVALIDO, MENSAJE_CLIENTE_INVALIDO, MENSAJE_PLACA_O_VIN_REPETIDO, MENSAJE_VEHICULO_CON_INFORMACION, MENSAJE_VEHICULO_INEXISTENTE } from './mensajes';
 
 /**
  * Forma que consume el front. Trae el **id y el texto** de cada catálogo: el id para el
@@ -220,6 +221,86 @@ export class VehiculosService {
     }
 
     /**
+     * Edición por `sp_Vehiculos_Actualizar` (criterios 1 y 6 del #45).
+     *
+     * Un PATCH parcial **no pisa** los campos que no viajan: el procedimiento deja como está
+     * toda columna cuyo parámetro llegue en NULL.
+     *
+     * Los cuatro opcionales de texto distinguen «no vino» (`undefined` → NULL → se conserva)
+     * de «vino vacío» (`''` → se limpia), que es la única forma de quitarle el VIN a un
+     * vehículo que ya lo tenía.
+     *
+     * Los **numéricos** no tienen cadena vacía, así que `null` explícito activa el
+     * interruptor `@LimpiarAnio` / `@LimpiarKilometraje` del procedimiento. Ojo con el
+     * `hasOwnProperty`: `datos.anio === null` sólo distingue «mandó null» de «no mandó nada»
+     * si se pregunta por la **presencia** de la clave, y `undefined` en JSON llega como clave
+     * ausente.
+     *
+     * `activo` no está en el DTO: el estado va por `cambiarEstado`.
+     */
+    async actualizar(id: number, cambios: ActualizarVehiculoDto): Promise<VehiculoRespuesta> {
+        /** `undefined` → NULL (conservar); `''` → cadena vacía (limpiar). */
+        const texto = (valor: string | undefined): string | null => (valor === undefined ? null : valor.trim());
+
+        const limpiaAnio = Object.prototype.hasOwnProperty.call(cambios, 'anio') && cambios.anio === null;
+        const limpiaKilometraje = Object.prototype.hasOwnProperty.call(cambios, 'kilometrajeActual') && cambios.kilometrajeActual === null;
+
+        const filas: FilaVehiculo[] = await this.ejecutar(
+            'EXEC sp_Vehiculos_Actualizar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11, @12, @13, @14, @15',
+            [
+                id,
+                cambios.clienteId ?? null,
+                cambios.placa?.trim() ?? null,
+                cambios.marcaId ?? null,
+                cambios.modeloId ?? null,
+                cambios.tipoVehiculoId ?? null,
+                cambios.tipoCombustibleId ?? null,
+                cambios.categoriaVehiculoId ?? null,
+                texto(cambios.vin),
+                cambios.anio ?? null,
+                texto(cambios.color),
+                texto(cambios.cilindraje),
+                cambios.kilometrajeActual ?? null,
+                texto(cambios.observaciones),
+                limpiaAnio,
+                limpiaKilometraje
+            ]
+        );
+
+        return this.deFila(filas[0]);
+    }
+
+    /**
+     * Activar o desactivar, por `sp_Vehiculos_CambiarEstado` (criterios 2 y 6 del #45).
+     *
+     * Su propio procedimiento y su propio endpoint, para que activar o desactivar no pueda
+     * cambiarle de paso la placa al vehículo. Acá **no hay** regla de «no sobre uno mismo»:
+     * un vehículo no tiene sesión.
+     *
+     * Desactivar no borra: el vehículo sigue en la grilla con su tag y su historial (#47) se
+     * conserva completo. Lo único que cambia es que las pantallas de citas, recepciones y
+     * órdenes no deben ofrecerlo para operaciones nuevas — criterio 3, y la regla está
+     * escrita en `docs/CONTEXTO-DESARROLLO.md` §4.
+     */
+    async cambiarEstado(id: number, activo: boolean): Promise<VehiculoRespuesta> {
+        const filas: FilaVehiculo[] = await this.ejecutar('EXEC sp_Vehiculos_CambiarEstado @0, @1', [id, activo]);
+
+        return this.deFila(filas[0]);
+    }
+
+    /**
+     * Borrado físico, por `sp_Vehiculos_Eliminar` (criterio 4 del #45).
+     *
+     * El procedimiento cuenta en las **cuatro** tablas que referencian a `Vehiculos` —citas,
+     * recepciones, órdenes y cotizaciones— y rechaza el borrado con el literal del criterio
+     * más el detalle de qué hay asociado. La alternativa —desactivarlo— la ofrece la pantalla
+     * en el mismo diálogo donde da la noticia.
+     */
+    async eliminar(id: number): Promise<void> {
+        await this.ejecutar('EXEC sp_Vehiculos_Eliminar @0', [id]);
+    }
+
+    /**
      * Traduce los `THROW` de los procedimientos al error HTTP que corresponde. Las
      * validaciones también están en el DTO, pero el SP es la última palabra: si dos altas
      * simultáneas pasan el chequeo de placa, acá se convierte en un 409 y no en un 500.
@@ -254,6 +335,15 @@ export class VehiculosService {
              */
             if (numero === 50405) {
                 throw new BadRequestException(message ?? MENSAJE_CATALOGO_INVALIDO);
+            }
+
+            /*
+             * Criterio 4 del #45: el mensaje del SP ya trae **qué** hay asociado —lo cuenta
+             * para decidir el rechazo—, así que se pasa tal cual. Reescribirlo acá obligaría
+             * a repetir las cuatro consultas que el procedimiento ya hizo.
+             */
+            if (numero === 50406) {
+                throw new BadRequestException(message ?? MENSAJE_VEHICULO_CON_INFORMACION);
             }
 
             throw error;

@@ -263,6 +263,18 @@ está declarado en su PR en vez de marcado como hecho.
   cuando un cliente queda desactivado, **las pantallas de citas, recepciones, ventas y facturas
   no deben ofrecerlo** para operaciones nuevas — pero su historial se conserva y sigue visible.
 
+  **Al día de hoy la regla aplica a dos entidades, y por el mismo criterio 3 de su tiquete:**
+
+  | Entidad | Tiquete | Quién tiene que respetarla |
+  |---|---|---|
+  | Cliente | #41 | citas (#49), recepciones (#53), ventas, facturas |
+  | Vehículo | #45 | citas (#49), recepciones (#53), órdenes (#65) |
+
+  Los dos módulos ya hacen su mitad —el listado devuelve el estado y no filtra— y el #44 la aplicó
+  por primera vez del otro lado: `sp_Vehiculos_ValidarReferencias` **rechaza** registrar un vehículo
+  a un cliente inactivo. Ése es el patrón a copiar: la validación en el procedimiento, no sólo el
+  filtro en el desplegable.
+
   Lo que eso significa en concreto, y vale para cliente, vehículo, empleado y todo lo que tenga
   `Estado`:
 

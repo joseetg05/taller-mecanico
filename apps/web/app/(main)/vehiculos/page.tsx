@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
+import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
@@ -18,16 +19,21 @@ import { classNames } from 'primereact/utils';
 import { CatalogosDeVehiculos, Cliente, Vehiculo, VehiculoNuevo } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
+    CONFIRMAR_CAMBIO_DE_ESTADO,
+    DETALLE_CAMBIO_DE_ESTADO,
+    MENSAJE_ACTUALIZACION_FALLIDA,
     MENSAJE_ALTA_EXITOSA,
     MENSAJE_ALTA_FALLIDA,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_CARGA_FALLIDA,
+    MENSAJE_BORRADO_FALLIDO,
     MENSAJE_CATALOGOS_FALLIDOS,
+    MENSAJE_ESTADO_FALLIDO,
     MENSAJE_NO_SE_PUDO_LEER,
     MENSAJE_SIN_COINCIDENCIAS,
     MENSAJE_SIN_VEHICULOS
 } from '../../../data/vehiculos';
-import { ErrorDeNegocio, ErrorHttp, clientesService, vehiculosService } from '../../../services';
+import { CambiosDeVehiculo, ErrorDeNegocio, ErrorHttp, clientesService, vehiculosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
 type Errores = Partial<Record<'clienteId' | 'placa' | 'marcaId' | 'modeloId' | 'tipoVehiculoId' | 'tipoCombustibleId' | 'categoriaVehiculoId', string>>;
@@ -53,6 +59,8 @@ const VehiculosPage = () => {
     const [clientes, setClientes] = useState<Cliente[]>([]);
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
+    /** El vehículo en edición, o `null` cuando el diálogo es un alta. */
+    const [editando, setEditando] = useState<Vehiculo | null>(null);
     const [clienteId, setClienteId] = useState<number | null>(null);
     const [placa, setPlaca] = useState('');
     const [vin, setVin] = useState('');
@@ -73,6 +81,12 @@ const VehiculosPage = () => {
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('vehiculos');
     const soloLectura = !permisos.tiene('vehiculos/registrar');
+    /**
+     * Tres capacidades, tres permisos. `vehiculos/desactivar` **no existía en el catálogo**: la
+     * agregó el #44 (§2.d), y está asignada a los roles que ya tenían `clientes/desactivar`.
+     */
+    const puedeModificar = permisos.tiene('vehiculos/modificar');
+    const puedeDesactivar = permisos.tiene('vehiculos/desactivar');
 
     const mostrarError = (error: unknown, respaldo = MENSAJE_ERROR_INESPERADO) => {
         toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error, respaldo), life: 4000 });
@@ -147,6 +161,7 @@ const VehiculosPage = () => {
     const clientesDisponibles = useMemo(() => clientes.filter((cliente) => cliente.activo), [clientes]);
 
     const abrirNuevo = () => {
+        setEditando(null);
         setClienteId(null);
         setPlaca('');
         setVin('');
@@ -165,8 +180,38 @@ const VehiculosPage = () => {
         setDialogoVisible(true);
     };
 
+    /**
+     * Criterio 1: precarga **todos** los datos. Salen de la fila que ya se tiene —`listar()`
+     * devuelve el vehículo completo con los ids de sus catálogos—, así que no hace falta un
+     * `obtener()` extra.
+     *
+     * Los opcionales en `null` se precargan como cadena vacía: es lo que el input necesita, y
+     * al guardar vuelven a viajar como `''`, que el procedimiento interpreta como «bórralo».
+     * Los numéricos se precargan como `null`, que es lo que `InputNumber` espera.
+     */
+    const abrirEdicion = (vehiculo: Vehiculo) => {
+        setEditando(vehiculo);
+        setClienteId(vehiculo.clienteId);
+        setPlaca(vehiculo.placa);
+        setVin(vehiculo.vin ?? '');
+        setMarcaId(vehiculo.marcaId);
+        setModeloId(vehiculo.modeloId);
+        setAnio(vehiculo.anio);
+        setTipoVehiculoId(vehiculo.tipoVehiculoId);
+        setTipoCombustibleId(vehiculo.tipoCombustibleId);
+        setCategoriaVehiculoId(vehiculo.categoriaVehiculoId);
+        setColor(vehiculo.color ?? '');
+        setCilindraje(vehiculo.cilindraje ?? '');
+        setKilometrajeActual(vehiculo.kilometrajeActual);
+        setObservaciones(vehiculo.observaciones ?? '');
+        setActivo(vehiculo.activo);
+        setErrores({});
+        setDialogoVisible(true);
+    };
+
     const cerrarDialogo = () => {
         setDialogoVisible(false);
+        setEditando(null);
         setErrores({});
     };
 
@@ -255,16 +300,134 @@ const VehiculosPage = () => {
                 activo
             };
 
-            const creado = await vehiculosService.crear(datos);
-            setVehiculos((previos) => [...previos, creado]);
+            if (editando) {
+                /*
+                 * Sin `activo`: el estado va por `PATCH /vehiculos/:id/estado` y el PATCH
+                 * general responde 400 si le llega.
+                 *
+                 * Los cuatro de texto viajan como cadena vacía cuando el usuario los borró:
+                 * `''` es «límpialo» para el procedimiento. Los **dos numéricos** viajan como
+                 * `null` explícito, que es su equivalente — `undefined` desaparecería del JSON
+                 * y significaría «no lo toques», así que un kilometraje borrado no se borraría.
+                 */
+                const { activo: _sinEstado, ...resto } = datos;
+                const cambios: CambiosDeVehiculo = {
+                    ...resto,
+                    vin: vin.trim(),
+                    color: color.trim(),
+                    cilindraje: cilindraje.trim(),
+                    observaciones: observaciones.trim(),
+                    anio,
+                    kilometrajeActual
+                };
 
-            toast.current?.show({ severity: 'success', summary: MENSAJE_ALTA_EXITOSA, detail: creado.placa, life: 3000 });
+                const actualizado = await vehiculosService.actualizar(editando.id, cambios);
+                setVehiculos((previos) => previos.map((item) => (item.id === actualizado.id ? actualizado : item)));
+
+                toast.current?.show({ severity: 'success', summary: 'Vehículo actualizado', detail: actualizado.placa, life: 3000 });
+            } else {
+                const creado = await vehiculosService.crear(datos);
+                setVehiculos((previos) => [...previos, creado]);
+
+                toast.current?.show({ severity: 'success', summary: MENSAJE_ALTA_EXITOSA, detail: creado.placa, life: 3000 });
+            }
+
             cerrarDialogo();
         } catch (error) {
-            mostrarError(error, MENSAJE_ALTA_FALLIDA);
+            // Criterio 5 del #45 contra el del #44: **son dos literales**, elegidos según si
+            // se está editando. Los mensajes de negocio se muestran tal cual en los dos casos.
+            mostrarError(error, editando ? MENSAJE_ACTUALIZACION_FALLIDA : MENSAJE_ALTA_FALLIDA);
         } finally {
             setGuardando(false);
         }
+    };
+
+    /* --- estado y borrado (criterios 2 y 4 del #45) --- */
+
+    const cambiarEstado = async (vehiculo: Vehiculo) => {
+        try {
+            const actualizado = await vehiculosService.cambiarEstado(vehiculo.id, !vehiculo.activo);
+            setVehiculos((previos) => previos.map((item) => (item.id === actualizado.id ? actualizado : item)));
+
+            toast.current?.show({
+                severity: 'success',
+                summary: actualizado.activo ? 'Vehículo activado' : 'Vehículo desactivado',
+                detail: actualizado.placa,
+                life: 3000
+            });
+        } catch (error) {
+            mostrarError(error, MENSAJE_ESTADO_FALLIDO);
+        }
+    };
+
+    /**
+     * Criterio 2: confirmación con el **literal exacto**, y en los dos sentidos —el criterio
+     * dice «cuando cambia el estado», no «cuando lo desactiva»—. Todo el trabajo va dentro de
+     * `accept`: cancelar no dispara nada.
+     */
+    const confirmarCambioDeEstado = (vehiculo: Vehiculo) => {
+        confirmDialog({
+            message: (
+                <div className="flex flex-column gap-2">
+                    <span>{CONFIRMAR_CAMBIO_DE_ESTADO}</span>
+                    {vehiculo.activo && <small className="text-500">{DETALLE_CAMBIO_DE_ESTADO}</small>}
+                </div>
+            ),
+            header: vehiculo.activo ? 'Desactivar vehículo' : 'Activar vehículo',
+            icon: 'pi pi-exclamation-triangle',
+            acceptLabel: vehiculo.activo ? 'Desactivar' : 'Activar',
+            rejectLabel: 'Cancelar',
+            acceptClassName: vehiculo.activo ? 'p-button-danger' : undefined,
+            accept: () => cambiarEstado(vehiculo)
+        });
+    };
+
+    const confirmarEliminar = (vehiculo: Vehiculo) => {
+        confirmDialog({
+            message: `¿Eliminar el vehículo con placa "${vehiculo.placa}"? Esta acción no se puede deshacer.`,
+            header: 'Confirmar eliminación',
+            icon: 'pi pi-exclamation-triangle',
+            acceptLabel: 'Eliminar',
+            rejectLabel: 'Cancelar',
+            acceptClassName: 'p-button-danger',
+            accept: async () => {
+                try {
+                    await vehiculosService.eliminar(vehiculo.id);
+                    setVehiculos((previos) => previos.filter((item) => item.id !== vehiculo.id));
+                    toast.current?.show({ severity: 'success', summary: 'Vehículo eliminado', detail: vehiculo.placa, life: 3000 });
+                } catch (error) {
+                    /*
+                     * Criterio 4: el rechazo trae el literal **y** qué hay asociado —lo cuenta
+                     * `sp_Vehiculos_Eliminar` sobre las cuatro tablas—, y la alternativa se
+                     * ofrece en el mismo diálogo donde se da la noticia.
+                     *
+                     * Sólo si el vehículo está activo: ofrecer desactivar uno que ya está
+                     * inactivo no lleva a ninguna parte.
+                     */
+                    const detalle = detalleDelFallo(error, MENSAJE_BORRADO_FALLIDO);
+
+                    if (vehiculo.activo && puedeDesactivar) {
+                        confirmDialog({
+                            message: `${detalle} ¿Desea desactivarlo? Su historial se conserva y deja de ofrecerse para operaciones nuevas.`,
+                            header: 'No se puede eliminar',
+                            icon: 'pi pi-info-circle',
+                            /*
+                             * Sin tope de ancho PrimeReact estira el diálogo a casi toda la
+                             * ventana, porque el mensaje es largo: trae el conteo de las
+                             * cuatro tablas. Mismo arreglo que en la pantalla de clientes.
+                             */
+                            style: { maxWidth: '32rem' },
+                            acceptLabel: 'Desactivar',
+                            rejectLabel: 'Cerrar',
+                            accept: () => cambiarEstado(vehiculo)
+                        });
+                        return;
+                    }
+
+                    mostrarError(error, MENSAJE_BORRADO_FALLIDO);
+                }
+            }
+        });
     };
 
     /* --- render --- */
@@ -272,6 +435,40 @@ const VehiculosPage = () => {
     const columnaOpcional = (valor: string | number | null) => (valor === null || valor === undefined || valor === '' ? <span className="text-500">—</span> : <span>{valor}</span>);
 
     const columnaEstado = (vehiculo: Vehiculo) => <Tag value={vehiculo.activo ? 'Activo' : 'Inactivo'} severity={vehiculo.activo ? 'success' : 'danger'} />;
+
+    /**
+     * Editar, activar/desactivar y eliminar. Acá **no** hay excepción de «no sobre uno mismo»:
+     * un vehículo no tiene sesión.
+     *
+     * El botón de editar aparece igual sin `vehiculos/modificar`, pero como lupa: ver los datos
+     * completos es parte de `vehiculos/consultar`, y el diálogo queda de sólo lectura.
+     */
+    const columnaAcciones = (vehiculo: Vehiculo) => (
+        <div className="flex gap-2 justify-content-end">
+            <Button
+                icon={puedeModificar ? 'pi pi-pencil' : 'pi pi-eye'}
+                rounded
+                text
+                tooltip={puedeModificar ? 'Editar' : 'Ver'}
+                tooltipOptions={{ position: 'top' }}
+                onClick={() => abrirEdicion(vehiculo)}
+            />
+            {puedeDesactivar && (
+                <Button
+                    icon={vehiculo.activo ? 'pi pi-ban' : 'pi pi-check-circle'}
+                    rounded
+                    text
+                    severity={vehiculo.activo ? 'warning' : 'success'}
+                    tooltip={vehiculo.activo ? 'Desactivar' : 'Activar'}
+                    tooltipOptions={{ position: 'top' }}
+                    onClick={() => confirmarCambioDeEstado(vehiculo)}
+                />
+            )}
+            {puedeDesactivar && (
+                <Button icon="pi pi-trash" rounded text severity="danger" tooltip="Eliminar" tooltipOptions={{ position: 'top' }} onClick={() => confirmarEliminar(vehiculo)} />
+            )}
+        </div>
+    );
 
     /** El buscador por la entrada `global` de `filters` + `useMemo`, desde el primer día. */
     const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
@@ -295,10 +492,13 @@ const VehiculosPage = () => {
         </div>
     );
 
+    /** En edición sin `vehiculos/modificar` el diálogo es una vista: no hay botón de guardar. */
+    const soloVer = Boolean(editando) && !puedeModificar;
+
     const pieDelDialogo = (
         <div className="flex justify-content-end gap-2">
-            <Button label="Cancelar" severity="secondary" outlined onClick={cerrarDialogo} disabled={guardando} />
-            <Button label="Guardar" icon="pi pi-check" onClick={guardar} loading={guardando} />
+            <Button label={soloVer ? 'Cerrar' : 'Cancelar'} severity="secondary" outlined onClick={cerrarDialogo} disabled={guardando} />
+            {!soloVer && <Button label={editando ? 'Actualizar' : 'Guardar'} icon="pi pi-check" onClick={guardar} loading={guardando} />}
         </div>
     );
 
@@ -309,6 +509,7 @@ const VehiculosPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
+                    <ConfirmDialog />
 
                     {errorDeCarga && (
                         <Message
@@ -343,9 +544,10 @@ const VehiculosPage = () => {
                         <Column field="anio" header="Año" sortable style={{ width: '6rem' }} body={(v: Vehiculo) => columnaOpcional(v.anio)} />
                         <Column field="tipoCombustible" header="Combustible" sortable style={{ width: '9rem' }} body={(v: Vehiculo) => columnaOpcional(v.tipoCombustible)} />
                         <Column header="Estado" sortable sortField="activo" body={columnaEstado} style={{ width: '8rem' }} />
+                        <Column body={columnaAcciones} style={{ width: '10rem' }} />
                     </DataTable>
 
-                    <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header="Nuevo vehículo" footer={pieDelDialogo} modal style={{ width: '52rem' }} breakpoints={{ '960px': '95vw' }} draggable={false}>
+                    <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header={editando ? 'Editar vehículo' : 'Nuevo vehículo'} footer={pieDelDialogo} modal style={{ width: '52rem' }} breakpoints={{ '960px': '95vw' }} draggable={false}>
                         <div className="formgrid grid pt-2">
                             {/*
                               * Sólo clientes **activos** (regla del #41). Si el desplegable
@@ -492,8 +694,15 @@ const VehiculosPage = () => {
                             <div className="field col-12">
                                 <label className="block">Estado</label>
                                 <div className="flex align-items-center gap-2">
-                                    <InputSwitch checked={activo} onChange={(e) => setActivo(e.value as boolean)} />
+                                    {/*
+                                      * En el alta el estado se elige acá (#44). En **edición**
+                                      * se muestra pero no se cambia: desde el #45 va por
+                                      * `PATCH /vehiculos/:id/estado`, y el de la grilla es el
+                                      * que pide la confirmación del criterio 2.
+                                      */}
+                                    <InputSwitch checked={activo} disabled={Boolean(editando)} onChange={(e) => setActivo(e.value as boolean)} />
                                     <span>{activo ? 'Activo' : 'Inactivo'}</span>
+                                    {editando && <small className="text-500">Se cambia desde el botón de la fila.</small>}
                                 </div>
                             </div>
                         </div>

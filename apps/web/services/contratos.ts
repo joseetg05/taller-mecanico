@@ -146,7 +146,36 @@ export interface VehiculosService {
      * formulario con el campo en blanco.
      */
     listarCatalogos(vehiculoId?: number): Promise<CatalogosDeVehiculos>;
+
+    /* --- #45 --- */
+
+    /**
+     * Los datos del vehículo. **No** el estado: `activo` queda fuera del tipo porque la API
+     * lo pasó a `PATCH /vehiculos/:id/estado` y el PATCH general responde 400 si le llega.
+     *
+     * `anio` y `kilometrajeActual` admiten **`null` explícito** y no sólo `undefined`: son
+     * numéricos, no tienen «cadena vacía», y sin ese `null` un kilometraje mal cargado no se
+     * podría borrar nunca. `undefined` sigue significando «no lo toques».
+     */
+    actualizar(id: number, cambios: CambiosDeVehiculo): Promise<Vehiculo>;
+    /** Activar o desactivar (#45, criterio 2). La pantalla confirma antes de llamar. */
+    cambiarEstado(id: number, activo: boolean): Promise<Vehiculo>;
+    /**
+     * Borrado físico (#45, criterio 4). Lanza `ErrorDeNegocio` con el literal del criterio
+     * cuando el vehículo tiene información asociada en cualquiera de las **cuatro** tablas
+     * que lo referencian: citas, recepciones, órdenes y cotizaciones.
+     */
+    eliminar(id: number): Promise<void>;
 }
+
+/**
+ * Lo que acepta `actualizar`. Es `Partial` salvo en el detalle de los dos numéricos, que
+ * llevan `| null` a propósito — ver el comentario de `actualizar`.
+ */
+export type CambiosDeVehiculo = Partial<Omit<VehiculoNuevo, 'activo' | 'anio' | 'kilometrajeActual'>> & {
+    anio?: number | null;
+    kilometrajeActual?: number | null;
+};
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */
 export class ErrorDeNegocio extends Error {

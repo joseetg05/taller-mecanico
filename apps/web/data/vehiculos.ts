@@ -104,3 +104,33 @@ export const CATALOGOS_DE_VEHICULOS: CatalogosDeVehiculos = {
 
 /** El nombre de una opción por su id, para armar la fila que devuelve el mock. */
 export const nombreDeCatalogo = (opciones: { id: number; nombre: string }[], id: number): string | null => opciones.find((opcion) => opcion.id === id)?.nombre ?? null;
+
+/* --- #45: edición, estado y borrado --- */
+
+/**
+ * Criterio 2 del #45, **literal exacto**. En los dos sentidos —activar y desactivar—, igual
+ * que el #41 hizo con clientes: el criterio dice «cuando cambia el estado» y no «cuando lo
+ * desactiva».
+ */
+export const CONFIRMAR_CAMBIO_DE_ESTADO = '¿Desea cambiar el estado de este vehículo?';
+
+/** La segunda línea del mismo diálogo, para que el literal del criterio quede exacto. */
+export const DETALLE_CAMBIO_DE_ESTADO = 'Desactivar no borra nada: sus órdenes, recepciones y citas siguen visibles. Sólo deja de ofrecerse para operaciones nuevas.';
+
+/**
+ * Criterio 5 del #45. **No es el literal del alta** (`MENSAJE_ALTA_FALLIDA`): son dos textos
+ * y cada criterio pide el suyo.
+ */
+export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar el vehículo, intente nuevamente.';
+
+export const MENSAJE_ESTADO_FALLIDO = 'No se pudo cambiar el estado del vehículo, intente nuevamente.';
+
+/**
+ * Criterio 4 del #45. Contra la API el texto que se muestra es el que redacta
+ * `sp_Vehiculos_Eliminar`, que además del literal trae **qué** hay asociado —sobre las
+ * **cuatro** tablas que referencian a `Vehiculos`, no las dos que nombra el criterio—; éste
+ * es el respaldo y el que usa el mock.
+ */
+export const MENSAJE_VEHICULO_CON_INFORMACION = 'No se puede eliminar: el vehículo tiene información asociada.';
+
+export const MENSAJE_BORRADO_FALLIDO = 'No se pudo eliminar el vehículo, intente nuevamente.';
