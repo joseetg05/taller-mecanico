@@ -300,3 +300,27 @@ export const soloFecha = (fecha: Date): string => `${fecha.getFullYear()}-${Stri
 export const claseDeFila = (cotizacion: { estaVencida: boolean }): string | undefined => (cotizacion.estaVencida ? 'fila-vencida' : undefined);
 
 export const LEYENDA_VENCIDAS = 'Las filas destacadas están vencidas y todavía sin resolver.';
+
+/* --- #63: convertir en orden de trabajo --- */
+
+/** Criterio 3 del #63, literal exacto. */
+export const MENSAJE_SOLO_APROBADA = 'Solo se puede convertir una cotización aprobada.';
+
+/** Criterio 4 del #63, literal exacto. La API lo devuelve **con el código de la orden**. */
+export const MENSAJE_YA_TIENE_ORDEN = 'Esta cotización ya tiene una orden de trabajo asociada.';
+
+/** Criterio 5 del #63, literal exacto. */
+export const MENSAJE_ORDEN_GENERADA = 'Orden de trabajo generada correctamente.';
+
+export const MENSAJE_CONVERSION_FALLIDA = 'No se pudo generar la orden de trabajo, intente nuevamente.';
+
+/** Criterio 1 del #63: el texto exacto del botón. */
+export const ETIQUETA_CONVERTIR = 'Convertir en orden de trabajo';
+
+/**
+ * Criterio 1: **aprobada total o parcialmente**. Los dos estados, que es justo por lo que el #62
+ * sembró `'Aprobada parcialmente'` como estado aparte.
+ *
+ * El botón escondido es cortesía; lo que impide convertir es el procedimiento.
+ */
+export const esConvertible = (estado: string | null): boolean => ['aprobada', 'aprobada parcialmente'].includes((estado ?? '').toLowerCase());

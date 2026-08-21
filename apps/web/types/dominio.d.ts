@@ -1136,3 +1136,18 @@ export interface FiltrosDeOrdenes {
     desde?: string;
     hasta?: string;
 }
+
+/**
+ * La conversión del #63.
+ *
+ * **Nada del contenido de la orden viaja acá**: los servicios y los repuestos salen de la cotización
+ * —sólo los aprobados— y el cliente y el vehículo también. Lo único que se pide es lo que la
+ * cotización **no tiene**: prioridad y fecha de entrega.
+ */
+export interface ConversionEnOrden {
+    /** Obligatoria, aunque la columna sea nullable: es el criterio 3 del #65 y es la misma tabla. */
+    fechaEstimadaEntrega: string;
+    /** `'Baja'`, `'Media'` o `'Alta'`. Si no viene, la API pone `'Media'`. */
+    prioridad?: string;
+    observaciones?: string;
+}
