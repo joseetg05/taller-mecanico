@@ -28,7 +28,7 @@ de `ordenes` sí existen.
 
 → **Se agregan las claves `cotizaciones/*`** siguiendo el formato del catálogo, y se sigue.
 
-*Estado: pendiente de llegar al #60. Se documentará acá el detalle exacto de las claves creadas.*
+*Estado: **aplicada**. Las cuatro claves creadas y asignadas están en **60.b**; el #62 usa `cotizaciones/resolver` (**62.g**) y el #63, `ordenes/registrar` (**63.f**).*
 
 ### T2. `OrdenesTrabajo.CotizacionID` es `NOT NULL` **[decisión + bloqueado]** — afecta #63 y #65
 
@@ -43,7 +43,7 @@ El día que la columna admita nulos, el procedimiento ya está listo y no hay qu
 único que separa al #65 de cumplir su criterio de "Nueva orden" por completo. No lo hicimos nosotros
 porque el esquema no es nuestro (`sys.tables` tiene que seguir en 76).
 
-*Estado: pendiente de llegar al #65.*
+*Estado: **aplicada y todavía bloqueada**. El detalle de lo construido está en **65.a**, con el cuadro de las cuatro columnas que hay que pedirle al dueño del esquema.*
 
 ### T3. Mapeo de líneas cotización → orden **[decisión]** — afecta #63
 
@@ -55,14 +55,15 @@ Las líneas de servicio de una cotización **no calzan 1 a 1** con las de una or
 - `PrecioUnitario` ← `CostoManoObra / HorasManoObra`
 - con **guarda** para horas nulas o cero, que si no es una división por cero.
 
-*Estado: pendiente de llegar al #63.*
+*Estado: **aplicada y medida**. Ver **63.a** y **65.h**: el cálculo vive en el procedimiento y en `data/ordenes.ts`, y se verificó que conserva el importe.*
 
 ### T4. Semilla de `EstadosOrdenTrabajo` **[decisión]**
 
 La hace el **#65**, que va antes del #63 en el orden de implementación. El #63 sólo la consume: no
 vuelve a sembrar nada.
 
-*Estado: pendiente de llegar al #65.*
+*Estado: **aplicada**. `sp_OrdenesTrabajo_SembrarEstados` siembra los seis estados del ciclo
+(Registrada · En proceso · En espera de repuestos · Finalizada · Entregada · Cancelada). Ver **65.j**.*
 
 ---
 
