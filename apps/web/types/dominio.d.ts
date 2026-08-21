@@ -50,6 +50,61 @@ export interface PaginaDePermisos {
 }
 
 /** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
+/** Un producto del catálogo (#83). */
+export interface Producto {
+    id: number;
+    codigoInterno: string;
+    nombre: string;
+    descripcion: string | null;
+    precioVenta: number | null;
+    existenciaMinima: number | null;
+    existenciaMaxima: number | null;
+    bodegaId: number | null;
+    marca: string | null;
+    categoria: string | null;
+    /** Sumada entre bodegas, con el criterio del #55 y del #68. */
+    existencia: number | null;
+    compatibilidades: number;
+    /**
+     * Criterio 4 del #83. **`null` no es `false`**: `null` significa «no se preguntó por ningún
+     * vehículo»; `false`, «este producto no sirve para ese vehículo».
+     *
+     * Y `false` con `compatibilidades: 0` **no es un producto incompatible**: es un producto sin datos.
+     * La pantalla advierte, no bloquea.
+     */
+    esCompatible: boolean | null;
+    activo: boolean;
+}
+
+/**
+ * Una compatibilidad registrada (#83).
+ *
+ * **Sin id propio**: la clave son las tres columnas, porque la tabla no tiene columna de identificador
+ * (§2.a). Por eso el borrado viaja con marca y modelo en la ruta.
+ */
+export interface CompatibilidadDeProducto {
+    productoId: number;
+    marcaVehiculoId: number;
+    marca: string;
+    modeloVehiculoId: number;
+    modelo: string;
+    anioDesde: number | null;
+    anioHasta: number | null;
+}
+
+/**
+ * Lo que la pantalla manda para agregar una compatibilidad (#83).
+ *
+ * Los dos años son opcionales **y eso significa algo**: los dos ausentes son «sirve para cualquier
+ * año»; uno solo, «desde X en adelante» o «hasta X».
+ */
+export interface CompatibilidadNueva {
+    marcaVehiculoId: number;
+    modeloVehiculoId: number;
+    anioDesde?: number;
+    anioHasta?: number;
+}
+
 export interface Empleado {
     id: number;
     identificacion: string;

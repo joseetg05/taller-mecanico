@@ -1,6 +1,7 @@
-import { OrdenesService, CotizacionesService, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
+import { ProductosService, OrdenesService, CotizacionesService, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
 import { cotizacionesApi } from './api/cotizacionesApi';
 import { ordenesApi } from './api/ordenesApi';
+import { productosApi } from './api/productosApi';
 import { catalogosVehiculosApi } from './api/catalogosVehiculosApi';
 import { citasApi } from './api/citasApi';
 import { diagnosticosApi } from './api/diagnosticosApi';
@@ -13,6 +14,7 @@ import { usuariosApi } from './api/usuariosApi';
 import { vehiculosApi } from './api/vehiculosApi';
 import { cotizacionesLocal } from './local/cotizacionesLocal';
 import { ordenesLocal } from './local/ordenesLocal';
+import { productosLocal } from './local/productosLocal';
 import { catalogosVehiculosLocal } from './local/catalogosVehiculosLocal';
 import { citasLocal } from './local/citasLocal';
 import { diagnosticosLocal } from './local/diagnosticosLocal';
@@ -45,6 +47,9 @@ export const recepcionesService: RecepcionesService = usaApi ? recepcionesApi : 
 export const diagnosticosService: DiagnosticosService = usaApi ? diagnosticosApi : diagnosticosLocal;
 export const cotizacionesService: CotizacionesService = usaApi ? cotizacionesApi : cotizacionesLocal;
 export const ordenesService: OrdenesService = usaApi ? ordenesApi : ordenesLocal;
+
+/** Productos y su compatibilidad con vehículos (#83). El alta del producto es el #82. */
+export const productosService: ProductosService = usaApi ? productosApi : productosLocal;
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';

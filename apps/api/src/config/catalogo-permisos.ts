@@ -55,6 +55,14 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
     { nombre: 'ordenes/aprobar', descripcion: 'Aprobar órdenes de trabajo', modulo: 'ordenes' },
     { nombre: 'ordenes/cerrar', descripcion: 'Cerrar órdenes de trabajo', modulo: 'ordenes' },
 
+    /*
+     * #83. **El catálogo no tenía ninguna clave `productos/*`.** Las crea también
+     * `sql/procedimientos/productos.sql` —la constante no alcanza en una base ya sembrada— con
+     * `NOT EXISTS` para que el #82, que es el dueño del catálogo, no las duplique.
+     */
+    { nombre: 'productos/consultar', descripcion: 'Ver el catálogo de productos y repuestos', modulo: 'productos' },
+    { nombre: 'productos/modificar', descripcion: 'Modificar productos y su compatibilidad con vehículos', modulo: 'productos' },
+
     // Inventario y compras
     { nombre: 'inventario/consultar', descripcion: 'Consultar existencias', modulo: 'inventario' },
     { nombre: 'inventario/ajustar', descripcion: 'Registrar movimientos y ajustes de inventario', modulo: 'inventario' },
