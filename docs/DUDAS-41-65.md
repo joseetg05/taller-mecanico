@@ -586,3 +586,53 @@ La API completa (PATCH parcial, los cuatro comportamientos de borrado de campo, 
 y sobre sí mismo, el par marca/modelo, estado, borrado con y sin asociación, los tres 403). Del
 navegador: los diálogos de confirmación, el "no se puede eliminar → ¿desea desactivarlo?", el diálogo
 de edición con los trece campos precargados, y el modo mock.
+
+---
+
+## #46 — Consultar y buscar vehículos
+
+Este tiquete llegó **casi hecho**: el #44 ya había construido `sp_Vehiculos_Listar` con sus seis
+`JOIN`, la grilla con el buscador por la entrada `global` de `filters`, los tres estados y el bloque de
+reintento. Lo propio fueron tres cosas.
+
+### 46.a `sp_Vehiculos_Obtener` existe y **delega** **[decisión]**
+
+El criterio 6 nombra **dos** procedimientos de lectura. La fila suelta ya la servía
+`sp_Vehiculos_Listar @VehiculoID`, así que había dos salidas: no crearlo —incumpliendo el criterio— o
+duplicar el `SELECT` con sus seis `JOIN`.
+
+→ Ninguna: existe con el nombre que el criterio pide y **delega** en `sp_Vehiculos_Listar`. Una sola
+consulta, un solo lugar donde agregar una columna, y las dos lecturas siguen devolviendo la misma forma
+—que es lo que §4 pide y lo que el #34 aprendió a fuerza de tenerlas distintas—.
+
+Que sea de una línea es la señal de que está bien: si mañana la lista y la fila suelta necesitan formas
+distintas, ahí se separan sin tocar a quien lo llama.
+
+### 46.b El filtro por cliente va al servidor **[decisión]**
+
+§2.b daba dos formas y **recomendaba el parámetro en el procedimiento**. Aplicada: el selector llama a
+`GET /vehiculos?clienteId=`, no filtra la lista ya cargada.
+
+Cuesta lo mismo escribirlo ahora, y es **lo que el #47 y las pantallas de citas van a querer** para
+traer «los vehículos de este cliente» sin traerlos todos. El parámetro ya estaba en el procedimiento
+desde el #44.
+
+Dos detalles que no son obvios:
+
+- **`showClear` en el `Dropdown` no es cosmético.** Sin él, elegir un cliente por error deja la lista
+  restringida y no hay forma de volver a «todos» salvo recargar la página.
+- **Un cliente filtrado sin resultados muestra «sin coincidencias», no «no hay vehículos».** El filtro
+  cuenta como búsqueda: hay vehículos, pero no de ése. Decir lo contrario sería mentira, y es el tipo
+  de detalle que el #42 vino a arreglar.
+
+### 46.c Los clientes se piden también en modo lectura
+
+En el #44 los clientes se pedían sólo si el usuario podía registrar, porque eran para el diálogo. Desde
+el #46 alimentan **también el filtro del criterio 4**, que un usuario de sólo lectura tiene todo el
+derecho de usar. Los catálogos siguen siendo sólo para el diálogo.
+
+### 46.d Lo que quedó sin verificar **[no verificado]**
+
+La API y el filtro por cliente, ejecutados con dos clientes reales. El buscador, ejecutado contra
+`FilterService` con los cinco campos. Del navegador: escribir en el buscador, usar el selector, ordenar,
+paginar (hay 3 vehículos, no se ve la segunda página), el clic en Reintentar, y el modo mock.

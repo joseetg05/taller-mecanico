@@ -756,3 +756,36 @@ BEGIN
     DELETE FROM dbo.Vehiculos WHERE VehiculoID = @VehiculoID;
 END;
 GO
+
+/* ------------------------------------------------------------
+   sp_Vehiculos_Obtener  (#46, criterio 6)
+
+   El criterio 6 nombra **dos** procedimientos de lectura:
+   `sp_Vehiculos_Listar` y `sp_Vehiculos_Obtener`. La fila suelta ya
+   la servía `sp_Vehiculos_Listar @VehiculoID`, así que había dos
+   salidas: no crear este —incumpliendo el criterio— o duplicar el
+   `SELECT` con sus seis `JOIN`.
+
+   Ninguna de las dos. Este existe con el nombre que el criterio
+   pide y **delega**: una sola consulta, un solo lugar donde
+   agregar una columna, y las dos lecturas siguen devolviendo la
+   misma forma —que es lo que §4 del documento pide y lo que el
+   #34 aprendió a fuerza de tenerlas distintas—.
+
+   Que sea de una línea es la señal de que está bien: si mañana la
+   lista y la fila suelta necesitan formas distintas, este
+   procedimiento es donde se separan sin tocar a quien lo llama.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Vehiculos_Obtener', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Vehiculos_Obtener;
+GO
+
+CREATE PROCEDURE dbo.sp_Vehiculos_Obtener
+    @VehiculoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    EXEC dbo.sp_Vehiculos_Listar @VehiculoID = @VehiculoID;
+END;
+GO
