@@ -6,7 +6,25 @@ import { ResolverCotizacionDto } from './dto/resolver-cotizacion.dto';
 import { ConvertirCotizacionDto } from './dto/convertir-cotizacion.dto';
 import { OrdenRespuesta, OrdenesService } from '../ordenes/ordenes.service';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
-import { ACCION_ALTA, ACCION_CONVERSION, ACCION_ENVIO, ACCION_MODIFICACION, ACCION_RESOLUCION, MENSAJE_SOLO_APROBADA, MENSAJE_YA_TIENE_ORDEN, MENSAJE_MOTIVO_REQUERIDO, MENSAJE_TIPO_INVALIDO, MENSAJE_VENCIDA, MENSAJE_NO_MODIFICABLE, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_COTIZACION_INEXISTENTE, MENSAJE_DESCUENTO_NO_AUTORIZADO, MODULO_BITACORA, PERMISO_APLICAR_DESCUENTO } from './mensajes';
+import {
+    ACCION_ALTA,
+    ACCION_CONVERSION,
+    ACCION_ENVIO,
+    ACCION_MODIFICACION,
+    ACCION_RESOLUCION,
+    MENSAJE_SOLO_APROBADA,
+    MENSAJE_YA_TIENE_ORDEN,
+    MENSAJE_MOTIVO_REQUERIDO,
+    MENSAJE_TIPO_INVALIDO,
+    MENSAJE_VENCIDA,
+    MENSAJE_NO_MODIFICABLE,
+    MENSAJE_CAMPOS_OBLIGATORIOS,
+    MENSAJE_COTIZACION_INEXISTENTE,
+    MENSAJE_DESCUENTO_NO_AUTORIZADO,
+    MODULO_BITACORA,
+    PERMISO_APLICAR_DESCUENTO
+} from './mensajes';
+import { enIsoUtc } from '../../common/fechas';
 
 /** Una línea de mano de obra ya guardada. `aprobado` lo resuelve el #62. */
 export interface ServicioDeCotizacion {
@@ -160,7 +178,11 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
     return originalError?.message ?? message?.replace(/^Error:\s*/, '');
 }
 
-const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+/*
+ * Las fechas que viajan dentro de un `FOR JSON PATH` llegan **sin zona**, y tomarlas como
+ * hora local corría el valor seis horas. Ver `common/fechas.ts`.
+ */
+const enIso = enIsoUtc;
 const numero = (valor: number | string | null | undefined): number | null => (valor === null || valor === undefined ? null : Number(valor));
 
 /**

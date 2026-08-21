@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { join } from 'node:path';
 import { AlmacenDeFotos, ArchivoSubido } from './fotos.almacen';
 import { CrearRecepcionDto } from './dto/crear-recepcion.dto';
+import { enIsoUtc } from '../../common/fechas';
 import {
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_CLIENTE_INVALIDO,
@@ -106,7 +107,11 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
     return originalError?.message ?? message?.replace(/^Error:\s*/, '');
 }
 
-const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+/*
+ * Las fechas que viajan dentro de un `FOR JSON PATH` llegan **sin zona**, y tomarlas como
+ * hora local corría el valor seis horas. Ver `common/fechas.ts`.
+ */
+const enIso = enIsoUtc;
 
 /**
  * Todo pasa por los procedimientos de `sql/procedimientos/recepciones.sql` (criterio 6).

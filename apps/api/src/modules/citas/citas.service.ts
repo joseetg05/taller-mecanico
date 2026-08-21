@@ -4,6 +4,7 @@ import { ActualizarCitaDto } from './dto/actualizar-cita.dto';
 import { CambiarEstadoCitaDto } from './dto/cambiar-estado-cita.dto';
 import { CrearCitaDto } from './dto/crear-cita.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
+import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_CAMBIO_DE_ESTADO,
     ACCION_CANCELACION,
@@ -138,7 +139,11 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
     return originalError?.message ?? message?.replace(/^Error:\s*/, '');
 }
 
-const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+/*
+ * Las fechas que viajan dentro de un `FOR JSON PATH` llegan **sin zona**, y tomarlas como
+ * hora local corría el valor seis horas. Ver `common/fechas.ts`.
+ */
+const enIso = enIsoUtc;
 
 /**
  * Todo lo que este servicio hace contra `Citas` pasa por los procedimientos de
