@@ -46,7 +46,12 @@ export const MODULOS: Modulo[] = [
     // El módulo lo estrena el #55. `diagnosticos/modificar` lo agrega ese mismo tiquete (§2.d).
     { modulo: 'diagnosticos', etiqueta: 'Diagnósticos', ruta: '/diagnosticos' },
     // El módulo y sus cuatro claves de permiso los estrena el #60 (§2.a de su documento).
-    { modulo: 'cotizaciones', etiqueta: 'Cotizaciones', ruta: '/cotizaciones' }
+    { modulo: 'cotizaciones', etiqueta: 'Cotizaciones', ruta: '/cotizaciones' },
+    /*
+     * El módulo lo estrena el #65. Las claves `ordenes/*` **ya existían** en el catálogo desde el
+     * #22, pero no estaban asignadas a ningún rol operativo: eso lo hace `ordenes.sql`.
+     */
+    { modulo: 'ordenes', etiqueta: 'Órdenes de trabajo', ruta: '/ordenes' }
 ];
 
 /**

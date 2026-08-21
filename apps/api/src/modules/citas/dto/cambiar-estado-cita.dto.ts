@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { IsDateString, IsInt, IsOptional, IsPositive, IsString, MaxLength, MinLength } from 'class-validator';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
 
@@ -12,6 +13,7 @@ import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorato
 export class CambiarEstadoCitaDto {
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: true })
     estadoCitaId: number;
 
     /**
@@ -20,6 +22,7 @@ export class CambiarEstadoCitaDto {
      */
     @IsOptional()
     @IsDateString()
+    @ApiProperty({ type: String, required: false, description: 'La nueva fecha y hora. **Obligatoria al reprogramar**: reprogramar sin fecha nueva no es reprogramar, y el procedimiento lo rechaza. En los otros estados se ignora.' })
     fechaHora?: string;
 
     /**
@@ -36,5 +39,6 @@ export class CambiarEstadoCitaDto {
     @MinLength(3)
     @MaxLength(200)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: 'El motivo. **Obligatorio al cancelar** (criterio 3). `MinLength(3)` porque un motivo de un carácter es no dar motivo: el criterio pide *solicitar* el motivo, y aceptar `\'x\'` sería cumplirlo de mentira. Se anexa a `Observaciones` —`Citas` no tiene columna de motivo— y el evento va a `Bitacoras`. Ver §2.b del documento del #50.' })
     motivo?: string;
 }
