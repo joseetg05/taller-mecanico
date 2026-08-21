@@ -739,10 +739,19 @@ BEGIN
      * temporal por cada alta.
      */
     DECLARE @Choque VARCHAR(300) =
+        /*
+         * Las horas del mensaje van en **hora del taller**, no en la que guarda la columna.
+         *
+         * `FechaHora` se guarda en UTC —el contenedor de la base corre en UTC y el front manda
+         * `toISOString()`—, así que formatearla cruda daba un mensaje que se contradecía con la
+         * pantalla: la agenda mostraba la cita a las 14:00 y el aviso decía «de 20:00 a 21:00».
+         * `AT TIME ZONE` hace la conversión sin aritmética de offsets a mano; Costa Rica no tiene
+         * horario de verano, así que `Central America Standard Time` es exacto todo el año.
+         */
         (SELECT TOP 1 CONCAT('Choca con ', ci.CodigoCita, ' (', cl.Nombre, ', ', v.Placa, ') del ',
-                             FORMAT(ci.FechaHora, 'dd/MM/yyyy'), ' de ',
-                             FORMAT(ci.FechaHora, 'HH:mm'), ' a ',
-                             FORMAT(DATEADD(MINUTE, ISNULL(ci.DuracionEstimadaMin, 60), ci.FechaHora), 'HH:mm'), '.')
+                             FORMAT(ci.FechaHora AT TIME ZONE 'UTC' AT TIME ZONE 'Central America Standard Time', 'dd/MM/yyyy'), ' de ',
+                             FORMAT(ci.FechaHora AT TIME ZONE 'UTC' AT TIME ZONE 'Central America Standard Time', 'HH:mm'), ' a ',
+                             FORMAT(DATEADD(MINUTE, ISNULL(ci.DuracionEstimadaMin, 60), ci.FechaHora) AT TIME ZONE 'UTC' AT TIME ZONE 'Central America Standard Time', 'HH:mm'), '.')
          FROM dbo.Citas ci
          INNER JOIN dbo.EstadosCitas ec ON ec.EstadoCitaID = ci.EstadoCitaID
          INNER JOIN dbo.Clientes     cl ON cl.ClienteID    = ci.ClienteID

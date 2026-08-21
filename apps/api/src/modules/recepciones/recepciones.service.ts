@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { join } from 'node:path';
 import { AlmacenDeFotos, ArchivoSubido } from './fotos.almacen';
 import { CrearRecepcionDto } from './dto/crear-recepcion.dto';
+import { enIsoUtc } from '../../common/fechas';
 import {
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_CLIENTE_INVALIDO,
@@ -106,7 +107,21 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
     return originalError?.message ?? message?.replace(/^Error:\s*/, '');
 }
 
-const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+/*
+ * Las fechas que viajan dentro de un `FOR JSON PATH` llegan **sin zona**, y tomarlas como
+ * hora local corría el valor seis horas. Ver `common/fechas.ts`.
+ */
+const enIso = enIsoUtc;
+
+/**
+ * Normaliza a UTC lo que llega en el cuerpo antes de que lo vea SQL Server.
+ *
+ * Mismo motivo que en citas (#49): `datetime2` no guarda desplazamiento, y al convertir una
+ * cadena con offset el motor lo **descarta en vez de aplicarlo** —`'...T08:00:00-06:00'` se
+ * guardaba como 08:00 en vez de 14:00—. El navegador manda siempre `Z` y no lo notaba; cualquier
+ * otro cliente escribía la hora equivocada en silencio.
+ */
+const aUtc = (valor: string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
 
 /**
  * Todo pasa por los procedimientos de `sql/procedimientos/recepciones.sql` (criterio 6).
@@ -237,11 +252,11 @@ export class RecepcionesService {
             datos.vehiculoId,
             datos.empleadoRecibeId,
             datos.kilometrajeActual,
-            datos.fechaHoraIngreso ?? null,
+            aUtc(datos.fechaHoraIngreso),
             datos.nivelCombustible?.trim() || null,
             datos.motivoVisita?.trim() || null,
             datos.descripcionProblema?.trim() || null,
-            datos.fechaEstimadaEntrega ?? null,
+            aUtc(datos.fechaEstimadaEntrega),
             datos.observaciones?.trim() || null,
             datos.accesorios && datos.accesorios.length > 0 ? JSON.stringify(datos.accesorios) : null,
             datos.danios && datos.danios.length > 0 ? JSON.stringify(datos.danios) : null,

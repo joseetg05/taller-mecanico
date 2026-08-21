@@ -381,6 +381,33 @@ END;
 GO
 
 /* ------------------------------------------------------------
+   sp_Diagnosticos_ListarEstados  (#59)
+
+   El catálogo de estados, para que la pantalla arme sus filtros
+   y sus botones de transición con **los ids reales de la base**.
+
+   Sin esto el front los tomaba de una constante propia numerada
+   1..5, mientras la base los tenía en 3..7 —los IDENTITY que
+   quedaron al sembrarlos—, así que el filtro por estado pedía uno
+   y recibía otro: elegir «Rechazado por el cliente» consultaba
+   «Finalizado» y la lista salía vacía.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Diagnosticos_ListarEstados', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Diagnosticos_ListarEstados;
+GO
+
+CREATE PROCEDURE dbo.sp_Diagnosticos_ListarEstados
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT EstadoDiagnosticoID AS Id, Nombre, Estado
+    FROM dbo.EstadosDiagnosticos
+    ORDER BY EstadoDiagnosticoID ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
    sp_Diagnosticos_Insertar  (#55, criterios 5 y 6)
 
    El alta completa, **en una transacción**: la cabecera y los tres
@@ -470,6 +497,43 @@ BEGIN
          @CostoEstimado, @EstadoPendiente);
 
     DECLARE @DiagnosticoID INT = CAST(SCOPE_IDENTITY() AS INT);
+
+    /*
+     * Las tres listas se **validan antes de insertarlas**, y no se dejan filtrar por el
+     * `INNER JOIN` de más abajo.
+     *
+     * Sin esto, un id que no existe —un `productoId` equivocado, un servicio de otra
+     * instalación, un empleado dado de baja— desaparecía en silencio: el alta respondía 201 y
+     * la lista volvía **sin esa línea**, así que quien la mandó creía que quedó registrada. Un
+     * puente sin clave propia no da ningún error por sí solo, de modo que el filtro del JOIN
+     * era indistinguible de un guardado correcto.
+     *
+     * Los códigos son los que el módulo ya tenía declarados: 50805 para catálogos y 50804 para
+     * empleados.
+     */
+    IF @Servicios IS NOT NULL AND EXISTS (
+        SELECT 1
+        FROM OPENJSON(@Servicios) WITH (servicioId INT '$.servicioId') j
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.Servicios sv WHERE sv.ServicioID = j.servicioId AND sv.Estado = 1))
+    BEGIN
+        THROW 50805, 'El servicio o repuesto seleccionado no existe o está inactivo.', 1;
+    END
+
+    IF @Repuestos IS NOT NULL AND EXISTS (
+        SELECT 1
+        FROM OPENJSON(@Repuestos) WITH (productoId INT '$.productoId') j
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.Productos pr WHERE pr.ProductoID = j.productoId AND pr.Estado = 1))
+    BEGIN
+        THROW 50805, 'El servicio o repuesto seleccionado no existe o está inactivo.', 1;
+    END
+
+    IF @Mecanicos IS NOT NULL AND EXISTS (
+        SELECT 1
+        FROM OPENJSON(@Mecanicos) WITH (empleadoId INT '$.empleadoId') j
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.Empleados em WHERE em.EmpleadoID = j.empleadoId AND em.EstadoLaboral = 1))
+    BEGIN
+        THROW 50804, 'El mecánico seleccionado no existe o no está activo.', 1;
+    END
 
     /*
      * Criterio 2: los servicios. Sin cantidad ni precio, porque la tabla no los tiene. El

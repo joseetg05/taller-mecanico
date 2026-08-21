@@ -58,12 +58,28 @@ export const SesionProvider = ({ children }: ChildContainerProps) => {
     const [cargando, setCargando] = useState(true);
     const router = useRouter();
 
+    /**
+     * `sesionActual()` devuelve `null` sólo cuando el servidor dice que no hay sesión
+     * (401). Un fallo de otra clase —5xx, la base caída, la red cortada— **llega acá como
+     * excepción y no se traduce a «sin sesión»**: si ya había un usuario resuelto se
+     * conserva, porque la sesión vive en memoria de la API y sigue siendo válida; lo que
+     * falló fue la consulta de permisos. Antes, cualquier error ponía el usuario en `null`
+     * y la guarda echaba al login a alguien que estaba trabajando.
+     *
+     * Si todavía no había usuario —el primer arranque— no hay nada que conservar y el
+     * estado queda vacío, que es el comportamiento anterior.
+     */
     const releer = useCallback(async () => {
-        const sesion = await sesionActual();
-        setUsuario(sesion?.usuario ?? null);
-        setRoles(sesion?.roles ?? []);
-        setPermisos(sesion?.permisos ?? []);
-        setDebeCambiarContrasenia(sesion?.debeCambiarContrasenia ?? false);
+        try {
+            const sesion = await sesionActual();
+
+            setUsuario(sesion?.usuario ?? null);
+            setRoles(sesion?.roles ?? []);
+            setPermisos(sesion?.permisos ?? []);
+            setDebeCambiarContrasenia(sesion?.debeCambiarContrasenia ?? false);
+        } catch {
+            setUsuario((previo) => previo);
+        }
     }, []);
 
     useEffect(() => {

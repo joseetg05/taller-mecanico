@@ -646,7 +646,7 @@ const CitasPage = () => {
                       */}
                     <TabView activeIndex={vista} onTabChange={(e) => setVista(e.index)}>
                         <TabPanel header="Calendario" leftIcon="pi pi-calendar mr-2">
-                            {cargando ? <p className="text-500 text-center p-4">Cargando la agenda...</p> : <AgendaDeCitas citas={citasVisibles} onSeleccionar={setDetalleDe} />}
+                            {cargando ? <p className="text-500 text-center p-4">Cargando la agenda...</p> : <AgendaDeCitas citas={citasVisibles} onSeleccionar={setDetalleDe} mensajeVacio={mensajeDeGrillaVacia} />}
                         </TabPanel>
 
                         <TabPanel header="Lista" leftIcon="pi pi-list mr-2">

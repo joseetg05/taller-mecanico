@@ -321,6 +321,14 @@ export interface RecepcionesService {
  */
 export interface DiagnosticosService {
     listar(filtros?: FiltrosDeDiagnosticos): Promise<Diagnostico[]>;
+    /**
+     * El catálogo de estados con **los ids de la base** (#59).
+     *
+     * La pantalla lo necesita para el filtro por estado y para los botones de transición. Antes lo
+     * tomaba de una constante propia numerada 1..5 y la base los tiene en 3..7, así que el filtro
+     * consultaba un estado distinto del elegido.
+     */
+    listarEstadosDeDiagnostico(): Promise<{ id: number; nombre: string; activo: boolean }[]>;
     obtener(id: number): Promise<Diagnostico | null>;
     /**
      * Crea el diagnóstico y sus tres listas —servicios, repuestos y mecánicos— en la misma

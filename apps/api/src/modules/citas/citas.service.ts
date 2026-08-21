@@ -4,6 +4,7 @@ import { ActualizarCitaDto } from './dto/actualizar-cita.dto';
 import { CambiarEstadoCitaDto } from './dto/cambiar-estado-cita.dto';
 import { CrearCitaDto } from './dto/crear-cita.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
+import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_CAMBIO_DE_ESTADO,
     ACCION_CANCELACION,
@@ -138,7 +139,27 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
     return originalError?.message ?? message?.replace(/^Error:\s*/, '');
 }
 
-const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+/*
+ * Las fechas que viajan dentro de un `FOR JSON PATH` llegan **sin zona**, y tomarlas como
+ * hora local corría el valor seis horas. Ver `common/fechas.ts`.
+ */
+const enIso = enIsoUtc;
+
+/**
+ * Normaliza a UTC lo que llega en el cuerpo antes de que lo vea SQL Server.
+ *
+ * `datetime2` **no guarda desplazamiento**, y al convertir una cadena con offset lo
+ * **descarta en vez de aplicarlo**: `'2027-01-15T10:30:00-06:00'` —16:30 UTC— se guardaba
+ * como `10:30`, seis horas corridas y sin ningún error. La pantalla no lo notaba porque
+ * `Date.toISOString()` manda siempre en `Z`; cualquier otro cliente —una app móvil, una
+ * integración, un `curl`— escribía la hora equivocada en silencio.
+ *
+ * Con esto las tres formas se comportan igual de predecible: `Z` queda como está, un
+ * offset se convierte, y una fecha sin zona se toma como hora local del servidor, que es
+ * lo que quiere decir quien la escribe a mano. El contenedor de la base corre en UTC, así
+ * que lo que se guarda es UTC y `SYSDATETIME()` compara contra la misma referencia.
+ */
+const aUtc = (valor: string): string => new Date(valor).toISOString();
 
 /**
  * Todo lo que este servicio hace contra `Citas` pasa por los procedimientos de
@@ -238,7 +259,7 @@ export class CitasService {
             datos.vehiculoId,
             datos.servicioId,
             datos.empleadoAsignadoId,
-            datos.fechaHora,
+            aUtc(datos.fechaHora),
             datos.duracionEstimadaMin,
             datos.observaciones?.trim() || null
         ]);

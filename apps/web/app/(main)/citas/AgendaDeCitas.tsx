@@ -26,9 +26,17 @@ export interface AgendaDeCitasProps {
     citas: Cita[];
     /** Criterio 4: el clic abre el detalle. Lo maneja la página. */
     onSeleccionar: (cita: Cita) => void;
+    /**
+     * Qué decir cuando no hay nada que dibujar. Lo decide la página, que es la que sabe **por
+     * qué** está vacío: la lista distingue desde el #42 entre «no hay», «no hay coincidencias» y
+     * «no se pudo leer», y el calendario tiene que decir lo mismo. Antes traía el texto fijo del
+     * rango, así que con la consulta caída mostraba «No hay citas en el rango seleccionado.»
+     * —una afirmación falsa— al lado del banner que decía que la carga había fallado.
+     */
+    mensajeVacio?: string;
 }
 
-const AgendaDeCitas = ({ citas, onSeleccionar }: AgendaDeCitasProps) => {
+const AgendaDeCitas = ({ citas, onSeleccionar, mensajeVacio = MENSAJE_SIN_CITAS_EN_RANGO }: AgendaDeCitasProps) => {
     /**
      * Las citas agrupadas por día, en orden.
      *
@@ -54,7 +62,7 @@ const AgendaDeCitas = ({ citas, onSeleccionar }: AgendaDeCitasProps) => {
     }, [citas]);
 
     if (dias.length === 0) {
-        return <p className="text-500 m-0 p-4 text-center">{MENSAJE_SIN_CITAS_EN_RANGO}</p>;
+        return <p className="text-500 m-0 p-4 text-center">{mensajeVacio}</p>;
     }
 
     return (

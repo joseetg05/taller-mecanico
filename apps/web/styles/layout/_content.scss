@@ -10,3 +10,18 @@
 .layout-main {
     flex: 1 1 auto;
 }
+
+/*
+ * Línea de tiempo del historial (#56). `Timeline` da `flex: 1` al lado «opuesto»
+ * incluso cuando no se usa, y eso deja media columna vacía que empuja el contenido
+ * a la derecha. Acá el historial es de una sola columna.
+ */
+.historial-de-estados {
+    .p-timeline-event-opposite {
+        display: none;
+    }
+
+    .p-timeline-event {
+        min-height: 0;
+    }
+}

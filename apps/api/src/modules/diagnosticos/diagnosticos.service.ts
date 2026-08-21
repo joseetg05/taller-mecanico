@@ -4,6 +4,7 @@ import { ActualizarDiagnosticoDto, CambiarEstadoDiagnosticoDto } from './dto/act
 import { RechazarDiagnosticoDto } from './dto/rechazar-diagnostico.dto';
 import { CrearDiagnosticoDto } from './dto/crear-diagnostico.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
+import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_APROBACION,
     ACCION_RECHAZO,
@@ -153,7 +154,11 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
     return originalError?.message ?? message?.replace(/^Error:\s*/, '');
 }
 
-const enIso = (valor: Date | string | null | undefined): string | null => (valor ? new Date(valor).toISOString() : null);
+/*
+ * Las fechas que viajan dentro de un `FOR JSON PATH` llegan **sin zona**, y tomarlas como
+ * hora local corría el valor seis horas. Ver `common/fechas.ts`.
+ */
+const enIso = enIsoUtc;
 const numero = (valor: number | string | null | undefined): number | null => (valor === null || valor === undefined ? null : Number(valor));
 
 /**
@@ -230,6 +235,19 @@ export class DiagnosticosService {
         ]);
 
         return filas.map((fila) => this.deFila(fila));
+    }
+
+    /**
+     * El catálogo de estados con **los ids reales de la base** (#59).
+     *
+     * La pantalla los necesita para dos cosas: el filtro por estado del criterio 2 y los botones de
+     * transición del #56. Los tomaba de una constante del front numerada 1..5, y en la base son los
+     * `IDENTITY` que quedaron al sembrarlos —3..7—, así que pedía un estado y recibía otro.
+     */
+    async listarEstados(): Promise<{ id: number; nombre: string; activo: boolean }[]> {
+        const filas: { Id: number; Nombre: string; Estado: boolean }[] = await this.ejecutar('EXEC sp_Diagnosticos_ListarEstados', []);
+
+        return filas.map((fila) => ({ id: fila.Id, nombre: fila.Nombre, activo: Boolean(fila.Estado) }));
     }
 
     /**

@@ -349,6 +349,14 @@ const ClientesPage = () => {
                             message: `${detalle} ¿Desea desactivarlo? Su historial se conserva y deja de ofrecerse para operaciones nuevas.`,
                             header: 'No se puede eliminar',
                             icon: 'pi pi-info-circle',
+                            /*
+                             * Sin tope de ancho PrimeReact estira el diálogo a toda la
+                             * ventana, porque este mensaje es largo —trae el conteo de las
+                             * siete tablas— y no hay un `style` por defecto que lo limite.
+                             * El otro `confirmDialog` de la pantalla se ve angosto sólo
+                             * porque su texto es corto.
+                             */
+                            style: { maxWidth: '32rem' },
                             acceptLabel: 'Desactivar',
                             rejectLabel: 'Cerrar',
                             accept: () => cambiarEstado(cliente)

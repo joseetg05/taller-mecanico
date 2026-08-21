@@ -12,6 +12,14 @@ import { almacenDeRecepciones } from './recepcionesLocal';
 let diagnosticos: Diagnostico[] = [];
 
 export const diagnosticosLocal: DiagnosticosService = {
+    /*
+     * En el mock los estados son los de la semilla del front, que es la única fuente que hay: no
+     * hay base. Contra la API vienen de `EstadosDiagnosticos` con sus ids reales.
+     */
+    async listarEstadosDeDiagnostico() {
+        return CATALOGOS_DE_DIAGNOSTICOS.estados.map((estado) => ({ ...estado }));
+    },
+
     async listar(filtros = {}) {
         let resultado = [...diagnosticos];
 

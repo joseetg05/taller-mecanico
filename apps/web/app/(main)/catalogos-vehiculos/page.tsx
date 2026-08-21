@@ -298,6 +298,13 @@ const CatalogosVehiculosPage = () => {
                             message: `${detalle} ¿Desea desactivarlo? Deja de ofrecerse en las altas y sigue visible donde ya se usa.`,
                             header: 'No se puede eliminar',
                             icon: 'pi pi-info-circle',
+                            /*
+                             * Sin tope de ancho PrimeReact estira el diálogo a casi toda la
+                             * ventana, porque el mensaje trae el conteo de las tablas que
+                             * referencian al registro. Mismo arreglo que en clientes y
+                             * vehículos.
+                             */
+                            style: { maxWidth: '32rem' },
                             acceptLabel: 'Desactivar',
                             rejectLabel: 'Cerrar',
                             accept: () => cambiarEstado(elemento)

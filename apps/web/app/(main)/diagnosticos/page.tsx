@@ -99,6 +99,14 @@ const DiagnosticosPage = () => {
 
     const [recepciones, setRecepciones] = useState<Recepcion[]>([]);
     const [mecanicos, setMecanicos] = useState<OpcionDeCita[]>([]);
+    /**
+     * Los estados **con los ids de la base**, no los de la semilla del front.
+     *
+     * La semilla los numera 1..5 y la base los tiene en 3..7 —los `IDENTITY` que quedaron al
+     * sembrarlos—, así que usarla acá hacía que el filtro del criterio 2 consultara un estado
+     * distinto del elegido y que los botones de transición mandaran el id equivocado.
+     */
+    const [estados, setEstados] = useState<{ id: number; nombre: string; activo: boolean }[]>([]);
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
     const [recepcionId, setRecepcionId] = useState<number | null>(null);
@@ -234,6 +242,11 @@ const DiagnosticosPage = () => {
             .listarCatalogos()
             .then((catalogos) => setMecanicos(catalogos.mecanicos))
             .catch(() => setMecanicos([]));
+
+        diagnosticosService
+            .listarEstadosDeDiagnostico()
+            .then(setEstados)
+            .catch(() => setEstados([]));
 
         // Las recepciones son sólo para el diálogo de alta.
         if (!soloLectura) {
@@ -438,7 +451,7 @@ const DiagnosticosPage = () => {
      * historial se relee, porque acaba de tener un evento nuevo.
      */
     const cambiarEstado = async (diagnostico: Diagnostico, nombreDelEstado: string) => {
-        const estado = CATALOGOS_DE_DIAGNOSTICOS.estados.find((item) => item.nombre === nombreDelEstado);
+        const estado = estados.find((item) => item.nombre === nombreDelEstado);
 
         if (!estado) {
             return;
@@ -630,7 +643,7 @@ const DiagnosticosPage = () => {
                 {/* `showClear` es la única forma de volver a «todos» sin recargar la página. */}
                 <Dropdown
                     value={estadoFiltrado}
-                    options={CATALOGOS_DE_DIAGNOSTICOS.estados}
+                    options={estados}
                     optionLabel="nombre"
                     optionValue="id"
                     showClear
@@ -1229,6 +1242,15 @@ const DiagnosticosPage = () => {
                                     {!cargandoHistorial && historial.length > 0 && (
                                         <Timeline
                                             value={historial}
+                                            /*
+                                             * `Timeline` reserva la mitad del ancho para el contenido
+                                             * «opuesto» aunque no se use, así que el historial salía
+                                             * empujado a la derecha con media columna en blanco. La
+                                             * clase anula ese hueco (ver `styles/layout/_content.scss`);
+                                             * `opposite` vacío no alcanza, el hueco lo hace el `flex`.
+                                             */
+                                            align="left"
+                                            className="historial-de-estados"
                                             content={(evento: EventoDeDiagnostico) => (
                                                 <div className="mb-3">
                                                     <span className="block font-medium">{evento.accion}</span>
