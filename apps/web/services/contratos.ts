@@ -475,4 +475,12 @@ export interface OrdenesService {
     listar(filtros?: FiltrosDeOrdenes): Promise<OrdenDeTrabajo[]>;
     obtener(id: number): Promise<OrdenDeTrabajo | null>;
     crear(datos: OrdenDeTrabajoNueva): Promise<OrdenDeTrabajo>;
+
+    /**
+     * Aprobación (#66). Devuelve la orden ya aprobada —con su historial— para que el detalle refleje
+     * el estado nuevo **sin recargar la lista** (criterio 4).
+     *
+     * Sin cuerpo: la observación del historial la pone el procedimiento.
+     */
+    aprobar(id: number): Promise<OrdenDeTrabajo>;
 }

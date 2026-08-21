@@ -18,5 +18,11 @@ export const ordenesApi: OrdenesService = {
      * #65. El consecutivo, el estado `'Registrada'` y el primer registro del historial los pone el
      * procedimiento. El cliente **no viaja**: se deriva del vehículo.
      */
-    crear: (datos) => pedir<OrdenDeTrabajo>('/ordenes', { method: 'POST', body: JSON.stringify(datos) })
+    crear: (datos) => pedir<OrdenDeTrabajo>('/ordenes', { method: 'POST', body: JSON.stringify(datos) }),
+
+    /*
+     * #66. `POST` y no `PATCH`: aprobar es una acción de negocio. Sin cuerpo — el estado destino y la
+     * observación del historial los decide el procedimiento.
+     */
+    aprobar: (id) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/aprobar`, { method: 'POST' })
 };

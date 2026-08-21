@@ -35,3 +35,17 @@ export const ESTADO_INICIAL = 'Registrada';
 
 export const MODULO_BITACORA = 'ordenes';
 export const ACCION_ALTA = 'Creación de orden de trabajo';
+
+/**
+ * Criterio 3 del #66, literal exacto.
+ *
+ * El estado que el criterio nombra **no existía** y ninguna transición llegaba a él (§2.a del #66):
+ * se aprueba desde `'Registrada'` o desde `'Pendiente de aprobación'`, y este literal responde para
+ * todos los demás estados —incluida la segunda aprobación de la misma orden—.
+ */
+export const MENSAJE_ESTADO_NO_APROBABLE = 'Solo se puede aprobar una orden pendiente de aprobación.';
+
+/** El estado al que lleva la aprobación (criterio 4 del #66). */
+export const ESTADO_APROBADA = 'Aprobada';
+
+export const ACCION_APROBACION = 'Aprobación de orden de trabajo';

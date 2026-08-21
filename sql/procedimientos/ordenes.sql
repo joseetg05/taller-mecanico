@@ -79,10 +79,20 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
+    /*
+     * Los seis primeros los sembró el #65. Los cuatro últimos los agrega el #66 (§2.a de su
+     * documento): el criterio 3 nombra 'Pendiente de aprobación' y el criterio 4 exige 'Aprobada',
+     * y ninguno de los dos existía. 'Suspendida' y 'Facturada' completan el ciclo que el #71
+     * enumera: sembrarlos dos veces sería peor que sembrarlos una.
+     *
+     * El `NOT EXISTS` por nombre mantiene la semilla idempotente, así que aplicar este archivo
+     * sobre una base que ya tenía los seis **no duplica nada**.
+     */
     INSERT INTO dbo.EstadosOrdenTrabajo (Nombre, Estado)
     SELECT e.Nombre, 1
     FROM (VALUES ('Registrada'), ('En proceso'), ('En espera de repuestos'),
-                 ('Finalizada'), ('Entregada'), ('Cancelada')) AS e(Nombre)
+                 ('Finalizada'), ('Entregada'), ('Cancelada'),
+                 (N'Pendiente de aprobación'), ('Aprobada'), ('Suspendida'), ('Facturada')) AS e(Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosOrdenTrabajo x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     SELECT EstadoOrdenTrabajoID, Nombre, Estado FROM dbo.EstadosOrdenTrabajo ORDER BY EstadoOrdenTrabajoID;
@@ -404,4 +414,140 @@ BEGIN
 
     EXEC dbo.sp_OrdenesTrabajo_Listar @OrdenTrabajoID = @OrdenTrabajoID;
 END;
+GO
+
+/* ------------------------------------------------------------
+   sp_OrdenesTrabajo_Aprobar  (#66, criterios 3, 4 y 6)
+
+   La tercera aprobación del proyecto, después del diagnóstico
+   (#57) y de la cotización (#62). El molde es el mismo; lo que
+   cambia es **de dónde sale el «quién y cuándo»**.
+
+   ------------------------------------------------------------
+   DESDE QUÉ ESTADO SE APRUEBA (§2.a del #66)
+   ------------------------------------------------------------
+
+   El criterio 3 exige el estado `'Pendiente de aprobación'`, que
+   **no existía** en el catálogo y al que **ninguna transición
+   llegaba**: el #65 crea las órdenes en `'Registrada'`. Aplicar el
+   criterio al pie de la letra habría dejado un botón que nunca se
+   puede usar.
+
+   Lo que se hizo, que es la recomendación del documento:
+
+     - se siembran los cuatro estados que faltaban (arriba, en
+       `sp_OrdenesTrabajo_SembrarEstados`);
+     - **se aprueba desde `'Registrada'` o desde
+       `'Pendiente de aprobación'`**, y el literal del criterio 3
+       responde para todos los demás estados;
+     - cuando el #71 agregue la transición
+       `Registrada → Pendiente de aprobación`, **no hay que
+       reescribir nada**: se quita `'registrada'` de la lista de
+       estados de partida y el resto queda igual.
+
+   ------------------------------------------------------------
+   EL HISTORIAL VA ADENTRO; LA BITÁCORA, AFUERA (§2.b)
+   ------------------------------------------------------------
+
+   `HistorialEstadosOrdenesTrabajo` **existe** y `UsuarioID` es
+   `NOT NULL`, así que acá el «quién y cuándo» **es el dato**, no la
+   auditoría: se escribe en la misma transacción que la cabecera.
+
+   Por eso este tiquete **no** repite la auditoría obligatoria del
+   #57 —donde `Diagnosticos` no tenía columnas y el dato sólo vivía
+   en `Bitacoras`—: la bitácora queda best-effort, como en el #62.
+   No es una incoherencia; depende de si el dato tiene dónde vivir.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_OrdenesTrabajo_Aprobar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_OrdenesTrabajo_Aprobar;
+GO
+
+CREATE PROCEDURE dbo.sp_OrdenesTrabajo_Aprobar
+    @OrdenTrabajoID INT,
+    /** `NOT NULL` en `HistorialEstadosOrdenesTrabajo`: sin usuario no hay registro que escribir. */
+    @UsuarioID      INT,
+    @Observaciones  VARCHAR(300) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Observaciones = NULLIF(LTRIM(RTRIM(ISNULL(@Observaciones, ''))), '');
+
+    DECLARE @EstadoActual INT, @NombreActual VARCHAR(50);
+
+    SELECT @EstadoActual = ot.EstadoOrdenID, @NombreActual = eo.Nombre
+    FROM dbo.OrdenesTrabajo ot
+    LEFT JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenID
+    WHERE ot.OrdenTrabajoID = @OrdenTrabajoID;
+
+    IF @EstadoActual IS NULL
+    BEGIN
+        THROW 51005, 'La orden de trabajo no existe.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioID)
+    BEGIN
+        THROW 51001, 'El usuario que aprueba la orden no existe.', 1;
+    END
+
+    /*
+     * Criterio 3, con el literal exacto. `'Registrada'` entra en la lista por §2.a: es el estado en
+     * el que el #65 deja las órdenes, y sin él el botón no se podría usar nunca.
+     *
+     * Aprobar dos veces cae acá: la segunda vez el estado ya es `'Aprobada'`, que no está en la
+     * lista.
+     */
+    IF LOWER(ISNULL(@NombreActual, '')) NOT IN ('registrada', N'pendiente de aprobación')
+    BEGIN
+        THROW 51006, 'Solo se puede aprobar una orden pendiente de aprobación.', 1;
+    END
+
+    DECLARE @Aprobada INT =
+        (SELECT TOP 1 EstadoOrdenTrabajoID FROM dbo.EstadosOrdenTrabajo WHERE LOWER(Nombre) = 'aprobada' ORDER BY EstadoOrdenTrabajoID);
+
+    IF @Aprobada IS NULL
+    BEGIN
+        THROW 51004, 'Falta el estado ''Aprobada'' en el catálogo. Ejecute sp_OrdenesTrabajo_SembrarEstados.', 1;
+    END
+
+    BEGIN TRANSACTION;
+
+    /*
+     * El `AND EstadoOrdenID = @EstadoActual` no es decorativo: si dos usuarios aprueban a la vez, el
+     * segundo `UPDATE` afecta cero filas y el `ROLLBACK` evita un segundo registro de historial para
+     * un cambio que no ocurrió. Es el mismo candado optimista del #62.
+     */
+    UPDATE dbo.OrdenesTrabajo
+    SET EstadoOrdenID = @Aprobada
+    WHERE OrdenTrabajoID = @OrdenTrabajoID AND EstadoOrdenID = @EstadoActual;
+
+    IF @@ROWCOUNT = 0
+    BEGIN
+        ROLLBACK TRANSACTION;
+        THROW 51006, 'Solo se puede aprobar una orden pendiente de aprobación.', 1;
+    END
+
+    /* Criterio 4: el «quién, cuándo y qué» **es el dato**, así que va en la misma transacción (§2.b). */
+    INSERT INTO dbo.HistorialEstadosOrdenesTrabajo
+        (OrdenTrabajoID, EstadoOrdenTrabajoID, UsuarioID, FechaHora, Observaciones)
+    VALUES
+        (@OrdenTrabajoID, @Aprobada, @UsuarioID, SYSDATETIME(),
+         ISNULL(@Observaciones, 'Orden aprobada.'));
+
+    COMMIT TRANSACTION;
+
+    EXEC dbo.sp_OrdenesTrabajo_Listar @OrdenTrabajoID = @OrdenTrabajoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   La semilla, al aplicar el archivo  (#66)
+
+   El catálogo de estados no se siembra solo en el arranque de la
+   API —no está en `semilla.service.ts`—, así que aplicar este
+   archivo tiene que dejar los diez estados listos. Es idempotente
+   por nombre: correrlo dos veces no duplica nada.
+   ------------------------------------------------------------ */
+EXEC dbo.sp_OrdenesTrabajo_SembrarEstados;
 GO
