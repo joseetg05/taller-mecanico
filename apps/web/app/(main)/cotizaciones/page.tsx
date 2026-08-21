@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
@@ -26,6 +27,10 @@ import {
     CONFIRMAR_ENVIO,
     DETALLE_ENVIO,
     LEYENDA_VENCIDAS,
+    ETIQUETA_CONVERTIR,
+    MENSAJE_CONVERSION_FALLIDA,
+    MENSAJE_ORDEN_GENERADA,
+    esConvertible,
     MENSAJE_ACTUALIZACION_EXITOSA,
     MENSAJE_ACTUALIZACION_FALLIDA,
     MENSAJE_APROBADA,
@@ -64,6 +69,7 @@ import {
     severidadDeEstado
 } from '../../../data/cotizaciones';
 import { ErrorDeNegocio, ErrorHttp, clientesService, cotizacionesService, diagnosticosService } from '../../../services';
+import { PRIORIDADES, PRIORIDAD_POR_OMISION } from '../../../data/ordenes';
 import { usePermisos } from '../../../hooks/usePermisos';
 
 function detalleDelFallo(excepcion: unknown, respaldo: string): string {
@@ -134,9 +140,18 @@ const CotizacionesPage = () => {
     const [errorDeResolucion, setErrorDeResolucion] = useState<string | null>(null);
     const [registrandoResolucion, setRegistrandoResolucion] = useState(false);
 
+    /* --- #63: la conversión en orden de trabajo --- */
+    const [convirtiendo, setConvirtiendo] = useState<Cotizacion | null>(null);
+    const [prioridad, setPrioridad] = useState<string>(PRIORIDAD_POR_OMISION);
+    const [entrega, setEntrega] = useState<Date | null>(null);
+    const [observacionesDeOrden, setObservacionesDeOrden] = useState('');
+    const [errorDeConversion, setErrorDeConversion] = useState<string | null>(null);
+    const [generandoOrden, setGenerandoOrden] = useState(false);
+
     const [detalleDe, setDetalleDe] = useState<Cotizacion | null>(null);
 
     const toast = useRef<Toast>(null);
+    const router = useRouter();
     const permisos = usePermisos('cotizaciones');
     const soloLectura = !permisos.tiene('cotizaciones/registrar');
     /**
@@ -144,6 +159,11 @@ const CotizacionesPage = () => {
      * lo hace el procedimiento con el permiso que la API lee de la sesión.
      */
     const puedeAutorizarDescuento = permisos.tiene(CLAVE_APLICAR_DESCUENTO);
+    /**
+     * #63. El permiso es **`ordenes/registrar`** y no una clave de cotizaciones: lo que se crea es una
+     * orden, así que quien puede convertir es quien puede abrir trabajo en el taller.
+     */
+    const puedeConvertir = permisos.tiene('ordenes/registrar');
 
     const cargar = useCallback(async () => {
         setCargando(true);
@@ -502,6 +522,82 @@ const CotizacionesPage = () => {
         });
     };
 
+    const abrirConversion = (cotizacion: Cotizacion) => {
+        setConvirtiendo(cotizacion);
+        setPrioridad(PRIORIDAD_POR_OMISION);
+        setEntrega(null);
+        setObservacionesDeOrden('');
+        setErrorDeConversion(null);
+    };
+
+    /**
+     * #63, criterios 2, 4 y 5.
+     *
+     * **Sólo se manda lo que la cotización no tiene** —prioridad, fecha de entrega y observaciones—:
+     * las líneas las arma el procedimiento con las aprobadas, y el cliente y el vehículo también.
+     *
+     * Al terminar **redirige al detalle de la orden** (criterio 5). El literal del criterio 4 llega
+     * del servidor **con el código de la orden existente**, así que el toast ya alcanza para que la
+     * persona sepa cuál abrir.
+     */
+    const convertir = async (cotizacion: Cotizacion) => {
+        if (!entrega) {
+            setErrorDeConversion(MENSAJE_CAMPOS_OBLIGATORIOS);
+            return;
+        }
+
+        setErrorDeConversion(null);
+        setGenerandoOrden(true);
+
+        try {
+            const orden = await cotizacionesService.convertirEnOrden(cotizacion.id, {
+                fechaEstimadaEntrega: entrega.toISOString(),
+                prioridad,
+                observaciones: observacionesDeOrden.trim() || undefined
+            });
+
+            toast.current?.show({ severity: 'success', summary: MENSAJE_ORDEN_GENERADA, detail: orden.codigo, life: 4000 });
+            setConvirtiendo(null);
+
+            /*
+             * Criterio 5: **al detalle** de la orden creada, no a la lista. El detalle es un diálogo
+             * dentro de `/ordenes`, así que se pide por la URL y esa pantalla lo abre. Sin el
+             * identificador, el usuario aterrizaba en una lista y tenía que buscar a mano la orden
+             * que acababa de generar.
+             */
+            router.push(`/ordenes?orden=${orden.id}`);
+        } catch (excepcion) {
+            const detalle = detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO);
+
+            /*
+             * Criterio 4: el mensaje trae el código de la orden que ya existe —lo pone el
+             * procedimiento— y el criterio pide **ofrecer abrirla**. Se ofrece de verdad, con un
+             * diálogo que lleva a su detalle; decir el código y dejar al usuario buscándolo es la
+             * mitad del criterio.
+             */
+            const codigoExistente = detalle.match(/ORD-\d{4}-\d{4}/)?.[0];
+
+            if (codigoExistente) {
+                setConvirtiendo(null);
+                confirmDialog({
+                    message: `${detalle} ¿Desea abrirla?`,
+                    header: 'La cotización ya tiene orden',
+                    icon: 'pi pi-info-circle',
+                    style: { maxWidth: '32rem' },
+                    acceptLabel: 'Abrir la orden',
+                    rejectLabel: 'Cerrar',
+                    accept: () => router.push(`/ordenes?codigo=${codigoExistente}`)
+                });
+
+                return;
+            }
+
+            toast.current?.show({ severity: 'error', summary: MENSAJE_CONVERSION_FALLIDA, detail: detalle, life: 8000 });
+        } finally {
+            setGenerandoOrden(false);
+        }
+    };
+
     const encabezado = (
         <div className="flex flex-column gap-3">
             <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
@@ -645,6 +741,20 @@ const CotizacionesPage = () => {
                                                 void abrirEdicion(fila);
                                             }}
                                         />
+                                        {/* #63, criterio 1: sólo con la cotización aprobada total o parcialmente. */}
+                                        {puedeConvertir && esConvertible(fila.estado) && (
+                                            <Button
+                                                icon="pi pi-wrench"
+                                                text
+                                                rounded
+                                                aria-label={ETIQUETA_CONVERTIR}
+                                                tooltip={ETIQUETA_CONVERTIR}
+                                                onClick={(evento) => {
+                                                    evento.stopPropagation();
+                                                    abrirConversion(fila);
+                                                }}
+                                            />
+                                        )}
                                         <Button
                                             icon="pi pi-check-square"
                                             text
@@ -913,6 +1023,71 @@ const CotizacionesPage = () => {
                         </>
                     )}
                 </div>
+            </Dialog>
+
+            {/* --- La conversión en orden de trabajo (#63) --- */}
+            <Dialog
+                header={ETIQUETA_CONVERTIR}
+                visible={Boolean(convirtiendo)}
+                style={{ width: '40rem' }}
+                breakpoints={{ '960px': '95vw' }}
+                modal
+                onHide={() => setConvirtiendo(null)}
+                footer={
+                    <div className="flex justify-content-end gap-2">
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setConvirtiendo(null)} disabled={generandoOrden} />
+                        <Button label="Generar orden" icon="pi pi-check" loading={generandoOrden} onClick={() => convirtiendo && convertir(convirtiendo)} />
+                    </div>
+                }
+            >
+                {convirtiendo && (
+                    <div className="formgrid grid">
+                        <div className="col-12">
+                            <Message
+                                severity="info"
+                                className="w-full"
+                                text={`Se copian a la orden únicamente las líneas aprobadas: ${convirtiendo.servicios.filter((linea) => linea.aprobado).length} de mano de obra y ${convirtiendo.repuestos.filter((linea) => linea.aprobado).length} de repuestos.`}
+                            />
+                        </div>
+
+                        {/*
+                         * §2.e: la cotización **no tiene** prioridad ni fecha de entrega, así que la
+                         * conversión las pide. La fecha es obligatoria por el criterio 3 del #65: es la
+                         * misma tabla por las dos puertas, y gana la regla más estricta.
+                         */}
+                        <div className="field col-12 md:col-6">
+                            <label htmlFor="entrega-orden">Entrega estimada *</label>
+                            <Calendar inputId="entrega-orden" value={entrega} onChange={(evento) => setEntrega((evento.value as Date) ?? null)} dateFormat="dd/mm/yy" showIcon className="w-full" />
+                            {errorDeConversion && <small className="p-error block mt-1">{errorDeConversion}</small>}
+                        </div>
+
+                        <div className="field col-12 md:col-6">
+                            <label htmlFor="prioridad-orden">Prioridad</label>
+                            <Dropdown
+                                inputId="prioridad-orden"
+                                value={prioridad}
+                                options={PRIORIDADES}
+                                optionLabel="etiqueta"
+                                optionValue="valor"
+                                onChange={(evento) => setPrioridad(evento.value)}
+                                className="w-full"
+                            />
+                        </div>
+
+                        <div className="field col-12">
+                            <label htmlFor="observaciones-orden">Observaciones de la orden</label>
+                            <InputTextarea
+                                id="observaciones-orden"
+                                value={observacionesDeOrden}
+                                onChange={(evento) => setObservacionesDeOrden(evento.target.value)}
+                                rows={2}
+                                maxLength={300}
+                                className="w-full"
+                                autoResize
+                            />
+                        </div>
+                    </div>
+                )}
             </Dialog>
 
             {/* --- La resolución (#62, criterios 1 a 5) --- */}

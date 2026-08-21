@@ -96,3 +96,22 @@ export const MENSAJE_VENCIDA = 'La cotización está vencida. ¿Desea registrar 
  * Por eso este registro **sí es best-effort**: perderlo no deja la resolución sin responsable.
  */
 export const ACCION_RESOLUCION = 'Resolución de cotización';
+
+/* --- #63: convertir en orden de trabajo --- */
+
+/** Criterio 3 del #63, **literal exacto**. Lo lanza el procedimiento con el 50908. */
+export const MENSAJE_SOLO_APROBADA = 'Solo se puede convertir una cotización aprobada.';
+
+/**
+ * Criterio 4 del #63, **literal exacto**. Lo lanza el procedimiento con el 50909 **agregándole el
+ * código de la orden existente**, porque el criterio pide «ofrecer abrirla» y sin ese dato la
+ * pantalla tendría que hacer una segunda consulta para poder armar el enlace.
+ */
+export const MENSAJE_YA_TIENE_ORDEN = 'Esta cotización ya tiene una orden de trabajo asociada.';
+
+/** Criterio 5 del #63: el literal del caso feliz. */
+export const MENSAJE_ORDEN_GENERADA = 'Orden de trabajo generada correctamente.';
+
+export const MENSAJE_CONVERSION_FALLIDA = 'No se pudo generar la orden de trabajo, intente nuevamente.';
+
+export const ACCION_CONVERSION = 'Conversión de cotización en orden de trabajo';

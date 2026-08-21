@@ -1,8 +1,10 @@
-import { ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, PrecargaDeCotizacion } from '@/types';
+import { ConversionEnOrden, OrdenDeTrabajo, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, PrecargaDeCotizacion } from '@/types';
 import { CotizacionesService, ErrorDeNegocio } from '../contratos';
 import { demora, permisosDeLaSesion } from './almacen';
 import { sesionGuardada } from './sesionGuardada';
 import { almacenDeDiagnosticos } from './diagnosticosLocal';
+import { ordenesLocal, almacenDeOrdenes } from './ordenesLocal';
+import { lineaDeServicioParaOrden } from '../../data/ordenes';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
 import {
     CLAVE_APLICAR_DESCUENTO,
@@ -13,6 +15,9 @@ import {
     MENSAJE_DESCUENTO_MAYOR_QUE_TOTAL,
     MENSAJE_NO_COTIZABLE,
     MENSAJE_NO_MODIFICABLE,
+    MENSAJE_SOLO_APROBADA,
+    MENSAJE_YA_TIENE_ORDEN,
+    esConvertible,
     MENSAJE_MOTIVO_REQUERIDO,
     MENSAJE_SIN_LINEAS_APROBADAS,
     MENSAJE_VENCIDA,
@@ -419,6 +424,58 @@ export const cotizacionesLocal: CotizacionesService = {
         cotizaciones = cotizaciones.map((item) => (item.id === id ? resuelta : item));
 
         return demora(resuelta);
+    },
+
+    /**
+     * Criterios 1 a 5 del #63. **Las mismas reglas que el procedimiento**: sólo desde una cotización
+     * aprobada —total o parcialmente—, **sólo las líneas aprobadas**, una sola orden por cotización,
+     * y el mensaje del criterio 4 **con el código de la orden existente**.
+     *
+     * El mapeo de servicios es el mismo que usa el procedimiento, y vive en `data/ordenes.ts` para
+     * que no haya dos versiones del cálculo.
+     *
+     * **Delega en el mock de órdenes**, igual que el procedimiento delega en el del #65: el
+     * consecutivo, el estado inicial y el primer registro del historial se generan en un solo lugar.
+     */
+    async convertirEnOrden(id: number, datos: ConversionEnOrden): Promise<OrdenDeTrabajo> {
+        const cotizacion = cotizaciones.find((item) => item.id === id);
+
+        if (!cotizacion) {
+            throw cotizacionInexistente();
+        }
+
+        if (!esConvertible(cotizacion.estado)) {
+            throw new ErrorDeNegocio(MENSAJE_SOLO_APROBADA);
+        }
+
+        const existente = almacenDeOrdenes.leer().find((orden) => orden.cotizacionId === id);
+
+        if (existente) {
+            throw new ErrorDeNegocio(`${MENSAJE_YA_TIENE_ORDEN} Orden ${existente.codigo}.`);
+        }
+
+        /* Criterio 2: **sólo lo autorizado**, con el mapeo de horas a cantidad y precio unitario. */
+        const servicios = cotizacion.servicios
+            .filter((linea) => linea.aprobado)
+            .map((linea) => ({ servicioId: linea.servicioId, ...lineaDeServicioParaOrden(linea.horasManoObra, linea.costoManoObra) }));
+
+        const repuestos = cotizacion.repuestos
+            .filter((linea) => linea.aprobado)
+            .map((linea) => ({ productoId: linea.productoId, cantidad: linea.cantidad ?? 0, precioUnitario: linea.precioUnitario ?? 0 }));
+
+        if (servicios.length === 0 && repuestos.length === 0) {
+            throw new ErrorDeNegocio('La cotización no tiene servicios ni repuestos autorizados: no hay nada que convertir en orden.');
+        }
+
+        return ordenesLocal.crear({
+            vehiculoId: cotizacion.vehiculoId,
+            cotizacionId: cotizacion.id,
+            fechaEstimadaEntrega: datos.fechaEstimadaEntrega,
+            prioridad: datos.prioridad ?? 'Media',
+            observaciones: datos.observaciones,
+            servicios,
+            repuestos
+        });
     }
 };
 

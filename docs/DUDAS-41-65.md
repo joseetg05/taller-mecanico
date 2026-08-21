@@ -28,7 +28,7 @@ de `ordenes` sí existen.
 
 → **Se agregan las claves `cotizaciones/*`** siguiendo el formato del catálogo, y se sigue.
 
-*Estado: pendiente de llegar al #60. Se documentará acá el detalle exacto de las claves creadas.*
+*Estado: **aplicada**. Las cuatro claves creadas y asignadas están en **60.b**; el #62 usa `cotizaciones/resolver` (**62.g**) y el #63, `ordenes/registrar` (**63.f**).*
 
 ### T2. `OrdenesTrabajo.CotizacionID` es `NOT NULL` **[decisión + bloqueado]** — afecta #63 y #65
 
@@ -43,7 +43,7 @@ El día que la columna admita nulos, el procedimiento ya está listo y no hay qu
 único que separa al #65 de cumplir su criterio de "Nueva orden" por completo. No lo hicimos nosotros
 porque el esquema no es nuestro (`sys.tables` tiene que seguir en 76).
 
-*Estado: pendiente de llegar al #65.*
+*Estado: **aplicada y todavía bloqueada**. El detalle de lo construido está en **65.a**, con el cuadro de las cuatro columnas que hay que pedirle al dueño del esquema.*
 
 ### T3. Mapeo de líneas cotización → orden **[decisión]** — afecta #63
 
@@ -55,14 +55,15 @@ Las líneas de servicio de una cotización **no calzan 1 a 1** con las de una or
 - `PrecioUnitario` ← `CostoManoObra / HorasManoObra`
 - con **guarda** para horas nulas o cero, que si no es una división por cero.
 
-*Estado: pendiente de llegar al #63.*
+*Estado: **aplicada y medida**. Ver **63.a** y **65.h**: el cálculo vive en el procedimiento y en `data/ordenes.ts`, y se verificó que conserva el importe.*
 
 ### T4. Semilla de `EstadosOrdenTrabajo` **[decisión]**
 
 La hace el **#65**, que va antes del #63 en el orden de implementación. El #63 sólo la consume: no
 vuelve a sembrar nada.
 
-*Estado: pendiente de llegar al #65.*
+*Estado: **aplicada**. `sp_OrdenesTrabajo_SembrarEstados` siembra los seis estados del ciclo
+(Registrada · En proceso · En espera de repuestos · Finalizada · Entregada · Cancelada). Ver **65.j**.*
 
 ---
 
@@ -2398,3 +2399,291 @@ para quien entra por primera vez.
   ruta compila y responde 200, pero no se vio la pantalla;
 - **el modo mock** con los filtros nuevos, incluido el `hasta` inclusivo;
 - **la zona horaria** (64.c), que es un problema real pero de plataforma.
+
+---
+
+## #65 — Generar orden de trabajo
+
+Se implementó **antes del #63**, aunque tenga número mayor: `sp_OrdenesTrabajo_Insertar` es el único
+procedimiento que inserta en `OrdenesTrabajo`, y el #63 lo llama (§2.b). Al revés, los dos habrían
+escrito su propio `INSERT` y el consecutivo, el estado inicial y el historial habrían divergido.
+
+### 65.a `OrdenesTrabajo.CotizacionID` es `NOT NULL` — **la decisión T2 aplicada** `[bloqueado]`
+
+Lo que el tiquete pedía consultar antes de empezar, y la razón por la que el criterio 1 no se puede
+cumplir literalmente.
+
+El criterio 1 describe una orden creada desde cero —el botón es **«Nueva orden»**— y el criterio 2
+trata la cotización como un caso *opcional*. Pero en la base **toda orden nace de una cotización**,
+así que **el flujo «Nueva orden sin cotización» no es representable hoy**.
+
+Lo que hice, que es la recomendación del propio documento:
+
+- **`@CotizacionID` es opcional por diseño** en todo el camino: procedimiento, DTO, servicio,
+  contrato del front, mock y tipo `OrdenDeTrabajo` (donde `cotizacionId` es `number | null`);
+- el `INSERT` la exige **únicamente porque la columna lo exige hoy**, y el mensaje lo dice con esas
+  palabras: *«Hoy toda orden de trabajo debe partir de una cotización: la columna
+  OrdenesTrabajo.CotizacionID no admite nulos. Genere la cotización primero.»*;
+- la pantalla muestra ese motivo **antes** de que el usuario intente guardar, para que nadie busque
+  el botón que el requerimiento promete y no existe;
+- **el día que la columna admita nulos, se borra una validación y nada más.** No hay que reescribir
+  el procedimiento, el DTO, el contrato ni la pantalla.
+
+Lo que **no** hice, y conviene que se sepa: no se crea una «cotización mínima automática» para las
+órdenes directas. Eso metería datos falsos en el módulo del dinero para satisfacer una llave.
+
+**Esto es lo tercero que hay que pedirle al dueño del esquema**, y es el más importante de los tres:
+
+| Columna | Qué pasa hoy | Qué debería ser |
+| --- | --- | --- |
+| `OrdenesTrabajo.CotizacionID` | `NOT NULL`: no hay órdenes directas | nullable |
+| `ServiciosXCotizaciones.Aprobado` | `bit NOT NULL`: un `0` es «sin resolver» **o** «no aprobada» | nullable |
+| `ProductosXCotizaciones.Aprobado` | igual | nullable |
+
+### 65.b El cliente se deriva del vehículo `[decisión]`
+
+`ClienteID` es `NOT NULL` pero **no está entre los obligatorios del criterio 3**, así que se toma de
+`Vehiculos.ClienteID` en vez de pedirlo. Pedirlo permitiría registrar una orden cuyo cliente no es el
+dueño del carro.
+
+Y el procedimiento además verifica que **el vehículo de la orden y el de la cotización sean el
+mismo**: si no, la orden diría una cosa y el presupuesto otra. Verificado: `o.ClienteID` y
+`v.ClienteID` coincidieron.
+
+### 65.c La fecha estimada es obligatoria por aplicación, no por base
+
+`FechaEstimadaEntrega` es **nullable en la tabla** y el criterio 3 la pide obligatoria. La regla se
+valida en los dos lados: en el DTO con el literal del criterio, y en el procedimiento **porque un
+`curl` no pasa por el DTO**.
+
+`VehiculoID` sí es `NOT NULL`, así que la regla de negocio 3 ya la garantiza el esquema; igual lleva
+el mensaje amable en vez del error de llave.
+
+### 65.d La prioridad se valida antes de que el CHECK rebote
+
+`Prioridad` es `varchar(15) NOT NULL` con `CHECK ('Baja','Media','Alta')` y **no hay tabla de
+prioridades**. Si el DTO no validara, `'Urgente'` llegaría a la base y el usuario vería un error de
+constraint en vez del mensaje del criterio 5.
+
+Los tres valores exactos están en un solo lugar por capa —`mensajes.ts` en la API, `data/ordenes.ts`
+en el front— con mayúscula inicial y sin acentos. Verificado: `'Urgente'` responde 400 con *«La
+prioridad debe ser Baja, Media o Alta.»*
+
+### 65.e El historial de estados **sí** tiene tabla propia — tercera variante del mismo problema
+
+`HistorialEstadosOrdenesTrabajo(OrdenTrabajoID, EstadoOrdenTrabajoID, UsuarioID, FechaHora,
+Observaciones)` existe y tiene todo lo necesario, así que el criterio 4 se cumple **en su tabla**.
+
+Vale registrar el patrón completo de la fase, porque es desparejo y confunde:
+
+| Módulo | Dónde vive el «quién y cuándo» |
+| --- | --- |
+| `Diagnosticos` (#56–#58) | **`Bitacoras`**: no hay columnas ni tabla |
+| `Cotizacion` (#61–#62) | columnas `UsuarioResuelveID` y `FechaResolucion`; el **envío**, en `Bitacoras` |
+| `OrdenesTrabajo` (#65) | **tabla propia de historial** |
+
+Tres soluciones distintas para la misma necesidad, decididas por lo que cada tabla tenía. Ninguna es
+un capricho nuestro.
+
+`UsuarioID` es `NOT NULL` ahí, así que el procedimiento recibe el usuario — igual que la aprobación
+del #57. El primer registro se escribe **en la misma transacción** que la cabecera.
+
+### 65.f Un nombre desalineado más
+
+La columna de la cabecera es **`EstadoOrdenID`**; la llave del catálogo es
+**`EstadoOrdenTrabajoID`**. Están desparejos en el esquema oficial, como `CategoriasVehiculos` en el
+#44. No se renombra nada: el esquema no es nuestro. Queda escrito para que el próximo no pierda diez
+minutos.
+
+### 65.g Los permisos ya existían — pero no estaban asignados
+
+`ordenes/consultar`, `ordenes/registrar`, `ordenes/aprobar` y `ordenes/cerrar` **estaban en el
+catálogo desde el #22**, al contrario de las claves de cotizaciones que el #60 tuvo que crear.
+
+Pero la mitad que importa faltaba: **ninguna estaba en `PermisosXRoles` para los roles operativos**.
+Es exactamente la lección del #44 —una clave sin asignación da 403 hasta al administrador—, así que
+`ordenes.sql` asigna `consultar` y `registrar` a los roles que ya pueden registrar diagnósticos. Es
+el mismo trabajo de taller.
+
+Medido después: Administrador (las cuatro), Mecánico (consultar + registrar), Supervisor (consultar,
+aprobar, cerrar), Encargado de inventario (consultar).
+
+### 65.h El mapeo de líneas cotización → orden (decisión T3), escrito acá para que el #63 lo use
+
+`ServiciosXCotizaciones` guarda `HorasManoObra` y `CostoManoObra` **total**;
+`ServiciosXOrdenTrabajo` guarda `Cantidad` y `PrecioUnitario`. **No hay correspondencia 1 a 1.**
+
+La conversión, en `lineaDeServicioParaOrden`:
+
+- **cantidad ← horas**, **precio unitario ← costo / horas**;
+- con horas **nulas o en cero** la división no existe: la línea va con **cantidad 1 y el costo
+  completo como precio unitario**, que conserva el importe.
+
+Perder el importe sería peor que perder el detalle de las horas: el importe es lo que el cliente
+aprobó.
+
+Los repuestos sí van 1 a 1 (`Cantidad`, `PrecioUnitario`).
+
+### 65.i Una cotización no se convierte dos veces
+
+Regla propia, no del issue: el selector **excluye las cotizaciones que ya tienen orden**. Convertir
+dos veces la misma cotización duplicaría el trabajo del taller. La validación está hoy sólo en el
+front; el #63 la va a necesitar también en el procedimiento, y ahí es donde corresponde ponerla.
+
+### 65.j Lo verificado y lo que quedó sin verificar
+
+**Verificado, ejecutado (SQL directo y HTTP):**
+
+- los **seis estados** sembrados de forma idempotente, con el ciclo completo;
+- criterio 3: sin vehículo y sin fecha estimada, el literal exacto y **sin guardar** (0 filas);
+- la prioridad inválida con su propio mensaje, no el error del CHECK;
+- §2.a: sin cotización, 409 con el mensaje que explica que es la columna y no una regla del taller;
+- vehículo inexistente o inactivo, con su mensaje;
+- criterios 1, 2 y 4: la orden creada con las ocho columnas, `'Registrada'`, **el primer registro del
+  historial con su usuario y su observación**, la referencia a la cotización de origen y las líneas
+  con sus precios heredados;
+- §2.c: `OrdenesTrabajo.ClienteID` coincide con `Vehiculos.ClienteID`;
+- el consecutivo con **cuatro altas simultáneas** → `ORD-2026-0002` a `0005`, sin repetidos;
+- **`ROLLBACK` completo**: con una lista de repuestos de JSON roto **después** del INSERT de la
+  cabecera, quedaron 5 órdenes y 5 registros de historial —los mismos de antes— y **cero cabeceras
+  sin historial**;
+- la lista, el filtro por prioridad y el 404 del detalle;
+- `tsc` y `lint` limpios; `sys.tables` en **76**; la ruta `/ordenes` compila y responde 200.
+
+**Sin verificar `[no verificado]`:**
+
+- **el navegador**: el diálogo de alta con el aviso de §2.a, la precarga del trabajo autorizado, el
+  detalle con su línea de tiempo del historial, y el literal del criterio 5 **conservando lo escrito**
+  —el diálogo no se cierra al fallar, que es la parte que sí está en el código—;
+- **el modo mock**, por lo mismo. Impone las mismas reglas, incluida la cotización obligatoria con el
+  mismo mensaje;
+- **el criterio 2 con una cotización parcialmente aprobada**: la pantalla filtra por `aprobado` y el
+  mapeo está escrito y compila, pero el recorrido completo cotización parcial → orden se verifica en
+  el **#63**, que es el tiquete que lo hace del lado del servidor.
+
+---
+
+## #63 — Convertir la cotización en orden de trabajo
+
+Se implementó **al final**, después del #65, por la razón que el usuario indicó al arrancar:
+`sp_OrdenesTrabajo_Insertar` es el único procedimiento que inserta en `OrdenesTrabajo`, y
+`sp_Cotizaciones_ConvertirEnOrden` **lo llama** en vez de escribir su propio `INSERT`. Así el
+consecutivo, el estado inicial y el primer registro del historial se generan en un solo lugar.
+
+Consecuencia visible en el código: la conversión corre `EXEC sp_OrdenesTrabajo_Insertar` **dentro de
+su propia transacción**, así que el `ROLLBACK` de acá deshace también la cabecera, las líneas y el
+historial que ese procedimiento escribe. Verificado.
+
+### 63.a El mapeo de servicios — la decisión T3, ahora medida
+
+| Cotización | Orden |
+| --- | --- |
+| `ServiciosXCotizaciones(ServicioID, HorasManoObra, CostoManoObra)` | `ServiciosXOrdenTrabajo(ServicioID, Cantidad, PrecioUnitario)` |
+| `ProductosXCotizaciones(ProductoID, Cantidad, PrecioUnitario)` | `RepuestosXOrdenTrabajo(ProductoID, Cantidad, PrecioUnitario)` |
+
+Los repuestos calzan 1 a 1. Los servicios **no**: se usó
+**`Cantidad ← HorasManoObra`** y **`PrecioUnitario ← CostoManoObra / HorasManoObra`**, que es la
+recomendación de §2.b y conserva las horas — el dato que las órdenes por horas van a necesitar.
+
+Con `HorasManoObra` **nula o en cero** —las dos son posibles— la división no existe: la línea cae a
+**cantidad 1 con el costo completo como precio unitario**, que conserva **el importe**. Perder el
+importe sería peor que perder el detalle de las horas: el importe es lo que el cliente aprobó.
+
+El cálculo vive en **dos lugares que dicen lo mismo**: el procedimiento y `data/ordenes.ts`
+(`lineaDeServicioParaOrden`, que usan la pantalla del #65 y el mock). No hay una tercera versión.
+
+Verificado: horas 2,5 y costo 50 000 → cantidad 2,50 y precio unitario 20 000, o sea el mismo importe.
+
+### 63.b La fecha estimada de entrega **es obligatoria también por esta puerta** `[decisión]`
+
+§2.e de este documento decía que `FechaEstimadaEntrega` podía quedar vacía y completarse después
+—cierto: la columna es nullable—. Pero **el criterio 3 del #65 dice que ninguna orden se guarda sin
+ella**.
+
+Es la misma tabla por dos puertas distintas, así que **gana la regla más estricta**: el diálogo de
+conversión pide la fecha, y el procedimiento la exige con su propio mensaje —*«Debe indicar la fecha
+estimada de entrega de la orden.»*— en vez de dejar que salte el literal genérico de obligatorios del
+#65, que no diría *qué* falta a alguien que cree que sólo está convirtiendo un documento.
+
+Si las dos puertas tuvieran obligatorios distintos, `OrdenesTrabajo` quedaría a medio llenar según
+por dónde entró cada fila.
+
+### 63.c La carrera del criterio 4 queda abierta, y es un riesgo conocido `[bloqueado]`
+
+El criterio 4 se valida leyendo `OrdenesTrabajo WHERE CotizacionID = @CotizacionID`, que es lo que
+§2.c recomienda y además da el identificador que el criterio pide para «ofrecer abrirla».
+
+Lo que **no** hay es un **índice único** en `CotizacionID`: dos conversiones simultáneas de la misma
+cotización podrían pasar las dos. Cerrarlo de verdad es un `UNIQUE` de una línea, y
+**`sql/esquema` no es nuestro**.
+
+Lo que sí se hizo: la lectura va con **`WITH (UPDLOCK, HOLDLOCK)` dentro de la transacción**, que
+serializa a los que compiten por la misma cotización. Es una mitigación fuerte, no una garantía: la
+garantía es el índice.
+
+**Cuarta cosa para pedirle al dueño del esquema**, y la más barata de las cuatro.
+
+### 63.d El mensaje del criterio 4 lleva el código de la orden
+
+El criterio pide **ofrecer abrirla**. El procedimiento devuelve
+*«Esta cotización ya tiene una orden de trabajo asociada. Orden ORD-2026-0001.»* — con el código
+adentro, porque sin él la pantalla tendría que hacer una segunda consulta sólo para armar el enlace.
+
+El literal del criterio queda intacto como prefijo.
+
+### 63.e Los dos traductores de error
+
+La conversión puede fallar por reglas de **dos módulos**: las de cotizaciones (`509xx`: no aprobada,
+ya tiene orden) y las de órdenes (`510xx`: prioridad inválida, vehículo inactivo, falta el estado
+`'Registrada'`), porque el procedimiento del #65 corre adentro.
+
+El servicio prueba **primero el traductor de órdenes** y, si no reconoce el código, el de
+cotizaciones. Al revés, un `51001` habría caído en el `return error` de este módulo y habría llegado
+como **500 con el texto crudo del motor**.
+
+Por la misma razón el módulo de cotizaciones importa el de órdenes: reusa su `deFila` para que **la
+orden se vea igual pedida por `POST /cotizaciones/:id/convertir` que por `GET /ordenes/:id`**. Dos
+mapeos habrían divergido.
+
+### 63.f El permiso es `ordenes/registrar`, no uno de cotizaciones `[decisión]`
+
+Lo que se está creando es **una orden**. Quien puede convertir es quien puede abrir trabajo en el
+taller, no quien puede presupuestarlo. Es también lo que §4 del documento recomendaba, y evita que
+alguien con `cotizaciones/registrar` mande trabajo al taller sin tener acceso al módulo de órdenes.
+
+### 63.g Una cotización aprobada sin líneas autorizadas
+
+No debería existir —el #62 rechaza la parcial sin líneas— pero si llega, el procedimiento se niega:
+una orden vacía no le sirve a nadie. El mock hace lo mismo.
+
+### 63.h Lo verificado y lo que quedó sin verificar
+
+**Verificado, ejecutado por HTTP y por SQL:**
+
+- criterio 3: convertir una cotización sin resolver → 409 con el literal exacto;
+- criterio 2 **con una aprobación genuinamente parcial** (una línea aprobada de tres): la orden quedó
+  con **sólo el repuesto autorizado**, sin servicios y sin el segundo repuesto;
+- el mapeo de horas: 2,5 h y ₡50 000 → cantidad 2,50 y precio unitario ₡20 000;
+- criterio 4: la segunda conversión → 409 **con el código de la orden existente**, y
+  `COUNT(*) = 1` en la base;
+- criterio 5: la respuesta es **la orden**, con su código, su estado `'Registrada'`, su prioridad y su
+  primer registro de historial con el usuario resuelto;
+- la prioridad inválida → 400 con su mensaje; sin fecha estimada → 400 con el literal de obligatorios;
+- **`ROLLBACK` completo**: renombrando el estado `'Registrada'` para que
+  `sp_OrdenesTrabajo_Insertar` falle **después** de que la conversión abrió su transacción, quedaron
+  las mismas órdenes y registros de historial que antes y **cero líneas de servicio huérfanas**;
+- la bitácora con la conversión, la cotización de origen y la orden creada;
+- `tsc` y `lint` limpios; `sys.tables` en **76**; `/cotizaciones` y `/ordenes` responden 200.
+
+**Sin verificar `[no verificado]`:**
+
+- **el navegador**: el botón condicionado al estado, el diálogo de conversión con su aviso de cuántas
+  líneas se copian, y **la redirección al detalle de la orden** del criterio 5 — que en el código
+  navega a `/ordenes`, la lista, porque **no hay pantalla de detalle por ruta**: el detalle es un
+  diálogo dentro de la lista. Es una diferencia con la letra del criterio y la anoto: para abrir el
+  detalle de una orden concreta desde otra pantalla haría falta una ruta `/ordenes/[id]`, que ningún
+  tiquete de la fase pide;
+- **el modo mock**, por lo mismo. Delega en el mock de órdenes igual que el procedimiento delega en el
+  del #65, y comparte el mapeo de líneas;
+- **la carrera de dos conversiones simultáneas** (63.c): no se puede verificar que *no* pase sin el
+  índice único. Lo que sí se verificó es que la segunda conversión secuencial se rechaza.
