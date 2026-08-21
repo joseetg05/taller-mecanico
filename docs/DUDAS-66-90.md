@@ -1307,3 +1307,90 @@ Todos tienen **el contrato real escrito**; lo que falta es con qué dispararlos.
 | **#86, criterio 4** — no eliminar una bodega con movimientos | **El borrado no existe** a propósito. El literal se muestra donde estaría el botón | Decisión, no dependencia |
 | **#68, criterio 1** — descuento por línea | **No hay columna.** El descuento vive en la cotización, a nivel documento | Petición de esquema 7 |
 | **#83, criterio 1** — rango de años | **Un solo rango por modelo**: la llave no incluye los años | Petición de esquema 13 |
+
+---
+
+## Revisión del 21 de agosto de 2026
+
+Lo que salió de verificar los diecinueve tiquetes en vivo —API, navegador y base—. Las tres primeras
+entradas son decisiones que la implementación tomó y no habían quedado anotadas; la cuarta es un defecto
+encontrado y arreglado durante la revisión.
+
+### R1. El desplegable de estados ofrece sólo los destinos válidos **[decisión confirmada]** — #71
+
+**Qué encontré:** el criterio 1 del #71 enumera los diez estados, y el desplegable ofrece **sólo los
+alcanzables desde el estado actual** (en una orden `Finalizada`, `Facturada` y `Cancelada`), espejando
+`TRANSICIONES_DE_ORDEN` con `sp_OrdenesTrabajo_ValidarTransicion`.
+
+**Qué asumí:** nada — se consultó y **se confirmó dejarlo así**.
+
+**Por qué:** ofrecer un estado que la API va a rechazar con 409 es peor experiencia, y la tabla del
+front es espejo declarado del procedimiento.
+
+**Qué habría que confirmar:** ya está confirmado. Si algún día se quiere enseñar la máquina completa, la
+variante es mostrar los diez con los inválidos deshabilitados.
+
+**Dónde quedó en el código:** `destinosDesde()` en `apps/web/data/ordenes.ts`.
+
+### R2. El alta de empleado no pide estado laboral **[decisión]** — #73
+
+**Qué encontré:** el criterio 1 del #73 lista «estado laboral» entre los datos del diálogo, y el
+formulario de alta **no lo muestra**: todo empleado nace activo.
+
+**Qué asumí:** dejarlo así.
+
+**Por qué:** no hay caso de negocio para dar de alta un empleado ya inactivo, y el cambio de estado
+—con su confirmación y su aviso de usuario vinculado— es el criterio 2 del #74. Un `InputSwitch` en el
+alta duplicaría ese camino sin la confirmación.
+
+**Qué habría que confirmar:** si el negocio registra empleados que todavía no arrancan. Es un campo en
+el diálogo y `activo` ya viaja en el DTO.
+
+**Dónde quedó en el código:** `CrearEmpleadoDto.activo` (opcional, por omisión `true`) y el diálogo de
+`apps/web/app/(main)/empleados/page.tsx`.
+
+### R3. La entrega del #76 depende del #77 para cumplir su propio control **[dependencia]**
+
+**Qué encontré:** en la rama del #76 **se puede entregar una orden `En proceso`**. El bloqueo del
+criterio 1 del #77 —`No se puede entregar el vehículo: la orden tiene requisitos pendientes.`— vive en
+`sp_OrdenesTrabajo_ListarPendientes`, que crea el #77, y las dos rutas lo comparten (77.a).
+
+**Qué asumí:** que el orden de merge lo resuelve.
+
+**Por qué:** es la decisión de 77.a, y es la correcta: una sola lista de pendientes para las dos rutas.
+
+**Qué habría que confirmar:** nada, pero **el #76 no debe mergearse sin el #77**. Verificado: con el
+#77 aplicado, la misma llamada responde 409 y `GET /ordenes/:id/pendientes` explica el motivo.
+
+**Dónde quedó en el código:** `sp_EntregasVehiculos_Insertar` (`@OmitirPendientes`) en
+`sql/procedimientos/entregas.sql`.
+
+### R4. La flecha de la bitácora se guardaba como `?` **[defecto arreglado]** — #71, #79, #87, #88, #89, #90
+
+**Qué encontré:** `Bitacoras.Descripcion` es `varchar(300)`, no `nvarchar`. El carácter `→` (U+2192) no
+existe en la página de códigos de la columna, así que SQL Server lo guardaba como `?`. En la base había
+quedado `Orden ORD-2026-0003: En proceso ? Finalizada.`
+
+Los acentos **sí** sobreviven —están en CP1252—, así que el defecto sólo aparece con caracteres fuera de
+esa página, y por eso pasó desapercibido.
+
+**Qué se hizo:** cambiar `→` por `->` en las seis ramas que lo tenían, un commit por rama. No se pide la
+columna en `nvarchar`: es esquema ajeno y el arreglo cuesta un carácter.
+
+**Verificado después del arreglo:** `Precio del servicio 9: 20000 -> 21000.`
+
+**Dónde quedó en el código:** las plantillas `descripcion:` de `ordenes.service.ts`,
+`servicios.service.ts` e `inventario.service.ts`.
+
+### R5. Lo que la revisión confirmó que **no** era un problema
+
+- **El total de las cotizaciones no se mueve al cambiar un precio** (la duda de §2.c del documento del
+  #79). Subir el servicio 9 a 26 500 y bajarlo de vuelta dejó los ocho totales idénticos:
+  `ServiciosXCotizaciones` guarda `CostoManoObra` por línea. El historial del taller no se reescribe por
+  ahí tampoco.
+- **El `MERGE` del #87 funciona con un producto que nunca estuvo en la bodega**: una entrada de 7
+  unidades a una bodega nueva dejó `0 -> 7` y creó la fila. Era el defecto más probable del tiquete
+  según su propio documento.
+- **La alerta de mínimo del #90 sólo se genera al cruzar**: la primera salida que dejó el producto en 2
+  con mínimo 2 generó tres notificaciones (una por usuario con `inventario/consultar`) y la siguiente
+  salida no generó ninguna más.
