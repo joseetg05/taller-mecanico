@@ -1,4 +1,4 @@
-import { CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -215,6 +215,28 @@ export interface CatalogosVehiculosService {
      * información histórica. El conteo va sobre las llaves foráneas medidas de cada catálogo.
      */
     eliminar(catalogo: ClaveDeCatalogo, id: number): Promise<void>;
+}
+
+/**
+ * Citas (#49 a #52).
+ *
+ * `listar` filtra **en el servidor** y no en el array ya cargado: una agenda de un día no se
+ * resuelve trayendo el año completo. El buscador de texto sí es del cliente, por lo del
+ * *collation* que explicó el #42.
+ */
+export interface CitasService {
+    listar(filtros?: FiltrosDeCitas): Promise<Cita[]>;
+    obtener(id: number): Promise<Cita | null>;
+    /**
+     * Crea la cita. **No lleva `codigo` ni `estadoCitaId`**: el criterio 4 los fija y los pone
+     * el procedimiento —`'Programada'` y el consecutivo, generado dentro de su transacción—.
+     */
+    crear(datos: CitaNueva): Promise<Cita>;
+    /**
+     * Los tres desplegables propios: servicios, mecánicos y estados. Sólo activos, más el ya
+     * asignado cuando se está editando (`citaId`).
+     */
+    listarCatalogos(citaId?: number): Promise<CatalogosDeCitas>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */

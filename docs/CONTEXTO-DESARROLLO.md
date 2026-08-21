@@ -258,6 +258,39 @@ está declarado en su PR en vez de marcado como hecho.
   git genera solos, y se puede saltear a propósito con `PERMITIR_COMMIT_EN_MAIN=1` o con
   `--no-verify`.
 - **En git no se sube nada relacionado con la herramienta de IA** (ni en commits ni en PRs).
+- **Los códigos consecutivos legibles se generan en el procedimiento, dentro de la transacción.**
+  Regla escrita en el #49 (RF-074), que fue el primero en necesitar uno: hasta ahí todo se
+  identificaba por `IDENTITY`. **Se repite cinco veces** —`Citas.CodigoCita`,
+  `OrdenesTrabajo.CodigoOrdenTrabajo`, `Facturas.CodigoFactura`, `Cotizacion.CodigoCotizacion`,
+  `Ventas.CodigoVenta`— así que conviene que las cinco la copien igual.
+
+  El patrón, tal cual quedó en `sp_Citas_Insertar`:
+
+  ```sql
+  DECLARE @Prefijo VARCHAR(12) = CONCAT('CIT-', CAST(YEAR(@FechaHora) AS CHAR(4)), '-');
+  DECLARE @Siguiente INT =
+      ISNULL((SELECT MAX(CAST(RIGHT(CodigoCita, 4) AS INT))
+              FROM dbo.Citas WITH (UPDLOCK, HOLDLOCK)
+              WHERE CodigoCita LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
+  DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
+  ```
+
+  Las cuatro cosas que lo hacen correcto:
+
+  - **En el procedimiento, no en la API.** Dos peticiones simultáneas que lean el último código y
+    sumen uno en JavaScript producen el mismo número.
+  - **`WITH (UPDLOCK, HOLDLOCK)` dentro de la transacción del `INSERT`.** Es lo que serializa las
+    altas concurrentes: la segunda espera a la primera. Sin el candado, el `SELECT MAX` de las dos
+    devuelve lo mismo.
+  - **El contador se deriva de los códigos que ya existen**, no de una tabla de contadores aparte
+    que puede desincronizarse con los datos.
+  - **Es por año**, así que reinicia en enero y los cuatro dígitos no se agotan.
+
+  Ninguna de esas tablas tiene índice único sobre la columna del código —tienen un solo índice, el
+  de la PK—, así que **la garantía es del procedimiento y del candado**. El formato sale de
+  `ConfiguracionesGenerales.FormatoCodigos` si algún día se configura; hoy esa tabla está vacía y
+  manda el valor por omisión.
+
 - **Los selectores de entidades desactivables ofrecen sólo activos, más el ya asignado.**
   Regla escrita en la #41 (criterio 3) porque la mitad que le tocaba cumplir no era la suya:
   cuando un cliente queda desactivado, **las pantallas de citas, recepciones, ventas y facturas

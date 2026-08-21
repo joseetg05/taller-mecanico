@@ -861,3 +861,105 @@ tres claves.
 
 Del navegador: las cinco pestañas, cambiar de pestaña, el diálogo con y sin desplegable de marca, los
 diálogos de confirmación, y el modo mock.
+
+---
+
+## #49 — Registrar cita
+
+Este tiquete estrena dos cosas en el proyecto: el módulo de citas y **el primer código consecutivo
+legible**.
+
+### 49.a El consecutivo (RF-074): decidido acá y escrito para las otras cuatro veces **[decisión]**
+
+`Citas.CodigoCita` es `varchar(20) NOT NULL` y **nadie lo generaba**: hasta este tiquete todo se
+identificaba por `IDENTITY`. Y §2.a avisaba que **la decisión se repite cinco veces**
+(`OrdenesTrabajo`, `Facturas`, `Cotizacion`, `Ventas`).
+
+→ Formato `CIT-<año>-<4 dígitos>`, contador **por año**, generado **dentro del procedimiento** con
+`WITH (UPDLOCK, HOLDLOCK)` en la transacción del `INSERT`. El patrón completo, con el porqué de cada
+pieza, quedó escrito en **`docs/CONTEXTO-DESARROLLO.md` §4** para que las otras cuatro lo copien igual.
+
+Lo verifiqué de la única forma que sirve: **seis peticiones en paralelo**. Dieron `CIT-2026-0006` a
+`CIT-2026-0011` — seis códigos distintos, sin huecos, y `total=12 distintos=12` en la base. Sin el
+candado las seis habrían leído el mismo máximo.
+
+Sobre `ConfiguracionesGenerales.FormatoCodigos`: §2.a sugería mirarlo antes de inventar un formato. Lo
+miré — **la tabla tiene 0 filas**, así que no hay formato configurado y manda el valor por omisión. El
+procedimiento está escrito para que el día que se configure se lea de ahí.
+
+**Y ninguna de esas tablas tiene índice único sobre la columna del código.** La garantía es del
+procedimiento y del candado, no de una restricción. Si querés cinturón y tirantes, un índice único es
+una línea de DDL — pero eso cambia el esquema y la regla del proyecto es no tocarlo.
+
+### 49.b Tres bloqueos de datos, sembrados acá **[decisión]**
+
+§2.b: **no se podía insertar ni una cita.** `EstadosCitas` en 0 filas (y el criterio 4 exige
+`'Programada'`), `Servicios` en 0 (`ServicioID` es `NOT NULL`) y `Empleados` con una sola fila, el
+Administrador, sin especialidad.
+
+→ Se siembran los tres, con `NOT EXISTS` e idempotentes:
+
+- **`EstadosCitas`**: los **seis** que el #50 enumera, no sólo `'Programada'`. Sembrar uno ahora
+  obligaría a sembrar cinco después.
+- **`Servicios`**: seis servicios reales, más el `Impuesto` y las `CategoriasServicios` que la tabla
+  arrastra —también vacíos—. **Su administración no tiene tiquete en esta fase**: esto es andamio para
+  que el módulo arranque usable.
+- **Mecánicos**: tres empleados con `Especialidad` poblada. No es capricho: **el #51 los necesita para
+  poder probar solapamientos**, y con un solo empleado no hay conflicto que provocar.
+
+Dos cosas que no son de este módulo y quedaron tocadas: `Servicios` y `Empleados`. Está anotado en el
+procedimiento. Si preferís que la semilla de empleados viva en el #32, es mover un bloque.
+
+Y una trampa del esquema que vale repetir: **`Empleados` usa `EstadoLaboral`, no `Estado`**. El #32 ya
+se la había encontrado; el nombre no sigue la convención del resto.
+
+### 49.c La duración es obligatoria en la API aunque la columna admita NULL **[decisión]**
+
+§2.d daba dos opciones y recomendaba ésta. Aplicada: `DuracionEstimadaMin` admite `NULL` en la tabla,
+pero el DTO la exige y el diálogo propone **60 minutos**.
+
+El motivo es el #51: **con `NULL` no puede calcular solapamientos**, y su criterio 1 quedaría a medias
+sin que se note. Es más restrictivo que la columna, pero no contradice ningún criterio.
+
+Techo de 480 minutos (media jornada): más que eso es un error de tipeo, no un turno.
+
+### 49.d La regla de negocio 2 no la impone ninguna llave foránea
+
+El criterio 2 dice «limitar el desplegable a los vehículos del cliente». Eso es UX. **La regla real es
+que el vehículo sea del cliente**, y `Citas` tiene dos FK independientes: `ClienteID` y `VehiculoID`
+son válidas por separado, así que un `POST` directo puede mandar el vehículo de otro cliente y **nada
+lo nota**.
+
+`sp_Citas_ValidarReferencias` lo rechaza (verificado: 400 con el mensaje que dice cuál de las dos cosas
+pasó). Es la misma clase de agujero que el par marca/modelo del #44 — **tercera vez que aparece este
+patrón**: dos FK que hay que validar como par.
+
+### 49.e El criterio 1 pide «estado» y el criterio 4 lo fija: se muestra, no se elige
+
+El criterio 1 enumera «estado» entre los campos del diálogo. El criterio 4 dice que la cita nace en
+`'Programada'`. Se tensionan.
+
+→ El diálogo **muestra** el estado —el usuario tiene que saber en qué va a quedar la cita— como un tag
+con la aclaración «toda cita nueva se registra en este estado; se cambia después desde la lista». **No
+se elige**, y el DTO ni lo declara: mandarlo responde 400.
+
+Dejarlo elegir habría sido un segundo camino para algo que el criterio 4 fija, y el #50 es el tiquete
+que lo cambia.
+
+### 49.f Clientes y vehículos no están en `sp_Citas_ListarCatalogos`
+
+Los desplegables del diálogo son cinco, y el procedimiento sirve **tres**: servicios, mecánicos y
+estados. Clientes y vehículos los sirven sus propios módulos.
+
+Dos razones: duplicarlos sería tener dos listas de clientes que se desincronizan; y el criterio 2
+necesita pedir los vehículos **después** de elegir el cliente, que es una segunda petición por
+definición (`GET /vehiculos?clienteId=`, el filtro que el #46 dejó servido).
+
+### 49.g Lo que quedó sin verificar **[no verificado]**
+
+La API completa: los dos seeds, el alta, el estado inicial, el consecutivo bajo concurrencia real, los
+cinco obligatorios, la regla de negocio 2, el rechazo de `codigo` y `estadoCitaId`, la duración fuera
+de rango, y los 403.
+
+Del navegador: el diálogo, el desplegable dependiente cliente→vehículo, el `Calendar` con hora, el
+aviso de «este cliente no tiene vehículos activos», y el modo mock.
