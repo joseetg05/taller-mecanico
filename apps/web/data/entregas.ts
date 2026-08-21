@@ -69,3 +69,36 @@ export const CONFIRMAR_ENTREGA = '¿Desea registrar la entrega del vehículo?';
 export const DETALLE_ENTREGA = 'La orden queda en estado Entregada y el cambio se anota en su historial.';
 
 export const SIN_ENTREGA = 'La orden todavía no tiene entrega registrada.';
+
+/* --- Autorización con pendientes (#77) --- */
+
+/** Criterio 1 del #77, literal exacto. */
+export const MENSAJE_TIENE_PENDIENTES = 'No se puede entregar el vehículo: la orden tiene requisitos pendientes.';
+
+/** Criterio 2 del #77: la etiqueta de la acción, literal exacto. */
+export const ACCION_AUTORIZAR = 'Autorizar entrega con pendientes';
+
+/** Criterio 5 del #77, literal exacto. */
+export const MENSAJE_ENTREGA_AUTORIZADA = 'Entrega autorizada con pendientes.';
+
+/** Criterio 3 del #77: el motivo es obligatorio. */
+export const MENSAJE_MOTIVO_REQUERIDO = 'Debe indicar el motivo de la autorización.';
+
+export const MENSAJE_AUTORIZACION_FALLIDA = 'No se pudo autorizar la entrega, intente nuevamente.';
+
+/**
+ * §2.c del #77 — **la excepción se guarda sólo en la bitácora.**
+ *
+ * `EntregasVehiculos` no tiene columna de motivo ni marca de autorización, así que el motivo queda en
+ * `Bitacoras` —dentro de la transacción: sin registro no hay autorización— y en el historial de la
+ * orden, que es lo único que se ve desde una pantalla.
+ *
+ * Se dice en el diálogo porque quien firma tiene derecho a saber dónde queda su firma.
+ */
+export const AVISO_AUTORIZACION_EN_BITACORA = 'La autorización queda registrada en la bitácora y en el historial de la orden, con su usuario y su fecha.';
+
+/** Los dos estados en los que una orden se considera terminada para la entrega (#77, §2.a). */
+export const ESTADOS_TERMINADOS_DE_ORDEN = ['Finalizada', 'Facturada'];
+
+/** Criterio 4 del #77: la advertencia de factura. Hoy la lista nunca la trae (la facturación es el #105). */
+export const esPendienteDeFactura = (pendiente: { clave: string }): boolean => pendiente.clave === 'factura';

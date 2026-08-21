@@ -31,3 +31,42 @@ export const MENSAJE_ENTREGA_DUPLICADA = 'La orden ya tiene una entrega registra
  */
 export const MODULO_BITACORA = 'entregas';
 export const ACCION_ENTREGA = 'Registro de entrega del vehículo';
+
+/* --- Autorización con pendientes (#77) --- */
+
+/** Criterio 1 del #77, literal exacto. */
+export const MENSAJE_TIENE_PENDIENTES = 'No se puede entregar el vehículo: la orden tiene requisitos pendientes.';
+
+/** Criterio 2 del #77: la etiqueta de la acción, literal exacto. */
+export const ACCION_AUTORIZAR = 'Autorizar entrega con pendientes';
+
+/** Criterio 5 del #77, literal exacto. */
+export const MENSAJE_ENTREGA_AUTORIZADA = 'Entrega autorizada con pendientes.';
+
+/** Criterio 3 del #77: el motivo es obligatorio. */
+export const MENSAJE_MOTIVO_REQUERIDO = 'Debe indicar el motivo de la autorización.';
+
+/**
+ * §2.b del #77 — **la clave no existía.**
+ *
+ * Y **no se reusa `ordenes/cerrar`**: quien puede registrar una entrega normal no es por eso quien puede
+ * autorizar la excepción, y si compartieran clave el criterio 2 sería indistinguible del #76.
+ *
+ * Se asigna sólo a Administrador y Supervisor —la historia dice «Supervisor o Gerente» y el rol Gerente
+ * no existe en la semilla—. **El control es por clave, no por nombre de rol**: validar por nombre
+ * repetiría el acoplamiento que el #69 dejó anotado.
+ */
+export const PERMISO_AUTORIZAR_ENTREGA = 'ordenes/autorizar-entrega';
+
+/**
+ * §2.c del #77 — **la excepción se guarda sólo en la bitácora.**
+ *
+ * `EntregasVehiculos` no tiene columna de motivo ni marca de autorización, así que acá la bitácora
+ * **no es best-effort**: es *el* registro, entra en la transacción y si falla se deshace todo. Sin
+ * registro no hay autorización.
+ *
+ * El criterio 3 queda cumplido **en lo esencial y no en lo visible**: la bitácora no se consulta desde
+ * una pantalla. TODO(#77): cuando existan `AutorizadaConPendientes`, `MotivoAutorizacion`,
+ * `UsuarioAutorizaID` y `FechaHoraAutorizacion`, mover el dato y mostrarlo en el detalle.
+ */
+export const ACCION_AUTORIZACION_BITACORA = 'Autorización de entrega con pendientes';

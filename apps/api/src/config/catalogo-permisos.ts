@@ -54,6 +54,12 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
     { nombre: 'ordenes/registrar', descripcion: 'Crear órdenes de trabajo', modulo: 'ordenes' },
     { nombre: 'ordenes/aprobar', descripcion: 'Aprobar órdenes de trabajo', modulo: 'ordenes' },
     { nombre: 'ordenes/cerrar', descripcion: 'Cerrar órdenes de trabajo', modulo: 'ordenes' },
+    /*
+     * #77. **No se reusa `ordenes/cerrar`**: quien registra una entrega normal no es por eso quien
+     * autoriza la excepción. Se asigna sólo a Administrador y Supervisor en `entregas.sql`, que además
+     * la crea —la constante no alcanza en una base ya sembrada—.
+     */
+    { nombre: 'ordenes/autorizar-entrega', descripcion: 'Autorizar la entrega de un vehículo con requisitos pendientes', modulo: 'ordenes' },
 
     // Inventario y compras
     { nombre: 'inventario/consultar', descripcion: 'Consultar existencias', modulo: 'inventario' },

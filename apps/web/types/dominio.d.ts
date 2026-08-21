@@ -1342,6 +1342,23 @@ export interface EntregaNueva {
     proximaFechaServicio?: string;
 }
 
+/**
+ * Un requisito pendiente de la orden (#77).
+ *
+ * La lista es **la misma** que bloquea la entrega normal: dos definiciones distintas de «pendiente»
+ * dejarían un hueco por el que se cuela una entrega sin autorizar.
+ */
+export interface PendienteDeOrden {
+    clave: string;
+    detalle: string;
+}
+
+/** Lo que la pantalla manda para autorizar la entrega con pendientes (#77). */
+export interface AutorizacionDeEntrega extends EntregaNueva {
+    /** Criterio 3: obligatorio. **Su único registro es la bitácora**: no hay columna. */
+    motivoAutorizacion: string;
+}
+
 export interface FiltrosDeOrdenes {
     clienteId?: number;
     vehiculoId?: number;
