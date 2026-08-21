@@ -1,0 +1,71 @@
+/**
+ * Reglas y literales de la entrega del vehículo (#76 y #77).
+ *
+ * Las mismas reglas que `sql/procedimientos/entregas.sql`: si el mock fuera más permisivo, la pantalla
+ * parecería andar sin API y fallaría con ella.
+ */
+
+/** Criterio 4 del #76, literal exacto. */
+export const MENSAJE_ENTREGA_REGISTRADA = 'Entrega registrada correctamente.';
+
+/** Criterio 5 del #76, literal exacto. **Conservando los datos** del formulario. */
+export const MENSAJE_ENTREGA_FALLIDA = 'No se pudo registrar la entrega, intente nuevamente.';
+
+/**
+ * Criterio 2 del #76, literal exacto.
+ *
+ * **Acá rechaza, no advierte.** Es la diferencia con la recepción (#53), donde un kilometraje menor
+ * permite continuar porque el odómetro puede haberse reiniciado: el vehículo estuvo en el taller y no
+ * puede salir con menos kilómetros de los que entró.
+ */
+export const MENSAJE_KILOMETRAJE_MENOR = 'El kilometraje de salida no puede ser menor al de ingreso.';
+
+/** Criterio 3 del #76, literal exacto. Los dos en el mismo mensaje, como el criterio los nombra. */
+export const MENSAJE_FALTAN_CONFIRMACIONES = 'Debe confirmar los trabajos realizados y la aceptación del cliente.';
+
+export const MENSAJE_ORDEN_INEXISTENTE = 'La orden de trabajo no existe.';
+
+/** §2.e del #76: **no hay índice único** sobre `OrdenTrabajoID`; lo sostiene el procedimiento. */
+export const MENSAJE_ENTREGA_DUPLICADA = 'La orden ya tiene una entrega registrada.';
+
+/**
+ * §2.d del #76 — **la garantía se muestra y no se registra.**
+ *
+ * `Garantias` existe, pero su alta es el **#114**. Crearla acá dejaría dos caminos al mismo registro el
+ * día que ese tiquete llegue, así que el formulario informa el plazo por omisión y nada más. **El
+ * criterio 1 pide «garantía de los trabajos» y este tiquete no la registra.**
+ */
+export const avisoDeGarantia = (dias: number | null): string =>
+    dias
+        ? `Los trabajos quedan con ${dias} días de garantía por configuración. El registro formal de la garantía se hace en su propio módulo.`
+        : 'El registro formal de la garantía se hace en su propio módulo.';
+
+/** El plazo del mock: el mismo valor que `ConfiguracionesGenerales.PlazoGarantiasDefault` en la base. */
+export const PLAZO_GARANTIA_POR_OMISION = 90;
+
+/**
+ * Los estados de pago que el #76 siembra. **Los nombres hay que coordinarlos con el módulo de pagos
+ * (#111–#113)**, que usa la misma tabla: si allá se siembra `'Pagada'` y acá `'Pagado'`, quedan dos
+ * filas para lo mismo.
+ *
+ * Los ids son los del mock; cuando hay API, el catálogo viene en el contexto.
+ */
+export const ESTADOS_DE_PAGO = [
+    { estadoPagoId: 1, nombre: 'Pendiente' },
+    { estadoPagoId: 2, nombre: 'Pagado parcial' },
+    { estadoPagoId: 3, nombre: 'Pagado' }
+];
+
+export const ETIQUETA_TRABAJOS_CONFIRMADOS = 'Confirmo que los trabajos fueron realizados';
+export const ETIQUETA_ACEPTACION_CLIENTE = 'El cliente acepta el trabajo entregado';
+
+/**
+ * §2.a del #76: la confirmación de trabajos **no tiene columna**. Se dice en la pantalla, porque el
+ * usuario está marcando una casilla que no queda registrada más que en la bitácora.
+ */
+export const AVISO_CONFIRMACION_SIN_REGISTRO = 'La confirmación de trabajos queda en la bitácora: la base no tiene una columna propia para guardarla.';
+
+export const CONFIRMAR_ENTREGA = '¿Desea registrar la entrega del vehículo?';
+export const DETALLE_ENTREGA = 'La orden queda en estado Entregada y el cambio se anota en su historial.';
+
+export const SIN_ENTREGA = 'La orden todavía no tiene entrega registrada.';

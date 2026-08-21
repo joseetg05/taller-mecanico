@@ -58,8 +58,12 @@ import {
     ActividadDeOrden,
     CambioDeEstadoDeOrden,
     CambioDeEstadoDeOrdenNuevo,
-    EstadoDeOrden
+    EstadoDeOrden,
+    ContextoDeEntrega,
+    EntregaDeVehiculo,
+    EntregaNueva
 } from '@/types';
+
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -532,6 +536,26 @@ export interface CotizacionesService {
  * orden», pero **la API la exige hoy** porque `OrdenesTrabajo.CotizacionID` es `NOT NULL`. Cuando eso
  * cambie, este contrato no cambia. Ver `docs/DUDAS-41-65.md`.
  */
+/**
+ * Entrega del vehículo (#76).
+ *
+ * Cuelga de la orden porque **la entrega es de la orden**: no hay entrega sin orden.
+ */
+export interface EntregasService {
+    /** El contexto del formulario: kilometraje de ingreso, plazo de garantía y estados de pago. */
+    obtenerContexto(ordenTrabajoId: number): Promise<ContextoDeEntrega>;
+
+    obtenerPorOrden(ordenTrabajoId: number): Promise<EntregaDeVehiculo | null>;
+
+    /**
+     * Registra la entrega y deja la orden en `'Entregada'`.
+     *
+     * El kilometraje de salida menor al de ingreso **se rechaza** —al contrario de la recepción (#53),
+     * que advierte y permite continuar—.
+     */
+    registrar(ordenTrabajoId: number, datos: EntregaNueva): Promise<EntregaDeVehiculo>;
+}
+
 export interface OrdenesService {
     listar(filtros?: FiltrosDeOrdenes): Promise<OrdenDeTrabajo[]>;
     obtener(id: number): Promise<OrdenDeTrabajo | null>;
