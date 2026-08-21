@@ -217,3 +217,51 @@ const ESTADOS_EDITABLES = ['pendiente', 'enviada'];
 /** La misma regla que `sp_Cotizaciones_ValidarEditable`. El botón es cortesía; el servidor decide. */
 export const esEditable = (estado: string | null, usuarioResuelveId: number | null): boolean =>
     usuarioResuelveId === null && ESTADOS_EDITABLES.includes((estado ?? '').toLowerCase());
+
+/* --- #62: resolver --- */
+
+/** Criterio 5 del #62, literales exactos. */
+export const MENSAJE_APROBADA = 'Cotización aprobada correctamente.';
+export const MENSAJE_RECHAZADA = 'Cotización rechazada correctamente.';
+
+export const MENSAJE_RESOLUCION_FALLIDA = 'No se pudo registrar la resolución, intente nuevamente.';
+
+/** Criterio 3 del #62. */
+export const MENSAJE_MOTIVO_REQUERIDO = 'Debe indicar el motivo del rechazo.';
+
+export const MENSAJE_SIN_LINEAS_APROBADAS = 'Seleccione al menos una línea para aprobar parcialmente. Si no se aprueba nada, registre un rechazo.';
+
+/**
+ * Criterio 4 del #62, **literal exacto, con el signo de pregunta**: es una pregunta, no un aviso.
+ *
+ * La pantalla la muestra como confirmación **antes** de llamar, y la API vuelve a exigirla por su
+ * cuenta si no llega la marca — porque el criterio sólo se cumpliría de un lado si nadie llamara a
+ * la API directo. Misma solución que el kilometraje del #53.
+ */
+export const MENSAJE_VENCIDA = 'La cotización está vencida. ¿Desea registrar la resolución de todos modos?';
+
+/** Los estados en los que la cotización todavía se puede resolver. */
+const ESTADOS_RESOLVIBLES = ['pendiente', 'enviada', 'vencida'];
+
+/**
+ * La misma regla que el procedimiento: no resuelta y en un estado que lo permita.
+ *
+ * **Una vencida sí se puede resolver** —con confirmación—: el criterio 4 pide advertir y permitir
+ * continuar, no bloquear.
+ */
+export const esResolvible = (estado: string | null, usuarioResuelveId: number | null): boolean =>
+    usuarioResuelveId === null && ESTADOS_RESOLVIBLES.includes((estado ?? '').toLowerCase());
+
+/** Una cotización resuelta: `Aprobado = 0` en sus líneas significa **no aprobada**, no pendiente. */
+export const estaResuelta = (estado: string | null, usuarioResuelveId: number | null): boolean =>
+    usuarioResuelveId !== null || ['aprobada', 'aprobada parcialmente', 'rechazada'].includes((estado ?? '').toLowerCase());
+
+/**
+ * Cómo se lee el `aprobado` de una línea (§2.a del #62).
+ *
+ * `Aprobado` es `bit NOT NULL`, así que un `0` significa **dos cosas distintas** según la cabecera:
+ * mientras la cotización no está resuelta es «sin resolver»; una vez resuelta es «no aprobada». Sin
+ * esta función, la pantalla mostraría «rechazada» en cada línea de una cotización recién generada.
+ */
+export const etiquetaDeLinea = (aprobado: boolean, resuelta: boolean): { texto: string; severidad: 'success' | 'danger' | null } =>
+    aprobado ? { texto: 'Aprobada', severidad: 'success' } : resuelta ? { texto: 'No aprobada', severidad: 'danger' } : { texto: 'Sin resolver', severidad: null };

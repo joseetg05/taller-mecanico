@@ -2,8 +2,9 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { DataSource } from 'typeorm';
 import { CrearCotizacionDto } from './dto/crear-cotizacion.dto';
 import { ActualizarCotizacionDto } from './dto/actualizar-cotizacion.dto';
+import { ResolverCotizacionDto } from './dto/resolver-cotizacion.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
-import { ACCION_ALTA, ACCION_ENVIO, ACCION_MODIFICACION, MENSAJE_NO_MODIFICABLE, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_COTIZACION_INEXISTENTE, MENSAJE_DESCUENTO_NO_AUTORIZADO, MODULO_BITACORA, PERMISO_APLICAR_DESCUENTO } from './mensajes';
+import { ACCION_ALTA, ACCION_ENVIO, ACCION_MODIFICACION, ACCION_RESOLUCION, MENSAJE_MOTIVO_REQUERIDO, MENSAJE_TIPO_INVALIDO, MENSAJE_VENCIDA, MENSAJE_NO_MODIFICABLE, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_COTIZACION_INEXISTENTE, MENSAJE_DESCUENTO_NO_AUTORIZADO, MODULO_BITACORA, PERMISO_APLICAR_DESCUENTO } from './mensajes';
 
 /** Una línea de mano de obra ya guardada. `aprobado` lo resuelve el #62. */
 export interface ServicioDeCotizacion {
@@ -445,6 +446,58 @@ export class CotizacionesService {
         });
     }
 
+    /**
+     * Resolución (#62, criterios 1 a 6), por `sp_Cotizaciones_RegistrarResolucion` — **uno para las
+     * tres operaciones**, que es lo que el criterio 6 nombra.
+     *
+     * **La bitácora es best-effort acá**, al contrario del #57 y del envío del #61: `Cotizacion`
+     * tiene `UsuarioResuelveID` y `FechaResolucion`, así que el «quién y cuándo» del criterio 2
+     * queda **en la tabla** y perder el registro no deja la resolución sin responsable. La bitácora
+     * es auditoría *además* del dato.
+     *
+     * El `usuarioId` viaja al procedimiento porque es él quien escribe `UsuarioResuelveID`: el ORM no
+     * emite `UPDATE` (criterio 6).
+     */
+    async resolver(id: number, datos: ResolverCotizacionDto, actual: { usuarioId: number }, direccionIp: string | null): Promise<CotizacionRespuesta> {
+        const anterior = await this.obtener(id);
+
+        const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_RegistrarResolucion @0, @1, @2, @3, @4, @5, @6', [
+            id,
+            datos.tipo,
+            actual.usuarioId,
+            /* Sólo se leen en `'parcial'`; se mandan igual para no ramificar la llamada. */
+            datos.servicios && datos.servicios.length > 0 ? JSON.stringify(datos.servicios) : null,
+            datos.repuestos && datos.repuestos.length > 0 ? JSON.stringify(datos.repuestos) : null,
+            datos.motivo?.trim() || null,
+            datos.confirmaVencida ? 1 : 0
+        ]);
+
+        const resuelta = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId: actual.usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_RESOLUCION,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Cotizacion',
+            registroAfectadoId: id,
+            valoresAnteriores: JSON.stringify({ estado: anterior.estado }),
+            valoresNuevos: JSON.stringify({
+                estado: resuelta.estado,
+                serviciosAprobados: resuelta.servicios.filter((linea) => linea.aprobado).length,
+                repuestosAprobados: resuelta.repuestos.filter((linea) => linea.aprobado).length
+            }),
+            /* El motivo del rechazo **sólo queda acá**: `Cotizacion` no tiene columna para él. */
+            descripcion:
+                datos.tipo === 'rechazo'
+                    ? `Cotización ${resuelta.codigo} rechazada. Motivo: ${datos.motivo?.trim() ?? 'sin indicar'}`
+                    : `Cotización ${resuelta.codigo}: ${resuelta.estado}.`
+        });
+
+        return resuelta;
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -496,6 +549,15 @@ export class CotizacionesService {
         /* El envío de una cotización cuyo vencimiento ya pasó. */
         if (numero === 50904) {
             return new ConflictException(message ?? 'La cotización ya venció.');
+        }
+
+        /*
+         * Criterio 4 del #62. **409 y no 400**: no es un dato mal formado, es una advertencia que
+         * espera confirmación. El front la reconoce por el literal y vuelve a llamar con
+         * `confirmaVencida`.
+         */
+        if (numero === 50907) {
+            return new ConflictException(message ?? MENSAJE_VENCIDA);
         }
 
         if (numero === 50906) {

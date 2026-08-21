@@ -62,3 +62,37 @@ export const ACCION_MODIFICACION = 'Modificación de cotización';
  * mostrar un mensaje. Un servicio de correo es una integración que nadie pidió.
  */
 export const ACCION_ENVIO = 'Envío de cotización al cliente';
+
+/* --- #62: resolver (aprobar total, parcial o rechazar) --- */
+
+export const MENSAJE_TIPO_INVALIDO = 'El tipo de resolución debe ser total, parcial o rechazo.';
+
+/** Criterio 3 del #62. Lo lanza el procedimiento con el 50901. */
+export const MENSAJE_MOTIVO_REQUERIDO = 'Debe indicar el motivo del rechazo.';
+
+/** Criterio 5 del #62: los dos literales del caso feliz. */
+export const MENSAJE_APROBADA = 'Cotización aprobada correctamente.';
+export const MENSAJE_RECHAZADA = 'Cotización rechazada correctamente.';
+
+export const MENSAJE_RESOLUCION_FALLIDA = 'No se pudo registrar la resolución, intente nuevamente.';
+
+/**
+ * Criterio 4 del #62, **literal exacto** — con el signo de pregunta incluido, porque es una pregunta.
+ * Lo lanza `sp_Cotizaciones_RegistrarResolucion` con el 50907 cuando falta la confirmación.
+ *
+ * **No es un error de validación**: es la advertencia que el criterio pide, viajando por el único
+ * canal que la API tiene para negarse a seguir sin confirmación.
+ */
+export const MENSAJE_VENCIDA = 'La cotización está vencida. ¿Desea registrar la resolución de todos modos?';
+
+/**
+ * La acción de la resolución en `Bitacoras` (criterio 5, AUD-01).
+ *
+ * **Acá la bitácora es auditoría además del dato, no en lugar del dato**: `Cotizacion` tiene
+ * `UsuarioResuelveID` y `FechaResolucion`, así que el criterio 2 se cumple en la tabla. Es lo
+ * contrario del #57, donde `Diagnosticos` no tenía esas columnas y la bitácora era el único lugar
+ * donde el «quién y cuándo» existía — una inconsistencia del esquema, no una decisión nuestra.
+ *
+ * Por eso este registro **sí es best-effort**: perderlo no deja la resolución sin responsable.
+ */
+export const ACCION_RESOLUCION = 'Resolución de cotización';

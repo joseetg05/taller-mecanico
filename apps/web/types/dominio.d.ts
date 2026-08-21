@@ -1006,3 +1006,26 @@ export interface CambiosDeCotizacion {
     servicios?: ServicioDeCotizacionNuevo[];
     repuestos?: RepuestoDeCotizacionNuevo[];
 }
+
+/** Las tres operaciones del #62. */
+export type TipoDeResolucion = 'total' | 'parcial' | 'rechazo';
+
+/**
+ * La resolución del #62.
+ *
+ * **Las listas son identificadores de línea** (`ServicioDeCotizacion.id`), no de servicio ni de
+ * producto: la misma cotización puede tener dos líneas del mismo repuesto.
+ */
+export interface ResolucionDeCotizacion {
+    tipo: TipoDeResolucion;
+    /** Sólo se leen en `'parcial'`. */
+    servicios?: number[];
+    repuestos?: number[];
+    /** Obligatorio en `'rechazo'` (criterio 3). */
+    motivo?: string;
+    /**
+     * Criterio 4: `true` cuando el usuario ya vio la advertencia de vencimiento y decidió seguir.
+     * **La advertencia no rechaza**; sin esta marca la API se niega, y con ella continúa.
+     */
+    confirmaVencida?: boolean;
+}
