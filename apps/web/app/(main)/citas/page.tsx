@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Column } from 'primereact/column';
+import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
@@ -15,9 +16,10 @@ import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
-import { CatalogosDeCitas, Cita, CitaNueva, Cliente, Vehiculo } from '@/types';
+import { CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, Cliente, Vehiculo } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
+    CONFIRMAR_CANCELACION,
     DURACION_MAXIMA,
     DURACION_POR_OMISION,
     ESTADO_INICIAL,
@@ -26,11 +28,17 @@ import {
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_CARGA_FALLIDA,
     MENSAJE_CATALOGOS_FALLIDOS,
+    MENSAJE_ESTADO_ACTUALIZADO,
+    MENSAJE_ESTADO_FALLIDO,
+    MENSAJE_FECHA_REQUERIDA,
+    MENSAJE_MOTIVO_REQUERIDO,
     MENSAJE_NO_SE_PUDO_LEER,
     MENSAJE_SIN_CITAS,
     MENSAJE_SIN_COINCIDENCIAS,
     SIN_VEHICULOS_DEL_CLIENTE,
-    severidadDeEstado
+    esTerminal,
+    severidadDeEstado,
+    transicionesDe
 } from '../../../data/citas';
 import { ErrorDeNegocio, ErrorHttp, citasService, clientesService, vehiculosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
@@ -76,9 +84,30 @@ const CitasPage = () => {
     const [errores, setErrores] = useState<Errores>({});
     const [guardando, setGuardando] = useState(false);
 
+    /* --- #50: el cambio de estado --- */
+
+    /**
+     * La cita cuyo estado se está cambiando, y a qué estado. Un diálogo propio y no un
+     * `confirmDialog` porque **dos de los seis estados piden un dato**: la fecha nueva al
+     * reprogramar (criterio 2) y el motivo al cancelar (criterio 3). Un diálogo de confirmación
+     * no tiene dónde escribirlos.
+     */
+    const [cambioDeEstado, setCambioDeEstado] = useState<{ cita: Cita; estado: { id: number; nombre: string } } | null>(null);
+    const [motivo, setMotivo] = useState('');
+    const [nuevaFecha, setNuevaFecha] = useState<Date | null>(null);
+    const [errorMotivo, setErrorMotivo] = useState<string | null>(null);
+    const [errorNuevaFecha, setErrorNuevaFecha] = useState<string | null>(null);
+    const [cambiandoEstado, setCambiandoEstado] = useState(false);
+
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('citas');
     const soloLectura = !permisos.tiene('citas/registrar');
+    /**
+     * `citas/cancelar` y no `citas/modificar`: es la clave que el catálogo ya tenía separada, y
+     * es la que el endpoint de estado exige. Un rol que puede corregir la hora de una cita no
+     * necesariamente puede cancelarla.
+     */
+    const puedeCambiarEstado = permisos.tiene('citas/cancelar');
 
     const mostrarError = (error: unknown, respaldo = MENSAJE_ERROR_INESPERADO) => {
         toast.current?.show({ severity: 'error', summary: 'Error', detail: detalleDelFallo(error, respaldo), life: 4000 });
@@ -242,11 +271,145 @@ const CitasPage = () => {
         }
     };
 
+    /* --- #50: estados de la cita --- */
+
+    /**
+     * Aplica el cambio. `pideMotivo` y `pideFecha` deciden qué se manda; **la validación real
+     * está en el procedimiento** —esto sólo evita un viaje que iba a fallar—.
+     *
+     * El criterio 5 se cumple con lo que devuelve la API: la cita actualizada reemplaza a la
+     * vieja en el estado local, así que la grilla se refresca **sin recargar la página**. Por
+     * eso el endpoint devuelve la fila y no un 204.
+     */
+    const aplicarCambioDeEstado = async () => {
+        if (!cambioDeEstado) {
+            return;
+        }
+
+        const { cita, estado } = cambioDeEstado;
+        const destino = estado.nombre.toLowerCase();
+        const pideMotivo = destino === 'cancelada';
+        const pideFecha = destino === 'reprogramada';
+
+        const faltaMotivo = pideMotivo && motivo.trim().length < 3;
+        const faltaFecha = pideFecha && !nuevaFecha;
+
+        setErrorMotivo(faltaMotivo ? MENSAJE_MOTIVO_REQUERIDO : null);
+        setErrorNuevaFecha(faltaFecha ? MENSAJE_FECHA_REQUERIDA : null);
+
+        if (faltaMotivo || faltaFecha) {
+            return;
+        }
+
+        setCambiandoEstado(true);
+
+        try {
+            const datos: CambioDeEstadoDeCita = {
+                estadoCitaId: estado.id,
+                ...(pideFecha && nuevaFecha ? { fechaHora: nuevaFecha.toISOString() } : {}),
+                ...(pideMotivo ? { motivo: motivo.trim() } : {})
+            };
+
+            const actualizada = await citasService.cambiarEstado(cita.id, datos);
+
+            // Criterio 5: se refleja sin recargar. Y se reordena, porque reprogramar mueve la fecha.
+            setCitas((previas) => previas.map((item) => (item.id === actualizada.id ? actualizada : item)).sort((a, b) => (a.fechaHora ?? '').localeCompare(b.fechaHora ?? '')));
+
+            toast.current?.show({ severity: 'success', summary: MENSAJE_ESTADO_ACTUALIZADO, detail: `${actualizada.codigo} — ${actualizada.estado}`, life: 3000 });
+            cerrarCambioDeEstado();
+        } catch (error) {
+            /*
+             * El rechazo de la transición (criterio 4) y el del solapamiento llegan como 409 con
+             * su literal, así que se muestran tal cual. El diálogo **sigue abierto**: el usuario
+             * puede elegir otra fecha sin volver a empezar.
+             */
+            mostrarError(error, MENSAJE_ESTADO_FALLIDO);
+        } finally {
+            setCambiandoEstado(false);
+        }
+    };
+
+    const abrirCambioDeEstado = (cita: Cita, estado: { id: number; nombre: string }) => {
+        setCambioDeEstado({ cita, estado });
+        setMotivo('');
+        // Al reprogramar se propone la fecha actual como punto de partida, no una en blanco.
+        setNuevaFecha(estado.nombre.toLowerCase() === 'reprogramada' && cita.fechaHora ? new Date(cita.fechaHora) : null);
+        setErrorMotivo(null);
+        setErrorNuevaFecha(null);
+    };
+
+    const cerrarCambioDeEstado = () => {
+        setCambioDeEstado(null);
+        setErrorMotivo(null);
+        setErrorNuevaFecha(null);
+    };
+
+    /**
+     * Criterio 3: cancelar **pide confirmación con el literal** y después el motivo. Los otros
+     * cinco estados van directo a su diálogo —o se aplican, si no piden nada—.
+     *
+     * Todo el trabajo va dentro de `accept`: cancelar la confirmación no dispara nada.
+     */
+    const elegirEstado = (cita: Cita, estado: { id: number; nombre: string }) => {
+        const destino = estado.nombre.toLowerCase();
+
+        if (destino === 'cancelada') {
+            confirmDialog({
+                message: CONFIRMAR_CANCELACION,
+                header: 'Cancelar cita',
+                icon: 'pi pi-exclamation-triangle',
+                acceptLabel: 'Continuar',
+                rejectLabel: 'Volver',
+                acceptClassName: 'p-button-danger',
+                accept: () => abrirCambioDeEstado(cita, estado)
+            });
+            return;
+        }
+
+        abrirCambioDeEstado(cita, estado);
+    };
+
     /* --- render --- */
 
     const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
 
     const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_CITAS;
+
+    /**
+     * Las transiciones que se ofrecen salen de `transicionesDe`, que es **espejo** de la tabla
+     * de `sp_Citas_ValidarTransicion`. Están duplicadas a propósito: la del procedimiento es la
+     * que manda —un `PATCH` a mano recibe un 409— y ésta sólo evita ofrecer lo que va a fallar.
+     *
+     * Una cita terminal no muestra botón: no tiene ninguna transición válida.
+     */
+    const columnaAcciones = (cita: Cita) => {
+        const disponibles = transicionesDe(cita.estado)
+            .map((nombre) => catalogos.estados.find((estado) => estado.nombre === nombre))
+            .filter((estado): estado is (typeof catalogos.estados)[number] => Boolean(estado));
+
+        if (!puedeCambiarEstado || esTerminal(cita.estado) || disponibles.length === 0) {
+            return (
+                <span className="text-500 text-sm">
+                    {esTerminal(cita.estado) ? 'Sin cambios posibles' : ''}
+                </span>
+            );
+        }
+
+        return (
+            <div className="flex flex-wrap gap-1 justify-content-end">
+                {disponibles.map((estado) => (
+                    <Button
+                        key={estado.id}
+                        label={estado.nombre}
+                        size="small"
+                        text
+                        severity={estado.nombre.toLowerCase() === 'cancelada' ? 'danger' : 'secondary'}
+                        onClick={() => elegirEstado(cita, estado)}
+                    />
+                ))}
+            </div>
+        );
+    };
 
     const encabezado = (
         <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
@@ -281,6 +444,7 @@ const CitasPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
+                    <ConfirmDialog />
 
                     {errorDeCarga && (
                         <Message
@@ -329,6 +493,7 @@ const CitasPage = () => {
                             style={{ width: '10rem' }}
                             body={(c: Cita) => <Tag value={c.estado ?? '—'} severity={severidadDeEstado(c.estado)} />}
                         />
+                        <Column header="Cambiar estado" body={columnaAcciones} style={{ width: '22rem' }} />
                     </DataTable>
 
                     <Dialog visible={dialogoVisible} onHide={cerrarDialogo} header="Nueva cita" footer={pieDelDialogo} modal style={{ width: '48rem' }} breakpoints={{ '960px': '95vw' }} draggable={false}>
@@ -474,6 +639,82 @@ const CitasPage = () => {
                                 </div>
                             </div>
                         </div>
+                    </Dialog>
+
+                    {/*
+                      * El diálogo del cambio de estado. Sólo dos de los seis estados piden un
+                      * dato —la fecha al reprogramar, el motivo al cancelar— así que el diálogo
+                      * muestra lo que corresponda y para los otros cuatro es una confirmación
+                      * con el estado de origen y destino a la vista.
+                      */}
+                    <Dialog
+                        visible={cambioDeEstado !== null}
+                        onHide={cerrarCambioDeEstado}
+                        header={cambioDeEstado ? `Cambiar a "${cambioDeEstado.estado.nombre}"` : 'Cambiar estado'}
+                        footer={
+                            <div className="flex justify-content-end gap-2">
+                                <Button label="Cancelar" severity="secondary" outlined onClick={cerrarCambioDeEstado} disabled={cambiandoEstado} />
+                                <Button label="Aplicar" icon="pi pi-check" onClick={aplicarCambioDeEstado} loading={cambiandoEstado} />
+                            </div>
+                        }
+                        modal
+                        style={{ width: '32rem' }}
+                        breakpoints={{ '640px': '95vw' }}
+                        draggable={false}
+                    >
+                        {cambioDeEstado && (
+                            <div className="flex flex-column gap-3 pt-2">
+                                <div className="flex align-items-center gap-2 flex-wrap">
+                                    <span className="font-medium">{cambioDeEstado.cita.codigo}</span>
+                                    <Tag value={cambioDeEstado.cita.estado ?? '—'} severity={severidadDeEstado(cambioDeEstado.cita.estado)} />
+                                    <i className="pi pi-arrow-right text-500" />
+                                    <Tag value={cambioDeEstado.estado.nombre} severity={severidadDeEstado(cambioDeEstado.estado.nombre)} />
+                                </div>
+
+                                {/* Criterio 2: la nueva fecha, y la disponibilidad la valida la API. */}
+                                {cambioDeEstado.estado.nombre.toLowerCase() === 'reprogramada' && (
+                                    <div>
+                                        <label htmlFor="nuevaFecha" className="block mb-2">
+                                            Nueva fecha y hora *
+                                        </label>
+                                        <Calendar
+                                            inputId="nuevaFecha"
+                                            value={nuevaFecha}
+                                            onChange={(e) => setNuevaFecha((e.value as Date) ?? null)}
+                                            showTime
+                                            hourFormat="24"
+                                            stepMinute={15}
+                                            dateFormat="dd/mm/yy"
+                                            showIcon
+                                            className={classNames('w-full', { 'p-invalid': errorNuevaFecha })}
+                                        />
+                                        {errorNuevaFecha && <small className="p-error block mt-1">{errorNuevaFecha}</small>}
+                                        <small className="text-500 block mt-1">Se verifica que el mecánico esté libre en ese horario.</small>
+                                    </div>
+                                )}
+
+                                {/* Criterio 3: el motivo. Se anexa a las observaciones de la cita. */}
+                                {cambioDeEstado.estado.nombre.toLowerCase() === 'cancelada' && (
+                                    <div>
+                                        <label htmlFor="motivo" className="block mb-2">
+                                            Motivo de la cancelación *
+                                        </label>
+                                        <InputTextarea
+                                            id="motivo"
+                                            value={motivo}
+                                            maxLength={200}
+                                            rows={3}
+                                            onChange={(e) => setMotivo(e.target.value)}
+                                            className={classNames('w-full', { 'p-invalid': errorMotivo })}
+                                            autoResize
+                                            autoFocus
+                                        />
+                                        {errorMotivo && <small className="p-error block mt-1">{errorMotivo}</small>}
+                                        <small className="text-500 block mt-1">Queda en las observaciones de la cita y en la bitácora.</small>
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </Dialog>
                 </div>
             </div>

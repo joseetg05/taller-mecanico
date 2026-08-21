@@ -21,3 +21,33 @@ export const MENSAJE_VEHICULO_INVALIDO = 'El vehículo no existe, está inactivo
 export const MENSAJE_SERVICIO_INVALIDO = 'El servicio seleccionado no existe o está inactivo.';
 export const MENSAJE_EMPLEADO_INVALIDO = 'El empleado asignado no existe o no está activo.';
 export const MENSAJE_ESTADO_INVALIDO = 'El estado de cita seleccionado no existe.';
+
+/* --- #50: estados de la cita --- */
+
+/**
+ * Criterio 4 del #50, **literal exacto**. Lo lanza `sp_Citas_ValidarTransicion` con el 50609
+ * para el caso que el criterio nombra; las otras transiciones inválidas usan el mismo código
+ * con un texto que dice cuál se intentó.
+ */
+export const MENSAJE_NO_REPROGRAMABLE = 'No se puede reprogramar una cita atendida o cancelada.';
+
+/** Criterio 5 del #50: el literal del cambio correcto. */
+export const MENSAJE_ESTADO_ACTUALIZADO = 'Estado de la cita actualizado.';
+
+/** El 50608: el solapamiento que valida `sp_Citas_ValidarDisponibilidad` (criterio 2, y #51). */
+export const MENSAJE_MECANICO_OCUPADO = 'El mecánico ya tiene una cita en ese horario.';
+
+/** El 50609, respaldo. El que se muestra es el del procedimiento, que dice qué transición se intentó. */
+export const MENSAJE_TRANSICION_INVALIDA = 'El cambio de estado solicitado no está permitido.';
+
+/**
+ * El módulo que se registra en `Bitacoras`, y las dos acciones del #50.
+ *
+ * El motivo de la cancelación se guarda en dos lados a propósito (§2.b): en `Observaciones`
+ * para que se vea en el detalle, y acá para que quede auditado con usuario, fecha e IP.
+ * `Citas` no tiene columna de motivo y el DDL no es nuestro.
+ */
+export const MODULO_BITACORA = 'citas';
+export const ACCION_CAMBIO_DE_ESTADO = 'Cambio de estado de cita';
+export const ACCION_CANCELACION = 'Cancelación de cita';
+export const ACCION_REPROGRAMACION = 'Reprogramación de cita';

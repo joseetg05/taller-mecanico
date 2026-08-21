@@ -1,4 +1,4 @@
-import { CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import { CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -237,6 +237,23 @@ export interface CitasService {
      * asignado cuando se está editando (`citaId`).
      */
     listarCatalogos(citaId?: number): Promise<CatalogosDeCitas>;
+
+    /* --- #50 --- */
+
+    /**
+     * Los datos de la cita. **No** el estado: `estadoCitaId` no está en el tipo porque la API
+     * lo separó en su propio endpoint, que es el que valida la máquina de estados. Con dos
+     * caminos habría que repetir esa máquina en los dos.
+     */
+    actualizar(id: number, cambios: CambiosDeCita): Promise<Cita>;
+    /**
+     * El estado (#50). Valida la **transición** en el servidor: `'Atendida'` y `'Cancelada'`
+     * son terminales, y reprogramar desde ellas devuelve el literal del criterio 4.
+     *
+     * Devuelve la cita actualizada —no `void`— porque el criterio 5 pide reflejar el cambio sin
+     * recargar la página.
+     */
+    cambiarEstado(id: number, datos: CambioDeEstadoDeCita): Promise<Cita>;
 }
 
 /** Error de negocio esperable (nombre duplicado, rol en uso). Se muestra al usuario tal cual. */

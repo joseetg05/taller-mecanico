@@ -1,14 +1,23 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ActualizarCitaDto } from './dto/actualizar-cita.dto';
+import { CambiarEstadoCitaDto } from './dto/cambiar-estado-cita.dto';
 import { CrearCitaDto } from './dto/crear-cita.dto';
+import { BitacorasService } from '../bitacoras/bitacoras.service';
 import {
+    ACCION_CAMBIO_DE_ESTADO,
+    ACCION_CANCELACION,
+    ACCION_REPROGRAMACION,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_CITA_INEXISTENTE,
     MENSAJE_CLIENTE_INVALIDO,
     MENSAJE_EMPLEADO_INVALIDO,
     MENSAJE_ESTADO_INVALIDO,
+    MENSAJE_MECANICO_OCUPADO,
     MENSAJE_SERVICIO_INVALIDO,
-    MENSAJE_VEHICULO_INVALIDO
+    MENSAJE_TRANSICION_INVALIDA,
+    MENSAJE_VEHICULO_INVALIDO,
+    MODULO_BITACORA
 } from './mensajes';
 
 /**
@@ -119,7 +128,10 @@ const aUtc = (valor: string): string => new Date(valor).toISOString();
  */
 @Injectable()
 export class CitasService {
-    constructor(private readonly dataSource: DataSource) {}
+    constructor(
+        private readonly dataSource: DataSource,
+        private readonly bitacoras: BitacorasService
+    ) {}
 
     private deFila(fila: FilaCita): CitaRespuesta {
         return {
@@ -214,6 +226,86 @@ export class CitasService {
         return this.deFila(filas[0]);
     }
 
+    /**
+     * Edición por `sp_Citas_Actualizar` (criterio 6 del #50). Un PATCH parcial no pisa lo que
+     * no viaja.
+     *
+     * El procedimiento revalida el par cliente/vehículo **completo** —si sólo viaja uno, se
+     * compara contra el que queda en la fila— y la disponibilidad del mecánico cuando se mueve
+     * la fecha, la duración o el mecánico.
+     *
+     * `estadoCitaId` no está en el DTO: el estado va por `cambiarEstado`, que es el que valida
+     * la transición.
+     */
+    async actualizar(id: number, cambios: ActualizarCitaDto): Promise<CitaRespuesta> {
+        const filas: FilaCita[] = await this.ejecutar('EXEC sp_Citas_Actualizar @0, @1, @2, @3, @4, @5, @6, @7', [
+            id,
+            cambios.clienteId ?? null,
+            cambios.vehiculoId ?? null,
+            cambios.servicioId ?? null,
+            cambios.empleadoAsignadoId ?? null,
+            cambios.fechaHora ?? null,
+            cambios.duracionEstimadaMin ?? null,
+            cambios.observaciones === undefined ? null : cambios.observaciones.trim()
+        ]);
+
+        return this.deFila(filas[0]);
+    }
+
+    /**
+     * Cambio de estado (#50, criterios 1 a 5), por `sp_Citas_CambiarEstado`.
+     *
+     * El procedimiento valida la **transición** —la máquina de estados vive ahí y no en el
+     * front, porque esconder un botón no impide un `PATCH` a mano—, exige la fecha nueva al
+     * reprogramar y el motivo al cancelar, y devuelve la cita actualizada para que el criterio
+     * 5 («sin recargar la página») se pueda cumplir.
+     *
+     * **La auditoría se escribe acá y no en el procedimiento**: el usuario y la IP los conoce
+     * la petición, no la base. El motivo queda en los dos lados a propósito (§2.b): en
+     * `Observaciones` lo pone el procedimiento para que se vea en el detalle, y en `Bitacoras`
+     * queda con quién, cuándo y desde dónde.
+     *
+     * `registrar` y no `registrarObligatorio`: que la auditoría falle no puede deshacer un
+     * cambio de estado que el usuario ya vio aplicado. Es la regla del proyecto desde el #29,
+     * con la excepción de las contraseñas.
+     */
+    async cambiarEstado(id: number, datos: CambiarEstadoCitaDto, usuarioId: number, direccionIp: string | null): Promise<CitaRespuesta> {
+        /*
+         * El estado anterior se lee **antes** del cambio: es lo que va a `ValoresAnteriores`, y
+         * después del UPDATE ya no existe.
+         */
+        const anterior = await this.obtener(id);
+
+        const filas: FilaCita[] = await this.ejecutar('EXEC sp_Citas_CambiarEstado @0, @1, @2, @3', [
+            id,
+            datos.estadoCitaId,
+            datos.fechaHora ?? null,
+            datos.motivo?.trim() || null
+        ]);
+
+        const actualizada = this.deFila(filas[0]);
+        const nombreDelEstado = (actualizada.estado ?? '').toLowerCase();
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: nombreDelEstado === 'cancelada' ? ACCION_CANCELACION : nombreDelEstado === 'reprogramada' ? ACCION_REPROGRAMACION : ACCION_CAMBIO_DE_ESTADO,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Citas',
+            registroAfectadoId: id,
+            valoresAnteriores: JSON.stringify({ estado: anterior.estado, fechaHora: anterior.fechaHora }),
+            valoresNuevos: JSON.stringify({ estado: actualizada.estado, fechaHora: actualizada.fechaHora }),
+            /*
+             * El motivo va en la descripción, que es el campo que se lee sin parsear JSON. Con
+             * el código de la cita adelante para que el registro se entienda solo.
+             */
+            descripcion: [`${actualizada.codigo}: ${anterior.estado} -> ${actualizada.estado}`, datos.motivo?.trim() ? `Motivo: ${datos.motivo.trim()}` : null].filter(Boolean).join('. ')
+        });
+
+        return actualizada;
+    }
+
     /** Traduce los `THROW` de los procedimientos al error HTTP que corresponde. */
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
@@ -222,8 +314,17 @@ export class CitasService {
             const { number: numero } = error as { number?: number };
             const message = mensajeDelProcedimiento(error);
 
+            /*
+             * El 50601 pasa **el mensaje del procedimiento**, no el literal genérico.
+             *
+             * `sp_Citas_Insertar` lo lanza con el texto exacto del criterio 3 del #49
+             * —'Debe completar los campos obligatorios.'— así que ese caso no cambia. Pero el
+             * #50 lo usa para dos cosas más precisas: falta el motivo de la cancelación, o
+             * falta la fecha nueva para reprogramar. Reemplazarlas por el genérico obligaría al
+             * usuario a adivinar cuál de los dos campos condicionales no mandó.
+             */
             if (numero === 50601) {
-                throw new BadRequestException(MENSAJE_CAMPOS_OBLIGATORIOS);
+                throw new BadRequestException(message ?? MENSAJE_CAMPOS_OBLIGATORIOS);
             }
 
             if (numero === 50602) {
@@ -253,6 +354,23 @@ export class CitasService {
 
             if (numero === 50607) {
                 throw new BadRequestException(message ?? MENSAJE_ESTADO_INVALIDO);
+            }
+
+            /*
+             * El 50608 (#51, adelantado por el criterio 2 del #50) y el 50609 (la máquina de
+             * estados) pasan el mensaje del procedimiento tal cual: el primero dice **con qué
+             * cita** choca y el segundo **qué transición** se intentó. Un texto genérico
+             * obligaría al usuario a adivinar.
+             *
+             * Un 409 y no un 400 para el solapamiento: el pedido está bien formado, el
+             * conflicto es con el estado actual de la agenda.
+             */
+            if (numero === 50608) {
+                throw new ConflictException(message ?? MENSAJE_MECANICO_OCUPADO);
+            }
+
+            if (numero === 50609) {
+                throw new ConflictException(message ?? MENSAJE_TRANSICION_INVALIDA);
             }
 
             throw error;

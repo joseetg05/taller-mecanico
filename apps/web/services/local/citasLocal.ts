@@ -2,7 +2,7 @@ import { CatalogosDeCitas, Cita, CitaNueva } from '@/types';
 import { CitasService, ErrorDeNegocio } from '../contratos';
 import { demora, leerClientes, leerVehiculos } from './almacen';
 import { CATALOGOS_DE_CITAS, CITAS_SEMILLA } from '../../data/citas-semilla';
-import { ESTADO_INICIAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CITA_INEXISTENTE } from '../../data/citas';
+import { ESTADO_INICIAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CITA_INEXISTENTE, MENSAJE_FECHA_REQUERIDA, MENSAJE_MOTIVO_REQUERIDO, MENSAJE_NO_REPROGRAMABLE, esTerminal, transicionesDe } from '../../data/citas';
 
 /**
  * Citas en memoria del módulo. La semilla sale de `data/citas-semilla.ts`, armada con la misma
@@ -128,8 +128,168 @@ export const citasLocal: CitasService = {
         citas = [...citas, nueva];
 
         return demora(nueva);
+    },
+
+    /**
+     * Edición (#50). Lo que no viaja no se toca, y **se revalida el par cliente/vehículo
+     * completo**: si sólo viaja uno, se compara contra el que queda en la cita. Sin eso,
+     * cambiar de cliente sin cambiar de vehículo dejaría la cita con el auto de otra persona.
+     *
+     * Y la disponibilidad, cuando se mueve la fecha, la duración o el mecánico — igual que hace
+     * `sp_Citas_Actualizar`.
+     */
+    async actualizar(id, cambios) {
+        const actual = citas.find((cita) => cita.id === id);
+
+        if (!actual) {
+            throw citaInexistente();
+        }
+
+        const clienteId = cambios.clienteId ?? actual.clienteId;
+        const vehiculoId = cambios.vehiculoId ?? actual.vehiculoId;
+        const empleadoAsignadoId = cambios.empleadoAsignadoId ?? actual.empleadoAsignadoId;
+        const fechaHora = cambios.fechaHora ?? actual.fechaHora;
+        const duracion = cambios.duracionEstimadaMin ?? actual.duracionEstimadaMin;
+
+        const vehiculo = leerVehiculos().find((item) => item.id === vehiculoId);
+
+        if (!vehiculo || !vehiculo.activo) {
+            throw new ErrorDeNegocio('El vehículo no existe o está inactivo.');
+        }
+
+        if (vehiculo.clienteId !== clienteId) {
+            throw new ErrorDeNegocio('El vehículo seleccionado no pertenece al cliente elegido.');
+        }
+
+        if (cambios.fechaHora || cambios.empleadoAsignadoId || cambios.duracionEstimadaMin) {
+            exigirDisponibilidad(empleadoAsignadoId, fechaHora, duracion, id);
+        }
+
+        const cliente = leerClientes().find((item) => item.id === clienteId);
+        const servicio = CATALOGOS_DE_CITAS.servicios.find((item) => item.id === (cambios.servicioId ?? actual.servicioId));
+        const mecanico = CATALOGOS_DE_CITAS.mecanicos.find((item) => item.id === empleadoAsignadoId);
+
+        const fusionada: Cita = {
+            ...actual,
+            clienteId,
+            clienteNombre: cliente?.nombre ?? actual.clienteNombre,
+            vehiculoId,
+            placa: vehiculo.placa,
+            marca: vehiculo.marca,
+            modelo: vehiculo.modelo,
+            servicioId: cambios.servicioId ?? actual.servicioId,
+            servicio: servicio?.nombre ?? actual.servicio,
+            empleadoAsignadoId,
+            empleadoNombre: mecanico?.nombre ?? actual.empleadoNombre,
+            especialidad: mecanico?.especialidad ?? actual.especialidad,
+            fechaHora,
+            duracionEstimadaMin: duracion,
+            observaciones: cambios.observaciones === undefined ? actual.observaciones : cambios.observaciones.trim() || null
+        };
+
+        citas = citas.map((cita) => (cita.id === id ? fusionada : cita));
+
+        return demora(fusionada);
+    },
+
+    /**
+     * Cambio de estado (#50). Replica **la misma máquina de estados** que
+     * `sp_Citas_ValidarTransicion`, incluidas las reglas que el issue no nombra: los dos
+     * terminales, el motivo obligatorio al cancelar, la fecha obligatoria al reprogramar y la
+     * disponibilidad del mecánico.
+     *
+     * Y el motivo se **anexa** a `Observaciones` con el mismo formato, porque `Citas` no tiene
+     * columna de motivo (§2.b del #50). Lo que el mock no puede replicar es el registro en
+     * `Bitacoras`: no hay usuario ni IP de los que hablar en `localStorage`.
+     */
+    async cambiarEstado(id, datos) {
+        const actual = citas.find((cita) => cita.id === id);
+
+        if (!actual) {
+            throw citaInexistente();
+        }
+
+        const nuevo = CATALOGOS_DE_CITAS.estados.find((estado) => estado.id === datos.estadoCitaId);
+
+        if (!nuevo) {
+            throw new ErrorDeNegocio('El estado de cita seleccionado no existe.');
+        }
+
+        const destino = nuevo.nombre.toLowerCase();
+
+        // El literal del criterio 4 va primero: es el que el criterio pide palabra por palabra.
+        if (destino === 'reprogramada' && esTerminal(actual.estado)) {
+            throw new ErrorDeNegocio(MENSAJE_NO_REPROGRAMABLE);
+        }
+
+        if (esTerminal(actual.estado)) {
+            throw new ErrorDeNegocio('Una cita atendida o cancelada no admite más cambios de estado.');
+        }
+
+        if (actual.estado !== nuevo.nombre && !transicionesDe(actual.estado).includes(nuevo.nombre)) {
+            throw new ErrorDeNegocio(`No se puede pasar una cita de '${actual.estado}' a '${nuevo.nombre}'.`);
+        }
+
+        const motivo = datos.motivo?.trim() || null;
+
+        if (destino === 'cancelada' && !motivo) {
+            throw new ErrorDeNegocio(MENSAJE_MOTIVO_REQUERIDO);
+        }
+
+        let fechaHora = actual.fechaHora;
+
+        if (destino === 'reprogramada') {
+            if (!datos.fechaHora) {
+                throw new ErrorDeNegocio(MENSAJE_FECHA_REQUERIDA);
+            }
+
+            exigirDisponibilidad(actual.empleadoAsignadoId, datos.fechaHora, actual.duracionEstimadaMin, id);
+            fechaHora = datos.fechaHora;
+        }
+
+        const nota = motivo ? `${nuevo.nombre}: ${motivo}` : null;
+        const observaciones = nota ? (actual.observaciones ? `${actual.observaciones} | ${nota}` : nota).slice(0, 300) : actual.observaciones;
+
+        const cambiada: Cita = { ...actual, estadoCitaId: nuevo.id, estado: nuevo.nombre, fechaHora, observaciones };
+
+        citas = citas.map((cita) => (cita.id === id ? cambiada : cita));
+
+        return demora(cambiada);
     }
 };
+
+/**
+ * El solapamiento, con la misma regla que `sp_Citas_ValidarDisponibilidad`: intervalos
+ * abiertos —dos citas pegadas no se pisan— y **las terminales no ocupan agenda**.
+ *
+ * Nace acá por el criterio 2 del #50, pero **el dueño es el #51**: es el que le va a agregar el
+ * horario del taller y los días no laborables.
+ */
+function exigirDisponibilidad(empleadoId: number, fechaHora: string | null, duracion: number | null, idAExcluir?: number): void {
+    if (!fechaHora) {
+        return;
+    }
+
+    const inicio = new Date(fechaHora).getTime();
+    const fin = inicio + (duracion ?? 60) * 60000;
+
+    const choque = citas.find((cita) => {
+        if (cita.id === idAExcluir || cita.empleadoAsignadoId !== empleadoId || !cita.fechaHora || esTerminal(cita.estado)) {
+            return false;
+        }
+
+        const otroInicio = new Date(cita.fechaHora).getTime();
+        const otroFin = otroInicio + (cita.duracionEstimadaMin ?? 60) * 60000;
+
+        return otroInicio < fin && otroFin > inicio;
+    });
+
+    if (choque) {
+        const desde = new Date(choque.fechaHora!).toLocaleString('es-CR');
+
+        throw new ErrorDeNegocio(`El mecánico ya tiene la cita ${choque.codigo} de ${desde}.`);
+    }
+}
 
 /** El 50602 del procedimiento, para que el #50 y el #52 lo compartan. */
 export const citaInexistente = () => new ErrorDeNegocio(MENSAJE_CITA_INEXISTENTE);

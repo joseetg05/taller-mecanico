@@ -458,3 +458,385 @@ BEGIN
         ), '[]');
 END;
 GO
+
+/* ============================================================
+   LA MÁQUINA DE ESTADOS (#50) — molde para el #56, #57, #62 y #65
+   ============================================================
+
+   §2.a del #50 daba dos caminos: implementar **sólo** la regla del
+   criterio 4 (no reprogramar una cita atendida o cancelada), o una
+   tabla de transiciones válidas que convierta ese criterio en un
+   caso de una regla general.
+
+   Se eligió **la tabla**, chica, y vale explicar por qué: el issue
+   prohíbe una transición, pero deja sin responder las que un usuario
+   va a intentar igual —¿confirmar una cita cancelada? ¿atender una
+   en la que el cliente no vino? ¿cancelar una ya atendida?—. Con
+   sólo la regla del criterio 4, las tres pasan.
+
+   Y sobre todo: **el #56, el #57, el #62 y el #65 son máquinas de
+   estados también**. Que este archivo tenga el molde ahorra cuatro
+   discusiones.
+
+   La regla vive acá y **no en el front**: esconder un botón no
+   impide un `PATCH` a mano. Es la lección del #33 y del #36.
+
+   Las transiciones permitidas, por nombre y no por id —los ids
+   dependen de en qué orden se sembró el catálogo—:
+
+     Programada      -> Confirmada, Cancelada, Reprogramada,
+                        Cliente ausente, Atendida
+     Confirmada      -> Atendida, Cancelada, Reprogramada,
+                        Cliente ausente
+     Reprogramada    -> Confirmada, Cancelada, Reprogramada,
+                        Cliente ausente, Atendida
+     Cliente ausente -> Reprogramada, Cancelada
+     Atendida        -> (ninguna: es terminal)
+     Cancelada       -> (ninguna: es terminal)
+
+   Dos decisiones dentro de la tabla:
+
+   - **`Atendida` y `Cancelada` son terminales.** El criterio 4 lo
+     dice para reprogramar; extenderlo a todo es lo conservador: una
+     cita atendida no vuelve atrás, y una cancelada se reemplaza por
+     otra nueva, no se resucita.
+   - **`Cliente ausente` no es terminal.** El cliente no vino, pero
+     puede volver a agendar: se permite reprogramar y cancelar. Si se
+     tratara como terminal, la recepcionista tendría que crear una
+     cita nueva y perdería la relación con la original.
+
+   El mismo estado a sí mismo se permite en silencio (no es un
+   cambio), salvo desde un terminal.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Citas_ValidarTransicion  (#50, criterios 1 y 4)
+
+   Devuelve sin más si la transición es válida, y lanza el 50609 si
+   no. Los mensajes son distintos según el caso porque el criterio 4
+   pide **su** literal exacto para el suyo:
+
+     'No se puede reprogramar una cita atendida o cancelada.'
+
+   y para el resto un texto que diga qué pasó.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Citas_ValidarTransicion', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Citas_ValidarTransicion;
+GO
+
+CREATE PROCEDURE dbo.sp_Citas_ValidarTransicion
+    @EstadoActual VARCHAR(50),
+    @EstadoNuevo  VARCHAR(50)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Actual VARCHAR(50) = LOWER(LTRIM(RTRIM(ISNULL(@EstadoActual, ''))));
+    DECLARE @Nuevo  VARCHAR(50) = LOWER(LTRIM(RTRIM(ISNULL(@EstadoNuevo, ''))));
+
+    /* El mismo estado no es un cambio. Salvo desde un terminal, que ni eso admite. */
+    IF @Actual = @Nuevo AND @Actual NOT IN ('atendida', 'cancelada')
+    BEGIN
+        RETURN;
+    END
+
+    /*
+     * El literal del criterio 4, exacto, para su caso: reprogramar desde un terminal. Va
+     * primero porque es el que el criterio pide palabra por palabra.
+     */
+    IF @Nuevo = 'reprogramada' AND @Actual IN ('atendida', 'cancelada')
+    BEGIN
+        THROW 50609, 'No se puede reprogramar una cita atendida o cancelada.', 1;
+    END
+
+    /* El resto de las salidas desde un terminal. */
+    IF @Actual IN ('atendida', 'cancelada')
+    BEGIN
+        THROW 50609, 'Una cita atendida o cancelada no admite más cambios de estado.', 1;
+    END
+
+    DECLARE @Permitida BIT = 0;
+
+    IF @Actual = 'programada'      AND @Nuevo IN ('confirmada', 'cancelada', 'reprogramada', 'cliente ausente', 'atendida') SET @Permitida = 1;
+    IF @Actual = 'confirmada'      AND @Nuevo IN ('atendida', 'cancelada', 'reprogramada', 'cliente ausente')               SET @Permitida = 1;
+    IF @Actual = 'reprogramada'    AND @Nuevo IN ('confirmada', 'cancelada', 'reprogramada', 'cliente ausente', 'atendida') SET @Permitida = 1;
+    IF @Actual = 'cliente ausente' AND @Nuevo IN ('reprogramada', 'cancelada')                                              SET @Permitida = 1;
+
+    IF @Permitida = 0
+    BEGIN
+        DECLARE @Mensaje VARCHAR(300) =
+            CONCAT('No se puede pasar una cita de ''', @EstadoActual, ''' a ''', @EstadoNuevo, '''.');
+
+        THROW 50609, @Mensaje, 1;
+    END
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Citas_ValidarDisponibilidad  (#50 criterio 2, y **del #51**)
+
+   El criterio 2 del #50 pide «validar la disponibilidad del
+   mecánico» al reprogramar, y eso es literalmente el trabajo del
+   **#51**. Así que este procedimiento nace acá —sin él el criterio 2
+   del #50 quedaría a medias— con lo mínimo que ese criterio
+   necesita, y **el #51 es su dueño**: es el que le agrega el horario
+   del taller, los días no laborables y lo que su documento pida.
+
+   Lo mínimo es el solapamiento: dos citas del mismo mecánico se
+   pisan si `inicioA < finB` y `inicioB < finA`. El fin sale de
+   `FechaHora + DuracionEstimadaMin`, que es la razón por la que el
+   #49 hizo obligatoria la duración: con `NULL` no hay intervalo que
+   comparar.
+
+   **Las citas terminales no ocupan agenda.** Una cita cancelada o
+   con el cliente ausente no bloquea el horario — sería absurdo que
+   una cancelación siguiera reservando al mecánico.
+
+   `@CitaID` excluye a la propia cita: al reprogramar, la cita no se
+   solapa consigo misma.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Citas_ValidarDisponibilidad', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Citas_ValidarDisponibilidad;
+GO
+
+CREATE PROCEDURE dbo.sp_Citas_ValidarDisponibilidad
+    @EmpleadoAsignadoID  INT,
+    @FechaHora           DATETIME2,
+    @DuracionEstimadaMin INT,
+    @CitaID              INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @EmpleadoAsignadoID IS NULL OR @FechaHora IS NULL
+    BEGIN
+        RETURN;
+    END
+
+    /* Sin duración no hay intervalo. Se toma una hora para no dejar el hueco sin validar. */
+    DECLARE @Duracion INT = ISNULL(NULLIF(@DuracionEstimadaMin, 0), 60);
+    DECLARE @Fin DATETIME2 = DATEADD(MINUTE, @Duracion, @FechaHora);
+
+    DECLARE @Choque VARCHAR(300) =
+        (SELECT TOP 1 CONCAT('El mecánico ya tiene la cita ', ci.CodigoCita, ' de ',
+                             FORMAT(ci.FechaHora, 'dd/MM/yyyy HH:mm'), ' a ',
+                             FORMAT(DATEADD(MINUTE, ISNULL(ci.DuracionEstimadaMin, 60), ci.FechaHora), 'HH:mm'), '.')
+         FROM dbo.Citas ci
+         INNER JOIN dbo.EstadosCitas ec ON ec.EstadoCitaID = ci.EstadoCitaID
+         WHERE ci.EmpleadoAsignadoID = @EmpleadoAsignadoID
+           AND (@CitaID IS NULL OR ci.CitaID <> @CitaID)
+           -- Las terminales no ocupan agenda.
+           AND LOWER(ec.Nombre) NOT IN ('cancelada', 'cliente ausente')
+           -- Solapamiento de intervalos abiertos: pegadas no se pisan.
+           AND ci.FechaHora < @Fin
+           AND DATEADD(MINUTE, ISNULL(ci.DuracionEstimadaMin, 60), ci.FechaHora) > @FechaHora
+         ORDER BY ci.FechaHora ASC);
+
+    IF @Choque IS NOT NULL
+    BEGIN
+        THROW 50608, @Choque, 1;
+    END
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Citas_Actualizar  (#50, criterios 2 y 6)
+
+   Los datos de la cita, con parámetros en NULL que dejan la columna
+   como está. Sirve la edición general **y la reprogramación**, que es
+   un cambio de fecha con su propia regla.
+
+   `@EstadoCitaID` NO es parámetro: el estado tiene un solo camino,
+   `sp_Citas_CambiarEstado`. Es la decisión que el #36 tomó en roles y
+   que todos los módulos copiaron desde entonces.
+
+   Revalida lo que corresponde: las referencias que cambien, el par
+   cliente/vehículo completo —si sólo viaja uno, se compara contra el
+   que queda en la fila— y **la disponibilidad del mecánico** cuando
+   se mueve la fecha o se cambia de mecánico.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Citas_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Citas_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_Citas_Actualizar
+    @CitaID              INT,
+    @ClienteID           INT          = NULL,
+    @VehiculoID          INT          = NULL,
+    @ServicioID          INT          = NULL,
+    @EmpleadoAsignadoID  INT          = NULL,
+    @FechaHora           DATETIME2    = NULL,
+    @DuracionEstimadaMin INT          = NULL,
+    @Observaciones       VARCHAR(300) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Citas WHERE CitaID = @CitaID)
+    BEGIN
+        THROW 50602, 'La cita no existe.', 1;
+    END
+
+    /* Lo que quede después del UPDATE: es contra eso que hay que validar. */
+    DECLARE @ClienteFinal INT, @VehiculoFinal INT, @EmpleadoFinal INT, @FechaFinal DATETIME2, @DuracionFinal INT;
+
+    SELECT @ClienteFinal  = ISNULL(@ClienteID, ClienteID),
+           @VehiculoFinal = ISNULL(@VehiculoID, VehiculoID),
+           @EmpleadoFinal = ISNULL(@EmpleadoAsignadoID, EmpleadoAsignadoID),
+           @FechaFinal    = ISNULL(@FechaHora, FechaHora),
+           @DuracionFinal = ISNULL(@DuracionEstimadaMin, DuracionEstimadaMin)
+    FROM dbo.Citas
+    WHERE CitaID = @CitaID;
+
+    /*
+     * El par cliente/vehículo se valida **completo**: si sólo viaja el cliente, el vehículo a
+     * comparar es el que ya está en la fila. Sin esto, cambiar de cliente sin cambiar de
+     * vehículo dejaría la cita con el auto de otra persona y ninguna FK lo notaría.
+     */
+    EXEC dbo.sp_Citas_ValidarReferencias
+        @ClienteID = @ClienteFinal, @VehiculoID = @VehiculoFinal, @ServicioID = @ServicioID,
+        @EmpleadoAsignadoID = @EmpleadoAsignadoID;
+
+    /* Criterio 2: la disponibilidad, sólo si se movió la fecha, la duración o el mecánico. */
+    IF @FechaHora IS NOT NULL OR @EmpleadoAsignadoID IS NOT NULL OR @DuracionEstimadaMin IS NOT NULL
+    BEGIN
+        EXEC dbo.sp_Citas_ValidarDisponibilidad
+            @EmpleadoAsignadoID = @EmpleadoFinal, @FechaHora = @FechaFinal,
+            @DuracionEstimadaMin = @DuracionFinal, @CitaID = @CitaID;
+    END
+
+    UPDATE dbo.Citas
+    SET ClienteID           = ISNULL(@ClienteID, ClienteID),
+        VehiculoID          = ISNULL(@VehiculoID, VehiculoID),
+        ServicioID          = ISNULL(@ServicioID, ServicioID),
+        EmpleadoAsignadoID  = ISNULL(@EmpleadoAsignadoID, EmpleadoAsignadoID),
+        FechaHora           = ISNULL(@FechaHora, FechaHora),
+        DuracionEstimadaMin = ISNULL(@DuracionEstimadaMin, DuracionEstimadaMin),
+        Observaciones       = CASE WHEN @Observaciones IS NULL THEN Observaciones
+                                  ELSE NULLIF(LTRIM(RTRIM(@Observaciones)), '') END
+    WHERE CitaID = @CitaID;
+
+    EXEC dbo.sp_Citas_Listar @CitaID = @CitaID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Citas_CambiarEstado  (#50, criterios 1 a 6)
+
+   Sólo el estado —y la fecha, **si y sólo si** se está
+   reprogramando—, con la máquina de estados de arriba.
+
+   Tres cosas que hace además de mover `EstadoCitaID`:
+
+   1. **Valida la transición** (`sp_Citas_ValidarTransicion`), que es
+      lo que cumple el criterio 4 y lo que impide las transiciones
+      que el issue no nombra.
+   2. **Al reprogramar exige la nueva fecha y valida disponibilidad**
+      (criterio 2). Reprogramar sin fecha nueva no es reprogramar.
+   3. **El motivo de la cancelación se anexa a `Observaciones`**
+      (criterio 3, §2.b). `Citas` **no tiene columna de motivo**: el
+      esquema no es nuestro, así que el motivo va donde se pueda ver
+      —el detalle de la cita— y el evento va a `Bitacoras` desde el
+      servicio, que es donde queda auditado con usuario, fecha e IP.
+
+      Se **anexa** y no se reemplaza: las observaciones que ya tenía
+      la cita son información que alguien escribió.
+
+   Devuelve **la cita actualizada** y no un 204: el criterio 5 pide
+   reflejar el cambio «sin recargar la página», y para eso el front
+   necesita la fila nueva.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Citas_CambiarEstado', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Citas_CambiarEstado;
+GO
+
+CREATE PROCEDURE dbo.sp_Citas_CambiarEstado
+    @CitaID       INT,
+    @EstadoCitaID INT,
+    /** Obligatoria al reprogramar (criterio 2); se ignora en los otros estados. */
+    @FechaHora    DATETIME2    = NULL,
+    /** Obligatorio al cancelar (criterio 3). Se anexa a `Observaciones`. */
+    @Motivo       VARCHAR(200) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Citas WHERE CitaID = @CitaID)
+    BEGIN
+        THROW 50602, 'La cita no existe.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.EstadosCitas WHERE EstadoCitaID = @EstadoCitaID)
+    BEGIN
+        THROW 50607, 'El estado de cita seleccionado no existe.', 1;
+    END
+
+    DECLARE @EstadoActual VARCHAR(50), @EstadoNuevo VARCHAR(50);
+    DECLARE @Empleado INT, @FechaActual DATETIME2, @Duracion INT, @Observaciones VARCHAR(300);
+
+    SELECT @EstadoActual = ec.Nombre,
+           @Empleado     = ci.EmpleadoAsignadoID,
+           @FechaActual  = ci.FechaHora,
+           @Duracion     = ci.DuracionEstimadaMin,
+           @Observaciones = ci.Observaciones
+    FROM dbo.Citas ci
+    INNER JOIN dbo.EstadosCitas ec ON ec.EstadoCitaID = ci.EstadoCitaID
+    WHERE ci.CitaID = @CitaID;
+
+    SELECT @EstadoNuevo = Nombre FROM dbo.EstadosCitas WHERE EstadoCitaID = @EstadoCitaID;
+
+    /* Criterios 1 y 4. */
+    EXEC dbo.sp_Citas_ValidarTransicion @EstadoActual = @EstadoActual, @EstadoNuevo = @EstadoNuevo;
+
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    /* Criterio 3: el motivo es obligatorio al cancelar. */
+    IF LOWER(@EstadoNuevo) = 'cancelada' AND @Motivo IS NULL
+    BEGIN
+        THROW 50601, 'Debe indicar el motivo de la cancelación.', 1;
+    END
+
+    /* Criterio 2: reprogramar sin fecha nueva no es reprogramar. */
+    IF LOWER(@EstadoNuevo) = 'reprogramada'
+    BEGIN
+        IF @FechaHora IS NULL
+        BEGIN
+            THROW 50601, 'Debe indicar la nueva fecha y hora para reprogramar la cita.', 1;
+        END
+
+        EXEC dbo.sp_Citas_ValidarDisponibilidad
+            @EmpleadoAsignadoID = @Empleado, @FechaHora = @FechaHora,
+            @DuracionEstimadaMin = @Duracion, @CitaID = @CitaID;
+    END
+
+    /*
+     * El motivo, anexado. `Citas` no tiene columna para esto (§2.b del #50) y el DDL no es
+     * nuestro, así que va acá para que se vea en el detalle. La auditoría la escribe el
+     * servicio en `Bitacoras`.
+     *
+     * `LEFT(..., 300)` porque la columna es `varchar(300)`: anexar sin truncar fallaría con un
+     * error del motor justo en la operación que menos conviene que falle.
+     */
+    DECLARE @ObservacionesFinal VARCHAR(300) = @Observaciones;
+
+    IF @Motivo IS NOT NULL
+    BEGIN
+        DECLARE @Nota VARCHAR(300) = CONCAT(@EstadoNuevo, ': ', @Motivo);
+
+        SET @ObservacionesFinal = LEFT(
+            CASE WHEN @Observaciones IS NULL OR @Observaciones = '' THEN @Nota
+                 ELSE CONCAT(@Observaciones, ' | ', @Nota) END, 300);
+    END
+
+    UPDATE dbo.Citas
+    SET EstadoCitaID  = @EstadoCitaID,
+        /* Sólo la reprogramación mueve la fecha. */
+        FechaHora     = CASE WHEN LOWER(@EstadoNuevo) = 'reprogramada' AND @FechaHora IS NOT NULL
+                             THEN @FechaHora ELSE FechaHora END,
+        Observaciones = @ObservacionesFinal
+    WHERE CitaID = @CitaID;
+
+    EXEC dbo.sp_Citas_Listar @CitaID = @CitaID;
+END;
+GO

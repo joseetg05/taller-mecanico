@@ -62,3 +62,49 @@ export const severidadDeEstado = (estado: string | null): 'success' | 'info' | '
             return null;
     }
 };
+
+/* --- #50: estados de la cita --- */
+
+/** Criterio 3 del #50, **literal exacto**. */
+export const CONFIRMAR_CANCELACION = '¿Desea cancelar esta cita?';
+
+/** Criterio 4 del #50, **literal exacto**. Lo redacta también `sp_Citas_ValidarTransicion`. */
+export const MENSAJE_NO_REPROGRAMABLE = 'No se puede reprogramar una cita atendida o cancelada.';
+
+/** Criterio 5 del #50: el literal del cambio correcto. */
+export const MENSAJE_ESTADO_ACTUALIZADO = 'Estado de la cita actualizado.';
+
+export const MENSAJE_ESTADO_FALLIDO = 'No se pudo cambiar el estado de la cita, intente nuevamente.';
+export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar la cita, intente nuevamente.';
+
+/** Criterio 3: el motivo es obligatorio y no puede ser una letra suelta. */
+export const MENSAJE_MOTIVO_REQUERIDO = 'Debe indicar el motivo de la cancelación.';
+export const MENSAJE_FECHA_REQUERIDA = 'Debe indicar la nueva fecha y hora para reprogramar la cita.';
+
+/**
+ * Los dos estados terminales. **La regla la impone el procedimiento**
+ * (`sp_Citas_ValidarTransicion`): esto sólo decide qué botones se ofrecen, porque ofrecer una
+ * acción que va a fallar es peor que no ofrecerla. Esconder el botón no es la seguridad —un
+ * `PATCH` a mano lo intenta igual y recibe un 409—.
+ */
+export const ESTADOS_TERMINALES = ['atendida', 'cancelada'];
+
+export const esTerminal = (estado: string | null): boolean => ESTADOS_TERMINALES.includes((estado ?? '').toLowerCase());
+
+/**
+ * Las transiciones que la pantalla ofrece, **espejo de la tabla de
+ * `sp_Citas_ValidarTransicion`**. Están duplicadas a propósito y hay que mantenerlas alineadas:
+ * la del procedimiento es la que manda, ésta sólo evita ofrecer lo que va a fallar.
+ *
+ * `'Cliente ausente'` **no es terminal**: el cliente no vino, pero puede volver a agendar.
+ */
+export const TRANSICIONES_PERMITIDAS: Record<string, string[]> = {
+    programada: ['Confirmada', 'Atendida', 'Reprogramada', 'Cancelada', 'Cliente ausente'],
+    confirmada: ['Atendida', 'Reprogramada', 'Cancelada', 'Cliente ausente'],
+    reprogramada: ['Confirmada', 'Atendida', 'Reprogramada', 'Cancelada', 'Cliente ausente'],
+    'cliente ausente': ['Reprogramada', 'Cancelada'],
+    atendida: [],
+    cancelada: []
+};
+
+export const transicionesDe = (estado: string | null): string[] => TRANSICIONES_PERMITIDAS[(estado ?? '').toLowerCase()] ?? [];

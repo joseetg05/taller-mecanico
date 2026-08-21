@@ -529,3 +529,32 @@ export interface FiltrosDeCitas {
     estadoCitaId?: number;
     clienteId?: number;
 }
+
+/**
+ * Lo que acepta el PATCH general de una cita (#50). **Sin `estadoCitaId` ni `codigo`**: el
+ * estado tiene su propio método —es el que valida la máquina de estados— y el código lo generó
+ * el procedimiento.
+ */
+export interface CambiosDeCita {
+    clienteId?: number;
+    vehiculoId?: number;
+    servicioId?: number;
+    empleadoAsignadoId?: number;
+    /** Moverla por acá revalida la disponibilidad del mecánico. */
+    fechaHora?: string;
+    duracionEstimadaMin?: number;
+    observaciones?: string;
+}
+
+/**
+ * Lo que acepta `PATCH /citas/:id/estado` (#50).
+ *
+ * Los dos campos extra son **condicionales**, y el que los exige es el procedimiento —no el
+ * tipo—: `fechaHora` al reprogramar (criterio 2) y `motivo` al cancelar (criterio 3). Duplicar
+ * esa lógica acá es cómo se desincroniza, porque depende del estado que la cita tenga *ahora*.
+ */
+export interface CambioDeEstadoDeCita {
+    estadoCitaId: number;
+    fechaHora?: string;
+    motivo?: string;
+}
