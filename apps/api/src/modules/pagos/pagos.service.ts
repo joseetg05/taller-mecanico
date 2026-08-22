@@ -4,7 +4,9 @@ import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { FacturasService } from '../facturas/facturas.service';
 import { RegistrarPagoDto } from './dto/pago.dto';
 import {
+    ACCION_DISCREPANCIA,
     ACCION_PAGO_REGISTRADO,
+    MENSAJE_DISCREPANCIA_DE_SALDO,
     MENSAJE_FACTURA_ANULADA,
     MENSAJE_FACTURA_INEXISTENTE,
     MENSAJE_FORMA_INVALIDA,
@@ -27,6 +29,25 @@ function mensajeDelProcedimiento(error: unknown): string | undefined {
 }
 
 /** Misma forma que la que ya devuelve compras: el front tiene un solo tipo `FormaDePago`. */
+/**
+ * El cuadre de una factura (#112, criterios 1, 2 y 5).
+ *
+ * Trae **el saldo guardado y el calculado**: si difieren, la pantalla lo advierte en vez de elegir uno.
+ */
+export interface CuadreDeFactura {
+    facturaId: number;
+    codigo: string;
+    facturado: number;
+    pagado: number;
+    saldoAlmacenado: number;
+    saldoCalculado: number;
+    cantidadPagos: number;
+    estado: string | null;
+    hayDiscrepancia: boolean;
+    /** El literal del aviso, o `null` si cuadra. */
+    aviso: string | null;
+}
+
 export interface FormaPagoDisponible {
     formaPagoId: number;
     nombre: string;
@@ -95,6 +116,61 @@ export class PagosService {
         return factura;
     }
 
+    /**
+     * #112 — el cuadre. **Sólo lectura**: `sp_Facturas_CalcularSaldo` no escribe.
+     *
+     * Cuando hay discrepancia se registra en bitácora *best-effort*: un síntoma que sólo aparece en
+     * pantalla se pierde, y este chequeo existe justamente para atrapar errores del #107 y del #111.
+     */
+    async obtenerCuadre(facturaId: number, usuarioId: number, direccionIp: string | null): Promise<CuadreDeFactura> {
+        const filas: {
+            FacturaID: number;
+            Codigo: string;
+            Facturado: number;
+            Pagado: number;
+            SaldoAlmacenado: number;
+            SaldoCalculado: number;
+            CantidadPagos: number;
+            Estado: string | null;
+            HayDiscrepancia: boolean;
+        }[] = await this.ejecutar('EXEC sp_Facturas_CalcularSaldo @FacturaID = @0', [facturaId]);
+
+        if (filas.length === 0) {
+            throw new NotFoundException(MENSAJE_FACTURA_INEXISTENTE);
+        }
+
+        const fila = filas[0];
+        const hayDiscrepancia = Boolean(fila.HayDiscrepancia);
+
+        if (hayDiscrepancia) {
+            await this.bitacoras.registrar({
+                usuarioId,
+                direccionIp,
+                modulo: MODULO_BITACORA,
+                accion: ACCION_DISCREPANCIA,
+                tipoOperacion: null,
+                tablaAfectada: 'Facturas',
+                registroAfectadoId: facturaId,
+                valoresNuevos: JSON.stringify({ guardado: Number(fila.SaldoAlmacenado), calculado: Number(fila.SaldoCalculado) }),
+                /* `varchar(300)` y CP1252: se recorta contando el prefijo y se escribe `->`, nunca la flecha (§11.7). */
+                descripcion: `${ACCION_DISCREPANCIA} ${fila.Codigo}: guardado ${Number(fila.SaldoAlmacenado)} -> calculado ${Number(fila.SaldoCalculado)}.`.slice(0, 300)
+            });
+        }
+
+        return {
+            facturaId: fila.FacturaID,
+            codigo: fila.Codigo,
+            facturado: Number(fila.Facturado),
+            pagado: Number(fila.Pagado),
+            saldoAlmacenado: Number(fila.SaldoAlmacenado),
+            saldoCalculado: Number(fila.SaldoCalculado),
+            cantidadPagos: Number(fila.CantidadPagos),
+            estado: fila.Estado ?? null,
+            hayDiscrepancia,
+            aviso: hayDiscrepancia ? MENSAJE_DISCREPANCIA_DE_SALDO : null
+        };
+    }
+
     private async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -149,6 +225,10 @@ export class PagosService {
          */
         if (numero === 52009) {
             return new ConflictException(message ?? MENSAJE_MONTO_SUPERA_SALDO);
+        }
+
+        if (numero === 52010) {
+            return new NotFoundException(message ?? MENSAJE_FACTURA_INEXISTENTE);
         }
 
         return error;

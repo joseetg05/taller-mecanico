@@ -1,4 +1,4 @@
-import { Factura, FormaDePago } from '@/types';
+import { CuadreDeFactura, Factura, FormaDePago } from '@/types';
 import { PagosService } from '../contratos';
 import { demora } from './almacen';
 
@@ -25,5 +25,20 @@ export const pagosLocal: PagosService = {
         }
 
         return demora<Factura>(null as unknown as Factura);
+    },
+
+    async obtenerCuadre(facturaId) {
+        return demora<CuadreDeFactura>({
+            facturaId,
+            codigo: '',
+            facturado: 0,
+            pagado: 0,
+            saldoAlmacenado: 0,
+            saldoCalculado: 0,
+            cantidadPagos: 0,
+            estado: null,
+            hayDiscrepancia: false,
+            aviso: null
+        });
     }
 };

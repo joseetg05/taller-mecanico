@@ -36,3 +36,31 @@ export const AVISO_COMBINADO_SIN_AGRUPAR =
  * necesita distinguirlo, hace falta una columna.
  */
 export const AVISO_CREDITO = 'Un pago con forma «Crédito» baja el saldo igual que los demás: la factura queda saldada contra el documento firmado.';
+
+/* ------------------------------------------------------------------
+   #112 — el cuadre de la factura
+   ------------------------------------------------------------------ */
+
+export const TITULO_PAGOS_Y_SALDO = 'Pagos y saldo';
+export const ETIQUETA_FACTURADO = 'Total facturado';
+export const ETIQUETA_PAGADO = 'Total pagado';
+export const ETIQUETA_SALDO = 'Saldo pendiente';
+
+export const MENSAJE_CUADRE_FALLIDO = 'No se pudo calcular el saldo de la factura.';
+
+/**
+ * Criterio 5 — el aviso, **no un error**: la factura se sigue viendo.
+ *
+ * El texto exacto lo manda el servidor; éste es el respaldo si la llamada no llegó a responder.
+ */
+export const MENSAJE_DISCREPANCIA = 'El saldo guardado no coincide con la diferencia entre el total y los pagos registrados.';
+
+/**
+ * Criterio 4 del #112 — **bloqueado por esquema, y dicho en la pantalla.**
+ *
+ * `PagosFacturas` no tiene `EstadoPagoID` ni campo de anulación. Borrar la fila contradice la regla de
+ * no borrar histórico, y un pago negativo ensucia el arqueo del #113. Se pide la columna —`EstadosPagos`
+ * ya existe sembrada y sin usar— y mientras tanto no se ofrece anular.
+ */
+export const AVISO_SIN_ANULAR_PAGOS =
+    'Los pagos registrados no se pueden anular todavía: la tabla de pagos no tiene cómo marcarlos como anulados.';

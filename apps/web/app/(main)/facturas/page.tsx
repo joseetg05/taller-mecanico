@@ -14,7 +14,7 @@ import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { InputTextarea } from 'primereact/inputtextarea';
-import { Cliente, DatosDelTaller, EstadoDeFactura, Factura, FiltrosDeFacturas, FormaDePago, LineaDeCobro, LineaDeFactura, MotivoDeAnulacionFactura, PagoAplicado, Producto, Servicio } from '@/types';
+import { Cliente, CuadreDeFactura, DatosDelTaller, EstadoDeFactura, Factura, FiltrosDeFacturas, FormaDePago, LineaDeCobro, LineaDeFactura, MotivoDeAnulacionFactura, PagoAplicado, Producto, Servicio } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_ANULACION_NO_TOCA_INVENTARIO,
@@ -63,7 +63,14 @@ import {
     MENSAJE_PAGO_REGISTRADO,
     MENSAJE_SIN_FORMAS,
     MENSAJE_SUMA_NO_COINCIDE,
-    TITULO_REGISTRAR_PAGO
+    TITULO_REGISTRAR_PAGO,
+    AVISO_SIN_ANULAR_PAGOS,
+    ETIQUETA_FACTURADO,
+    ETIQUETA_PAGADO,
+    ETIQUETA_SALDO,
+    MENSAJE_CUADRE_FALLIDO,
+    MENSAJE_DISCREPANCIA,
+    TITULO_PAGOS_Y_SALDO
 } from '../../../data/pagos';
 import { useRouter } from 'next/navigation';
 import { ErrorDeNegocio, ErrorHttp, clientesService, facturasService, pagosService, productosService, serviciosService } from '../../../services';
@@ -164,6 +171,10 @@ const FacturasPage = () => {
     const [observacionesCobro, setObservacionesCobro] = useState('');
     const [errorCobro, setErrorCobro] = useState<string | null>(null);
     const [cobrando, setCobrando] = useState(false);
+
+    /* #112 — el cuadre del detalle. */
+    const [cuadre, setCuadre] = useState<CuadreDeFactura | null>(null);
+    const [cuadreFallido, setCuadreFallido] = useState(false);
 
     /** Los filtros que viajan al procedimiento. Nada se filtra en el navegador (§4). */
     const filtrosActivos = useMemo<FiltrosDeFacturas>(
@@ -456,6 +467,7 @@ const FacturasPage = () => {
             /* El saldo nuevo lo dice el servidor. Nada se resta en el estado local (§2.f). */
             if (detalleVisible && detalle?.id === actualizada.id) {
                 setDetalle(actualizada);
+                void cargarCuadre(actualizada.id);
             }
 
             await cargar();
@@ -466,11 +478,26 @@ const FacturasPage = () => {
         }
     };
 
+    /** #112 — pide el cuadre. Si falla, la factura se sigue viendo: es un aviso, no un error. */
+    const cargarCuadre = async (facturaId: number) => {
+        setCuadre(null);
+        setCuadreFallido(false);
+
+        try {
+            setCuadre(await pagosService.obtenerCuadre(facturaId));
+        } catch {
+            setCuadreFallido(true);
+        }
+    };
+
     /** El detalle carga además el motivo si la factura está anulada (#110 lo va a reusar). */
     const abrirDetalle = async (factura: Factura) => {
         setDetalle(factura);
         setMotivoDelDetalle(null);
         setDetalleVisible(true);
+
+        /* #112 — el cuadre lo calcula el servidor sobre **todos** los pagos, no la pantalla. */
+        void cargarCuadre(factura.id);
 
         if (factura.estado === ESTADO_ANULADA) {
             setMotivoDelDetalle(await facturasService.obtenerMotivoAnulacion(factura.id).catch(() => null));
@@ -946,6 +973,46 @@ const FacturasPage = () => {
                             </div>
                         )}
 
+                        {/* #112, criterios 2 y 5 — los tres totales, calculados por el servidor. */}
+                        <div className="col-12">
+                            <h6 className="mb-2 mt-3">{TITULO_PAGOS_Y_SALDO}</h6>
+                            {cuadreFallido && <Message severity="warn" className="w-full justify-content-start mb-2" text={MENSAJE_CUADRE_FALLIDO} />}
+                            {cuadre && (
+                                <>
+                                    <div className="grid">
+                                        <div className="col-12 md:col-4">
+                                            <div className="text-500 text-sm">{ETIQUETA_FACTURADO}</div>
+                                            <div className="text-xl">{enMoneda(cuadre.facturado)}</div>
+                                        </div>
+                                        <div className="col-12 md:col-4">
+                                            <div className="text-500 text-sm">{ETIQUETA_PAGADO}</div>
+                                            <div className="text-xl text-green-600">{enMoneda(cuadre.pagado)}</div>
+                                        </div>
+                                        <div className="col-12 md:col-4">
+                                            <div className="text-500 text-sm">{ETIQUETA_SALDO}</div>
+                                            <div className={`text-xl ${cuadre.saldoCalculado > 0 ? 'text-orange-600' : ''}`}>{enMoneda(cuadre.saldoCalculado)}</div>
+                                        </div>
+                                    </div>
+
+                                    {/* Criterio 5 — **aviso, no error**: se muestran los dos números y la factura se sigue viendo. */}
+                                    {cuadre.hayDiscrepancia && (
+                                        <Message
+                                            severity="warn"
+                                            className="w-full justify-content-start mt-2"
+                                            content={
+                                                <div>
+                                                    <div className="font-bold mb-1">{cuadre.aviso ?? MENSAJE_DISCREPANCIA}</div>
+                                                    <div className="text-sm">
+                                                        Guardado {enMoneda(cuadre.saldoAlmacenado)} · calculado {enMoneda(cuadre.saldoCalculado)}
+                                                    </div>
+                                                </div>
+                                            }
+                                        />
+                                    )}
+                                </>
+                            )}
+                        </div>
+
                         {/* #110, criterio 4 — los pagos aplicados **con su forma de pago**. */}
                         <div className="col-12">
                             <h6 className="mb-2 mt-3">{TITULO_PAGOS_APLICADOS}</h6>
@@ -957,6 +1024,8 @@ const FacturasPage = () => {
                                 <Column header="Recibió" body={(fila: PagoAplicado) => fila.recibio ?? '—'} />
                                 <Column header="Monto" body={(fila: PagoAplicado) => enMoneda(fila.monto)} />
                             </DataTable>
+                            {/* #112, criterio 4 — **bloqueado por esquema**, y dicho donde se buscaría el botón. */}
+                            {detalle.pagos.length > 0 && <Message severity="info" className="w-full justify-content-start mt-2" text={AVISO_SIN_ANULAR_PAGOS} />}
                         </div>
 
                         <div className="col-12">

@@ -632,6 +632,20 @@ export interface PagoNuevo {
     observaciones?: string;
 }
 
+/** El cuadre de una factura (#112): el saldo guardado **y** el calculado. */
+export interface CuadreDeFactura {
+    facturaId: number;
+    codigo: string;
+    facturado: number;
+    pagado: number;
+    saldoAlmacenado: number;
+    saldoCalculado: number;
+    cantidadPagos: number;
+    estado: string | null;
+    hayDiscrepancia: boolean;
+    aviso: string | null;
+}
+
 export interface FiltrosDeFacturas {
     clienteId?: number;
     estadoFacturaId?: number;

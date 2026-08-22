@@ -118,7 +118,8 @@ import {
     FacturaParaImpresion,
     FiltrosDeFacturas,
     PaginaDeFacturas,
-    PagoNuevo
+    PagoNuevo,
+    CuadreDeFactura
 } from '@/types';
 
 
@@ -1026,6 +1027,13 @@ export interface PagosService {
 
     /** Devuelve la **factura recargada**, con su saldo y estado nuevos: la pantalla no resta nada. */
     registrar(facturaId: number, datos: PagoNuevo): Promise<Factura>;
+
+    /**
+     * #112 — el cuadre: facturado, pagado, saldo guardado y saldo calculado.
+     *
+     * El total pagado lo suma **el servidor**, no el navegador sobre la página que tiene a mano.
+     */
+    obtenerCuadre(facturaId: number): Promise<CuadreDeFactura>;
 }
 
 export interface FacturasService {

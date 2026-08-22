@@ -267,3 +267,73 @@ BEGIN
     END CATCH
 END;
 GO
+
+/* ============================================================
+   #112 — el saldo, de sólo lectura
+   ============================================================
+
+   El criterio 6 nombra `sp_Facturas_CalcularSaldo`. El #107 ya creó
+   `sp_Facturas_ActualizarEstadoYSaldo` con **el mismo cálculo**, y los
+   criterios 1 y 3 de este tiquete son, palabra por palabra, los
+   criterios 3 y 2 de aquel.
+
+   Así que este procedimiento existe con el nombre que pide el tiquete
+   pero **no escribe nada**: devuelve facturado, pagado, el saldo
+   almacenado y el saldo calculado. El que escribe sigue siendo uno
+   solo, y está en `facturas.sql`.
+
+   Es la opción 2 del documento de arranque: se cumple el criterio 6
+   sin crear una segunda fuente de verdad.
+   ============================================================ */
+
+IF OBJECT_ID('dbo.sp_Facturas_CalcularSaldo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Facturas_CalcularSaldo;
+GO
+/**
+ * El cuadre de una factura (#112, criterios 1, 2 y 5). **Sólo lectura.**
+ *
+ * `HayDiscrepancia` compara el saldo almacenado con el calculado **sin tolerancia**: los dos son
+ * `decimal` y la comparación es exacta. Una tolerancia escondería justamente el error que el criterio 5
+ * busca atrapar.
+ *
+ * El total pagado lo suma **el servidor sobre todos los pagos**, no el navegador sobre la página que
+ * tiene a mano: ahí es donde un saldo correcto se convierte en uno inventado.
+ */
+CREATE PROCEDURE dbo.sp_Facturas_CalcularSaldo
+    @FacturaID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Facturas WHERE FacturaID = @FacturaID)
+    BEGIN
+        THROW 52010, 'La factura indicada no existe.', 1;
+    END
+
+    SELECT
+        FacturaID       = f.FacturaID,
+        Codigo          = f.CodigoFactura,
+        Facturado       = f.Total,
+        Pagado          = ISNULL(p.Pagado, 0),
+        SaldoAlmacenado = ISNULL(f.SaldoPendiente, 0),
+        /* El saldo nunca es negativo: un sobrepago deja cero, igual que en el #107. */
+        SaldoCalculado  = CASE WHEN f.Total - ISNULL(p.Pagado, 0) < 0 THEN 0 ELSE f.Total - ISNULL(p.Pagado, 0) END,
+        CantidadPagos   = ISNULL(p.Cantidad, 0),
+        Estado          = e.Nombre,
+        HayDiscrepancia = CASE
+                              WHEN ISNULL(f.SaldoPendiente, 0) <>
+                                   CASE WHEN f.Total - ISNULL(p.Pagado, 0) < 0 THEN 0 ELSE f.Total - ISNULL(p.Pagado, 0) END
+                              THEN CAST(1 AS BIT)
+                              ELSE CAST(0 AS BIT)
+                          END
+    FROM dbo.Facturas f
+    /* `LEFT JOIN` al estado: una factura sin estado sembrado no debe desaparecer del cuadre. */
+    LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+    OUTER APPLY (
+        SELECT Pagado = SUM(pf.Monto), Cantidad = COUNT(*)
+        FROM dbo.PagosFacturas pf
+        WHERE pf.FacturaID = f.FacturaID
+    ) AS p
+    WHERE f.FacturaID = @FacturaID;
+END;
+GO

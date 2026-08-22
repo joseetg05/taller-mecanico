@@ -24,6 +24,21 @@ export class PagosController {
         return this.pagosService.listarFormasDePago();
     }
 
+    /**
+     * #112 — el cuadre de la factura: facturado, pagado, saldo guardado y saldo calculado.
+     *
+     * Va con `facturas/consultar` y no con una clave de pagos: es parte del detalle de la factura.
+     */
+    @RequierePermiso('facturas/consultar')
+    @Get('facturas/:id/saldo')
+    @ApiOperation({
+        summary: 'Devuelve el cuadre de la factura',
+        description: 'Sólo lectura. Compara el saldo guardado con el calculado y avisa si difieren (criterio 5 del #112).'
+    })
+    obtenerCuadre(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.pagosService.obtenerCuadre(id, actual.usuarioId, direccionIpDe(peticion));
+    }
+
     @RequierePermiso('pagos/registrar')
     @Post('facturas/:id/pagos')
     @ApiOperation({
