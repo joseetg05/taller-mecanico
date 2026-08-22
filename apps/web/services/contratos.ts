@@ -107,7 +107,9 @@ import {
     FacturaDeVenta,
     DevolucionDeVenta,
     DevolucionNueva,
-    MotivoDeAnulacion
+    MotivoDeAnulacion,
+    FiltrosDeVentas,
+    PaginaDeVentas
 } from '@/types';
 
 
@@ -953,7 +955,9 @@ export interface ComprasService {
  * **No escribe existencias**: el inventario lo mueve el procedimiento delegando en el único escritor.
  */
 export interface VentasService {
-    listar(): Promise<Venta[]>;
+    /** #105 — paginada **en el servidor**, con los filtros del criterio 2. */
+    listar(filtros?: FiltrosDeVentas): Promise<PaginaDeVentas>;
+
     obtener(id: number): Promise<Venta | null>;
 
     /** Del servidor (§11.5). */

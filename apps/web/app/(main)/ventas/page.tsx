@@ -3,7 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
-import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
+import { Calendar } from 'primereact/calendar';
+import { DataTable, DataTableFilterMeta, DataTablePageEvent } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
 import { FilterMatchMode } from 'primereact/api';
@@ -13,7 +14,7 @@ import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { Cliente, ConfiguracionDeVentas, DevolucionDeVenta, Empleado, FacturaDeVenta, FormaDePago, LineaDeVenta, LineaDeVentaNueva, Producto, Venta } from '@/types';
+import { Cliente, ConfiguracionDeVentas, DevolucionDeVenta, Empleado, EstadoDeVenta, FacturaDeVenta, FormaDePago, LineaDeVenta, LineaDeVentaNueva, MotivoDeAnulacion, Producto, Venta } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_ANULACION_REPONE,
@@ -24,7 +25,13 @@ import {
     LARGO_MOTIVO_ANULACION_VENTA,
     MENSAJE_ANULACION_VENTA_FALLIDA,
     MENSAJE_MOTIVO_ANULACION_VENTA,
+    AVISO_MOTIVO_DESDE_BITACORA,
+    AVISO_PRECIOS_HISTORICOS,
+    ETIQUETA_ANULADA,
+    MENSAJE_SIN_MOTIVO,
+    MENSAJE_VENTAS_FALLIDAS,
     MENSAJE_VENTA_ANULADA_OK,
+    TITULO_DETALLE_VENTA,
     TITULO_ANULAR_VENTA,
     AVISO_DEVOLUCION_TOTAL,
     AVISO_SALDO_FACTURA,
@@ -74,6 +81,18 @@ function detalleDelFallo(excepcion: unknown, respaldo: string): string {
 const enMoneda = (valor: number): string => valor.toLocaleString('es-CR', { style: 'currency', currency: 'CRC', minimumFractionDigits: 2 });
 const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleString('es-CR') : '—');
 
+/** Para los filtros: el día del taller, que el procedimiento traduce con `AT TIME ZONE`. */
+const soloFecha = (valor: Date | null): string | undefined => {
+    if (!valor) {
+        return undefined;
+    }
+
+    const mes = String(valor.getMonth() + 1).padStart(2, '0');
+    const dia = String(valor.getDate()).padStart(2, '0');
+
+    return `${valor.getFullYear()}-${mes}-${dia}`;
+};
+
 interface LineaEnEdicion extends LineaDeVentaNueva {
     nombre: string;
 }
@@ -103,6 +122,21 @@ const VentasPage = () => {
     const puedeAnularVenta = permisos.tiene(CLAVE_ANULAR_VENTA);
 
     const [ventas, setVentas] = useState<Venta[]>([]);
+    const [totalVentas, setTotalVentas] = useState(0);
+    const [primeraFila, setPrimeraFila] = useState(0);
+    const [estadosVenta, setEstadosVenta] = useState<EstadoDeVenta[]>([]);
+    /* #105 — los filtros del criterio 2, resueltos **en el servidor**. */
+    const [filtroCliente, setFiltroCliente] = useState<number | null>(null);
+    const [filtroVendedor, setFiltroVendedor] = useState<number | null>(null);
+    const [filtroEstado, setFiltroEstado] = useState<number | null>(null);
+    const [filtroDesde, setFiltroDesde] = useState<Date | null>(null);
+    const [filtroHasta, setFiltroHasta] = useState<Date | null>(null);
+    const [fallo, setFallo] = useState(false);
+
+    /* #105, criterios 3 y 4 — el detalle y el motivo de la anulación. */
+    const [detalle, setDetalle] = useState<Venta | null>(null);
+    const [detalleVisible, setDetalleVisible] = useState(false);
+    const [motivoDelDetalle, setMotivoDelDetalle] = useState<MotivoDeAnulacion | null>(null);
     const [clientes, setClientes] = useState<Cliente[]>([]);
     const [empleados, setEmpleados] = useState<Empleado[]>([]);
     const [productos, setProductos] = useState<Producto[]>([]);
@@ -159,32 +193,81 @@ const VentasPage = () => {
         [busqueda]
     );
 
-    const cargar = useCallback(async () => {
-        setCargando(true);
+    const TAMANIO_PAGINA = 10;
 
-        try {
-            setVentas(await ventasService.listar());
-        } catch {
-            toast.current?.show({ severity: 'error', summary: MENSAJE_CARGA_FALLIDA, life: 5000 });
-        } finally {
-            setCargando(false);
-        }
-    }, []);
+    const filtrosLista = useMemo(
+        () => ({
+            clienteId: filtroCliente ?? undefined,
+            vendedorId: filtroVendedor ?? undefined,
+            estadoVentaId: filtroEstado ?? undefined,
+            desde: soloFecha(filtroDesde),
+            hasta: soloFecha(filtroHasta)
+        }),
+        [filtroCliente, filtroVendedor, filtroEstado, filtroDesde, filtroHasta]
+    );
 
+    const cargarPagina = useCallback(
+        async (primera: number) => {
+            setCargando(true);
+            setFallo(false);
+
+            try {
+                const pagina = await ventasService.listar({
+                    ...filtrosLista,
+                    pagina: Math.floor(primera / TAMANIO_PAGINA) + 1,
+                    tamanioPagina: TAMANIO_PAGINA
+                });
+
+                setVentas(pagina.ventas);
+                setTotalVentas(pagina.total);
+            } catch {
+                setVentas([]);
+                setTotalVentas(0);
+                setFallo(true);
+            } finally {
+                setCargando(false);
+            }
+        },
+        [filtrosLista]
+    );
+
+    /* Al cambiar un filtro se vuelve a la primera página: la página 3 de otro filtro no existe. */
     useEffect(() => {
-        void cargar();
-    }, [cargar]);
+        setPrimeraFila(0);
+        void cargarPagina(0);
+    }, [cargarPagina]);
+
+    const cargar = useCallback(async () => {
+        await cargarPagina(primeraFila);
+    }, [cargarPagina, primeraFila]);
+
+    /**
+     * #105, criterios 3 y 4 — el detalle, con el **motivo de la anulación** si la venta está anulada.
+     *
+     * El motivo sale de la bitácora: `Ventas` no tiene columna para él (#104 §2.b).
+     */
+    const abrirDetalleVenta = async (venta: Venta) => {
+        setDetalle(venta);
+        setMotivoDelDetalle(null);
+        setDetalleVisible(true);
+
+        if (venta.estaAnulada) {
+            setMotivoDelDetalle(await ventasService.obtenerMotivoAnulacion(venta.id).catch(() => null));
+        }
+    };
 
     useEffect(() => {
         void (async () => {
             try {
-                const [listaClientes, listaEmpleados, listaProductos, listaFormas, config] = await Promise.all([
+                const [listaClientes, listaEmpleados, listaProductos, listaFormas, config, listaEstados] = await Promise.all([
                     clientesService.listar(),
                     empleadosService.listar(),
                     productosService.listar(),
                     /* El catálogo lo estrenó el #97 y **se reusa**: dos grafías partirían los reportes. */
                     comprasService.listarFormasDePago(),
-                    ventasService.obtenerConfiguracion()
+                    ventasService.obtenerConfiguracion(),
+                    /* Los ids **vienen del servidor** (§11.5). */
+                    ventasService.listarEstados()
                 ]);
 
                 setClientes(listaClientes);
@@ -192,6 +275,7 @@ const VentasPage = () => {
                 setProductos(listaProductos);
                 setFormasDePago(listaFormas);
                 setConfiguracion(config);
+                setEstadosVenta(listaEstados);
             } catch {
                 toast.current?.show({ severity: 'error', summary: MENSAJE_CARGA_FALLIDA, life: 5000 });
             }
@@ -535,6 +619,38 @@ const VentasPage = () => {
             <Toast ref={toast} />
             <div className="col-12">
                 <div className="card">
+                    {/* Criterio 5: el literal exacto **y** el botón de reintentar. */}
+                    {fallo && (
+                        <div className="flex align-items-center gap-3 mb-3">
+                            <Message severity="error" text={MENSAJE_VENTAS_FALLIDAS} />
+                            <Button label="Reintentar" icon="pi pi-refresh" outlined onClick={() => void cargarPagina(primeraFila)} loading={cargando} />
+                        </div>
+                    )}
+
+                    {/* Criterio 2 — los filtros se resuelven **en el servidor**, no sobre la página. */}
+                    <div className="formgrid grid align-items-end mb-3">
+                        <div className="field col-12 md:col-3">
+                            <label htmlFor="filtroCliente">Cliente</label>
+                            <Dropdown inputId="filtroCliente" value={filtroCliente} options={clientes} optionLabel="nombre" optionValue="id" filter showClear placeholder="Todos" onChange={(evento) => setFiltroCliente(evento.value ?? null)} className="w-full" />
+                        </div>
+                        <div className="field col-12 md:col-3">
+                            <label htmlFor="filtroVendedor">Vendedor</label>
+                            <Dropdown inputId="filtroVendedor" value={filtroVendedor} options={empleados} optionLabel="nombre" optionValue="id" filter showClear placeholder="Todos" onChange={(evento) => setFiltroVendedor(evento.value ?? null)} className="w-full" />
+                        </div>
+                        <div className="field col-12 md:col-2">
+                            <label htmlFor="filtroEstadoVenta">Estado</label>
+                            <Dropdown inputId="filtroEstadoVenta" value={filtroEstado} options={estadosVenta} optionLabel="nombre" optionValue="estadoVentaId" showClear placeholder="Todos" onChange={(evento) => setFiltroEstado(evento.value ?? null)} className="w-full" />
+                        </div>
+                        <div className="field col-12 md:col-2">
+                            <label htmlFor="filtroDesdeVenta">Desde</label>
+                            <Calendar inputId="filtroDesdeVenta" value={filtroDesde} onChange={(evento) => setFiltroDesde((evento.value as Date) ?? null)} dateFormat="yy-mm-dd" showIcon showButtonBar className="w-full" />
+                        </div>
+                        <div className="field col-12 md:col-2">
+                            <label htmlFor="filtroHastaVenta">Hasta</label>
+                            <Calendar inputId="filtroHastaVenta" value={filtroHasta} onChange={(evento) => setFiltroHasta((evento.value as Date) ?? null)} dateFormat="yy-mm-dd" showIcon showButtonBar className="w-full" />
+                        </div>
+                    </div>
+
                     <DataTable
                         value={ventas}
                         loading={cargando}
@@ -543,9 +659,18 @@ const VentasPage = () => {
                         filters={filtros}
                         globalFilterFields={['codigo', 'cliente', 'vendedor', 'estado']}
                         emptyMessage={busqueda ? MENSAJE_SIN_VENTAS_FILTRADAS : MENSAJE_SIN_VENTAS}
+                        /* Paginación **del servidor**: es la tabla que más rápido crece. */
+                        lazy
                         paginator
-                        rows={10}
-                        rowsPerPageOptions={[10, 25, 50]}
+                        first={primeraFila}
+                        rows={TAMANIO_PAGINA}
+                        totalRecords={totalVentas}
+                        onPage={(evento: DataTablePageEvent) => {
+                            setPrimeraFila(evento.first);
+                            void cargarPagina(evento.first);
+                        }}
+                        /* Criterio 4 — la venta anulada **se ve distinta**, no sólo por su etiqueta. */
+                        rowClassName={(fila: Venta) => (fila.estaAnulada ? 'surface-200 text-500' : '')}
                         responsiveLayout="scroll"
                     >
                         <Column field="codigo" header="Número" sortable style={{ minWidth: '10rem' }} />
@@ -564,13 +689,15 @@ const VentasPage = () => {
                         />
                         <Column
                             header="Acciones"
-                            style={{ minWidth: '15rem' }}
+                            style={{ minWidth: '18rem' }}
                             /* Criterio 1: sólo desde una venta **confirmada**. La API rechaza igual. */
                             body={(fila: Venta) =>
                                 <div className="flex gap-2">
                                     {puedeFacturar && fila.estado === 'Confirmada' && (
                                         <Button icon="pi pi-file" label="Comprobante" size="small" outlined onClick={() => void generarComprobante(fila)} />
                                     )}
+                                    {/* Criterio 3 del #105: el detalle con los precios de la venta. */}
+                                    <Button icon="pi pi-eye" size="small" rounded outlined severity="secondary" onClick={() => void abrirDetalleVenta(fila)} tooltip="Detalle" />
                                     {/* Criterio 4 del #103: no sobre una venta anulada. */}
                                     {puedeRegistrar && fila.estado === 'Confirmada' && (
                                         <Button icon="pi pi-replay" size="small" rounded outlined severity="secondary" onClick={() => void abrirDevolucion(fila)} tooltip="Devolución" />
@@ -836,6 +963,89 @@ const VentasPage = () => {
                         </div>
                     )}
                 </div>
+            </Dialog>
+
+            {/*
+              * #105, criterios 3 y 4 — el detalle.
+              *
+              * Los precios son **los de la venta**, no los del catálogo de hoy: salen de
+              * `DetallesVentas`. Y si está anulada, se muestra el motivo leído de la bitácora.
+              */}
+            <Dialog header={TITULO_DETALLE_VENTA} visible={detalleVisible} style={{ width: '48rem' }} modal onHide={() => setDetalleVisible(false)}>
+                {detalle && (
+                    <div className="grid">
+                        <div className="col-12 md:col-6">
+                            <div className="text-500 text-sm">Venta</div>
+                            <div className="text-xl font-bold">{detalle.codigo}</div>
+                            <div className="mt-2">{detalle.cliente}</div>
+                            <div className="text-500">Vendedor: {detalle.vendedor ?? '—'}</div>
+                            <div className="text-500">{enFechaHora(detalle.fechaHora)}</div>
+                            <Tag className="mt-2" severity={severidadDeEstadoVenta(detalle.estado)} value={detalle.estado ?? '—'} />
+                        </div>
+
+                        <div className="col-12 md:col-6">
+                            <div className="surface-100 border-round p-3">
+                                <div className="flex justify-content-between">
+                                    <span>Subtotal</span>
+                                    <span>{enMoneda(detalle.subtotal)}</span>
+                                </div>
+                                <div className="flex justify-content-between">
+                                    <span>Descuentos</span>
+                                    <span>-{enMoneda(detalle.descuentos)}</span>
+                                </div>
+                                <div className="flex justify-content-between">
+                                    <span>Impuestos</span>
+                                    <span>{enMoneda(detalle.impuestos)}</span>
+                                </div>
+                                <div className="flex justify-content-between font-bold mt-2 pt-2 border-top-1 surface-border">
+                                    <span>Total</span>
+                                    <span>{enMoneda(detalle.total)}</span>
+                                </div>
+                                <div className="flex justify-content-between mt-1">
+                                    <span>Forma de pago</span>
+                                    <span>{detalle.formaPago ?? '—'}</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Criterio 4 — la venta anulada, con su motivo. */}
+                        {detalle.estaAnulada && (
+                            <div className="col-12">
+                                <Message
+                                    severity="error"
+                                    className="w-full justify-content-start"
+                                    content={
+                                        <div>
+                                            <div className="font-bold mb-1">{ETIQUETA_ANULADA}</div>
+                                            <div>{motivoDelDetalle?.motivo ?? MENSAJE_SIN_MOTIVO}</div>
+                                            {motivoDelDetalle && (
+                                                <div className="text-sm mt-1">
+                                                    {motivoDelDetalle.usuario ?? '—'} · {enFechaHora(motivoDelDetalle.fechaHora)}
+                                                </div>
+                                            )}
+                                        </div>
+                                    }
+                                />
+                            </div>
+                        )}
+
+                        <div className="col-12">
+                            <DataTable value={detalle.lineas} dataKey="id" responsiveLayout="scroll">
+                                <Column field="codigoInterno" header="Código" />
+                                <Column field="producto" header="Producto" />
+                                <Column field="cantidad" header="Cantidad" />
+                                <Column header="Precio aplicado" body={(fila: LineaDeVenta) => enMoneda(fila.precioUnitario)} />
+                                <Column header="Descuento" body={(fila: LineaDeVenta) => enMoneda(fila.descuentos)} />
+                                <Column header="Importe" body={(fila: LineaDeVenta) => enMoneda(fila.importe)} />
+                            </DataTable>
+                        </div>
+
+                        <div className="col-12">
+                            <Message severity="info" className="w-full justify-content-start mb-2" text={AVISO_PRECIOS_HISTORICOS} />
+                            {detalle.estaAnulada && <Message severity="info" className="w-full justify-content-start" text={AVISO_MOTIVO_DESDE_BITACORA} />}
+                        </div>
+                    </div>
+                )}
             </Dialog>
 
             {/* #104 — la anulación. `Dialog`, porque el motivo es obligatorio (§11.4). */}

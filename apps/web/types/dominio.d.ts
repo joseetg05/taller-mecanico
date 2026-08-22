@@ -446,7 +446,27 @@ export interface Venta {
     formaPago: string | null;
     estadoId: number;
     estado: string | null;
+    /** Criterio 4 del #105: la marca con la que la pantalla la diferencia. */
+    estaAnulada: boolean;
     lineas: LineaDeVenta[];
+}
+
+export interface FiltrosDeVentas {
+    clienteId?: number;
+    vendedorId?: number;
+    estadoVentaId?: number;
+    /** Días del taller (`2026-08-20`). */
+    desde?: string;
+    hasta?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDeVentas {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    ventas: Venta[];
 }
 
 export interface LineaDeVentaNueva {

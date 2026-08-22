@@ -175,10 +175,41 @@ IF OBJECT_ID('dbo.sp_Ventas_Listar', 'P') IS NOT NULL
 GO
 
 CREATE PROCEDURE dbo.sp_Ventas_Listar
-    @VentaID INT = NULL
+    @VentaID       INT = NULL,
+    /* #105 — los filtros del criterio 2. Todos opcionales: con `NULL` no filtran. */
+    @ClienteID     INT = NULL,
+    @VendedorID    INT = NULL,
+    @EstadoVentaID INT = NULL,
+    /** Días **del taller**, no instantes: el borde se traduce acá (§11.3). */
+    @Desde         DATETIME2 = NULL,
+    @Hasta         DATETIME2 = NULL,
+    @Pagina        INT = 1,
+    @TamanioPagina INT = 25
 AS
 BEGIN
     SET NOCOUNT ON;
+
+    /*
+     * #105 §2.b — **la paginación se hace acá, no en el navegador.** La lista de ventas es la tabla
+     * que más rápido va a crecer de todo el sistema; traerla entera para que el `DataTable` la recorte
+     * es el defecto que más se cuela.
+     *
+     * Devuelve **filas**, no un envoltorio, por lo mismo que el #100: `_Insertar`, `_Anular`,
+     * `_DevolucionesVentas_Insertar` y `_DetallesVentas_Insertar` la llaman con `@VentaID` para
+     * devolver la venta que acaban de escribir. El total viaja como columna con `COUNT(*) OVER()`.
+     */
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+                                       ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+                                       ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    DECLARE @Pag INT = CASE WHEN ISNULL(@Pagina, 1) < 1 THEN 1 ELSE @Pagina END;
+    DECLARE @Tam INT = CASE WHEN ISNULL(@TamanioPagina, 25) < 1 THEN 25 ELSE @TamanioPagina END;
 
     SELECT
         v.VentaID,
@@ -200,6 +231,9 @@ BEGIN
         FormaPago = fp.Nombre,
         v.EstadoVentaID,
         Estado = ev2.Nombre,
+        /* #105, criterio 4 — la marca que la pantalla usa para diferenciar la venta anulada. */
+        EstaAnulada = CASE WHEN LOWER(ev2.Nombre) = N'anulada' THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END,
+        TotalRegistros = COUNT(*) OVER(),
         Lineas = ISNULL((
             SELECT
                 d.DetalleVentaID,
@@ -207,6 +241,11 @@ BEGIN
                 Producto = p.Nombre,
                 CodigoInterno = p.CodigoInterno,
                 d.Cantidad,
+                /*
+                 * #105 §2.c — **el precio sale de `DetallesVentas`, no de `Productos`.** De `Productos`
+                 * salen sólo el nombre y el código. Mostrar `p.PrecioVenta` sería mostrar el precio de
+                 * hoy en una venta vieja: el mismo error que el #98 advierte para el costo.
+                 */
                 d.PrecioUnitario,
                 d.Descuentos,
                 /* El importe **con el descuento de la línea ya aplicado**: es lo que se cobró. */
@@ -225,8 +264,14 @@ BEGIN
     LEFT  JOIN dbo.Empleados ec ON ec.EmpleadoID = v.EmpleadoCajeroID
     LEFT  JOIN dbo.FormasPago fp ON fp.FormaPagoID = v.FormaPagoID
     LEFT  JOIN dbo.EstadosVentas ev2 ON ev2.EstadoVentaID = v.EstadoVentaID
-    WHERE (@VentaID IS NULL OR v.VentaID = @VentaID)
-    ORDER BY v.FechaHora DESC, v.VentaID DESC;
+    WHERE (@VentaID       IS NULL OR v.VentaID            = @VentaID)
+      AND (@ClienteID     IS NULL OR v.ClienteID          = @ClienteID)
+      AND (@VendedorID    IS NULL OR v.EmpleadoVendedorID = @VendedorID)
+      AND (@EstadoVentaID IS NULL OR v.EstadoVentaID      = @EstadoVentaID)
+      AND (@DesdeUtc      IS NULL OR v.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc      IS NULL OR v.FechaHora <  @HastaUtc)
+    ORDER BY v.FechaHora DESC, v.VentaID DESC
+    OFFSET ((@Pag - 1) * @Tam) ROWS FETCH NEXT @Tam ROWS ONLY;
 END;
 GO
 
@@ -1244,5 +1289,26 @@ BEGIN
       AND b.RegistroAfectadoID = @VentaID
       AND b.Accion = 'Anulación de venta'
     ORDER BY b.BitacoraID DESC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Ventas_Obtener  (#105, criterios 3 y 6)
+
+   **Delega en `_Listar`**, como el `_Obtener` del #72 y del #100: dos
+   consultas con las mismas columnas se desincronizan en cuanto alguien
+   agregue un campo a una sola de las dos.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Ventas_Obtener', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Ventas_Obtener;
+GO
+
+CREATE PROCEDURE dbo.sp_Ventas_Obtener
+    @VentaID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    EXEC dbo.sp_Ventas_Listar @VentaID = @VentaID;
 END;
 GO

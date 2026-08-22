@@ -1,9 +1,20 @@
-import { ConfiguracionDeVentas, DevolucionDeVenta, EstadoDeVenta, FacturaDeVenta, MotivoDeAnulacion, Venta } from '@/types';
+import { ConfiguracionDeVentas, DevolucionDeVenta, EstadoDeVenta, FacturaDeVenta, MotivoDeAnulacion, PaginaDeVentas, Venta } from '@/types';
 import { VentasService } from '../contratos';
 import { pedir } from './cliente';
 
 export const ventasApi: VentasService = {
-    listar: () => pedir<Venta[]>('/ventas'),
+    listar: (filtros = {}) =>
+        pedir<PaginaDeVentas>(
+            `/ventas${consulta({
+                clienteId: filtros.clienteId,
+                vendedorId: filtros.vendedorId,
+                estadoVentaId: filtros.estadoVentaId,
+                desde: filtros.desde,
+                hasta: filtros.hasta,
+                pagina: filtros.pagina,
+                tamanioPagina: filtros.tamanioPagina
+            })}`
+        ),
 
     obtener: (id) => pedir<Venta>(`/ventas/${id}`),
 
@@ -31,3 +42,12 @@ export const ventasApi: VentasService = {
 
     obtenerMotivoAnulacion: (ventaId) => pedir<MotivoDeAnulacion | null>(`/ventas/${ventaId}/motivo-anulacion`)
 };
+
+/** Descarta los vacíos para no mandar `?desde=` sin valor. */
+function consulta(filtros: Record<string, string | number | undefined>): string {
+    const partes = Object.entries(filtros)
+        .filter(([, valor]) => valor !== undefined && valor !== null && valor !== '')
+        .map(([clave, valor]) => `${clave}=${encodeURIComponent(String(valor))}`);
+
+    return partes.length > 0 ? `?${partes.join('&')}` : '';
+}

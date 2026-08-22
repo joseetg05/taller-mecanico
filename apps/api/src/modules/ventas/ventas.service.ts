@@ -83,7 +83,27 @@ export interface VentaRespuesta {
     formaPago: string | null;
     estadoId: number;
     estado: string | null;
+    /** #105, criterio 4 — la marca con la que la pantalla diferencia la venta anulada. */
+    estaAnulada: boolean;
     lineas: LineaDeVenta[];
+}
+
+export interface FiltrosDeVentas {
+    clienteId?: number;
+    vendedorId?: number;
+    estadoVentaId?: number;
+    /** Días del taller: el borde a UTC lo traduce el procedimiento. */
+    desde?: string;
+    hasta?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDeVentas {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    ventas: VentaRespuesta[];
 }
 
 /** La factura que el #102 genera desde la venta. La escribe **el escritor único** del #106. */
@@ -199,6 +219,8 @@ interface FilaVenta {
     FormaPago: string | null;
     EstadoVentaID: number;
     Estado: string | null;
+    EstaAnulada?: boolean;
+    TotalRegistros?: number;
     Lineas: string;
 }
 
@@ -246,14 +268,35 @@ export class VentasService {
         };
     }
 
-    async listar(): Promise<VentaRespuesta[]> {
-        const filas: FilaVenta[] = await this.ejecutar('EXEC sp_Ventas_Listar @0', [null]);
+    /**
+     * La lista con sus filtros, **paginada en SQL** (#105, criterios 1, 2 y 4).
+     *
+     * La lista de ventas es la tabla que más rápido crece del sistema: traerla entera para que el
+     * `DataTable` la recorte es justo lo que §2.b pide no hacer.
+     */
+    async listar(filtros: FiltrosDeVentas = {}): Promise<PaginaDeVentas> {
+        const filas: FilaVenta[] = await this.ejecutar('EXEC sp_Ventas_Listar @0, @1, @2, @3, @4, @5, @6, @7', [
+            null,
+            filtros.clienteId ?? null,
+            filtros.vendedorId ?? null,
+            filtros.estadoVentaId ?? null,
+            filtros.desde ?? null,
+            filtros.hasta ?? null,
+            filtros.pagina ?? 1,
+            filtros.tamanioPagina ?? 25
+        ]);
 
-        return filas.map((fila) => this.deFila(fila));
+        return {
+            total: Number(filas[0]?.TotalRegistros ?? 0),
+            pagina: filtros.pagina ?? 1,
+            tamanioPagina: filtros.tamanioPagina ?? 25,
+            ventas: filas.map((fila) => this.deFila(fila))
+        };
     }
 
+    /** Criterio 3 — **delega en `_Listar`**: dos consultas iguales se desincronizan. */
     async obtener(id: number): Promise<VentaRespuesta> {
-        const filas: FilaVenta[] = await this.ejecutar('EXEC sp_Ventas_Listar @0', [id]);
+        const filas: FilaVenta[] = await this.ejecutar('EXEC sp_Ventas_Obtener @0', [id]);
 
         if (filas.length === 0) {
             throw new NotFoundException(MENSAJE_VENTA_INEXISTENTE);
@@ -627,6 +670,7 @@ export class VentasService {
             formaPago: fila.FormaPago ?? null,
             estadoId: fila.EstadoVentaID,
             estado: fila.Estado ?? null,
+            estaAnulada: Boolean(fila.EstaAnulada),
             lineas: lineas.map((linea) => ({
                 id: linea.DetalleVentaID,
                 productoId: linea.ProductoID,

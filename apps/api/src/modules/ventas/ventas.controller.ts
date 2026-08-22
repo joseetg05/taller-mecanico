@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { VentasService } from './ventas.service';
@@ -40,10 +40,31 @@ export class VentasController {
         return this.ventasService.obtenerConfiguracion();
     }
 
+    /**
+     * La lista con los filtros del criterio 2 del #105.
+     *
+     * `desde` y `hasta` son **días del taller**: el procedimiento traduce el borde a UTC.
+     */
     @RequierePermiso('ventas/consultar')
     @Get()
-    listar() {
-        return this.ventasService.listar();
+    listar(
+        @Query('clienteId') clienteId?: string,
+        @Query('vendedorId') vendedorId?: string,
+        @Query('estadoVentaId') estadoVentaId?: string,
+        @Query('desde') desde?: string,
+        @Query('hasta') hasta?: string,
+        @Query('pagina') pagina?: string,
+        @Query('tamanioPagina') tamanioPagina?: string
+    ) {
+        return this.ventasService.listar({
+            clienteId: clienteId ? Number(clienteId) : undefined,
+            vendedorId: vendedorId ? Number(vendedorId) : undefined,
+            estadoVentaId: estadoVentaId ? Number(estadoVentaId) : undefined,
+            desde: desde || undefined,
+            hasta: hasta || undefined,
+            pagina: pagina ? Number(pagina) : undefined,
+            tamanioPagina: tamanioPagina ? Number(tamanioPagina) : undefined
+        });
     }
 
     @RequierePermiso('ventas/consultar')

@@ -138,3 +138,25 @@ export const AVISO_MOTIVO_SOLO_BITACORA = 'El motivo queda registrado en la bit�
 
 /** §2.c — se rechaza en vez de descontar lo ya devuelto. */
 export const AVISO_ANULACION_REPONE = 'Al anular, los productos vuelven al inventario con un movimiento contrario. El movimiento original no se borra.';
+
+/* ------------------------------------------------------------------
+   #105 — Consultar ventas
+   ------------------------------------------------------------------ */
+
+/** Criterio 5, literal exacto. La pantalla ofrece **Reintentar** al lado. */
+export const MENSAJE_VENTAS_FALLIDAS = 'No se pudieron cargar las ventas, intente nuevamente.';
+
+export const TITULO_DETALLE_VENTA = 'Detalle de la venta';
+export const ETIQUETA_ANULADA = 'Anulada';
+
+/**
+ * §2.c — **el precio del detalle es el de la venta, no el del catálogo de hoy.**
+ *
+ * Sale de `DetallesVentas.PrecioUnitario`; de `Productos` sólo el nombre y el código. Mostrar el precio
+ * de hoy en una venta vieja es el error que el #98 advierte para el costo de referencia.
+ */
+export const AVISO_PRECIOS_HISTORICOS = 'Los precios son los que se aplicaron en esta venta, aunque el catálogo haya cambiado desde entonces.';
+
+/** §2.a — el motivo de la anulación se lee de la bitácora: `Ventas` no tiene la columna. */
+export const AVISO_MOTIVO_DESDE_BITACORA = 'El motivo se lee de la bitácora: la venta no tiene un campo propio para guardarlo.';
+export const MENSAJE_SIN_MOTIVO = 'No se registró un motivo para esta anulación.';

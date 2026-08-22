@@ -1,4 +1,4 @@
-import { ConfiguracionDeVentas, DevolucionDeVenta, EstadoDeVenta, Venta } from '@/types';
+import { ConfiguracionDeVentas, DevolucionDeVenta, EstadoDeVenta, PaginaDeVentas, Venta } from '@/types';
 import { ErrorDeNegocio, VentasService } from '../contratos';
 import { demora } from './almacen';
 import { MENSAJE_MOTIVO_ANULACION_VENTA, MENSAJE_MOTIVO_DEVOLUCION_REQUERIDO, MENSAJE_SIN_LINEAS } from '../../data/ventas';
@@ -15,7 +15,7 @@ import { MENSAJE_MOTIVO_ANULACION_VENTA, MENSAJE_MOTIVO_DEVOLUCION_REQUERIDO, ME
  */
 export const ventasLocal: VentasService = {
     async listar() {
-        return demora([] as Venta[]);
+        return demora({ total: 0, pagina: 1, tamanioPagina: 25, ventas: [] } as PaginaDeVentas);
     },
 
     async obtener() {
