@@ -50,6 +50,31 @@ export interface PaginaDePermisos {
 }
 
 /** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
+export interface Empleado {
+    id: number;
+    identificacion: string;
+    nombre: string;
+    correo?: string | null;
+    telefono?: string | null;
+    puesto?: string | null;
+    activo: boolean;
+    /* Los cuatro campos que el #73 agrega al contrato: la tabla ya los tenía. */
+    direccion?: string | null;
+    fechaContratacion?: string | null;
+    /**
+     * Texto libre, **y de acá sale «quién es mecánico»**: la agenda de citas (#49) y la asignación de
+     * la orden (#67) filtran por «tiene especialidad». El #73 no cambia esa convención.
+     */
+    especialidad?: string | null;
+    /**
+     * El «usuario asociado» del criterio 1 del #73. **No es una columna de `Empleados`**: el vínculo
+     * vive en `Usuarios.EmpleadoID` y la API lo resuelve.
+     */
+    usuarioId?: number | null;
+    nombreUsuario?: string | null;
+}
+
+/** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
 /**
  * Un servicio del catálogo (#79).
  *
@@ -57,9 +82,6 @@ export interface PaginaDePermisos {
  * congelaron su copia del precio y no se van a mover al cambiar la tarifa.
  */
 export interface Servicio {
-
-/** Un producto del catálogo (#83). */
-export interface Producto {
     id: number;
     codigoInterno: string;
     nombre: string;
@@ -72,7 +94,15 @@ export interface Producto {
     activo: boolean;
     usosEnOrdenes: number;
     usosEnCotizaciones: number;
+}
 
+/** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
+/** Un producto del catálogo (#83). */
+export interface Producto {
+    id: number;
+    codigoInterno: string;
+    nombre: string;
+    descripcion: string | null;
     precioVenta: number | null;
     existenciaMinima: number | null;
     existenciaMaxima: number | null;
