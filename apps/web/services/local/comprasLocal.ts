@@ -48,5 +48,14 @@ export const comprasLocal: ComprasService = {
     async agregarLinea() {
         await demora(null);
         throw new ErrorDeNegocio('El registro de compras no está disponible sin conexión.');
+    },
+
+    /**
+     * #98. **Rechaza siempre**: confirmar mueve inventario real, y un mock que dijera que sí dejaría al
+     * usuario creyendo que las existencias subieron. Más pobre que la API, nunca más permisivo.
+     */
+    async confirmar() {
+        await demora(null);
+        throw new ErrorDeNegocio('La confirmación de compras no está disponible sin conexión.');
     }
 };

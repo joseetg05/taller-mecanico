@@ -604,3 +604,219 @@ BEGIN
     END CATCH
 END;
 GO
+
+/* ============================================================
+   #98 — Confirmar compra y actualizar inventario
+   ============================================================
+
+   **El motor del inventario ya existe y no se reescribe.** Este
+   procedimiento abre la transacción, recorre el detalle y **delega**
+   cada línea en `sp_MovimientosInventario_Insertar`, que sigue siendo
+   el único que escribe `ExistenciasProductos` — con su candado, su
+   `MERGE`, su existencia anterior y posterior y su alerta de mínimo.
+
+   Es el molde del #70 (`sp_OrdenesTrabajo_ConsumirRepuestos`), cursor
+   incluido: el candado está **dentro** de `_Insertar`, así que hay que
+   llamarlo una vez por producto. El `ROLLBACK` es uno solo: si la
+   tercera línea falla, las dos primeras se deshacen **con sus
+   movimientos**.
+
+   ------------------------------------------------------------
+   EL CRITERIO 3 SE RESUELVE POR ESTADO, NO POR MOVIMIENTOS
+   ------------------------------------------------------------
+
+   La tentación es mirar si ya hay movimientos con el código de la
+   compra, como hace el #70 con las líneas ya consumidas. **No sirve
+   acá**: una compra confirmada y después anulada (#99) tiene
+   movimientos de los dos sentidos, y esa consulta la dejaría «sin
+   confirmar» otra vez.
+
+   Se resuelve con el **candado optimista** del #62 y del #66:
+
+       UPDATE ... WHERE CompraID = @X AND EstadoCompraID = @Pendiente
+
+   y si `@@ROWCOUNT = 0`, el literal. Dos usuarios confirmando a la
+   vez: uno gana, el otro recibe «La compra ya fue confirmada.».
+
+   El `UPDATE` va **antes** de mover el inventario a propósito: así el
+   candado se toma primero y la segunda sesión ni siquiera empieza a
+   sumar existencias.
+
+   ------------------------------------------------------------
+   LA BODEGA DE ENTRADA
+   ------------------------------------------------------------
+
+   `DetallesCompras` **no tiene `BodegaID`** (medido). La mercadería
+   entra a la **bodega por omisión del producto** (`Productos.BodegaID`),
+   con un `@BodegaID` opcional para que la pantalla pueda forzar otra.
+
+   Petición anotada: `DetallesCompras.BodegaID`, que es donde el dato
+   debería vivir — una compra puede repartirse entre bodegas y hoy no
+   se puede expresar.
+
+   ------------------------------------------------------------
+   «EL COSTO DE REFERENCIA SI CORRESPONDE» (criterio 4)
+   ------------------------------------------------------------
+
+   El criterio no dice cuál ni cuándo. Se actualiza
+   **`ProductosXProveedores.PrecioCompra` del proveedor de la compra**,
+   y sólo cuando el costo pagado es distinto del guardado: la próxima
+   compra a ese proveedor sugiere lo último que se pagó.
+
+   **`Productos.PrecioVenta` no se toca.** Cambiar la tarifa al cliente
+   porque subió el costo no lo pide ningún criterio, y si el negocio lo
+   quisiera sería una regla de precios con margen, redondeo y
+   autorización: otro tiquete.
+
+   Si el #95 no asoció el producto a ese proveedor no hay fila que
+   actualizar, así que se **crea** con el costo pagado (`MERGE`): la
+   asociación se llena sola con el uso, que es mejor que quedar vacía.
+   ============================================================ */
+IF OBJECT_ID('dbo.sp_Compras_Confirmar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Compras_Confirmar;
+GO
+
+CREATE PROCEDURE dbo.sp_Compras_Confirmar
+    @CompraID  INT,
+    @UsuarioID INT,
+    /** Opcional: con `NULL` cada línea entra a la bodega por omisión de su producto. */
+    @BodegaID  INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Compras WHERE CompraID = @CompraID)
+    BEGIN
+        THROW 51709, 'La compra indicada no existe.', 1;
+    END
+
+    DECLARE @Pendiente INT =
+        (SELECT TOP 1 EstadoCompraID FROM dbo.EstadosCompras
+         WHERE LOWER(Nombre) = N'pendiente de confirmación' AND Estado = 1 ORDER BY EstadoCompraID);
+
+    DECLARE @Confirmada INT =
+        (SELECT TOP 1 EstadoCompraID FROM dbo.EstadosCompras
+         WHERE LOWER(Nombre) = N'confirmada' AND Estado = 1 ORDER BY EstadoCompraID);
+
+    IF @Pendiente IS NULL OR @Confirmada IS NULL
+    BEGIN
+        THROW 51708, 'Faltan estados de compra en el catálogo. Aplique sql/procedimientos/compras.sql.', 1;
+    END
+
+    DECLARE @Codigo VARCHAR(20) = (SELECT CodigoCompra FROM dbo.Compras WHERE CompraID = @CompraID);
+    DECLARE @ProveedorID INT = (SELECT ProveedorID FROM dbo.Compras WHERE CompraID = @CompraID);
+
+    /* El tipo **por nombre**: los ids son fijos por semilla y buscarlos así sobrevive a otro orden. */
+    DECLARE @TipoCompra INT =
+        (SELECT TOP 1 TipoMovInventarioID FROM dbo.TiposMovimientosInventario
+         WHERE LOWER(Nombre) = N'compra' AND Estado = 1 ORDER BY TipoMovInventarioID);
+
+    IF @TipoCompra IS NULL
+    BEGIN
+        THROW 51721, 'Falta el tipo de movimiento ''Compra'' en el catálogo.', 1;
+    END
+
+    /* Las líneas, con su bodega resuelta, **antes** de abrir la transacción. */
+    DECLARE @Lineas TABLE (ProductoID INT, Cantidad DECIMAL(9, 2), CostoUnitario DECIMAL(12, 2), BodegaID INT);
+
+    INSERT INTO @Lineas (ProductoID, Cantidad, CostoUnitario, BodegaID)
+    SELECT d.ProductoID, SUM(d.Cantidad), MAX(d.CostoUnitario), ISNULL(@BodegaID, MAX(p.BodegaID))
+    FROM dbo.DetallesCompras d
+    INNER JOIN dbo.Productos p ON p.ProductoID = d.ProductoID
+    WHERE d.CompraID = @CompraID
+    /*
+     * **Agrupado por producto.** Dos líneas del mismo producto en una compra son legítimas —dos lotes,
+     * dos precios— pero `_Insertar` toma un candado por producto y bodega: llamarlo dos veces para el
+     * mismo par funciona, pero deja dos movimientos donde el kardex del #92 espera leer una entrada.
+     * Se suma la cantidad y se toma el último costo para la referencia del criterio 4.
+     */
+    GROUP BY d.ProductoID;
+
+    IF NOT EXISTS (SELECT 1 FROM @Lineas)
+    BEGIN
+        THROW 51722, 'La compra no tiene líneas que confirmar.', 1;
+    END
+
+    IF EXISTS (SELECT 1 FROM @Lineas WHERE BodegaID IS NULL)
+    BEGIN
+        THROW 51723, 'Uno de los productos no tiene bodega asignada: indique la bodega de entrada.', 1;
+    END
+
+    DECLARE @ProductoID INT, @Cantidad DECIMAL(9, 2), @Costo DECIMAL(12, 2), @Bodega INT;
+
+    BEGIN TRANSACTION;
+
+    BEGIN TRY
+        /*
+         * Criterio 3 — **el candado optimista, y va primero.** Si otra sesión ya confirmó, este
+         * `UPDATE` no afecta ninguna fila y salimos antes de tocar una sola existencia.
+         */
+        UPDATE dbo.Compras
+        SET EstadoCompraID = @Confirmada
+        WHERE CompraID = @CompraID AND EstadoCompraID = @Pendiente;
+
+        IF @@ROWCOUNT = 0
+        BEGIN
+            THROW 51724, 'La compra ya fue confirmada.', 1;
+        END
+
+        /* Criterios 1 y 2: **el movimiento y la existencia los hace el procedimiento del inventario.** */
+        DECLARE lineas CURSOR LOCAL FAST_FORWARD FOR
+            SELECT ProductoID, Cantidad, CostoUnitario, BodegaID FROM @Lineas ORDER BY ProductoID;
+
+        OPEN lineas;
+        FETCH NEXT FROM lineas INTO @ProductoID, @Cantidad, @Costo, @Bodega;
+
+        WHILE @@FETCH_STATUS = 0
+        BEGIN
+            /*
+             * Acá **no hay ningún `UPDATE` a `ExistenciasProductos`**, y es a propósito: un segundo
+             * escritor se desincroniza del primero. `_Insertar` pone el signo por el tipo `Compra`
+             * (entrada), así que la cantidad viaja **en positivo**.
+             */
+            EXEC dbo.sp_MovimientosInventario_Insertar
+                    @ProductoID          = @ProductoID,
+                    @BodegaID            = @Bodega,
+                    @TipoMovInventarioID = @TipoCompra,
+                    @Cantidad            = @Cantidad,
+                    @UsuarioID           = @UsuarioID,
+                    @DocumentoReferencia = @Codigo,
+                    @Observaciones       = 'Entrada por confirmación de compra.';
+
+            /*
+             * Criterio 4 — el costo de referencia del **proveedor de esta compra**. `MERGE` porque el
+             * #95 puede no haber asociado el producto: así la asociación se llena sola con el uso.
+             *
+             * **`Productos.PrecioVenta` no se toca**: ver el encabezado.
+             */
+            MERGE dbo.ProductosXProveedores AS destino
+            USING (SELECT @ProductoID AS ProductoID, @ProveedorID AS ProveedorID, @Costo AS PrecioCompra) AS origen
+               ON destino.ProductoID = origen.ProductoID AND destino.ProveedorID = origen.ProveedorID
+            WHEN MATCHED AND destino.PrecioCompra <> origen.PrecioCompra
+                THEN UPDATE SET PrecioCompra = origen.PrecioCompra
+            WHEN NOT MATCHED
+                THEN INSERT (ProductoID, ProveedorID, PrecioCompra)
+                     VALUES (origen.ProductoID, origen.ProveedorID, origen.PrecioCompra);
+
+            FETCH NEXT FROM lineas INTO @ProductoID, @Cantidad, @Costo, @Bodega;
+        END
+
+        CLOSE lineas;
+        DEALLOCATE lineas;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        /* Criterio 5: `ROLLBACK` completo — la compra y el inventario quedan como estaban. */
+        IF XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+
+    EXEC dbo.sp_Compras_Listar @CompraID = @CompraID;
+END;
+GO

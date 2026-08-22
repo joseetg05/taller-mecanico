@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Column } from 'primereact/column';
+import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
@@ -17,6 +18,11 @@ import { Compra, FormaDePago, LineaDeCompraNueva, ModalidadDeCompra, Producto, P
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_FORMA_DE_PAGO,
+    CONFIRMAR_COMPRA,
+    ESTADO_PENDIENTE,
+    MENSAJE_COMPRA_CONFIRMADA,
+    MENSAJE_CONFIRMACION_FALLIDA,
+    severidadDeEstado,
     AVISO_SIN_INVENTARIO,
     LARGO_NUM_FACTURA,
     LARGO_REFERENCIA,
@@ -277,6 +283,40 @@ const ComprasPage = () => {
         }
     };
 
+    /**
+     * #98 — confirma la compra y actualiza el inventario.
+     *
+     * `confirmDialog` **con `maxWidth`** (§11.4) y sin campos dentro: acá no se pide nada, sólo se
+     * confirma. El aviso dice que la operación no se deshace desde esta pantalla, porque revertirla es
+     * anular la compra (#99).
+     */
+    const confirmar = (compra: Compra) => {
+        confirmDialog({
+            message: CONFIRMAR_COMPRA,
+            header: compra.codigo,
+            icon: 'pi pi-exclamation-triangle',
+            style: { maxWidth: '32rem' },
+            acceptLabel: 'Confirmar',
+            rejectLabel: 'Cancelar',
+            accept: async () => {
+                try {
+                    await comprasService.confirmar(compra.id);
+                    /* Criterio 4, literal exacto. */
+                    toast.current?.show({ severity: 'success', summary: MENSAJE_COMPRA_CONFIRMADA, detail: compra.codigo, life: 6000 });
+                    await cargar();
+                } catch (excepcion) {
+                    /* Criterio 5, literal exacto, con el detalle del rechazo debajo. */
+                    toast.current?.show({
+                        severity: 'error',
+                        summary: MENSAJE_CONFIRMACION_FALLIDA,
+                        detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                        life: 8000
+                    });
+                }
+            }
+        });
+    };
+
     const cabecera = (
         <div className="flex flex-wrap align-items-center justify-content-between gap-2">
             <h5 className="m-0">{TITULO_COMPRAS}</h5>
@@ -302,6 +342,7 @@ const ComprasPage = () => {
     return (
         <div className="grid">
             <Toast ref={toast} />
+            <ConfirmDialog />
             <div className="col-12">
                 <div className="card">
                     <DataTable
@@ -333,7 +374,26 @@ const ComprasPage = () => {
                             /* Derivada del saldo por la base: la pantalla sólo la rotula. */
                             body={(fila: Compra) => <Tag severity={severidadDeModalidad(fila.modalidad)} value={etiquetaDeModalidad(fila.modalidad)} />}
                         />
-                        <Column field="estado" header="Estado" body={(fila: Compra) => fila.estado ?? '—'} sortable style={{ minWidth: '12rem' }} />
+                        <Column
+                            field="estado"
+                            header="Estado"
+                            sortable
+                            style={{ minWidth: '12rem' }}
+                            body={(fila: Compra) => <Tag severity={severidadDeEstado(fila.estado)} value={fila.estado ?? '—'} />}
+                        />
+                        <Column
+                            header="Acciones"
+                            style={{ minWidth: '9rem' }}
+                            body={(fila: Compra) =>
+                                /*
+                                 * El botón se ofrece **sólo en `Pendiente de confirmación`**: la API lo
+                                 * rechaza igual, pero ofrecer una acción que va a fallar confunde (§6.4).
+                                 */
+                                puedeRegistrar && fila.estado === ESTADO_PENDIENTE ? (
+                                    <Button icon="pi pi-check" label="Confirmar" size="small" outlined onClick={() => confirmar(fila)} />
+                                ) : null
+                            }
+                        />
                     </DataTable>
                 </div>
             </div>

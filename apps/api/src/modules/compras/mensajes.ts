@@ -46,3 +46,20 @@ export const LARGO_REFERENCIA = 50;
 export const MODALIDADES = ['contado', 'credito', 'parcial'] as const;
 
 export type ModalidadDeCompra = (typeof MODALIDADES)[number];
+
+/* --- #98: confirmar compra y actualizar inventario --- */
+
+/** Criterio 3 del #98, literal exacto. */
+export const MENSAJE_YA_CONFIRMADA = 'La compra ya fue confirmada.';
+
+/** Criterio 4 del #98, literal exacto. */
+export const MENSAJE_COMPRA_CONFIRMADA = 'Compra confirmada e inventario actualizado.';
+
+/** Criterio 5 del #98, literal exacto. */
+export const MENSAJE_CONFIRMACION_FALLIDA = 'No se pudo confirmar la compra, intente nuevamente.';
+
+export const MENSAJE_FALTA_TIPO_COMPRA = "Falta el tipo de movimiento 'Compra' en el catálogo.";
+export const MENSAJE_SIN_LINEAS_QUE_CONFIRMAR = 'La compra no tiene líneas que confirmar.';
+export const MENSAJE_SIN_BODEGA = 'Uno de los productos no tiene bodega asignada: indique la bodega de entrada.';
+
+export const ACCION_CONFIRMACION = 'Confirmación de compra';

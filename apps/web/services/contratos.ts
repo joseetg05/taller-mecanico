@@ -916,4 +916,11 @@ export interface ComprasService {
 
     /** Sólo sobre una compra **pendiente de confirmación**. */
     agregarLinea(id: number, datos: LineaDeCompraNueva): Promise<Compra>;
+
+    /**
+     * #98 — confirma la compra y **actualiza el inventario**, todo en una transacción.
+     *
+     * `bodegaId` opcional: sin él cada producto entra a su bodega por omisión.
+     */
+    confirmar(id: number, bodegaId?: number): Promise<Compra>;
 }

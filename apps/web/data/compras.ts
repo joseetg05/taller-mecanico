@@ -54,3 +54,27 @@ export const AVISO_SIN_INVENTARIO = 'La compra queda pendiente de confirmación 
 
 export const LARGO_NUM_FACTURA = 30;
 export const LARGO_REFERENCIA = 50;
+
+/* ------------------------------------------------------------------
+   #98 — Confirmar compra y actualizar inventario
+   ------------------------------------------------------------------ */
+
+/** Criterio 3, literal exacto. */
+export const MENSAJE_YA_CONFIRMADA = 'La compra ya fue confirmada.';
+
+/** Criterio 4, literal exacto. */
+export const MENSAJE_COMPRA_CONFIRMADA = 'Compra confirmada e inventario actualizado.';
+
+/** Criterio 5, literal exacto. */
+export const MENSAJE_CONFIRMACION_FALLIDA = 'No se pudo confirmar la compra, intente nuevamente.';
+
+export const CONFIRMAR_COMPRA =
+    '¿Confirmar esta compra? Las existencias de sus productos van a aumentar y se registra un movimiento de inventario por cada uno. La operación no se deshace desde acá: para revertirla hay que anular la compra.';
+
+/** Los estados en los que la confirmación tiene sentido. Los ids **vienen del servidor** (§11.5). */
+export const ESTADO_PENDIENTE = 'Pendiente de confirmación';
+export const ESTADO_CONFIRMADA = 'Confirmada';
+export const ESTADO_ANULADA = 'Anulada';
+
+export const severidadDeEstado = (estado: string | null): 'success' | 'warning' | 'danger' | 'info' =>
+    estado === ESTADO_CONFIRMADA ? 'success' : estado === ESTADO_ANULADA ? 'danger' : estado === ESTADO_PENDIENTE ? 'warning' : 'info';

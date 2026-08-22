@@ -5,6 +5,11 @@ import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
+    ACCION_CONFIRMACION,
+    MENSAJE_FALTA_TIPO_COMPRA,
+    MENSAJE_SIN_BODEGA,
+    MENSAJE_SIN_LINEAS_QUE_CONFIRMAR,
+    MENSAJE_YA_CONFIRMADA,
     ACCION_LINEA_AGREGADA,
     MENSAJE_ABONO_INVALIDO,
     MENSAJE_ABONO_SUPERA_TOTAL,
@@ -235,6 +240,36 @@ export class ComprasService {
         return compra;
     }
 
+    /**
+     * Confirma la compra y **actualiza el inventario** (#98, criterios 1 al 6).
+     *
+     * El servicio no mueve nada: el procedimiento abre la transacción y **delega** cada línea en
+     * `sp_MovimientosInventario_Insertar`, que sigue siendo el único escritor de `ExistenciasProductos`.
+     *
+     * La bitácora es **best-effort** (T4): el movimiento de inventario ya guarda quién, cuándo, cuánto y
+     * las dos existencias, así que perder este registro no deja el hecho huérfano.
+     */
+    async confirmar(id: number, usuarioId: number, direccionIp: string | null, bodegaId?: number): Promise<CompraRespuesta> {
+        const filas: FilaCompra[] = await this.ejecutar('EXEC sp_Compras_Confirmar @0, @1, @2', [id, usuarioId, bodegaId ?? null]);
+
+        const compra = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_CONFIRMACION,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Compras',
+            registroAfectadoId: compra.id,
+            valoresAnteriores: JSON.stringify({ estado: 'Pendiente de confirmación' }),
+            valoresNuevos: JSON.stringify({ estado: compra.estado, lineas: compra.lineas.length }),
+            descripcion: `${ACCION_CONFIRMACION} ${compra.codigo}: ${compra.lineas.length} producto(s) ingresados al inventario.`.slice(0, 300)
+        });
+
+        return compra;
+    }
+
     private deFila(fila: FilaCompra): CompraRespuesta {
         const lineas: {
             DetalleCompraID: number;
@@ -355,6 +390,27 @@ export class ComprasService {
         /* **409**: la línea está bien; lo que no admite la operación es el estado de la compra. */
         if (numero === 51710) {
             return new ConflictException(message ?? MENSAJE_SOLO_PENDIENTE);
+        }
+
+        if (numero === 51721) {
+            return new InternalServerErrorException(message ?? MENSAJE_FALTA_TIPO_COMPRA);
+        }
+
+        if (numero === 51722) {
+            return new ConflictException(message ?? MENSAJE_SIN_LINEAS_QUE_CONFIRMAR);
+        }
+
+        /* **409**: la compra está bien; lo que falta es una bodega donde meter la mercadería. */
+        if (numero === 51723) {
+            return new ConflictException(message ?? MENSAJE_SIN_BODEGA);
+        }
+
+        /*
+         * Criterio 3 del #98. **409**: la petición es válida, pero el estado del sistema no admite la
+         * operación ahora — «no en este momento» es 409 (§4.3).
+         */
+        if (numero === 51724) {
+            return new ConflictException(message ?? MENSAJE_YA_CONFIRMADA);
         }
 
         return error;

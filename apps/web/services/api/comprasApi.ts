@@ -14,5 +14,8 @@ export const comprasApi: ComprasService = {
 
     crear: (datos) => pedir<Compra>('/compras', { method: 'POST', body: JSON.stringify(datos) }),
 
-    agregarLinea: (id, datos) => pedir<Compra>(`/compras/${id}/lineas`, { method: 'POST', body: JSON.stringify(datos) })
+    agregarLinea: (id, datos) => pedir<Compra>(`/compras/${id}/lineas`, { method: 'POST', body: JSON.stringify(datos) }),
+
+    /* #98. Suma existencias y registra un movimiento por producto, en una transacción. */
+    confirmar: (id, bodegaId) => pedir<Compra>(`/compras/${id}/confirmar${bodegaId ? `?bodegaId=${bodegaId}` : ''}`, { method: 'PATCH' })
 };

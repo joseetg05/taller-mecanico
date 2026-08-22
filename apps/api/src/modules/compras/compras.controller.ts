@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { ComprasService } from './compras.service';
@@ -65,6 +65,32 @@ export class ComprasController {
     })
     crear(@Body() datos: CrearCompraDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.comprasService.crear(datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Confirma la compra y actualiza el inventario (#98).
+     *
+     * **Usa `compras/registrar`**: confirmar es parte de registrar la compra, y ningún criterio del #98
+     * pide una clave propia. Crear una de más la dejaría sin asignar en la mitad de los roles (el
+     * defecto del #44).
+     *
+     * `bodegaId` es opcional: sin él cada producto entra a su bodega por omisión. `DetallesCompras` no
+     * tiene bodega por línea —está anotado como petición de esquema—.
+     */
+    @RequierePermiso('compras/registrar')
+    @Patch(':id/confirmar')
+    @ApiOperation({
+        summary: 'Confirma la compra, suma las existencias y registra un movimiento `Compra` por producto.',
+        description:
+            'Todo en **una transacción**: si una línea falla, se revierte la compra entera con sus movimientos. Confirmar dos veces responde `La compra ya fue confirmada.`. Actualiza el costo de referencia del proveedor; **no toca `Productos.PrecioVenta`**.'
+    })
+    confirmar(
+        @Param('id', ParseIntPipe) id: number,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request,
+        @Query('bodegaId') bodegaId?: string
+    ) {
+        return this.comprasService.confirmar(id, actual.usuarioId, direccionIpDe(peticion), bodegaId ? Number(bodegaId) : undefined);
     }
 
     /** Criterio 6. Sólo sobre una compra **pendiente de confirmación**. */
