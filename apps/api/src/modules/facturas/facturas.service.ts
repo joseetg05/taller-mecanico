@@ -1,10 +1,14 @@
 import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AgregarProductoFacturaDto, AgregarServicioFacturaDto, CrearFacturaDto } from './dto/factura.dto';
+import { AnularFacturaDto } from './dto/anular-factura.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
+    ACCION_ANULACION_FACTURA,
+    MENSAJE_FACTURA_YA_ANULADA,
+    MENSAJE_MOTIVO_ANULACION_FACTURA,
     ACCION_CAMBIO_ESTADO,
     ESTADOS_FACTURA,
     MENSAJE_FACTURAS_NO_SE_ELIMINAN,
@@ -61,6 +65,16 @@ export interface FacturaRespuesta {
 }
 
 /** Los datos del taller del criterio 2, **desde `ConfiguracionesGenerales`** y no de una constante. */
+/** El motivo de la anulación, **leído de la bitácora**: `Facturas` no tiene la columna (#108 §2.b). */
+export interface MotivoDeAnulacionFactura {
+    bitacoraId: number;
+    usuarioId: number;
+    usuario: string | null;
+    fechaHora: string | null;
+    descripcion: string | null;
+    motivo: string | null;
+}
+
 export interface DatosDelTaller {
     nombreTaller: string | null;
     identificacionJuridica: string | null;
@@ -314,6 +328,82 @@ export class FacturasService {
         throw new ConflictException(MENSAJE_FACTURAS_NO_SE_ELIMINAN);
     }
 
+    /**
+     * Anula la factura (#108).
+     *
+     * **La bitácora es obligatoria y transaccional** (T4): `Facturas` no tiene `MotivoAnulacion`, así
+     * que el *por qué* no vive en ninguna otra parte — y el #110 tiene que poder mostrarlo.
+     *
+     * **No toca el inventario ni los pagos**: ver el encabezado del bloque #108 en `facturas.sql`.
+     */
+    async anular(id: number, datos: AnularFacturaDto, usuarioId: number, direccionIp: string | null): Promise<FacturaRespuesta> {
+        const motivo = datos.motivo?.trim();
+
+        if (!motivo) {
+            throw new BadRequestException(MENSAJE_MOTIVO_ANULACION_FACTURA);
+        }
+
+        return this.dataSource.transaction(async (manager) => {
+            let filas: FilaFactura[];
+
+            try {
+                filas = (await manager.query('EXEC sp_Facturas_Anular @0, @1, @2', [id, usuarioId, motivo])) as FilaFactura[];
+            } catch (error) {
+                /* `traducir` y no `ejecutar`: la sentencia va por el `manager` de la transacción. */
+                throw this.traducir(error);
+            }
+
+            const factura = this.deFila(filas[0]);
+
+            await this.bitacoras.registrarObligatorio(
+                {
+                    usuarioId,
+                    direccionIp,
+                    modulo: MODULO_BITACORA,
+                    accion: ACCION_ANULACION_FACTURA,
+                    tipoOperacion: 'UPDATE',
+                    tablaAfectada: 'Facturas',
+                    registroAfectadoId: factura.id,
+                    valoresAnteriores: JSON.stringify({ estado: 'antes de anular' }),
+                    /* El motivo, en su propia clave: el #110 lo extrae con `JSON_VALUE`. */
+                    valoresNuevos: JSON.stringify({ estado: factura.estado, motivo }),
+                    /* `varchar(300)` y CP1252: se recorta y se escribe `->`, nunca la flecha (§11.7). */
+                    descripcion: `${ACCION_ANULACION_FACTURA} ${factura.codigo}: ${factura.cliente}. Motivo: ${motivo}`.slice(0, 300)
+                },
+                manager
+            );
+
+            return factura;
+        });
+    }
+
+    /** El motivo de la anulación. Lo consume el #110, que no tiene otra fuente. */
+    async obtenerMotivoAnulacion(id: number): Promise<MotivoDeAnulacionFactura | null> {
+        const filas: {
+            BitacoraID: number;
+            UsuarioID: number;
+            Usuario: string | null;
+            FechaHora: Date | string | null;
+            Descripcion: string | null;
+            Motivo: string | null;
+        }[] = await this.ejecutar('EXEC sp_Facturas_ObtenerMotivoAnulacion @0', [id]);
+
+        if (filas.length === 0) {
+            return null;
+        }
+
+        const fila = filas[0];
+
+        return {
+            bitacoraId: fila.BitacoraID,
+            usuarioId: fila.UsuarioID,
+            usuario: fila.Usuario ?? null,
+            fechaHora: enIsoUtc(fila.FechaHora),
+            descripcion: fila.Descripcion ?? null,
+            motivo: fila.Motivo ?? null
+        };
+    }
+
     private deFila(fila: FilaFactura): FacturaRespuesta {
         const productos: {
             DetalleProductoFacturaID: number;
@@ -433,6 +523,15 @@ export class FacturasService {
 
         if (numero === 51910) {
             return new NotFoundException(message ?? MENSAJE_SERVICIO_INEXISTENTE);
+        }
+
+        /* #108 — los rechazos de la anulación. */
+        if (numero === 51913) {
+            return new BadRequestException(message ?? MENSAJE_MOTIVO_ANULACION_FACTURA);
+        }
+
+        if (numero === 51914) {
+            return new ConflictException(message ?? MENSAJE_FACTURA_YA_ANULADA);
         }
 
         /* Criterio 4 del #107. **409**: la petición es válida; el estado no la admite. */

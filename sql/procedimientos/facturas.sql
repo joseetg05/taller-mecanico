@@ -908,3 +908,156 @@ BEGIN
     THROW 51912, 'Las facturas no se eliminan: se anulan para conservar el histórico.', 1;
 END;
 GO
+
+/* ============================================================
+   #108 — Anular factura
+   ============================================================
+
+   ------------------------------------------------------------
+   LO QUE LA ANULACIÓN **NO** HACE
+   ------------------------------------------------------------
+
+   El criterio 3 sólo pide cambiar el estado, pero anular arrastra
+   preguntas que ningún criterio contesta (§2.c). Las cuatro decisiones,
+   escritas para que nadie tenga que adivinarlas después:
+
+   **1. No se toca el inventario.** Los productos salieron con la venta
+   o con la orden, y **el #104 ya los devuelve al anular la venta**. Si
+   esta anulación también devolviera, anular las dos **duplicaría la
+   existencia** — la trampa del #104 §2.c, en espejo.
+
+   **2. Los pagos quedan.** `PagosFacturas` **no tiene estado**, así que
+   anularlos significaría borrarlos, y borrar histórico está prohibido.
+   La factura queda `Anulada` **con sus pagos**; el reembolso es asunto
+   del estado `Reembolsada`, que el catálogo ya tiene y que nadie
+   produce todavía.
+
+   **3. El saldo queda como estaba.** Y lo que importa: el #107 **no
+   pisa `Anulada`** —tiene el `IF` que lo impide y está verificado—, así
+   que un pago posterior no devuelve la factura a `Pendiente`. Era el
+   defecto de integración más probable de este bloque.
+
+   **4. No se anula dos veces.** Se valida con `UPDLOCK` en la misma
+   transacción, o la bitácora se llena de anulaciones repetidas.
+
+   ------------------------------------------------------------
+   EL MOTIVO Y LA BITÁCORA
+   ------------------------------------------------------------
+
+   `Facturas` **no tiene `MotivoAnulacion`**, igual que `Ventas`. Así
+   que la bitácora es **el único registro** y por lo tanto **obligatoria
+   y transaccional** (T4), no best-effort como el cambio de estado del
+   #107.
+
+   El criterio 1 sólo dice «pedir confirmación», pero el criterio 3 pide
+   la bitácora **con el motivo**: por lo tanto el motivo **es
+   obligatorio**, aunque el criterio 1 no lo nombre.
+   ============================================================ */
+IF OBJECT_ID('dbo.sp_Facturas_Anular', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Facturas_Anular;
+GO
+
+CREATE PROCEDURE dbo.sp_Facturas_Anular
+    @FacturaID INT,
+    @UsuarioID INT,
+    /** Criterio 3: **obligatorio**. Va a la bitácora — no hay columna (§2.b). */
+    @Motivo    VARCHAR(300)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    IF @Motivo IS NULL
+    BEGIN
+        THROW 51913, 'Debe indicar el motivo de la anulación.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Facturas WHERE FacturaID = @FacturaID)
+    BEGIN
+        THROW 51906, 'La factura indicada no existe.', 1;
+    END
+
+    BEGIN TRANSACTION;
+
+    BEGIN TRY
+        /*
+         * §2.c.4 — el candado. Sin él, dos anulaciones simultáneas pasan las dos y la bitácora queda
+         * con dos eventos para un solo hecho.
+         */
+        DECLARE @Estado VARCHAR(100) =
+            (SELECT LOWER(e.Nombre)
+             FROM dbo.Facturas f WITH (UPDLOCK, HOLDLOCK)
+             LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+             WHERE f.FacturaID = @FacturaID);
+
+        IF @Estado = N'anulada'
+        BEGIN
+            THROW 51914, 'La factura ya fue anulada.', 1;
+        END
+
+        /*
+         * **El estado lo escribe el #107**, con `@EstadoForzado`: `Anulada` es una decisión, no una
+         * consecuencia del saldo, y `Facturas.EstadoFacturaID` tiene un solo escritor.
+         *
+         * El criterio 2 —«la pagada no se elimina, sólo se anula»— se cumple **no bloqueando** acá: una
+         * factura pagada **sí** se puede anular; lo que no se puede es borrarla, y eso lo impide
+         * `sp_Facturas_ValidarEliminable` del #107.
+         */
+        EXEC dbo.sp_Facturas_ActualizarEstadoYSaldo
+                @FacturaID     = @FacturaID,
+                @EstadoForzado = 'Anulada';
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        /* Criterio 5: `ROLLBACK` completo — la factura queda en su estado original. */
+        IF XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+
+    EXEC dbo.sp_Facturas_Listar @FacturaID = @FacturaID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Facturas_ObtenerMotivoAnulacion  (#108 §2.b, y el #110)
+
+   **La bitácora es la única fuente del motivo.** El #110 tiene que
+   mostrarlo en el detalle de la factura anulada, así que la lectura
+   vive acá y no se reescribe allá — igual que el #104 hizo para las
+   ventas.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Facturas_ObtenerMotivoAnulacion', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Facturas_ObtenerMotivoAnulacion;
+GO
+
+CREATE PROCEDURE dbo.sp_Facturas_ObtenerMotivoAnulacion
+    @FacturaID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT TOP 1
+        b.BitacoraID,
+        b.UsuarioID,
+        Usuario = ISNULL(em.Nombre, u.NombreUsuario),
+        b.FechaHora,
+        b.Descripcion,
+        /* Guardado en su propia clave, no dentro de la frase: se extrae sin parsear texto. */
+        Motivo = JSON_VALUE(b.ValoresNuevos, '$.motivo')
+    FROM dbo.Bitacoras b
+    LEFT JOIN dbo.Usuarios u ON u.UsuarioID = b.UsuarioID
+    LEFT JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
+    WHERE b.Modulo = 'facturas'
+      AND b.TablaAfectada = 'Facturas'
+      AND b.RegistroAfectadoID = @FacturaID
+      AND b.Accion = 'Anulación de factura'
+    ORDER BY b.BitacoraID DESC;
+END;
+GO

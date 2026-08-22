@@ -1,7 +1,7 @@
 import { DatosDelTaller, EstadoDeFactura, Factura } from '@/types';
 import { ErrorDeNegocio, FacturasService } from '../contratos';
 import { demora } from './almacen';
-import { MENSAJE_SIN_DETALLE } from '../../data/facturas';
+import { MENSAJE_MOTIVO_ANULACION_FACTURA, MENSAJE_SIN_DETALLE } from '../../data/facturas';
 
 /**
  * Mock de facturación (#106).
@@ -53,5 +53,24 @@ export const facturasLocal: FacturasService = {
     async agregarServicio() {
         await demora(null);
         throw new ErrorDeNegocio('La emisión de facturas no está disponible sin conexión.');
+    },
+
+    async actualizarEstadoYSaldo() {
+        await demora(null);
+        throw new ErrorDeNegocio('El cálculo de saldos no está disponible sin conexión.');
+    },
+
+    /** #108. Reproduce el rechazo por motivo vacío y después rechaza. */
+    async anular(_id: number, motivo: string) {
+        if (!motivo?.trim()) {
+            throw new ErrorDeNegocio(MENSAJE_MOTIVO_ANULACION_FACTURA);
+        }
+
+        await demora(null);
+        throw new ErrorDeNegocio('La anulación de facturas no está disponible sin conexión.');
+    },
+
+    async obtenerMotivoAnulacion() {
+        return demora(null);
     }
 };

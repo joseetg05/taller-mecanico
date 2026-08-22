@@ -3,6 +3,7 @@ import { ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { FacturasService } from './facturas.service';
 import { AgregarProductoFacturaDto, AgregarServicioFacturaDto, CrearFacturaDto } from './dto/factura.dto';
+import { AnularFacturaDto } from './dto/anular-factura.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -81,6 +82,38 @@ export class FacturasController {
         @Query('estado') estado?: string
     ) {
         return this.facturasService.actualizarEstadoYSaldo(id, actual.usuarioId, direccionIpDe(peticion), estado);
+    }
+
+    /**
+     * Anula la factura (#108).
+     *
+     * **Clave `facturas/anular`**, que ya existía y está asignada a Administrador y Supervisor
+     * —verificado, no supuesto—. Sin ella la API rechaza con **403** (criterio 4).
+     *
+     * **No devuelve inventario ni anula pagos**: el #104 ya devuelve el inventario al anular la venta,
+     * y hacerlo también acá duplicaría la existencia.
+     */
+    @RequierePermiso('facturas/anular')
+    @Patch(':id/anular')
+    @ApiOperation({
+        summary: 'Anula la factura y registra el motivo en la bitácora.',
+        description:
+            'Una factura **pagada sí se puede anular** —lo que no se puede es borrarla—. **No toca inventario ni pagos**. El motivo es obligatorio y queda **sólo en la bitácora**: `Facturas` no tiene columna para él.'
+    })
+    anular(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: AnularFacturaDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.facturasService.anular(id, datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /** El motivo de la anulación, desde la bitácora. Lo consume el #110. */
+    @RequierePermiso('facturas/consultar')
+    @Get(':id/motivo-anulacion')
+    obtenerMotivoAnulacion(@Param('id', ParseIntPipe) id: number) {
+        return this.facturasService.obtenerMotivoAnulacion(id);
     }
 
     /**

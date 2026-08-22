@@ -12,10 +12,22 @@ import { InputText } from 'primereact/inputtext';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { Cliente, DatosDelTaller, Factura, LineaDeFactura, Producto, Servicio } from '@/types';
+import { InputTextarea } from 'primereact/inputtextarea';
+import { Cliente, DatosDelTaller, Factura, LineaDeFactura, MotivoDeAnulacionFactura, Producto, Servicio } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
+    AVISO_ANULACION_NO_TOCA_INVENTARIO,
     AVISO_FORMA_PAGO_EN_PAGOS,
+    AVISO_MOTIVO_FACTURA_EN_BITACORA,
+    CLAVE_ANULAR_FACTURA,
+    CONFIRMAR_ANULACION_FACTURA,
+    ESTADO_ANULADA,
+    LARGO_MOTIVO_ANULACION,
+    MENSAJE_ANULACION_FALLIDA,
+    MENSAJE_FACTURA_ANULADA,
+    MENSAJE_MOTIVO_ANULACION_FACTURA,
+    MENSAJE_SIN_MOTIVO_FACTURA,
+    TITULO_ANULAR_FACTURA,
     AVISO_NO_SE_ELIMINAN,
     AVISO_SALDO_DERIVADO,
     AVISO_SIN_MANO_DE_OBRA,
@@ -71,6 +83,8 @@ const FacturasPage = () => {
     const permisos = usePermisos('facturas');
     const puedeFacturar = permisos.tiene(CLAVE_FACTURAR);
     const puedeAplicarDescuento = permisos.tiene(CLAVE_APLICAR_DESCUENTO);
+    /* #108, criterio 4: sin la clave, ni botón ni API. */
+    const puedeAnular = permisos.tiene(CLAVE_ANULAR_FACTURA);
 
     const [facturas, setFacturas] = useState<Factura[]>([]);
     const [clientes, setClientes] = useState<Cliente[]>([]);
@@ -93,6 +107,14 @@ const FacturasPage = () => {
 
     const [detalle, setDetalle] = useState<Factura | null>(null);
     const [detalleVisible, setDetalleVisible] = useState(false);
+    const [motivoDelDetalle, setMotivoDelDetalle] = useState<MotivoDeAnulacionFactura | null>(null);
+
+    /* #108 — la anulación. `Dialog`, porque el motivo es obligatorio (§11.4). */
+    const [anulacionVisible, setAnulacionVisible] = useState(false);
+    const [facturaAAnular, setFacturaAAnular] = useState<Factura | null>(null);
+    const [motivoAnulacion, setMotivoAnulacion] = useState('');
+    const [errorAnulacion, setErrorAnulacion] = useState<string | null>(null);
+    const [anulando, setAnulando] = useState(false);
 
     const filtros = useMemo<DataTableFilterMeta>(
         () => ({ global: { value: busqueda, matchMode: FilterMatchMode.CONTAINS } }),
@@ -243,6 +265,50 @@ const FacturasPage = () => {
         }
     };
 
+    /** #108 — anula la factura. El motivo es obligatorio aunque el criterio 1 no lo nombre. */
+    const anular = async () => {
+        const texto = motivoAnulacion.trim();
+
+        if (!texto) {
+            setErrorAnulacion(MENSAJE_MOTIVO_ANULACION_FACTURA);
+            return;
+        }
+
+        if (!facturaAAnular) {
+            return;
+        }
+
+        setAnulando(true);
+
+        try {
+            await facturasService.anular(facturaAAnular.id, texto);
+            toast.current?.show({ severity: 'success', summary: MENSAJE_FACTURA_ANULADA, detail: facturaAAnular.codigo, life: 6000 });
+            setAnulacionVisible(false);
+            await cargar();
+        } catch (excepcion) {
+            /* Criterio 5: el literal exacto, y el estado original queda intacto por el `ROLLBACK`. */
+            toast.current?.show({
+                severity: 'error',
+                summary: MENSAJE_ANULACION_FALLIDA,
+                detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                life: 9000
+            });
+        } finally {
+            setAnulando(false);
+        }
+    };
+
+    /** El detalle carga además el motivo si la factura está anulada (#110 lo va a reusar). */
+    const abrirDetalle = async (factura: Factura) => {
+        setDetalle(factura);
+        setMotivoDelDetalle(null);
+        setDetalleVisible(true);
+
+        if (factura.estado === ESTADO_ANULADA) {
+            setMotivoDelDetalle(await facturasService.obtenerMotivoAnulacion(factura.id).catch(() => null));
+        }
+    };
+
     const cabecera = (
         <div className="flex flex-wrap align-items-center justify-content-between gap-2">
             <h5 className="m-0">{TITULO_FACTURAS}</h5>
@@ -307,19 +373,27 @@ const FacturasPage = () => {
                         />
                         <Column
                             header="Acciones"
-                            style={{ minWidth: '7rem' }}
+                            style={{ minWidth: '10rem' }}
                             body={(fila: Factura) => (
-                                <Button
-                                    icon="pi pi-eye"
-                                    rounded
-                                    outlined
-                                    severity="secondary"
-                                    onClick={() => {
-                                        setDetalle(fila);
-                                        setDetalleVisible(true);
-                                    }}
-                                    tooltip="Detalle"
-                                />
+                                <div className="flex gap-2">
+                                    <Button icon="pi pi-eye" rounded outlined severity="secondary" onClick={() => void abrirDetalle(fila)} tooltip="Detalle" />
+                                    {/* Criterio 4 del #108: **sin la clave, sin botón**. La API rechaza igual. */}
+                                    {puedeAnular && fila.estado !== ESTADO_ANULADA && (
+                                        <Button
+                                            icon="pi pi-ban"
+                                            rounded
+                                            outlined
+                                            severity="danger"
+                                            onClick={() => {
+                                                setFacturaAAnular(fila);
+                                                setMotivoAnulacion('');
+                                                setErrorAnulacion(null);
+                                                setAnulacionVisible(true);
+                                            }}
+                                            tooltip="Anular"
+                                        />
+                                    )}
+                                </div>
                             )}
                         />
                     </DataTable>
@@ -524,6 +598,27 @@ const FacturasPage = () => {
                             </div>
                         </div>
 
+                        {/* #108 — la factura anulada muestra su motivo, leído de la bitácora. */}
+                        {detalle.estado === ESTADO_ANULADA && (
+                            <div className="col-12">
+                                <Message
+                                    severity="error"
+                                    className="w-full justify-content-start"
+                                    content={
+                                        <div>
+                                            <div className="font-bold mb-1">{ESTADO_ANULADA}</div>
+                                            <div>{motivoDelDetalle?.motivo ?? MENSAJE_SIN_MOTIVO_FACTURA}</div>
+                                            {motivoDelDetalle && (
+                                                <div className="text-sm mt-1">
+                                                    {motivoDelDetalle.usuario ?? '—'} · {enFechaHora(motivoDelDetalle.fechaHora)}
+                                                </div>
+                                            )}
+                                        </div>
+                                    }
+                                />
+                            </div>
+                        )}
+
                         {detalle.servicios.length > 0 && (
                             <div className="col-12">
                                 <h6 className="mb-2">Servicios</h6>
@@ -555,6 +650,52 @@ const FacturasPage = () => {
                         </div>
                     </div>
                 )}
+            </Dialog>
+
+            {/* #108 — la anulación. `Dialog` y no `confirmDialog`: el motivo es obligatorio (§11.4). */}
+            <Dialog
+                header={TITULO_ANULAR_FACTURA}
+                visible={anulacionVisible}
+                style={{ width: '34rem' }}
+                modal
+                onHide={() => setAnulacionVisible(false)}
+                footer={
+                    <>
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setAnulacionVisible(false)} disabled={anulando} />
+                        <Button label="Anular" icon="pi pi-ban" severity="danger" onClick={() => void anular()} loading={anulando} />
+                    </>
+                }
+            >
+                <div className="grid formgrid">
+                    <div className="col-12">
+                        <p className="mt-0 font-medium">{CONFIRMAR_ANULACION_FACTURA}</p>
+                        <div className="text-500 mb-2">{facturaAAnular?.codigo ?? ''}</div>
+                    </div>
+
+                    <div className="field col-12">
+                        <label htmlFor="motivoAnulacionFactura">
+                            Motivo <span className="text-red-500">*</span>
+                        </label>
+                        <InputTextarea
+                            id="motivoAnulacionFactura"
+                            value={motivoAnulacion}
+                            onChange={(evento) => {
+                                setMotivoAnulacion(evento.target.value);
+                                setErrorAnulacion(null);
+                            }}
+                            rows={3}
+                            maxLength={LARGO_MOTIVO_ANULACION}
+                            className={`w-full ${errorAnulacion ? 'p-invalid' : ''}`}
+                            autoResize
+                        />
+                        {errorAnulacion && <small className="p-error">{errorAnulacion}</small>}
+                    </div>
+
+                    <div className="col-12">
+                        <Message severity="warn" className="w-full justify-content-start mb-2" text={AVISO_ANULACION_NO_TOCA_INVENTARIO} />
+                        <Message severity="info" className="w-full justify-content-start" text={AVISO_MOTIVO_FACTURA_EN_BITACORA} />
+                    </div>
+                </div>
             </Dialog>
         </div>
     );

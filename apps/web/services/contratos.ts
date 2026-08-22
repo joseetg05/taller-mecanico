@@ -113,7 +113,8 @@ import {
     Factura,
     FacturaNueva,
     EstadoDeFactura,
-    DatosDelTaller
+    DatosDelTaller,
+    MotivoDeAnulacionFactura
 } from '@/types';
 
 
@@ -1026,4 +1027,14 @@ export interface FacturasService {
 
     agregarProducto(id: number, datos: { productoId: number; cantidad: number; precioUnitario: number }): Promise<Factura>;
     agregarServicio(id: number, datos: { servicioId: number; cantidad: number; precioUnitario: number }): Promise<Factura>;
+
+    /* --- #107 y #108 --- */
+
+    /** Recalcula el saldo desde los pagos y deriva el estado. **Único camino** al saldo. */
+    actualizarEstadoYSaldo(id: number, estado?: string): Promise<Factura>;
+
+    /** El motivo es obligatorio y queda **sólo en la bitácora**. No toca inventario ni pagos. */
+    anular(id: number, motivo: string): Promise<Factura>;
+
+    obtenerMotivoAnulacion(id: number): Promise<MotivoDeAnulacionFactura | null>;
 }

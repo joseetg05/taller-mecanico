@@ -63,3 +63,25 @@ export const MENSAJE_FACTURAS_NO_SE_ELIMINAN = 'Las facturas no se eliminan: se 
 
 /** Criterio 5 del #107 — el cambio de estado queda en la bitácora con el valor anterior y el nuevo. */
 export const ACCION_CAMBIO_ESTADO = 'Cambio de estado de factura';
+
+/* --- #108: anular factura --- */
+
+/** Criterio 1 del #108, literal exacto de la confirmación. */
+export const CONFIRMAR_ANULACION_FACTURA = '¿Desea anular esta factura?';
+
+/** Criterio 3 del #108. */
+export const MENSAJE_FACTURA_ANULADA = 'Factura anulada correctamente.';
+
+/** Criterio 5 del #108. */
+export const MENSAJE_ANULACION_FALLIDA = 'No se pudo anular la factura, intente nuevamente.';
+
+export const MENSAJE_MOTIVO_ANULACION_FACTURA = 'Debe indicar el motivo de la anulación.';
+export const MENSAJE_FACTURA_YA_ANULADA = 'La factura ya fue anulada.';
+
+/**
+ * Criterio 3 — **la única fuente del motivo**, porque `Facturas` no tiene la columna.
+ *
+ * **No se cambia este literal sin cambiar `sp_Facturas_ObtenerMotivoAnulacion`**, que el #110 usa para
+ * mostrarlo.
+ */
+export const ACCION_ANULACION_FACTURA = 'Anulación de factura';

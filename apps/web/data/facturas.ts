@@ -77,3 +77,34 @@ export const AVISO_NO_SE_ELIMINAN = 'Las facturas no se eliminan: se anulan para
 export const AVISO_SALDO_DERIVADO = 'El saldo y el estado se recalculan desde los pagos registrados.';
 
 export const esDescuentoSobreLimite = (mensaje: string): boolean => /descuento supera el l[íi]mite/i.test(mensaje);
+
+/* ------------------------------------------------------------------
+   #108 — Anular factura
+   ------------------------------------------------------------------ */
+
+/** Criterio 1, literal exacto. */
+export const CONFIRMAR_ANULACION_FACTURA = '¿Desea anular esta factura?';
+
+/** Criterio 3. */
+export const MENSAJE_FACTURA_ANULADA = 'Factura anulada correctamente.';
+
+/** Criterio 5. */
+export const MENSAJE_ANULACION_FALLIDA = 'No se pudo anular la factura, intente nuevamente.';
+
+export const MENSAJE_MOTIVO_ANULACION_FACTURA = 'Indicá el motivo de la anulación.';
+export const CLAVE_ANULAR_FACTURA = 'facturas/anular';
+export const TITULO_ANULAR_FACTURA = 'Anular factura';
+export const LARGO_MOTIVO_ANULACION = 300;
+
+/**
+ * §2.c — **lo que la anulación no hace**, dicho en la pantalla porque nadie lo adivina.
+ *
+ * No devuelve inventario —el #104 ya lo hace al anular la venta, y hacerlo dos veces duplicaría la
+ * existencia— y no anula los pagos, porque `PagosFacturas` no tiene estado y borrarlos sería borrar
+ * histórico.
+ */
+export const AVISO_ANULACION_NO_TOCA_INVENTARIO = 'Anular la factura no devuelve productos al inventario ni anula los pagos ya registrados.';
+
+/** §2.b — el motivo vive sólo en la bitácora. */
+export const AVISO_MOTIVO_FACTURA_EN_BITACORA = 'El motivo queda registrado en la bitácora con tu usuario y la fecha.';
+export const MENSAJE_SIN_MOTIVO_FACTURA = 'No se registró un motivo para esta anulación.';

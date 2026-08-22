@@ -623,6 +623,16 @@ export interface DatosDelTaller {
     porcentajeImpuestoDefault: number;
 }
 
+/** El motivo de la anulación de una factura (#108). **De la bitácora**: no hay columna. */
+export interface MotivoDeAnulacionFactura {
+    bitacoraId: number;
+    usuarioId: number;
+    usuario: string | null;
+    fechaHora: string | null;
+    descripcion: string | null;
+    motivo: string | null;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

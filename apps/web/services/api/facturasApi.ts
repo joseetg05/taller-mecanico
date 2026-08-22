@@ -1,4 +1,4 @@
-import { DatosDelTaller, EstadoDeFactura, Factura } from '@/types';
+import { DatosDelTaller, EstadoDeFactura, Factura, MotivoDeAnulacionFactura } from '@/types';
 import { FacturasService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -16,5 +16,13 @@ export const facturasApi: FacturasService = {
 
     agregarProducto: (id, datos) => pedir<Factura>(`/facturas/${id}/productos`, { method: 'POST', body: JSON.stringify(datos) }),
 
-    agregarServicio: (id, datos) => pedir<Factura>(`/facturas/${id}/servicios`, { method: 'POST', body: JSON.stringify(datos) })
+    agregarServicio: (id, datos) => pedir<Factura>(`/facturas/${id}/servicios`, { method: 'POST', body: JSON.stringify(datos) }),
+
+    /* #107. */
+    actualizarEstadoYSaldo: (id, estado) => pedir<Factura>(`/facturas/${id}/estado${estado ? `?estado=${encodeURIComponent(estado)}` : ''}`, { method: 'PATCH' }),
+
+    /* #108. Sin bandera: la autorización la concede el permiso de la sesión. */
+    anular: (id, motivo) => pedir<Factura>(`/facturas/${id}/anular`, { method: 'PATCH', body: JSON.stringify({ motivo }) }),
+
+    obtenerMotivoAnulacion: (id) => pedir<MotivoDeAnulacionFactura | null>(`/facturas/${id}/motivo-anulacion`)
 };
