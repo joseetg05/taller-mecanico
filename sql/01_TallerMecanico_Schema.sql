@@ -467,7 +467,8 @@ IF OBJECT_ID('dbo.EstadosPagos', 'U') IS NULL
         CONSTRAINT PK_EstadosPagos 
             PRIMARY KEY CLUSTERED (EstadoPagoID),
 
-        CONSTRAINT UQ_EstadosPagos_Codigo UNIQUE (Codigo),
+        CONSTRAINT UQ_EstadosPagos_Codigo 
+            UNIQUE (Codigo),
     
         CONSTRAINT UQ_EstadosPagos_Nombre 
             UNIQUE (Nombre),
@@ -483,11 +484,15 @@ GO
 IF OBJECT_ID('dbo.TiposIdentificaciones', 'U') IS NULL
    CREATE TABLE TiposIdentificaciones (
        TipoIdentificacionID INT IDENTITY(1,1) NOT NULL,
+       Codigo VARCHAR(30) NOT NULL,
        Nombre VARCHAR(30) NOT NULL,
        Estado BIT NOT NULL DEFAULT 1,
 
        CONSTRAINT PK_TiposIdentificaciones
            PRIMARY KEY CLUSTERED (TipoIdentificacionID),
+
+        CONSTRAINT UQ_TiposIdentificaciones_Codigo
+            UNIQUE (Codigo),
 
        CONSTRAINT UQ_TiposIdentificaciones_Nombre
            UNIQUE (Nombre),
@@ -714,6 +719,7 @@ GO
 IF OBJECT_ID('dbo.Empleados', 'U') IS NULL
     CREATE TABLE Empleados (
         EmpleadoID INT IDENTITY(1,1) NOT NULL,
+        TipoIdentificacionID INT NOT NULL,
         Identificacion VARCHAR(20) NOT NULL,
         Nombre VARCHAR(150) NOT NULL,
         Telefono VARCHAR(20) NULL,
@@ -726,6 +732,9 @@ IF OBJECT_ID('dbo.Empleados', 'U') IS NULL
     
         CONSTRAINT PK_Empleados 
             PRIMARY KEY CLUSTERED (EmpleadoID),
+
+        CONSTRAINT FK_Empleados_TipoIdentificacion
+            FOREIGN KEY (TipoIdentificacionID) REFERENCES TiposIdentificaciones (TipoIdentificacionID),
     
         CONSTRAINT UQ_Empleados_Identificacion 
             UNIQUE (Identificacion),
@@ -929,49 +938,6 @@ IF OBJECT_ID('dbo.Clientes', 'U') IS NULL
                         AND Telefono NOT LIKE '% %'
                         AND Telefono NOT LIKE '%[^0-9]%'))
     );
-GO
-
-/*
-    REVISIÓN MANUAL:
-    - Se reemplazó TipoCliente (CHECK fijo) por FK a TiposIdentificaciones.
-    - El cambio debe hacerse con dato ya migrado para evitar nulos. Si la base ya existe,
-      revisar y completar la actualización antes de hacer la columna NOT NULL definitiva.
-*/
-IF COL_LENGTH('dbo.Clientes', 'TipoIdentificacionID') IS NULL
-BEGIN
-    ALTER TABLE dbo.Clientes ADD TipoIdentificacionID INT NULL;
-END
-GO
-
-IF COL_LENGTH('dbo.Clientes', 'TipoCliente') IS NOT NULL
-BEGIN
-    IF OBJECT_ID('dbo.CK_Clientes_TipoCliente', 'C') IS NOT NULL
-        ALTER TABLE dbo.Clientes DROP CONSTRAINT CK_Clientes_TipoCliente;
-
-    ALTER TABLE dbo.Clientes DROP COLUMN TipoCliente;
-END
-GO
-
-IF OBJECT_ID('dbo.FK_Clientes_TipoIdentificacion', 'F') IS NULL
-BEGIN
-    ALTER TABLE dbo.Clientes WITH CHECK
-        ADD CONSTRAINT FK_Clientes_TipoIdentificacion
-        FOREIGN KEY (TipoIdentificacionID) REFERENCES dbo.TiposIdentificaciones (TipoIdentificacionID);
-END
-GO
-
-IF EXISTS (SELECT 1 FROM dbo.Clientes WHERE TipoIdentificacionID IS NULL)
-BEGIN
-    -- REVISIÓN MANUAL: actualizar los clientes existentes con el tipo equivalente
-    -- antes de endurecer esta columna. No se hace aquí un mapeo automático porque
-    -- el negocio debe validar el dato real de cada fila.
-    PRINT 'Clientes con TipoIdentificacionID NULL: revisar antes de endurecer la columna.';
-END
-ELSE
-BEGIN
-    ALTER TABLE dbo.Clientes
-        ALTER COLUMN TipoIdentificacionID INT NOT NULL;
-END
 GO
 
 IF OBJECT_ID('dbo.Vehiculos', 'U') IS NULL
