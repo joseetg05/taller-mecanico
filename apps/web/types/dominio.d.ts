@@ -314,6 +314,85 @@ export interface FiltrosDeComprasDeProveedor {
     tamanioPagina?: number;
 }
 
+/** Una línea de la compra (#97). El costo queda **congelado** al registrar (§2.c). */
+export interface LineaDeCompra {
+    id: number;
+    productoId: number;
+    producto: string;
+    codigoInterno: string;
+    cantidad: number;
+    costoUnitario: number;
+    importe: number;
+}
+
+/** Un pago de la compra (#97). **Acá vive la forma de pago**, no en la cabecera. */
+export interface PagoDeCompra {
+    id: number;
+    monto: number;
+    formaPagoId: number;
+    formaPago: string | null;
+    numeroReferencia: string | null;
+    fechaHora: string | null;
+    observaciones: string | null;
+}
+
+export type ModalidadDeCompra = 'contado' | 'credito' | 'parcial';
+
+export interface Compra {
+    id: number;
+    codigo: string;
+    proveedorId: number;
+    proveedor: string;
+    numFacturaProveedor: string | null;
+    fecha: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estadoId: number | null;
+    estado: string | null;
+    usuarioId: number;
+    usuario: string | null;
+    /** **Derivada del saldo**, no almacenada. */
+    modalidad: ModalidadDeCompra;
+    totalPagado: number;
+    lineas: LineaDeCompra[];
+    pagos: PagoDeCompra[];
+}
+
+export interface LineaDeCompraNueva {
+    productoId: number;
+    cantidad: number;
+    costoUnitario: number;
+}
+
+export interface CompraNueva {
+    proveedorId: number;
+    lineas: LineaDeCompraNueva[];
+    numFacturaProveedor?: string;
+    /** Día del taller. La API lo normaliza a UTC. */
+    fecha?: string;
+    /** **Porcentajes**, no montos: el procedimiento calcula los importes. */
+    impuestos?: number;
+    descuentos?: number;
+    modalidad?: ModalidadDeCompra;
+    montoAbonado?: number;
+    formaPagoId?: number;
+    numeroReferencia?: string;
+}
+
+export interface EstadoDeCompra {
+    estadoCompraId: number;
+    nombre: string;
+}
+
+/** Catálogo **compartido** con ventas (#101) y pagos (#111). Los ids vienen del servidor (§11.5). */
+export interface FormaDePago {
+    formaPagoId: number;
+    nombre: string;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

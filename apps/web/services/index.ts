@@ -16,7 +16,8 @@ import {
     ProductosService,
     BodegasService,
     MovimientosService,
-    ProveedoresService
+    ProveedoresService,
+    ComprasService
 } from './contratos';
 
 import { cotizacionesApi } from './api/cotizacionesApi';
@@ -30,6 +31,7 @@ import { productosApi } from './api/productosApi';
 import { bodegasApi } from './api/bodegasApi';
 import { movimientosApi } from './api/movimientosApi';
 import { proveedoresApi } from './api/proveedoresApi';
+import { comprasApi } from './api/comprasApi';
 import { catalogosVehiculosApi } from './api/catalogosVehiculosApi';
 import { citasApi } from './api/citasApi';
 import { diagnosticosApi } from './api/diagnosticosApi';
@@ -51,6 +53,7 @@ import { productosLocal } from './local/productosLocal';
 import { bodegasLocal } from './local/bodegasLocal';
 import { movimientosLocal } from './local/movimientosLocal';
 import { proveedoresLocal } from './local/proveedoresLocal';
+import { comprasLocal } from './local/comprasLocal';
 import { catalogosVehiculosLocal } from './local/catalogosVehiculosLocal';
 import { citasLocal } from './local/citasLocal';
 import { diagnosticosLocal } from './local/diagnosticosLocal';
@@ -101,6 +104,9 @@ export const movimientosService: MovimientosService = usaApi ? movimientosApi : 
 
 /* #94. */
 export const proveedoresService: ProveedoresService = usaApi ? proveedoresApi : proveedoresLocal;
+
+/* #97. */
+export const comprasService: ComprasService = usaApi ? comprasApi : comprasLocal;
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';

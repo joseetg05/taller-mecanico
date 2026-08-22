@@ -1,0 +1,18 @@
+import { Compra, EstadoDeCompra, FormaDePago } from '@/types';
+import { ComprasService } from '../contratos';
+import { pedir } from './cliente';
+
+export const comprasApi: ComprasService = {
+    listar: () => pedir<Compra[]>('/compras'),
+
+    obtener: (id) => pedir<Compra>(`/compras/${id}`),
+
+    /* Los ids del catálogo salen del servidor: los del front no son los de la base (§11.5). */
+    listarEstados: () => pedir<EstadoDeCompra[]>('/compras/estados'),
+
+    listarFormasDePago: () => pedir<FormaDePago[]>('/compras/formas-pago'),
+
+    crear: (datos) => pedir<Compra>('/compras', { method: 'POST', body: JSON.stringify(datos) }),
+
+    agregarLinea: (id, datos) => pedir<Compra>(`/compras/${id}/lineas`, { method: 'POST', body: JSON.stringify(datos) })
+};

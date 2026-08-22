@@ -1,0 +1,81 @@
+import { Body, Controller, Get, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
+import { ApiOperation } from '@nestjs/swagger';
+import { Request } from 'express';
+import { ComprasService } from './compras.service';
+import { AgregarLineaDto, CrearCompraDto } from './dto/compra.dto';
+import { RequierePermiso } from '../auth/requiere-permiso.decorator';
+import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
+import { direccionIpDe } from '../../common/direccion-ip';
+
+/**
+ * Compras (#97).
+ *
+ * `compras/consultar` y `compras/registrar` **ya existían** en el catálogo y están asignadas —medido—,
+ * así que este tiquete **no crea ninguna clave**. `compras/anular` la crea el #99, que es su dueño.
+ *
+ * **No hay endpoint que mueva inventario**: eso es el #98.
+ */
+@Controller('compras')
+export class ComprasController {
+    constructor(private readonly comprasService: ComprasService) {}
+
+    /** **Antes de `:id`**: si no, `estados` se toma como un id y da 400. */
+    @RequierePermiso('compras/consultar')
+    @Get('estados')
+    listarEstados() {
+        return this.comprasService.listarEstados();
+    }
+
+    /**
+     * El catálogo de formas de pago, **compartido** con ventas (#101) y pagos (#111).
+     *
+     * Vive acá porque este tiquete lo estrena. Quien lo necesite después que lo reuse: dos grafías de
+     * «Transferencia» dejarían los reportes de pagos partidos en dos.
+     */
+    @RequierePermiso('compras/consultar')
+    @Get('formas-pago')
+    listarFormasDePago() {
+        return this.comprasService.listarFormasDePago();
+    }
+
+    @RequierePermiso('compras/consultar')
+    @Get()
+    listar() {
+        return this.comprasService.listar();
+    }
+
+    @RequierePermiso('compras/consultar')
+    @Get(':id')
+    obtener(@Param('id', ParseIntPipe) id: number) {
+        return this.comprasService.obtener(id);
+    }
+
+    /**
+     * Registra la compra (#97).
+     *
+     * La compra nace **pendiente de confirmación** y **no mueve existencias** — el criterio 3 del #98
+     * depende de que acá no se toque el inventario.
+     */
+    @RequierePermiso('compras/registrar')
+    @Post()
+    @ApiOperation({
+        summary: 'Registra una compra con sus líneas y, según la modalidad, su primer pago.',
+        description:
+            'La forma de pago **no va en la cabecera**: `Compras` no tiene `FormaPagoID`. De contado se crea la compra y un pago por el total; a crédito, la compra sin pagos; parcial, la compra y un abono. La modalidad **no se guarda**: se deriva del saldo. **No mueve inventario** (eso es el #98).'
+    })
+    crear(@Body() datos: CrearCompraDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.comprasService.crear(datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /** Criterio 6. Sólo sobre una compra **pendiente de confirmación**. */
+    @RequierePermiso('compras/registrar')
+    @Post(':id/lineas')
+    agregarLinea(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: AgregarLineaDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.comprasService.agregarLinea(id, datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+}

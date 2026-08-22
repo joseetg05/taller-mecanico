@@ -91,7 +91,12 @@ import {
     ContactoNuevo,
     PaginaDeCompras,
     SaldosDelProveedor,
-    FiltrosDeComprasDeProveedor
+    FiltrosDeComprasDeProveedor,
+    Compra,
+    CompraNueva,
+    LineaDeCompraNueva,
+    EstadoDeCompra,
+    FormaDePago
 } from '@/types';
 
 
@@ -885,4 +890,30 @@ export interface ProveedoresService {
 
     /** El total y el detalle **en la misma llamada**: sumarlo en dos lados da distinto. */
     obtenerSaldos(proveedorId: number): Promise<SaldosDelProveedor>;
+}
+
+/**
+ * Compras (#97, y base del #98 al #100).
+ *
+ * **No mueve inventario**: la compra nace pendiente de confirmación y las existencias son el #98.
+ */
+export interface ComprasService {
+    listar(): Promise<Compra[]>;
+    obtener(id: number): Promise<Compra | null>;
+
+    /** Del servidor, nunca de una constante del front (§11.5). */
+    listarEstados(): Promise<EstadoDeCompra[]>;
+
+    /** Catálogo **compartido** con ventas y pagos. */
+    listarFormasDePago(): Promise<FormaDePago[]>;
+
+    /**
+     * Registra la compra con sus líneas y, según la modalidad, su primer pago.
+     *
+     * La modalidad **no se guarda**: decide qué pago se crea y después se deriva del saldo.
+     */
+    crear(datos: CompraNueva): Promise<Compra>;
+
+    /** Sólo sobre una compra **pendiente de confirmación**. */
+    agregarLinea(id: number, datos: LineaDeCompraNueva): Promise<Compra>;
 }
