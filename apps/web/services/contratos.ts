@@ -79,7 +79,9 @@ import {
     MovimientoDeInventario,
     ExistenciaDeProducto,
     MovimientoNuevo,
-    FiltrosDeMovimientos
+    FiltrosDeMovimientos,
+    AjusteDeInventario,
+    BajaPorDanio
 } from '@/types';
 
 
@@ -236,6 +238,17 @@ export interface MovimientosService {
      * se rechaza siempre**: toca dos bodegas y son dos movimientos (#89).
      */
     registrar(datos: MovimientoNuevo): Promise<MovimientoDeInventario>;
+
+    /**
+     * #88, criterios 1 y 5. **La cantidad va con signo** y el tipo lo elige el servidor.
+     *
+     * El motivo es obligatorio, y el registro en la bitácora entra en la **misma transacción**: sin él no
+     * hay ajuste.
+     */
+    registrarAjuste(datos: AjusteDeInventario): Promise<MovimientoDeInventario>;
+
+    /** #88, criterio 3. Siempre una salida de tipo `Producto dañado`, con su motivo. */
+    registrarDanio(datos: BajaPorDanio): Promise<MovimientoDeInventario>;
 }
 
 export interface RolesService {

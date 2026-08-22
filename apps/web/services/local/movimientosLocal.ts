@@ -1,8 +1,8 @@
-import { ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
+import { AjusteDeInventario, BajaPorDanio, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
 import { ErrorDeNegocio, MovimientosService } from '../contratos';
 import { demora } from './almacen';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
-import { MENSAJE_CANTIDAD_INVALIDA, MENSAJE_EXISTENCIA_NEGATIVA, MENSAJE_USE_TRASLADO } from '../../data/inventario';
+import { MENSAJE_AJUSTE_CERO, MENSAJE_AJUSTE_SUPERA_EXISTENCIA, MENSAJE_CANTIDAD_INVALIDA, MENSAJE_EXISTENCIA_NEGATIVA, MENSAJE_MOTIVO_REQUERIDO, MENSAJE_USE_TRASLADO } from '../../data/inventario';
 
 /**
  * Movimientos en memoria (#87).
@@ -153,5 +153,64 @@ export const movimientosLocal: MovimientosService = {
         movimientos = [...movimientos, nuevo];
 
         return demora(nuevo);
+    },
+
+    /**
+     * Criterios 1 y 5 del #88. **Las mismas reglas que `sp_MovimientosInventario_RegistrarAjuste`**:
+     * motivo obligatorio, cantidad distinta de cero, **el tipo lo elige el signo** y la cantidad se pasa
+     * en positivo.
+     *
+     * **Más pobre que la API y anotado**: sin bitácora, así que el registro del criterio 4 no existe sin
+     * API; y sin permisos, así que **nunca autoriza** pasarse de la existencia.
+     */
+    async registrarAjuste(datos: AjusteDeInventario) {
+        if (!datos.motivo?.trim()) {
+            throw new ErrorDeNegocio(MENSAJE_MOTIVO_REQUERIDO);
+        }
+
+        if (!datos.cantidad) {
+            throw new ErrorDeNegocio(MENSAJE_AJUSTE_CERO);
+        }
+
+        const tipoId = datos.cantidad > 0 ? 6 : 7;
+        const anterior = existencias[datos.productoId] ?? 0;
+
+        if (anterior - Math.abs(datos.cantidad) < 0 && datos.cantidad < 0) {
+            throw new ErrorDeNegocio(MENSAJE_AJUSTE_SUPERA_EXISTENCIA);
+        }
+
+        return this.registrar({
+            productoId: datos.productoId,
+            bodegaId: datos.bodegaId,
+            tipoMovimientoId: tipoId,
+            /* En positivo: el signo ya está en el tipo elegido arriba. */
+            cantidad: Math.abs(datos.cantidad),
+            observaciones: datos.motivo.trim()
+        });
+    },
+
+    /** Criterio 3 del #88: siempre una salida de tipo «producto dañado», con su motivo. */
+    async registrarDanio(datos: BajaPorDanio) {
+        if (!datos.motivo?.trim()) {
+            throw new ErrorDeNegocio(MENSAJE_MOTIVO_REQUERIDO);
+        }
+
+        if (!(datos.cantidad > 0)) {
+            throw new ErrorDeNegocio(MENSAJE_CANTIDAD_INVALIDA);
+        }
+
+        const anterior = existencias[datos.productoId] ?? 0;
+
+        if (anterior - datos.cantidad < 0) {
+            throw new ErrorDeNegocio(MENSAJE_AJUSTE_SUPERA_EXISTENCIA);
+        }
+
+        return this.registrar({
+            productoId: datos.productoId,
+            bodegaId: datos.bodegaId,
+            tipoMovimientoId: 8,
+            cantidad: datos.cantidad,
+            observaciones: datos.motivo.trim()
+        });
     }
 };

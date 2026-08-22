@@ -62,3 +62,32 @@ export const MENSAJE_USE_TRASLADO = 'Para un traslado entre bodegas use la acci�
 export const PERMISO_AUTORIZAR_NEGATIVO = 'inventario/autorizar-negativo';
 
 export const ACCION_MOVIMIENTO = 'Registro de movimiento de inventario';
+
+/* --- Ajustes y producto dañado (#88) --- */
+
+/**
+ * Criterio 5 del #88, literal exacto.
+ *
+ * §2.d: **es la misma validación que el criterio 4 del #87 con otro texto.** En vez de escribir dos
+ * validaciones paralelas, el literal viaja al procedimiento general y cada llamador manda el suyo.
+ */
+export const MENSAJE_AJUSTE_SUPERA_EXISTENCIA = 'El ajuste supera la existencia disponible.';
+
+export const MENSAJE_MOTIVO_REQUERIDO = 'Debe indicar el motivo del ajuste.';
+export const MENSAJE_AJUSTE_CERO = 'El ajuste debe ser distinto de cero.';
+export const MENSAJE_FALTA_TIPO_AJUSTE = 'Falta configurar el catálogo de tipos de movimiento de inventario.';
+
+export const MENSAJE_AJUSTE_REGISTRADO = 'Ajuste registrado correctamente.';
+export const MENSAJE_DANIO_REGISTRADO = 'Baja por producto dañado registrada.';
+
+/**
+ * §2.b del #88 — **la clave ya existía; no se crea otra.**
+ *
+ * `inventario/ajustar` está sembrada desde el #22 y es exactamente la que el criterio 2 nombra. Lo que
+ * este tiquete revisa es **a qué roles está asignada** (Administrador y Supervisor), sin quitársela a
+ * nadie: quitar un permiso que alguien ya usa no es de este tiquete.
+ */
+export const PERMISO_AJUSTAR = 'inventario/ajustar';
+
+export const ACCION_AJUSTE = 'Ajuste de inventario';
+export const ACCION_DANIO = 'Baja por producto dañado';

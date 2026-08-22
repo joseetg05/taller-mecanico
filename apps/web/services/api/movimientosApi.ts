@@ -17,5 +17,9 @@ export const movimientosApi: MovimientosService = {
 
     listarExistencias: (productoId, bodegaId) => pedir<ExistenciaDeProducto[]>(`/inventario/existencias${consulta({ productoId, bodegaId })}`),
 
-    registrar: (datos) => pedir<MovimientoDeInventario>('/inventario/movimientos', { method: 'POST', body: JSON.stringify(datos) })
+    registrar: (datos) => pedir<MovimientoDeInventario>('/inventario/movimientos', { method: 'POST', body: JSON.stringify(datos) }),
+
+    /* #88. Endpoints aparte del movimiento general: **son dos hechos distintos del negocio**. */
+    registrarAjuste: (datos) => pedir<MovimientoDeInventario>('/inventario/ajustes', { method: 'POST', body: JSON.stringify(datos) }),
+    registrarDanio: (datos) => pedir<MovimientoDeInventario>('/inventario/danios', { method: 'POST', body: JSON.stringify(datos) })
 };

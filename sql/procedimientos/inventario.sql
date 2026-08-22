@@ -491,6 +491,15 @@ CREATE PROCEDURE dbo.sp_MovimientosInventario_Insertar
      * cual, el control no existe.
      */
     @PermiteNegativo     BIT          = 0,
+    /**
+     * §2.d del #88 — **el mensaje del negativo lo elige quien llama.**
+     *
+     * El criterio 4 del #87 dice «La operación dejaría la existencia en negativo.» y el criterio 5 del
+     * #88 «El ajuste supera la existencia disponible.»: **es la misma validación con dos textos**. En vez
+     * de escribir tres validaciones paralelas que se van a desincronizar, el literal viaja: el ajuste
+     * manda el suyo, el consumo del #70 el suyo y el traslado del #89 el del criterio 3 de ese tiquete.
+     */
+    @MensajeNegativo     VARCHAR(200) = NULL,
     /** Para que el llamador sepa qué escribió sin volver a leer. */
     @MovInventarioID     INT          = NULL OUTPUT,
     @ExistenciaAnterior  DECIMAL(9,2) = NULL OUTPUT,
@@ -566,7 +575,10 @@ BEGIN
          */
         IF @ExistenciaPosterior < 0 AND ISNULL(@PermiteNegativo, 0) = 0
         BEGIN
-            THROW 51516, 'La operación dejaría la existencia en negativo.', 1;
+            /* El literal por omisión es el del criterio 4 del #87; el llamador puede cambiarlo (§2.d del #88). */
+            DECLARE @Literal VARCHAR(200) = ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@MensajeNegativo, ''))), ''), 'La operación dejaría la existencia en negativo.');
+
+            THROW 51516, @Literal, 1;
         END
 
         /*
@@ -808,6 +820,214 @@ BEGIN
       AND (@BodegaID   IS NULL OR b.BodegaID   = @BodegaID)
     ORDER BY p.Nombre ASC, b.Nombre ASC;
 END;
+GO
+
+/* ============================================================
+   Ajustes y producto dañado — #88
+   ============================================================
+
+   ------------------------------------------------------------
+   NO DUPLICAN AL #87: DELEGAN
+   ------------------------------------------------------------
+
+   La tentación es copiar el cuerpo de
+   `sp_MovimientosInventario_Insertar` tres veces. Acá cada
+   procedimiento hace **sólo lo suyo** —exigir el motivo y elegir el
+   tipo correcto— y **delega** el candado, el `MERGE`, la existencia
+   anterior y posterior y la validación del negativo. Es lo que el
+   #46 y el #59 hicieron con `_Obtener` sobre `_Listar`.
+
+   **El tipo lo elige el procedimiento, no el cliente.** Si llegara
+   desde la petición, un «ajuste» podría registrarse como «compra» y
+   la bitácora quedaría diciendo otra cosa. `_RegistrarAjuste` recibe
+   la cantidad **con dirección** y resuelve si es «ajuste positivo» o
+   «ajuste negativo»; `_RegistrarDanio` usa siempre «producto
+   dañado».
+
+   ------------------------------------------------------------
+   LA TRANSACCIÓN ANIDADA — Y POR QUÉ NO SE ABRE ACÁ
+   ------------------------------------------------------------
+
+   `_Insertar` ya resuelve el patrón: abre transacción **sólo si
+   `@@TRANCOUNT = 0`**, hace `COMMIT` sólo si la abrió él, y ante un
+   error relanza para que el llamador decida. Está escrito una vez y
+   comentado allá.
+
+   Estos dos procedimientos **no abren transacción propia**: la abre
+   **el servicio**, porque la bitácora obligatoria del criterio 4 la
+   escribe la API —el usuario y la IP los conoce la petición, no la
+   base— y tiene que caer en la misma. Así que la cadena es:
+
+       servicio (BEGIN TRAN)
+         └─ _RegistrarAjuste
+              └─ _Insertar   ← ve @@TRANCOUNT > 0 y no abre otra
+         └─ Bitacoras         ← si falla, ROLLBACK de todo
+
+   ------------------------------------------------------------
+   EL MOTIVO
+   ------------------------------------------------------------
+
+   La columna es `MovimientosInventario.Observaciones varchar(300)`,
+   **nullable**. El criterio 1 lo exige «siempre», así que la regla
+   es de aplicación y va **acá además del DTO**: un `curl` no pasa
+   por el DTO. Y se exige **algo más que espacios**.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_MovimientosInventario_RegistrarAjuste
+     (#88, criterios 1, 5 y 6)
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_MovimientosInventario_RegistrarAjuste', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_MovimientosInventario_RegistrarAjuste;
+GO
+
+CREATE PROCEDURE dbo.sp_MovimientosInventario_RegistrarAjuste
+    @ProductoID      INT,
+    @BodegaID        INT,
+    /** **Con dirección**: positiva es un ajuste positivo, negativa uno negativo. El tipo lo elige acá. */
+    @Cantidad        DECIMAL(9, 2),
+    @UsuarioID       INT,
+    /** Criterio 1: **siempre obligatorio**, aunque la columna admita nulos. */
+    @Motivo          VARCHAR(300),
+    @PermiteNegativo BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    IF @Motivo IS NULL
+    BEGIN
+        THROW 51521, 'Debe indicar el motivo del ajuste.', 1;
+    END
+
+    IF ISNULL(@Cantidad, 0) = 0
+    BEGIN
+        THROW 51522, 'El ajuste debe ser distinto de cero.', 1;
+    END
+
+    /*
+     * El tipo sale de la dirección de la cantidad, y **por nombre**: los ids son fijos por semilla
+     * (§2.a del #87), pero buscarlos por nombre deja el procedimiento legible y sobrevive a una base
+     * donde la semilla se corrió distinto.
+     */
+    DECLARE @Nombre VARCHAR(100) = CASE WHEN @Cantidad > 0 THEN 'ajuste positivo' ELSE 'ajuste negativo' END;
+
+    /*
+     * La cantidad se pasa **en valor absoluto**: `_Insertar` la exige `> 0` porque el signo lo pone el
+     * tipo. Mandar `-3` con el tipo «ajuste negativo» sería restar dos veces —o, con el tipo positivo,
+     * una salida disfrazada de entrada—.
+     */
+    DECLARE @CantidadPositiva DECIMAL(9, 2) = ABS(@Cantidad);
+
+    DECLARE @TipoID INT =
+        (SELECT TOP 1 TipoMovInventarioID FROM dbo.TiposMovimientosInventario
+         WHERE LOWER(Nombre) = @Nombre AND Estado = 1
+         ORDER BY TipoMovInventarioID);
+
+    IF @TipoID IS NULL
+    BEGIN
+        THROW 51523, 'Falta el tipo de movimiento de ajuste en el catálogo. Aplique sql/procedimientos/inventario.sql.', 1;
+    END
+
+    /*
+     * **La cantidad viaja en positivo**: el signo lo pone el tipo (§2.e del #87). Mandarla negativa
+     * convertiría un «ajuste positivo» en una salida sin rastro de que lo fue.
+     *
+     * Y el literal del criterio 5 viaja con ella (§2.d): es la misma validación del #87 con otro texto.
+     */
+    EXEC dbo.sp_MovimientosInventario_Insertar
+            @ProductoID          = @ProductoID,
+            @BodegaID            = @BodegaID,
+            @TipoMovInventarioID = @TipoID,
+            /* **En positivo**: el signo ya está en el tipo elegido arriba (§2.e del #87). */
+            @Cantidad            = @CantidadPositiva,
+            @UsuarioID           = @UsuarioID,
+            @DocumentoReferencia = NULL,
+            @Observaciones       = @Motivo,
+            @PermiteNegativo     = @PermiteNegativo,
+            @MensajeNegativo     = 'El ajuste supera la existencia disponible.';
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_MovimientosInventario_RegistrarDanio  (#88, criterios 3 y 6)
+
+   Siempre **una salida** de tipo «producto dañado»: la cantidad
+   viaja en positivo y el tipo pone el signo.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_MovimientosInventario_RegistrarDanio', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_MovimientosInventario_RegistrarDanio;
+GO
+
+CREATE PROCEDURE dbo.sp_MovimientosInventario_RegistrarDanio
+    @ProductoID      INT,
+    @BodegaID        INT,
+    @Cantidad        DECIMAL(9, 2),
+    @UsuarioID       INT,
+    /** Criterio 3: *«dejar el motivo registrado»*. Obligatorio. */
+    @Motivo          VARCHAR(300),
+    @PermiteNegativo BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    IF @Motivo IS NULL
+    BEGIN
+        THROW 51521, 'Debe indicar el motivo de la baja.', 1;
+    END
+
+    IF ISNULL(@Cantidad, 0) <= 0
+    BEGIN
+        THROW 51522, 'La cantidad de la baja debe ser mayor que cero.', 1;
+    END
+
+    DECLARE @TipoID INT =
+        (SELECT TOP 1 TipoMovInventarioID FROM dbo.TiposMovimientosInventario
+         WHERE LOWER(Nombre) = N'producto dañado' AND Estado = 1
+         ORDER BY TipoMovInventarioID);
+
+    IF @TipoID IS NULL
+    BEGIN
+        THROW 51523, 'Falta el tipo de movimiento ''Producto dañado'' en el catálogo. Aplique sql/procedimientos/inventario.sql.', 1;
+    END
+
+    EXEC dbo.sp_MovimientosInventario_Insertar
+            @ProductoID          = @ProductoID,
+            @BodegaID            = @BodegaID,
+            @TipoMovInventarioID = @TipoID,
+            @Cantidad            = @Cantidad,
+            @UsuarioID           = @UsuarioID,
+            @DocumentoReferencia = NULL,
+            @Observaciones       = @Motivo,
+            @PermiteNegativo     = @PermiteNegativo,
+            /* La baja también usa el literal del criterio 5: es el mismo caso desde el punto de vista del usuario. */
+            @MensajeNegativo     = 'El ajuste supera la existencia disponible.';
+END;
+GO
+
+/* ------------------------------------------------------------
+   La asignación de `inventario/ajustar`  (#88, §2.b)
+
+   **La clave ya existe** —está sembrada desde el #22— así que **no
+   se crea otra**: el criterio 2 habla de «el permiso de registrar
+   ajustes de inventario», y esa es.
+
+   Lo que sí hay que revisar es **a qué roles está**: si quedó sólo
+   en un rol operativo, el criterio 2 no se cumple. Se asegura que
+   Administrador y Supervisor la tengan, sin quitársela a nadie
+   —quitar un permiso que alguien ya usa no es de este tiquete—.
+   ------------------------------------------------------------ */
+INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
+SELECT r.RolID, nuevo.PermisoID
+FROM dbo.Roles r
+CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Nombre = 'inventario/ajustar') AS nuevo
+WHERE r.Nombre IN ('Administrador', 'Supervisor')
+  AND NOT EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr WHERE pr.RolID = r.RolID AND pr.PermisoID = nuevo.PermisoID);
 GO
 
 /* ------------------------------------------------------------

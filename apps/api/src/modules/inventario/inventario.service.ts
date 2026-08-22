@@ -2,10 +2,13 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { DataSource } from 'typeorm';
 import { ActualizarBodegaDto, CambiarEstadoBodegaDto, CrearBodegaDto } from './dto/bodega.dto';
 import { RegistrarMovimientoDto } from './dto/movimiento.dto';
+import { RegistrarAjusteDto, RegistrarDanioDto } from './dto/ajuste.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
+    ACCION_AJUSTE,
     ACCION_BODEGA_ALTA,
+    ACCION_DANIO,
     ACCION_MOVIMIENTO,
     ACCION_BODEGA_ESTADO,
     ACCION_BODEGA_MODIFICACION,
@@ -17,6 +20,9 @@ import {
     MENSAJE_NOMBRE_REQUERIDO,
     MENSAJE_PRODUCTO_INVALIDO,
     MENSAJE_TIPO_INVALIDO,
+    MENSAJE_AJUSTE_CERO,
+    MENSAJE_FALTA_TIPO_AJUSTE,
+    MENSAJE_MOTIVO_REQUERIDO,
     MENSAJE_USE_TRASLADO,
     MODULO_BITACORA,
     PERMISO_AUTORIZAR_NEGATIVO
@@ -297,7 +303,12 @@ export class InventarioService {
             filtros.hasta ?? null
         ]);
 
-        return filas.map((fila) => ({
+        return filas.map((fila) => this.deFilaMovimiento(fila));
+    }
+
+    /** El mapeo de un movimiento, en un solo lugar: lo usan la lectura, el alta, el ajuste y la baja. */
+    protected deFilaMovimiento(fila: FilaMovimiento): MovimientoRespuesta {
+        return {
             id: fila.MovInventarioID,
             productoId: fila.ProductoID,
             producto: fila.Producto,
@@ -316,7 +327,7 @@ export class InventarioService {
             existenciaAnterior: numero(fila.ExistenciaAnterior),
             existenciaPosterior: numero(fila.ExistenciaPosterior),
             observaciones: fila.Observaciones ?? null
-        }));
+        };
     }
 
     async listarExistencias(productoId?: number, bodegaId?: number): Promise<ExistenciaRespuesta[]> {
@@ -407,6 +418,104 @@ export class InventarioService {
         return movimiento;
     }
 
+    /**
+     * Ajuste de inventario (#88, criterios 1, 4, 5 y 6).
+     *
+     * **La transacción la abre el servicio**, y es deliberado: la bitácora del criterio 4 tiene que caer
+     * junto con el movimiento, y la bitácora la escribe la API —el usuario y la IP los conoce la
+     * petición, no la base—. El procedimiento ve `@@TRANCOUNT > 0` y no abre otra.
+     *
+     * **Obligatoria y no best-effort**, con un matiz honesto: `MovimientosInventario` **ya guarda** el
+     * usuario, la fecha, la anterior y la posterior, así que el dato existe en otro lado y podría
+     * argumentarse best-effort. Se elige obligatoria porque **un ajuste es justamente la operación que
+     * alguien podría usar para tapar un faltante**, y la bitácora es donde eso se mira.
+     */
+    async registrarAjuste(datos: RegistrarAjusteDto, actual: { usuarioId: number; permisos: string[] }, direccionIp: string | null): Promise<MovimientoRespuesta> {
+        return this.registrarConAuditoria(
+            'EXEC sp_MovimientosInventario_RegistrarAjuste @0, @1, @2, @3, @4, @5',
+            [datos.productoId, datos.bodegaId, datos.cantidad, actual.usuarioId, datos.motivo.trim(), actual.permisos.includes(PERMISO_AUTORIZAR_NEGATIVO) ? 1 : 0],
+            { productoId: datos.productoId, bodegaId: datos.bodegaId, motivo: datos.motivo.trim() },
+            ACCION_AJUSTE,
+            actual.usuarioId,
+            direccionIp
+        );
+    }
+
+    /** Baja por producto dañado (#88, criterios 3, 4 y 6). Mismo camino, otro tipo de movimiento. */
+    async registrarDanio(datos: RegistrarDanioDto, actual: { usuarioId: number; permisos: string[] }, direccionIp: string | null): Promise<MovimientoRespuesta> {
+        return this.registrarConAuditoria(
+            'EXEC sp_MovimientosInventario_RegistrarDanio @0, @1, @2, @3, @4, @5',
+            [datos.productoId, datos.bodegaId, datos.cantidad, actual.usuarioId, datos.motivo.trim(), actual.permisos.includes(PERMISO_AUTORIZAR_NEGATIVO) ? 1 : 0],
+            { productoId: datos.productoId, bodegaId: datos.bodegaId, motivo: datos.motivo.trim() },
+            ACCION_DANIO,
+            actual.usuarioId,
+            direccionIp
+        );
+    }
+
+    /**
+     * El camino común del ajuste y la baja: **una transacción, el movimiento y la bitácora obligatoria**.
+     *
+     * Está en un solo lugar porque las dos operaciones se diferencian en un procedimiento y un nombre de
+     * acción; duplicar el manejo de la transacción sería la forma más fácil de que una de las dos
+     * terminara siendo best-effort sin que nadie lo notara.
+     */
+    private async registrarConAuditoria(
+        sentencia: string,
+        parametros: unknown[],
+        detalle: { productoId: number; bodegaId: number; motivo: string },
+        accion: string,
+        usuarioId: number,
+        direccionIp: string | null
+    ): Promise<MovimientoRespuesta> {
+        return this.dataSource.transaction(async (manager) => {
+            try {
+                await manager.query(sentencia, parametros);
+            } catch (error) {
+                /* `traducir` y no `ejecutar`: la sentencia tiene que ir por el `manager` de la transacción. */
+                throw this.traducir(error);
+            }
+
+            /*
+             * El movimiento recién escrito, **leído dentro de la transacción**: es de donde salen la
+             * existencia anterior y la posterior que el criterio 4 pide en la bitácora.
+             */
+            const filas = (await manager.query('EXEC sp_MovimientosInventario_Listar @0, @1, @2, @3, @4, @5', [
+                null,
+                detalle.productoId,
+                detalle.bodegaId,
+                null,
+                null,
+                null
+            ])) as FilaMovimiento[];
+
+            const movimiento = this.deFilaMovimiento(filas[0]);
+
+            await this.bitacoras.registrarObligatorio(
+                {
+                    usuarioId,
+                    direccionIp,
+                    modulo: MODULO_BITACORA,
+                    accion,
+                    tipoOperacion: 'INSERT',
+                    tablaAfectada: 'MovimientosInventario',
+                    registroAfectadoId: movimiento.id,
+                    valoresAnteriores: JSON.stringify({ existencia: movimiento.existenciaAnterior }),
+                    valoresNuevos: JSON.stringify({
+                        existencia: movimiento.existenciaPosterior,
+                        tipo: movimiento.tipoMovimiento,
+                        cantidad: movimiento.cantidad,
+                        motivo: detalle.motivo
+                    }),
+                    descripcion: `${accion}: ${movimiento.producto} en ${movimiento.bodega}, ${movimiento.existenciaAnterior} -> ${movimiento.existenciaPosterior}. Motivo: ${detalle.motivo}`
+                },
+                manager
+            );
+
+            return movimiento;
+        });
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -471,8 +580,26 @@ export class InventarioService {
          * existencia. Y con `inventario/autorizar-negativo` la misma petición pasa, así que no es una
          * negativa definitiva.
          */
+        /*
+         * El 51516 lo lanza el procedimiento general con **el literal que le mandó el llamador** (§2.d
+         * del #88): el ajuste dice «El ajuste supera la existencia disponible.» y el movimiento general
+         * «La operación dejaría la existencia en negativo.». Por eso el `message` va primero.
+         */
         if (numero === 51516) {
             return new ConflictException(message ?? MENSAJE_EXISTENCIA_NEGATIVA);
+        }
+
+        /* #88: el motivo, la cantidad en cero y el catálogo sin sembrar. */
+        if (numero === 51521) {
+            return new BadRequestException(message ?? MENSAJE_MOTIVO_REQUERIDO);
+        }
+
+        if (numero === 51522) {
+            return new BadRequestException(message ?? MENSAJE_AJUSTE_CERO);
+        }
+
+        if (numero === 51523) {
+            return new ConflictException(message ?? MENSAJE_FALTA_TIPO_AJUSTE);
         }
 
         return error;

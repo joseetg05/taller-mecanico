@@ -140,6 +140,28 @@ export interface MovimientoNuevo {
     observaciones?: string;
 }
 
+/**
+ * Lo que la pantalla manda para un ajuste (#88).
+ *
+ * **La cantidad va con signo** —positiva suma, negativa resta— y **el tipo lo elige el servidor**: si
+ * viajara en la petición, un «ajuste» podría registrarse como «compra».
+ */
+export interface AjusteDeInventario {
+    productoId: number;
+    bodegaId: number;
+    cantidad: number;
+    /** Criterio 1: **siempre** obligatorio, aunque la columna admita nulos. */
+    motivo: string;
+}
+
+/** Lo que la pantalla manda para una baja por daño (#88, criterio 3). Cantidad **en positivo**. */
+export interface BajaPorDanio {
+    productoId: number;
+    bodegaId: number;
+    cantidad: number;
+    motivo: string;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

@@ -3,6 +3,7 @@ import { Request } from 'express';
 import { InventarioService } from './inventario.service';
 import { ActualizarBodegaDto, CambiarEstadoBodegaDto, CrearBodegaDto } from './dto/bodega.dto';
 import { RegistrarMovimientoDto } from './dto/movimiento.dto';
+import { RegistrarAjusteDto, RegistrarDanioDto } from './dto/ajuste.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -88,6 +89,34 @@ export class InventarioController {
     @Post('movimientos')
     registrarMovimiento(@Body() datos: RegistrarMovimientoDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.inventarioService.registrarMovimiento(datos, actual, direccionIpDe(peticion));
+    }
+
+    /**
+     * Ajuste de inventario (#88, criterios 1, 2 y 5).
+     *
+     * **La misma clave que el movimiento general**, `inventario/ajustar`: el criterio 2 habla de «el
+     * permiso de registrar ajustes de inventario», y esa es. No se crea una nueva.
+     *
+     * La cantidad va **con signo** y el tipo lo elige el procedimiento: si llegara desde la petición, un
+     * «ajuste» podría registrarse como «compra».
+     */
+    @RequierePermiso('inventario/ajustar')
+    @Post('ajustes')
+    registrarAjuste(@Body() datos: RegistrarAjusteDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.inventarioService.registrarAjuste(datos, actual, direccionIpDe(peticion));
+    }
+
+    /**
+     * Baja por producto dañado (#88, criterio 3).
+     *
+     * Endpoint aparte del ajuste aunque el camino sea el mismo: **son dos hechos distintos del negocio**
+     * y el tipo de movimiento tiene que decirlo. Un «ajuste negativo» y un «producto dañado» se buscan
+     * distinto cuando el inventario no cuadra.
+     */
+    @RequierePermiso('inventario/ajustar')
+    @Post('danios')
+    registrarDanio(@Body() datos: RegistrarDanioDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.inventarioService.registrarDanio(datos, actual, direccionIpDe(peticion));
     }
 
     @RequierePermiso('inventario/consultar')
