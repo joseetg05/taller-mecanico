@@ -92,6 +92,14 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
 
     /* #86: clave propia para administrar bodegas. **No se reusa `inventario/ajustar`**, que es la del #88. */
     { nombre: 'inventario/bodegas', descripcion: 'Administrar bodegas', modulo: 'inventario' },
+
+    // Proveedores (#94). Creadas **y asignadas** en `sql/procedimientos/proveedores.sql`: la semilla
+    // sólo corre con la tabla vacía, así que en una base viva esta constante no crea nada.
+    { nombre: 'proveedores/consultar', descripcion: 'Ver el catálogo de proveedores', modulo: 'proveedores' },
+    { nombre: 'proveedores/registrar', descripcion: 'Registrar proveedores nuevos', modulo: 'proveedores' },
+    { nombre: 'proveedores/modificar', descripcion: 'Modificar los datos de un proveedor', modulo: 'proveedores' },
+    { nombre: 'proveedores/desactivar', descripcion: 'Activar y desactivar proveedores', modulo: 'proveedores' },
+
     { nombre: 'cotizaciones/consultar', descripcion: 'Ver cotizaciones', modulo: 'cotizaciones' },
     { nombre: 'cotizaciones/registrar', descripcion: 'Generar y modificar cotizaciones', modulo: 'cotizaciones' },
     { nombre: 'cotizaciones/resolver', descripcion: 'Aprobar o rechazar cotizaciones', modulo: 'cotizaciones' },

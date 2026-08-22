@@ -1,4 +1,4 @@
-import { Cliente, Empleado, Permiso, Rol, Usuario, Vehiculo } from '@/types';
+import { Cliente, Empleado, Permiso, Proveedor, Rol, Usuario, Vehiculo } from '@/types';
 import { CATALOGO_PERMISOS } from '../../data/catalogo-permisos';
 import { ROLES_DE_SEMILLA } from '../../data/roles-semilla';
 import { ordenarClaves } from '../../data/permisos';
@@ -15,6 +15,7 @@ export const CLAVE_EMPLEADOS = 'taller.empleados';
 export const CLAVE_PERMISOS = 'taller.permisos';
 export const CLAVE_CLIENTES = 'taller.clientes';
 export const CLAVE_VEHICULOS = 'taller.vehiculos';
+export const CLAVE_PROVEEDORES = 'taller.proveedores';
 
 /**
  * Lo que se guarda de un usuario. `nombre` queda afuera a propósito: igual que en la
@@ -328,6 +329,14 @@ export const leerRoles = (): Rol[] => {
 };
 
 export const escribirRoles = (roles: Rol[]) => escribir(CLAVE_ROLES, roles);
+
+/**
+ * Proveedores (#94). **Sin semilla**: la tabla real arranca vacía y el mock no puede ser más
+ * generoso que la base — inventar proveedores acá haría que el modo mock mostrara compras posibles
+ * que contra la API no existen.
+ */
+export const leerProveedores = () => leer<Proveedor>(CLAVE_PROVEEDORES, []);
+export const escribirProveedores = (proveedores: Proveedor[]) => escribir(CLAVE_PROVEEDORES, proveedores);
 
 /** Siguiente id autoincremental, como haría la base. */
 export function siguienteId(registros: { id: number }[]): number {

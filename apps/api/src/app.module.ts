@@ -21,6 +21,7 @@ import { EmpleadosModule } from './modules/empleados/empleados.module';
 import { ServiciosModule } from './modules/servicios/servicios.module';
 
 import { ProductosModule } from './modules/productos/productos.module';
+import { ProveedoresModule } from './modules/proveedores/proveedores.module';
 
 import { InventarioModule } from './modules/inventario/inventario.module';
 import { PermisosModule } from './modules/permisos/permisos.module';
@@ -62,6 +63,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         HealthModule,
         EmpleadosModule,
         InventarioModule,
+        ProveedoresModule,
         ProductosModule,
         ServiciosModule,
         ClientesModule,

@@ -192,6 +192,50 @@ export interface AlertaDeInventario {
     leida: boolean;
 }
 
+/**
+ * Un proveedor (#94, criterio 1).
+ *
+ * **El contacto principal viene con el proveedor**, no en una llamada aparte: el criterio 1 lo pide
+ * como un dato más. `ContactosProveedor` existe en la base —los documentos del #94 y del #95 dicen que
+ * no— pero **no tiene `EsPrincipal`**, así que «principal» es el contacto de menor id: el primero que
+ * se cargó.
+ */
+export interface Proveedor {
+    id: number;
+    tipoIdentificacion: string | null;
+    identificacion: string;
+    razonSocial: string;
+    telefono: string | null;
+    correo: string | null;
+    direccion: string | null;
+    condicionesPago: string | null;
+    activo: boolean;
+    /** Criterio 5. Hoy siempre `false`: `Compras` está vacía hasta el #97. */
+    tieneCompras: boolean;
+    compras: number;
+    contactoPrincipalId: number | null;
+    contactoPrincipal: string | null;
+    contactoPrincipalCargo: string | null;
+    contactoPrincipalTelefono: string | null;
+    contactoPrincipalCorreo: string | null;
+    contactos: number;
+}
+
+export interface ProveedorNuevo {
+    identificacion: string;
+    razonSocial: string;
+    tipoIdentificacion?: string;
+    telefono?: string;
+    correo?: string;
+    direccion?: string;
+    condicionesPago?: string;
+    /** Vacío **quita** el contacto: `Nombre` es `NOT NULL`, así que no hay «vaciarlo». */
+    contactoNombre?: string;
+    contactoCargo?: string;
+    contactoTelefono?: string;
+    contactoCorreo?: string;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

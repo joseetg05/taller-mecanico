@@ -83,7 +83,9 @@ import {
     AjusteDeInventario,
     BajaPorDanio,
     TrasladoEntreBodegas,
-    AlertaDeInventario
+    AlertaDeInventario,
+    Proveedor,
+    ProveedorNuevo
 } from '@/types';
 
 
@@ -826,4 +828,25 @@ export interface OrdenesService {
      * `'Aprobada'` y `'Entregada'` **se rechazan**: tienen su propia acción (#66 y #76).
      */
     cambiarEstado(id: number, datos: CambioDeEstadoDeOrdenNuevo): Promise<OrdenDeTrabajo>;
+}
+
+/**
+ * Proveedores (#94).
+ *
+ * **Sin `eliminar`**, y es deliberado: el criterio 6 no nombra un `_Eliminar`, el proyecto desactiva en
+ * vez de borrar, y borrar un proveedor con compras rompería la trazabilidad (misma decisión del #86).
+ */
+export interface ProveedoresService {
+    /** `soloActivos` es lo que consume el catálogo de compras: un desactivado no se ofrece (criterio 4). */
+    listar(soloActivos?: boolean): Promise<Proveedor[]>;
+    obtener(id: number): Promise<Proveedor | null>;
+
+    /** Criterio 3, **antes** de que el usuario termine de llenar el formulario. */
+    validarIdentificacion(identificacion: string, proveedorId?: number): Promise<{ disponible: boolean }>;
+
+    crear(datos: ProveedorNuevo): Promise<Proveedor>;
+    actualizar(id: number, datos: ProveedorNuevo): Promise<Proveedor>;
+
+    /** Criterio 4: desactivar **conserva el historial**. */
+    cambiarEstado(id: number, activo: boolean): Promise<Proveedor>;
 }

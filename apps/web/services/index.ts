@@ -15,7 +15,8 @@ import {
     ServiciosService,
     ProductosService,
     BodegasService,
-    MovimientosService
+    MovimientosService,
+    ProveedoresService
 } from './contratos';
 
 import { cotizacionesApi } from './api/cotizacionesApi';
@@ -28,6 +29,7 @@ import { productosApi } from './api/productosApi';
 
 import { bodegasApi } from './api/bodegasApi';
 import { movimientosApi } from './api/movimientosApi';
+import { proveedoresApi } from './api/proveedoresApi';
 import { catalogosVehiculosApi } from './api/catalogosVehiculosApi';
 import { citasApi } from './api/citasApi';
 import { diagnosticosApi } from './api/diagnosticosApi';
@@ -48,6 +50,7 @@ import { productosLocal } from './local/productosLocal';
 
 import { bodegasLocal } from './local/bodegasLocal';
 import { movimientosLocal } from './local/movimientosLocal';
+import { proveedoresLocal } from './local/proveedoresLocal';
 import { catalogosVehiculosLocal } from './local/catalogosVehiculosLocal';
 import { citasLocal } from './local/citasLocal';
 import { diagnosticosLocal } from './local/diagnosticosLocal';
@@ -95,6 +98,9 @@ export const bodegasService: BodegasService = usaApi ? bodegasApi : bodegasLocal
 
 /** Movimientos de inventario (#87). **El único camino a las existencias.** */
 export const movimientosService: MovimientosService = usaApi ? movimientosApi : movimientosLocal;
+
+/* #94. */
+export const proveedoresService: ProveedoresService = usaApi ? proveedoresApi : proveedoresLocal;
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';

@@ -106,6 +106,14 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
      * `sql/procedimientos/inventario.sql`, porque la constante no alcanza en una base ya sembrada.
      */
     { nombre: 'inventario/bodegas', descripcion: 'Administrar bodegas', modulo: 'inventario' },
+
+    // Proveedores (#94). Creadas **y asignadas** en `sql/procedimientos/proveedores.sql`: la semilla
+    // sólo corre con la tabla vacía, así que en una base viva esta constante no crea nada.
+    { nombre: 'proveedores/consultar', descripcion: 'Ver el catálogo de proveedores', modulo: 'proveedores' },
+    { nombre: 'proveedores/registrar', descripcion: 'Registrar proveedores nuevos', modulo: 'proveedores' },
+    { nombre: 'proveedores/modificar', descripcion: 'Modificar los datos de un proveedor', modulo: 'proveedores' },
+    { nombre: 'proveedores/desactivar', descripcion: 'Activar y desactivar proveedores', modulo: 'proveedores' },
+
     { nombre: 'compras/consultar', descripcion: 'Ver compras a proveedores', modulo: 'compras' },
     { nombre: 'compras/registrar', descripcion: 'Registrar compras a proveedores', modulo: 'compras' },
 
