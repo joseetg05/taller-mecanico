@@ -723,7 +723,12 @@ export const ordenesLocal: OrdenesService = {
      * **nunca autoriza** consumir por encima de la existencia, que es lo más estricto— y la existencia
      * baja sólo en la orden abierta, no en la semilla compartida.
      */
-    async consumirRepuestos(id: number) {
+    /*
+     * El mock **ignora la bodega**: su semilla tiene una existencia por producto, sin desglose por
+     * bodega. Es más pobre que la API y nunca más permisivo, que es la regla del mock (§6.2 de la
+     * guía): las validaciones de existencia siguen siendo las mismas.
+     */
+    async consumirRepuestos(id: number, _bodegaId?: number) {
         const orden = ordenes.find((item) => item.id === id);
 
         if (!orden) {

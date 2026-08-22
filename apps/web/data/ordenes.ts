@@ -282,6 +282,11 @@ export const MENSAJE_BAJO_MINIMO = 'Hay productos en o por debajo de su existenc
 
 export const ETIQUETA_CONSUMIDO = 'Consumido';
 
+/** El desplegable de bodega del consumo (#70, decisión de la ronda de dudas). */
+export const ETIQUETA_BODEGA_DE_SALIDA = 'Bodega de la que sale el material';
+
+export const AVISO_BODEGA_DE_SALIDA = 'Sin elegir, cada repuesto sale de su bodega por omisión.';
+
 /** Las líneas que todavía no se descontaron: es lo que el botón va a consumir. */
 export const pendientesDeConsumo = <T extends { consumido: boolean }>(repuestos: T[]): T[] => repuestos.filter((linea) => !linea.consumido);
 

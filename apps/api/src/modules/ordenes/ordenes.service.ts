@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { DataSource } from 'typeorm';
 import { CrearOrdenDto } from './dto/crear-orden.dto';
 import { AsignarMecanicosDto } from './dto/asignar-mecanicos.dto';
+import { ConsumirRepuestosDto } from './dto/consumir-repuestos.dto';
 
 import { AgregarRepuestoDto, AgregarServicioDto } from './dto/agregar-linea.dto';
 
@@ -834,14 +835,23 @@ export class OrdenesService {
      * Consumir dos veces **no descuenta dos veces** (§2.e): el procedimiento saltea las líneas que ya
      * tienen movimiento, y si no queda ninguna devuelve la orden sin tocar nada.
      */
-    async consumirRepuestos(id: number, actual: { usuarioId: number; permisos: string[] }, direccionIp: string | null): Promise<OrdenRespuesta> {
+    async consumirRepuestos(
+        id: number,
+        datos: ConsumirRepuestosDto,
+        actual: { usuarioId: number; permisos: string[] },
+        direccionIp: string | null
+    ): Promise<OrdenRespuesta> {
         const antes = await this.obtener(id);
 
         const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_ConsumirRepuestos @0, @1, @2, @3', [
             id,
             actual.usuarioId,
-            /* §2.b: `NULL` = cada línea sale de la bodega propia de su producto. Hoy hay una sola. */
-            null,
+            /*
+             * La bodega que eligió el mecánico. `null` = cada línea sale de la bodega por omisión de su
+             * producto, que es lo que hacía siempre: con un producto en dos bodegas eso dejaba la
+             * primera en negativo teniendo material en la otra.
+             */
+            datos.bodegaId ?? null,
             actual.permisos.includes(PERMISO_AUTORIZAR_NEGATIVO) ? 1 : 0
         ]);
 

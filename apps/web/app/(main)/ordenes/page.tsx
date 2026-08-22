@@ -32,6 +32,7 @@ import {
     MecanicoDeOrden,
     CambioDeEstadoDeOrden,
     EstadoDeOrden,
+    Bodega,
     Cliente,
     Empleado,
     ContextoDeEntrega,
@@ -69,6 +70,8 @@ import {
     ESTADOS_DE_ACTIVIDAD,
     ESTADOS_DE_ORDEN,
     ETIQUETA_ATRASADA,
+    ETIQUETA_BODEGA_DE_SALIDA,
+    AVISO_BODEGA_DE_SALIDA,
     ETIQUETA_CONSUMIDO,
     ETIQUETA_MIS_ORDENES,
     LARGO_OBSERVACION_ESTADO,
@@ -123,7 +126,7 @@ import {
     SIN_SERVICIOS,
     tieneActividad
 } from '../../../data/ordenes';
-import { ErrorDeNegocio, ErrorHttp, clientesService, cotizacionesService, empleadosService, entregasService, ordenesService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, bodegasService, clientesService, cotizacionesService, empleadosService, entregasService, ordenesService } from '../../../services';
 import {
     ACCION_AUTORIZAR,
     AVISO_AUTORIZACION_EN_BITACORA,
@@ -233,6 +236,15 @@ const OrdenesPage = () => {
     const [registrandoActividad, setRegistrandoActividad] = useState(false);
 
     const [consumiendo, setConsumiendo] = useState(false);
+    /*
+     * #70, decisión de la ronda de dudas: **de qué bodega sale el material.**
+     *
+     * Sin esto el consumo salía siempre de `Productos.BodegaID`, así que un producto con 0 en su bodega
+     * por omisión y 8 en otra dejaba la primera **en negativo** y pedía autorización teniendo material
+     * en el taller. Con una sola bodega el desplegable no se muestra: no hay nada que elegir.
+     */
+    const [bodegas, setBodegas] = useState<Bodega[]>([]);
+    const [bodegaDeSalida, setBodegaDeSalida] = useState<number | null>(null);
 
     /*
      * #71: el catálogo de estados **del servidor**. La constante del front traía ids 1..6 mientras la
@@ -628,6 +640,36 @@ const OrdenesPage = () => {
         };
     }, [detalleDe, puedeEntregar]);
 
+    /**
+     * Las bodegas activas, para el desplegable del consumo (#70).
+     *
+     * Se piden una sola vez y **sin bloquear nada**: si fallan, el consumo sigue funcionando con la
+     * bodega por omisión de cada producto, que es el comportamiento anterior.
+     */
+    useEffect(() => {
+        let vivo = true;
+
+        const traer = async () => {
+            try {
+                const lista = await bodegasService.listar();
+
+                if (vivo) {
+                    setBodegas(lista.filter((bodega: Bodega) => bodega.activo));
+                }
+            } catch {
+                if (vivo) {
+                    setBodegas([]);
+                }
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, []);
+
     /** El catálogo de estados, una sola vez: es un catálogo, no cambia mientras la pantalla vive. */
     useEffect(() => {
         let vivo = true;
@@ -987,11 +1029,34 @@ const OrdenesPage = () => {
             return;
         }
 
+        /* Con una sola bodega no hay nada que preguntar: se manda la que hay. */
+        const unica = bodegas.length === 1 ? bodegas[0].id : null;
+        const elegida = bodegaDeSalida ?? unica;
+
         confirmDialog({
             message: (
                 <div className="flex flex-column gap-2">
                     <span>{CONFIRMAR_CONSUMO}</span>
                     <small className="text-500">{DETALLE_CONSUMO}</small>
+                    {bodegas.length > 1 && (
+                        <div className="flex flex-column gap-1 mt-2">
+                            <label htmlFor="bodegaSalida" className="text-sm">
+                                {ETIQUETA_BODEGA_DE_SALIDA}
+                            </label>
+                            <Dropdown
+                                inputId="bodegaSalida"
+                                value={elegida}
+                                options={bodegas}
+                                optionLabel="nombre"
+                                optionValue="id"
+                                onChange={(evento) => setBodegaDeSalida(evento.value ?? null)}
+                                placeholder="Bodega por omisión de cada producto"
+                                showClear
+                                className="w-full"
+                            />
+                            <small className="text-500">{AVISO_BODEGA_DE_SALIDA}</small>
+                        </div>
+                    )}
                 </div>
             ),
             header: 'Consumir repuestos',
@@ -1004,7 +1069,7 @@ const OrdenesPage = () => {
                 setConsumiendo(true);
 
                 try {
-                    const actualizada = await ordenesService.consumirRepuestos(detalleDe.id);
+                    const actualizada = await ordenesService.consumirRepuestos(detalleDe.id, elegida ?? undefined);
 
                     setOrdenes((previas) => previas.map((item) => (item.id === actualizada.id ? actualizada : item)));
                     setDetalleDe((previa) => (previa && previa.id === actualizada.id ? actualizada : previa));
