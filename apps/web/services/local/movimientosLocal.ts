@@ -1,4 +1,4 @@
-import { AjusteDeInventario, AlertaDeInventario, ProductoBajoMinimo, BajaPorDanio, TrasladoEntreBodegas, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
+import { AjusteDeInventario, AlertaDeInventario, ProductoBajoMinimo, KardexDeProducto, BajaPorDanio, TrasladoEntreBodegas, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
 import { ErrorDeNegocio, MovimientosService } from '../contratos';
 import { demora } from './almacen';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
@@ -300,6 +300,14 @@ export const movimientosLocal: MovimientosService = {
      */
     async listarBajoMinimo() {
         return demora([] as ProductoBajoMinimo[]);
+    },
+
+    /**
+     * #92. El mock devuelve un kardex **vacío y que cuadra**: más pobre que la API, nunca más
+     * permisivo. Inventar un descuadre acá haría que la pantalla avisara de un problema que no existe.
+     */
+    async consultarKardex() {
+        return demora({ total: 0, pagina: 1, tamanioPagina: 25, cuadre: [], movimientos: [] } as KardexDeProducto);
     },
 
     async listarAlertas() {

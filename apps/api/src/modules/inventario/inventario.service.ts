@@ -20,6 +20,7 @@ import {
     MENSAJE_CANTIDAD_INVALIDA,
     MENSAJE_EXISTENCIA_NEGATIVA,
     MENSAJE_NOMBRE_REQUERIDO,
+    MENSAJE_PRODUCTO_INEXISTENTE,
     MENSAJE_PRODUCTO_INVALIDO,
     MENSAJE_TIPO_INVALIDO,
     MENSAJE_AJUSTE_CERO,
@@ -130,11 +131,41 @@ interface FilaMovimiento {
 }
 
 /**
- * Una alerta de existencia mínima (#90, criterio 5).
+ * El cuadre de integridad del criterio 3 del #92, **una entrada por bodega con movimientos**.
  *
- * `UsuarioDestinoID` es **una sola columna**, así que no hay notificación «por rol»: la alerta se genera
- * **una por usuario con `inventario/consultar`**. Es una limitación del esquema, no una decisión.
+ * La comparación es por **producto y bodega** y no por producto: `ExistenciaPosterior` es de la bodega
+ * del movimiento, así que contra la suma de todas daría un descuadre falso en cuanto haya dos.
  */
+export interface CuadreDeKardex {
+    bodegaId: number;
+    bodega: string;
+    existenciaSegunKardex: number;
+    existenciaActual: number;
+    diferencia: number;
+    cuadra: boolean;
+}
+
+/** La respuesta del kardex (#92): la página de movimientos más el cuadre y el total. */
+export interface KardexDeProducto {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    /** Vacío mientras el producto no tenga movimientos. Todo `cuadra: true` es lo esperable. */
+    cuadre: CuadreDeKardex[];
+    movimientos: MovimientoRespuesta[];
+}
+
+export interface FiltrosDeKardex {
+    productoId: number;
+    bodegaId?: number;
+    tipoMovimientoId?: number;
+    desde?: string;
+    hasta?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    sinPaginar?: boolean;
+}
+
 /**
  * Una fila del listado de productos bajo mínimo (#91, criterio 5).
  *
@@ -155,6 +186,12 @@ export interface ProductoBajoMinimo {
     proveedorSugeridoPrecio: number | null;
 }
 
+/**
+ * Una alerta de existencia mínima (#90, criterio 5).
+ *
+ * `UsuarioDestinoID` es **una sola columna**, así que no hay notificación «por rol»: la alerta se genera
+ * **una por usuario con `inventario/consultar`**. Es una limitación del esquema, no una decisión.
+ */
 export interface AlertaDeInventario {
     id: number;
     tipo: string;
@@ -634,6 +671,71 @@ export class InventarioService {
      * La diferencia viene **calculada por el procedimiento**, no por el front: es lo que ordena la
      * lista, y calcularla en dos lados es tenerla mal en uno.
      */
+    /**
+     * El kardex de un producto (#92, criterios 1, 2 y 3).
+     *
+     * **No es `listarMovimientos` con un filtro más.** Ese es el registro de operaciones, descendente;
+     * éste es la vida de un producto, **ascendente**, para que la existencia posterior se lea como un
+     * saldo que avanza. Por eso `productoId` es obligatorio y la primera página es la más antigua.
+     *
+     * El procedimiento devuelve **una sola fila** con el total, el cuadre y los movimientos en JSON: el
+     * driver entrega sólo el primer recordset (§5.5) y con un filtro sin resultados no habría ninguna
+     * fila donde colgar el cuadre, que hay que advertir igual.
+     */
+    async consultarKardex(filtros: FiltrosDeKardex): Promise<KardexDeProducto> {
+        const filas: {
+            Total: number;
+            Pagina: number;
+            TamanioPagina: number;
+            Cuadre: string;
+            Movimientos: string;
+        }[] = await this.ejecutar('EXEC sp_MovimientosInventario_ListarKardex @0, @1, @2, @3, @4, @5, @6, @7', [
+            filtros.productoId,
+            filtros.bodegaId ?? null,
+            filtros.tipoMovimientoId ?? null,
+            /* Los días viajan como los mandó la pantalla: el `AT TIME ZONE` del borde lo hace el SP. */
+            filtros.desde ?? null,
+            filtros.hasta ?? null,
+            filtros.pagina ?? 1,
+            filtros.tamanioPagina ?? 25,
+            filtros.sinPaginar ? 1 : 0
+        ]);
+
+        const fila = filas[0];
+
+        const cuadre: {
+            BodegaID: number;
+            Bodega: string;
+            ExistenciaSegunKardex: number | string;
+            ExistenciaActual: number | string;
+            Diferencia: number | string;
+            Cuadra: boolean;
+        }[] = JSON.parse(fila.Cuadre);
+
+        const movimientos: FilaMovimiento[] = JSON.parse(fila.Movimientos);
+
+        return {
+            total: Number(fila.Total),
+            pagina: Number(fila.Pagina),
+            tamanioPagina: Number(fila.TamanioPagina),
+            cuadre: cuadre.map((entrada) => ({
+                bodegaId: entrada.BodegaID,
+                bodega: entrada.Bodega,
+                /* Los tres los calcula el procedimiento y nunca son nulos: `Number` directo, no `numero`. */
+                existenciaSegunKardex: Number(entrada.ExistenciaSegunKardex),
+                existenciaActual: Number(entrada.ExistenciaActual),
+                diferencia: Number(entrada.Diferencia),
+                cuadra: Boolean(entrada.Cuadra)
+            })),
+            /*
+             * `deFilaMovimiento` es el mismo mapeo del #87 —una sola forma del movimiento en toda la
+             * API— y su `enIsoUtc` es justo lo que hace falta acá: dentro de `FOR JSON PATH` la fecha
+             * viaja **sin zona** y `new Date` la leería como hora local, corriéndola seis horas (§11.3).
+             */
+            movimientos: movimientos.map((movimiento) => this.deFilaMovimiento(movimiento))
+        };
+    }
+
     async listarBajoMinimo(): Promise<ProductoBajoMinimo[]> {
         const filas: {
             ProductoID: number;
@@ -814,6 +916,11 @@ export class InventarioService {
          */
         if (numero === 51536) {
             return new ConflictException(message ?? MENSAJE_ORIGEN_SIN_EXISTENCIA);
+        }
+
+        /* #92: el kardex de un producto que no existe. **404**, no 400: el dato tiene forma válida. */
+        if (numero === 51592) {
+            return new NotFoundException(message ?? MENSAJE_PRODUCTO_INEXISTENTE);
         }
 
         if (numero === 51523) {

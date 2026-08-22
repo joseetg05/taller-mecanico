@@ -141,3 +141,11 @@ export const MENSAJE_ALERTA_MINIMO = 'Existencia mínima';
 export const MENSAJE_NOTIFICACION_INEXISTENTE = 'La notificación indicada no existe.';
 
 export const ACCION_NOTIFICACION_LEIDA = 'Alerta de inventario marcada como leída';
+
+/* --- Kardex de movimientos (#92) --- */
+
+/** El kardex de un producto que no existe. **404**: el registro no está (§4.3). */
+export const MENSAJE_PRODUCTO_INEXISTENTE = 'El producto indicado no existe.';
+
+/** Criterio 5 del #92. Literal exacto, y la pantalla ofrece reintentar. */
+export const MENSAJE_KARDEX_FALLIDO = 'No se pudo cargar el kardex, intente nuevamente.';

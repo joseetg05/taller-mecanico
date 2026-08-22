@@ -136,6 +136,39 @@ export class InventarioController {
     }
 
     /**
+     * El kardex de un producto (#92, criterios 1, 2 y 3).
+     *
+     * **`productoId` es obligatorio**: sin producto el kardex no significa nada, y devolver «todos los
+     * movimientos» sería el listado del #87 con otro nombre. Se valida acá y no en el procedimiento
+     * para que la falta de un parámetro sea **400 del validador** y no un error de la base.
+     *
+     * `sinPaginar=true` es para la exportación del criterio 4: baja **lo filtrado**, no la página.
+     */
+    @RequierePermiso('inventario/consultar')
+    @Get('kardex')
+    consultarKardex(
+        @Query('productoId', ParseIntPipe) productoId: number,
+        @Query('bodegaId') bodegaId?: string,
+        @Query('tipoMovimientoId') tipoMovimientoId?: string,
+        @Query('desde') desde?: string,
+        @Query('hasta') hasta?: string,
+        @Query('pagina') pagina?: string,
+        @Query('tamanioPagina') tamanioPagina?: string,
+        @Query('sinPaginar') sinPaginar?: string
+    ) {
+        return this.inventarioService.consultarKardex({
+            productoId,
+            bodegaId: bodegaId ? Number(bodegaId) : undefined,
+            tipoMovimientoId: tipoMovimientoId ? Number(tipoMovimientoId) : undefined,
+            desde: desde || undefined,
+            hasta: hasta || undefined,
+            pagina: pagina ? Number(pagina) : undefined,
+            tamanioPagina: tamanioPagina ? Number(tamanioPagina) : undefined,
+            sinPaginar: sinPaginar === 'true'
+        });
+    }
+
+    /**
      * Los productos bajo mínimo (#91, criterios 2 y 5).
      *
      * Antes de `bodegas/:id` no importa —rutas distintas— pero sí está **antes de cualquier `:id`

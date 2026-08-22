@@ -44,6 +44,7 @@ const MENU: EntradaDelMenu[] = [
             { label: 'Bodegas', icon: 'pi pi-fw pi-building', to: '/inventario/bodegas', modulo: 'inventario' },
             { label: 'Movimientos', icon: 'pi pi-fw pi-arrow-right-arrow-left', to: '/inventario/movimientos', modulo: 'inventario' },
             { label: 'Bajo mínimo', icon: 'pi pi-fw pi-exclamation-triangle', to: '/inventario/bajo-minimo', modulo: 'inventario' },
+            { label: 'Kardex', icon: 'pi pi-fw pi-book', to: '/inventario/kardex', modulo: 'inventario' },
             { label: 'Órdenes de trabajo', icon: 'pi pi-fw pi-wrench', to: '/ordenes', modulo: 'ordenes' }
         ]
     }

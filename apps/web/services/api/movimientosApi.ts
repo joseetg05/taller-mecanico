@@ -1,4 +1,4 @@
-import { AlertaDeInventario, ProductoBajoMinimo, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, TipoDeMovimiento } from '@/types';
+import { AlertaDeInventario, ProductoBajoMinimo, KardexDeProducto, FiltrosDeKardex, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, TipoDeMovimiento } from '@/types';
 import { MovimientosService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -15,6 +15,21 @@ export const movimientosApi: MovimientosService = {
 
     /* #91. El mismo endpoint da el conteo del panel y el detalle: su largo es el indicador. */
     listarBajoMinimo: () => pedir<ProductoBajoMinimo[]>('/inventario/bajo-minimo'),
+
+    /* #92. `sinPaginar` es para el export: baja lo filtrado, no la página que se está viendo. */
+    consultarKardex: (filtros) =>
+        pedir<KardexDeProducto>(
+            `/inventario/kardex${consulta({
+                productoId: filtros.productoId,
+                bodegaId: filtros.bodegaId,
+                tipoMovimientoId: filtros.tipoMovimientoId,
+                desde: filtros.desde,
+                hasta: filtros.hasta,
+                pagina: filtros.pagina,
+                tamanioPagina: filtros.tamanioPagina,
+                sinPaginar: filtros.sinPaginar ? 'true' : undefined
+            })}`
+        ),
 
     listar: (filtros: FiltrosDeMovimientos = {}) => pedir<MovimientoDeInventario[]>(`/inventario/movimientos${consulta({ ...filtros })}`),
 

@@ -1698,3 +1698,181 @@ BEGIN
     ORDER BY Diferencia DESC, p.Nombre ASC;
 END;
 GO
+
+/* ------------------------------------------------------------
+   sp_MovimientosInventario_ListarKardex  (#92, criterios 1, 2, 3 y 6)
+
+   **No es el listado del #87 con un filtro más.** Son dos lecturas
+   distintas de la misma tabla (§2.a del documento del #92):
+
+     - `sp_MovimientosInventario_Listar` es **el registro de
+       operaciones**: todo, descendente, lo último primero.
+     - el kardex es **la vida de un producto**: uno solo, en orden
+       **cronológico ascendente**, para que `ExistenciaPosterior` se
+       lea como un saldo que avanza.
+
+   Por eso `@ProductoID` es **obligatorio** y el orden es `ASC`. Si se
+   pagina, la primera página es la **más antigua**: un kardex leído de
+   atrás para adelante no se puede leer.
+
+   ------------------------------------------------------------
+   POR QUÉ DEVUELVE UNA SOLA FILA CON JSON ADENTRO
+   ------------------------------------------------------------
+
+   El driver entrega **sólo el primer recordset** (§5.5 de la guía), así
+   que el total de la paginación y el cuadre del criterio 3 no pueden
+   ir en un segundo `SELECT`: se perderían en silencio.
+
+   Y no pueden ir repetidos en cada fila del movimiento, porque **con
+   un filtro que no devuelve nada no habría ninguna fila** donde
+   colgarlos — y el descuadre hay que advertirlo igual.
+
+   ------------------------------------------------------------
+   EL CUADRE ES POR PRODUCTO **Y BODEGA**
+   ------------------------------------------------------------
+
+   El error más probable de este tiquete (§2.b). `ExistenciaAnterior` y
+   `ExistenciaPosterior` son de **la bodega del movimiento**, no del
+   producto entero: comparar el último movimiento contra la suma de
+   todas las bodegas da un descuadre falso en cuanto haya dos.
+
+   El cuadre se calcula sobre **todos** los movimientos del producto,
+   sin aplicar los filtros de la consulta: es una auditoría de
+   integridad del producto, no del recorte que se esté mirando. Un
+   filtro por fecha no puede «arreglar» ni inventar un descuadre.
+
+   Detecta exactamente lo que el #87 quiso evitar: alguien escribiendo
+   `ExistenciasProductos` por fuera del procedimiento.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_MovimientosInventario_ListarKardex', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_MovimientosInventario_ListarKardex;
+GO
+
+CREATE PROCEDURE dbo.sp_MovimientosInventario_ListarKardex
+    @ProductoID          INT,
+    @BodegaID            INT = NULL,
+    @TipoMovInventarioID INT = NULL,
+    @Desde               DATETIME2 = NULL,
+    @Hasta               DATETIME2 = NULL,
+    /** Página 1-based. Con `@SinPaginar = 1` se ignoran los dos. */
+    @Pagina              INT = 1,
+    @TamanioPagina       INT = 25,
+    /**
+     * §2.c: la exportación baja **lo filtrado**, no la página. Exportar 20 filas cuando la consulta
+     * tiene 800 es una trampa silenciosa, así que el export pide el mismo filtro sin paginar.
+     */
+    @SinPaginar          BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID)
+    BEGIN
+        THROW 51592, 'El producto indicado no existe.', 1;
+    END
+
+    /* Los bordes del día del taller, con la misma traducción del #64, del #72 y del #87. */
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+                                       ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    /* `Hasta` inclusivo: el día siguiente, exclusivo. Misma convención que el resto del proyecto. */
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+                                       ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    DECLARE @Pag  INT = CASE WHEN ISNULL(@Pagina, 1) < 1 THEN 1 ELSE @Pagina END;
+    DECLARE @Tam  INT = CASE WHEN ISNULL(@TamanioPagina, 25) < 1 THEN 25 ELSE @TamanioPagina END;
+    DECLARE @Salto INT = (@Pag - 1) * @Tam;
+
+    /* El universo filtrado, una sola vez: lo usan el total y la página. */
+    DECLARE @Filtrados TABLE (MovInventarioID INT PRIMARY KEY);
+
+    INSERT INTO @Filtrados (MovInventarioID)
+    SELECT mi.MovInventarioID
+    FROM dbo.MovimientosInventario mi
+    WHERE mi.ProductoID = @ProductoID
+      AND (@BodegaID            IS NULL OR mi.BodegaID            = @BodegaID)
+      AND (@TipoMovInventarioID IS NULL OR mi.TipoMovInventarioID = @TipoMovInventarioID)
+      AND (@DesdeUtc            IS NULL OR mi.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc            IS NULL OR mi.FechaHora <  @HastaUtc);
+
+    DECLARE @Total INT = (SELECT COUNT(*) FROM @Filtrados);
+
+    SELECT
+        Total      = @Total,
+        Pagina     = CASE WHEN ISNULL(@SinPaginar, 0) = 1 THEN 1 ELSE @Pag END,
+        TamanioPagina = CASE WHEN ISNULL(@SinPaginar, 0) = 1 THEN @Total ELSE @Tam END,
+
+        /*
+         * El cuadre del criterio 3, **una fila por bodega con movimientos**. `Cuadra` lo decide la
+         * base y no el front: es la misma comparación para la pantalla, para el export y para
+         * cualquier otro cliente.
+         *
+         * `ISNULL(..., '[]')`: `FOR JSON PATH` devuelve `NULL` —no un arreglo vacío— cuando no hay
+         * filas, y el `JSON.parse` del servicio reventaría con un producto sin movimientos.
+         */
+        Cuadre = ISNULL((
+            SELECT
+                ult.BodegaID,
+                Bodega = b.Nombre,
+                ExistenciaSegunKardex = ult.ExistenciaPosterior,
+                ExistenciaActual      = ISNULL(ex.ExistenciaActual, 0),
+                Diferencia            = ISNULL(ex.ExistenciaActual, 0) - ult.ExistenciaPosterior,
+                Cuadra                = CASE WHEN ISNULL(ex.ExistenciaActual, 0) = ult.ExistenciaPosterior
+                                             THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END
+            FROM (
+                /*
+                 * El último movimiento **de cada bodega**, sin los filtros de la consulta: el cuadre
+                 * es del producto, no del recorte que se esté mirando.
+                 */
+                SELECT mi.BodegaID, mi.ExistenciaPosterior,
+                       Puesto = ROW_NUMBER() OVER (PARTITION BY mi.BodegaID
+                                                   ORDER BY mi.FechaHora DESC, mi.MovInventarioID DESC)
+                FROM dbo.MovimientosInventario mi
+                WHERE mi.ProductoID = @ProductoID
+            ) ult
+            INNER JOIN dbo.Bodegas b ON b.BodegaID = ult.BodegaID
+            LEFT  JOIN dbo.ExistenciasProductos ex
+                   ON ex.ProductoID = @ProductoID AND ex.BodegaID = ult.BodegaID
+            WHERE ult.Puesto = 1
+            ORDER BY b.Nombre
+            FOR JSON PATH
+        ), '[]'),
+
+        Movimientos = ISNULL((
+            SELECT
+                mi.MovInventarioID,
+                mi.ProductoID,
+                Producto = p.Nombre,
+                CodigoProducto = p.CodigoInterno,
+                mi.BodegaID,
+                Bodega = b.Nombre,
+                mi.TipoMovInventarioID,
+                TipoMovimiento = t.Nombre,
+                Signo = dbo.fn_SignoMovimientoInventario(mi.TipoMovInventarioID),
+                mi.Cantidad,
+                mi.FechaHora,
+                mi.UsuarioID,
+                Usuario = ISNULL(em.Nombre, u.NombreUsuario),
+                mi.DocumentoReferencia,
+                mi.ExistenciaAnterior,
+                mi.ExistenciaPosterior,
+                mi.Observaciones
+            FROM dbo.MovimientosInventario mi
+            INNER JOIN @Filtrados f ON f.MovInventarioID = mi.MovInventarioID
+            INNER JOIN dbo.Productos p ON p.ProductoID = mi.ProductoID
+            INNER JOIN dbo.Bodegas b ON b.BodegaID = mi.BodegaID
+            INNER JOIN dbo.TiposMovimientosInventario t ON t.TipoMovInventarioID = mi.TipoMovInventarioID
+            LEFT  JOIN dbo.Usuarios u ON u.UsuarioID = mi.UsuarioID
+            LEFT  JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
+            /* **Ascendente**: el saldo se lee hacia adelante, y la primera página es la más antigua. */
+            ORDER BY mi.FechaHora ASC, mi.MovInventarioID ASC
+            OFFSET (CASE WHEN ISNULL(@SinPaginar, 0) = 1 THEN 0 ELSE @Salto END) ROWS
+            FETCH NEXT (CASE WHEN ISNULL(@SinPaginar, 0) = 1 THEN @Total + 1 ELSE @Tam END) ROWS ONLY
+            FOR JSON PATH
+        ), '[]');
+END;
+GO

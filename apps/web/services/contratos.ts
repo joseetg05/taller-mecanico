@@ -84,7 +84,9 @@ import {
     BajaPorDanio,
     TrasladoEntreBodegas,
     AlertaDeInventario,
-    ProductoBajoMinimo
+    ProductoBajoMinimo,
+    KardexDeProducto,
+    FiltrosDeKardex
 } from '@/types';
 
 
@@ -241,6 +243,12 @@ export interface MovimientosService {
      * llamadas para el mismo dato se desincronizan.
      */
     listarBajoMinimo(): Promise<ProductoBajoMinimo[]>;
+
+    /**
+     * El kardex de un producto (#92). **No es `listar` con un filtro más**: viene ascendente, con el
+     * saldo que avanza, y trae el cuadre de integridad del criterio 3.
+     */
+    consultarKardex(filtros: FiltrosDeKardex): Promise<KardexDeProducto>;
 
     listar(filtros?: FiltrosDeMovimientos): Promise<MovimientoDeInventario[]>;
 
