@@ -69,4 +69,21 @@ export class NotificacionesController {
     generarPendientes() {
         return this.notificacionesService.generarPendientes();
     }
+
+    /**
+     * #120 — manda por correo las notificaciones pendientes de los tipos configurados.
+     *
+     * **Desacoplado del negocio**: no corre dentro de la transacción que generó la notificación. Con el
+     * correo sin configurar devuelve `activo: false` y no falla: la API no se cae por un SMTP ausente.
+     */
+    @RequierePermiso('inventario/ajustar')
+    @Post('enviar-correos')
+    @ApiOperation({
+        summary: 'Envía por correo las notificaciones pendientes',
+        description:
+            'Los tipos que se envían salen de CORREO_TIPOS: TiposNotificaciones no tiene una columna que lo marque. Sin correo del usuario, se omite sin error.'
+    })
+    enviarPendientes() {
+        return this.notificacionesService.enviarPendientes();
+    }
 }

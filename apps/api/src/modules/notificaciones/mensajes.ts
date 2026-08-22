@@ -22,3 +22,19 @@ export const AVISO_SIN_SALDOS_VENCIDOS =
 /** El barrido lo dispara alguien: **no hay programador de tareas en el proyecto.** */
 export const AVISO_SIN_PROGRAMADOR =
     'El barrido corre cuando alguien lo dispara: todavía no hay una tarea programada que lo llame sola.';
+
+/* --- #120 --- */
+
+export const ACCION_CORREO_FALLIDO = 'Envío de notificación por correo fallido';
+
+export const MENSAJE_CORREO_DESACTIVADO = 'El correo saliente no está configurado.';
+
+/**
+ * §2.a del #120 — **la marca «este tipo va por correo» no existe en la tabla.**
+ *
+ * `TiposNotificaciones` sólo tiene nombre y estado, y `Estado` significa activo/inactivo en todo el
+ * proyecto: reinterpretarlo acá sería un defecto esperando. La lista vive en `CORREO_TIPOS` como puente
+ * hasta que exista la columna.
+ */
+export const AVISO_TIPOS_EN_CONFIGURACION =
+    'Los tipos que se envían por correo se configuran en la API: la tabla de tipos no tiene esa marca todavía.';

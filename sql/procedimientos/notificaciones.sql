@@ -642,3 +642,162 @@ BEGIN
     END CATCH
 END;
 GO
+
+/* ============================================================
+   #120 — el envío por correo
+   ============================================================
+
+   ------------------------------------------------------------
+   «UN TIPO MARCADO PARA ENVÍO POR CORREO» NO EXISTE EN LA TABLA
+   ------------------------------------------------------------
+
+   `TiposNotificaciones` tiene `TipoNotificacionID`, `Nombre` y
+   `Estado`. **Nada que distinga «este va por correo».**
+
+   `Estado` **no** se reinterpreta: significa activo/inactivo en todas
+   las tablas del proyecto, y darle otro sentido en una sola es un
+   defecto esperando.
+
+   Puente implementado: la lista de tipos que se envían vive en **la
+   configuración de la API** (`CORREO_TIPOS`), en un solo lugar.
+   Funciona hoy, pero mover un tipo a correo pasa a ser un despliegue
+   en vez de un dato.
+
+   Pedido de esquema:
+   `TiposNotificaciones.EnviarPorCorreo bit NOT NULL DEFAULT 0`.
+
+   ------------------------------------------------------------
+   LA SELECCIÓN DE PENDIENTES TIENE QUE SER ATÓMICA
+   ------------------------------------------------------------
+
+   Con un `SELECT` y después un `UPDATE`, dos instancias del proceso
+   mandan el mismo correo dos veces. `sp_Notificaciones_TomarPendientesDeCorreo`
+   usa `UPDATE ... OUTPUT` con `READPAST`: **una sola pasada**, y el
+   que llega segundo no ve lo que el primero ya tomó.
+
+   El costo es que una notificación tomada y no enviada queda marcada
+   como enviada. Se compensa devolviendo la marca con
+   `sp_Notificaciones_DesmarcarEnviadaPorCorreo` cuando el envío falla
+   definitivamente — es lo que `Notificaciones` permite sin columnas
+   nuevas.
+   ============================================================ */
+
+IF OBJECT_ID('dbo.sp_Notificaciones_TomarPendientesDeCorreo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_TomarPendientesDeCorreo;
+GO
+/**
+ * Toma hasta `@Cantidad` notificaciones pendientes de envío **y las marca en el mismo paso**.
+ *
+ * `@Tipos` es la lista de tipos que se envían por correo, separada por comas: la marca no está en la
+ * tabla (ver la cabecera). Sin la lista, no se toma nada — que es lo correcto: mejor no mandar que mandar
+ * lo que no se pidió.
+ *
+ * Devuelve además el correo del **usuario destino**. `Usuarios.Correo` y `Empleados.Correo` son dos
+ * direcciones distintas que el negocio mantiene por separado: **no se cae al del empleado** como respaldo
+ * silencioso. Si el usuario no tiene correo, la fila sale con `Correo` nulo y el proceso la omite sin
+ * error (criterio 2).
+ */
+CREATE PROCEDURE dbo.sp_Notificaciones_TomarPendientesDeCorreo
+    @Tipos    VARCHAR(500),
+    @Cantidad INT = 20
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @Lote INT = CASE WHEN ISNULL(@Cantidad, 20) BETWEEN 1 AND 200 THEN @Cantidad ELSE 20 END;
+
+    IF @Tipos IS NULL OR LTRIM(RTRIM(@Tipos)) = ''
+    BEGIN
+        SELECT TOP 0 NotificacionID = 0, Tipo = CAST(NULL AS VARCHAR(200)), Mensaje = CAST(NULL AS VARCHAR(400)),
+               Correo = CAST(NULL AS VARCHAR(200)), TablaReferencia = CAST(NULL AS VARCHAR(100)),
+               RegistroReferenciaID = CAST(NULL AS INT), UsuarioDestinoID = 0;
+        RETURN;
+    END
+
+    DECLARE @Tomadas TABLE (NotificacionID INT PRIMARY KEY);
+
+    /*
+     * `UPDATE ... OUTPUT` en una sola pasada: entre el `SELECT` y el `UPDATE` separados cabe otra
+     * instancia del proceso, y el correo sale dos veces. `READPAST` deja que dos procesos avancen sin
+     * pisarse en vez de bloquearse.
+     */
+    UPDATE TOP (@Lote) n
+    SET EnviadaPorCorreo = 1
+    OUTPUT inserted.NotificacionID INTO @Tomadas(NotificacionID)
+    FROM dbo.Notificaciones n WITH (READPAST, UPDLOCK)
+    INNER JOIN dbo.TiposNotificaciones t ON t.TipoNotificacionID = n.TipoNotificacionID
+    WHERE n.EnviadaPorCorreo = 0
+      AND t.Estado = 1
+      AND EXISTS (SELECT 1 FROM STRING_SPLIT(@Tipos, ',') AS s WHERE LOWER(LTRIM(RTRIM(s.value))) = LOWER(t.Nombre));
+
+    SELECT
+        NotificacionID       = n.NotificacionID,
+        Tipo                 = t.Nombre,
+        Mensaje              = n.Mensaje,
+        /* **El correo del usuario destino**, no el del empleado: son dos direcciones distintas. */
+        Correo               = u.Correo,
+        TablaReferencia      = n.TablaReferencia,
+        RegistroReferenciaID = n.RegistroReferenciaID,
+        UsuarioDestinoID     = n.UsuarioDestinoID
+    FROM @Tomadas x
+    INNER JOIN dbo.Notificaciones n ON n.NotificacionID = x.NotificacionID
+    LEFT JOIN dbo.TiposNotificaciones t ON t.TipoNotificacionID = n.TipoNotificacionID
+    LEFT JOIN dbo.Usuarios u ON u.UsuarioID = n.UsuarioDestinoID
+    ORDER BY n.NotificacionID;
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_Notificaciones_MarcarEnviadaPorCorreo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_MarcarEnviadaPorCorreo;
+GO
+/**
+ * Marca una notificación como enviada por correo (#120, criterio 6).
+ *
+ * Con el flujo de `sp_Notificaciones_TomarPendientesDeCorreo` la marca ya viene puesta, así que este
+ * procedimiento es **idempotente y sirve para el envío puntual**: reenviar una notificación suelta, o
+ * marcarla desde otro camino.
+ */
+CREATE PROCEDURE dbo.sp_Notificaciones_MarcarEnviadaPorCorreo
+    @NotificacionID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Notificaciones WHERE NotificacionID = @NotificacionID)
+    BEGIN
+        THROW 52203, 'La notificación indicada no existe.', 1;
+    END
+
+    UPDATE dbo.Notificaciones
+    SET EnviadaPorCorreo = 1
+    WHERE NotificacionID = @NotificacionID;
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_Notificaciones_DesmarcarEnviadaPorCorreo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_DesmarcarEnviadaPorCorreo;
+GO
+/**
+ * Devuelve la marca cuando el envío **falló definitivamente** (#120, criterio 3).
+ *
+ * Existe porque la toma es atómica: se marca al tomar para que dos procesos no manden lo mismo, y si el
+ * envío no salió después de los reintentos, la marca vuelve atrás para que el próximo barrido lo intente.
+ *
+ * `Notificaciones` **no tiene contador de intentos ni campo de error**, así que la constancia del fallo
+ * va al log y a `Bitacoras`. Con `IntentosEnvio` y `UltimoErrorEnvio` esto sería prolijo y además
+ * evitaría reintentar para siempre.
+ */
+CREATE PROCEDURE dbo.sp_Notificaciones_DesmarcarEnviadaPorCorreo
+    @NotificacionID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    UPDATE dbo.Notificaciones
+    SET EnviadaPorCorreo = 0
+    WHERE NotificacionID = @NotificacionID;
+END;
+GO

@@ -1,7 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { enIsoUtc } from '../../common/fechas';
-import { MENSAJE_NOTIFICACION_INEXISTENTE, MENSAJE_SIN_DESTINO, MENSAJE_TIPO_INEXISTENTE } from './mensajes';
+import { ACCION_CORREO_FALLIDO, MENSAJE_NOTIFICACION_INEXISTENTE, MENSAJE_SIN_DESTINO, MENSAJE_TIPO_INEXISTENTE, MODULO_BITACORA } from './mensajes';
+import { BitacorasService } from '../bitacoras/bitacoras.service';
+import { CorreoService } from './correo.service';
+import { rutaDeLaReferencia } from './rutas';
 
 function mensajeDelProcedimiento(error: unknown): string | undefined {
     const { message, originalError } = error as { message?: string; originalError?: { message?: string } };
@@ -29,6 +32,17 @@ export interface PaginaDeNotificaciones {
     /** El contador de la campana: **todas** las no leídas del usuario, no las de esta página. */
     noLeidas: number;
     notificaciones: Notificacion[];
+}
+
+/** El resultado de una tanda de envíos (#120). */
+export interface ResultadoDelEnvio {
+    /** `false` cuando falta `CORREO_HOST`: no es un error, es que el envío está desactivado. */
+    activo: boolean;
+    enviadas: number;
+    /** Criterio 2: el usuario no tiene correo. Se omiten **sin error**. */
+    sinCorreo: number;
+    /** Criterio 3: falló después de los reintentos. Queda constancia y se devuelve la marca. */
+    fallidas: number;
 }
 
 export interface ResultadoDelBarrido {
@@ -67,7 +81,119 @@ interface FilaNotificacion {
  */
 @Injectable()
 export class NotificacionesService {
-    constructor(private readonly dataSource: DataSource) {}
+    private readonly logger = new Logger(NotificacionesService.name);
+
+    constructor(
+        private readonly dataSource: DataSource,
+        private readonly correo: CorreoService,
+        private readonly bitacoras: BitacorasService
+    ) {}
+
+    /**
+     * #120 — manda las notificaciones pendientes de los tipos configurados.
+     *
+     * **Desacoplado del negocio**: no corre dentro de la transacción que generó la notificación, porque
+     * un SMTP lento colgaría un guardado. La notificación ya está en la tabla; esto es un paso posterior.
+     */
+    async enviarPendientes(): Promise<ResultadoDelEnvio> {
+        if (!this.correo.activo || this.correo.tipos.length === 0) {
+            return { activo: false, enviadas: 0, sinCorreo: 0, fallidas: 0 };
+        }
+
+        /*
+         * La toma **marca en el mismo paso** (`UPDATE ... OUTPUT`): con un `SELECT` y después un
+         * `UPDATE`, dos instancias del proceso mandan el mismo correo dos veces.
+         */
+        const pendientes: {
+            NotificacionID: number;
+            Tipo: string | null;
+            Mensaje: string;
+            Correo: string | null;
+            TablaReferencia: string | null;
+            RegistroReferenciaID: number | null;
+            UsuarioDestinoID: number;
+        }[] = await this.ejecutar('EXEC sp_Notificaciones_TomarPendientesDeCorreo @Tipos = @0, @Cantidad = @1', [
+            this.correo.tipos.join(','),
+            20
+        ]);
+
+        let enviadas = 0;
+        let sinCorreo = 0;
+        let fallidas = 0;
+
+        for (const pendiente of pendientes) {
+            const destino = pendiente.Correo?.trim();
+
+            /*
+             * Criterio 2 — sin correo, **se omite sin error** y la notificación sigue disponible dentro
+             * de la aplicación. Y se valida que **parezca** un correo: una dirección basura dispararía
+             * los reintentos del criterio 3 sin razón.
+             */
+            if (!destino || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(destino)) {
+                sinCorreo += 1;
+                await this.desmarcar(pendiente.NotificacionID);
+                continue;
+            }
+
+            /* Criterio 5 — el enlace. Sin referencia va **sin enlace**, no con una URL rota. */
+            const ruta = rutaDeLaReferencia(pendiente.TablaReferencia, pendiente.RegistroReferenciaID);
+            const cuerpo = ruta
+                ? `${pendiente.Mensaje}\n\nVer el registro: ${this.correo.urlBase}${ruta}`
+                : pendiente.Mensaje;
+
+            const enviada = await this.intentarEnvio(destino, `${pendiente.Tipo ?? 'Notificación'} · Taller Mecánico`, cuerpo);
+
+            if (enviada) {
+                enviadas += 1;
+                continue;
+            }
+
+            fallidas += 1;
+
+            /*
+             * Criterio 3 — constancia del fallo **sin bloquear nada**, y la marca vuelve atrás para que
+             * el próximo barrido lo reintente. `Notificaciones` no tiene contador de intentos ni campo
+             * de error: por eso la constancia va al log y a la bitácora.
+             */
+            await this.desmarcar(pendiente.NotificacionID);
+            this.logger.error(`No se pudo enviar la notificación ${pendiente.NotificacionID} a ${destino}.`);
+
+            await this.bitacoras.registrar({
+                usuarioId: pendiente.UsuarioDestinoID,
+                direccionIp: null,
+                modulo: MODULO_BITACORA,
+                accion: ACCION_CORREO_FALLIDO,
+                tipoOperacion: null,
+                tablaAfectada: 'Notificaciones',
+                registroAfectadoId: pendiente.NotificacionID,
+                valoresNuevos: JSON.stringify({ intentos: this.correo.reintentos }),
+                /* `varchar(300)` y CP1252: se recorta contando el prefijo y se escribe `->`, nunca la flecha (§11.7). */
+                descripcion: `${ACCION_CORREO_FALLIDO}: notificación ${pendiente.NotificacionID} -> ${destino}, ${this.correo.reintentos} intentos.`.slice(0, 300)
+            });
+        }
+
+        return { activo: true, enviadas, sinCorreo, fallidas };
+    }
+
+    /** Reintentos **acotados**, con espera creciente. */
+    private async intentarEnvio(destino: string, asunto: string, cuerpo: string): Promise<boolean> {
+        for (let intento = 1; intento <= this.correo.reintentos; intento += 1) {
+            try {
+                await this.correo.enviar(destino, asunto, cuerpo);
+                return true;
+            } catch {
+                if (intento < this.correo.reintentos) {
+                    await new Promise((seguir) => setTimeout(seguir, intento * 500));
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private async desmarcar(notificacionId: number): Promise<void> {
+        await this.ejecutar('EXEC sp_Notificaciones_DesmarcarEnviadaPorCorreo @NotificacionID = @0', [notificacionId]);
+    }
 
     async listarTipos(): Promise<{ id: number; nombre: string }[]> {
         const filas: { TipoNotificacionID: number; Nombre: string; Estado: boolean }[] = await this.ejecutar(
@@ -175,6 +301,10 @@ export class NotificacionesService {
 
         if (numero === 52202) {
             return new BadRequestException(message ?? MENSAJE_SIN_DESTINO);
+        }
+
+        if (numero === 52203) {
+            return new NotFoundException(message ?? MENSAJE_NOTIFICACION_INEXISTENTE);
         }
 
         if (numero === 51541) {
