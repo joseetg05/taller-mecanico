@@ -114,7 +114,8 @@ import {
     FacturaNueva,
     EstadoDeFactura,
     DatosDelTaller,
-    MotivoDeAnulacionFactura
+    MotivoDeAnulacionFactura,
+    FacturaParaImpresion
 } from '@/types';
 
 
@@ -1037,4 +1038,9 @@ export interface FacturasService {
     anular(id: number, motivo: string): Promise<Factura>;
 
     obtenerMotivoAnulacion(id: number): Promise<MotivoDeAnulacionFactura | null>;
+
+    /* --- #109: impresión --- */
+
+    /** La factura con los datos del taller, en **una sola consulta**. No devuelve un PDF. */
+    obtenerParaImpresion(id: number): Promise<FacturaParaImpresion>;
 }

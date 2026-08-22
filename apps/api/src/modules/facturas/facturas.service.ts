@@ -75,6 +75,35 @@ export interface MotivoDeAnulacionFactura {
     motivo: string | null;
 }
 
+/**
+ * La factura lista para imprimir (#109).
+ *
+ * Sale de **una sola consulta**: un documento armado con tres llamadas puede quedar con la cabecera de
+ * una factura y el detalle de otra si algo cambia en el medio.
+ */
+export interface FacturaParaImpresion {
+    id: number;
+    codigo: string;
+    fechaHora: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estado: string | null;
+    /** Criterio 2: para que la anulada no se confunda con una válida. */
+    estaAnulada: boolean;
+    motivoAnulacion: string | null;
+    usuarioEmite: string | null;
+    cliente: { nombre: string; identificacion: string | null; telefono: string | null; correo: string | null; direccion: string | null };
+    taller: { nombre: string | null; identificacion: string | null; direccion: string | null; telefono: string | null; correo: string | null; moneda: string | null; logotipo: string | null };
+    origen: { venta: string | null; ordenTrabajo: string | null };
+    /** §2.b: sale de los pagos. `null` cuando la factura todavía no tiene ninguno. */
+    formasDePago: string | null;
+    servicios: { referenciaId: number; nombre: string; cantidad: number; precioUnitario: number; importe: number }[];
+    productos: { referenciaId: number; nombre: string; codigoInterno: string | null; cantidad: number; precioUnitario: number; importe: number }[];
+}
+
 export interface DatosDelTaller {
     nombreTaller: string | null;
     identificacionJuridica: string | null;
@@ -401,6 +430,110 @@ export class FacturasService {
             fechaHora: enIsoUtc(fila.FechaHora),
             descripcion: fila.Descripcion ?? null,
             motivo: fila.Motivo ?? null
+        };
+    }
+
+    /**
+     * La factura lista para imprimir (#109, criterios 1 al 6).
+     *
+     * **No genera el PDF.** El documento se arma en el navegador y se imprime con el diálogo del
+     * sistema —«Guardar como PDF»—, que es lo que evita meter una dependencia nueva. Ver la decisión
+     * completa en el PR del #109.
+     */
+    async obtenerParaImpresion(id: number): Promise<FacturaParaImpresion> {
+        const filas: {
+            FacturaID: number;
+            CodigoFactura: string;
+            FechaHora: Date | string | null;
+            Subtotal: number | string;
+            Impuestos: number | string;
+            Descuentos: number | string;
+            Total: number | string;
+            SaldoPendiente: number | string;
+            Estado: string | null;
+            EstaAnulada: boolean;
+            MotivoAnulacion: string | null;
+            UsuarioEmite: string | null;
+            Cliente: string;
+            ClienteIdentificacion: string | null;
+            ClienteTelefono: string | null;
+            ClienteCorreo: string | null;
+            ClienteDireccion: string | null;
+            Taller: string | null;
+            TallerIdentificacion: string | null;
+            TallerDireccion: string | null;
+            TallerTelefono: string | null;
+            TallerCorreo: string | null;
+            TallerMoneda: string | null;
+            TallerLogotipo: string | null;
+            Venta: string | null;
+            OrdenTrabajo: string | null;
+            FormasDePago: string | null;
+            Servicios: string;
+            Productos: string;
+        }[] = await this.ejecutar('EXEC sp_Facturas_ObtenerParaImpresion @0', [id]);
+
+        const fila = filas[0];
+
+        const servicios: { ServicioID: number; Servicio: string; Cantidad: number | string; PrecioUnitario: number | string; Importe: number | string }[] =
+            JSON.parse(fila.Servicios);
+        const productos: {
+            ProductoID: number;
+            Producto: string;
+            CodigoInterno: string;
+            Cantidad: number | string;
+            PrecioUnitario: number | string;
+            Importe: number | string;
+        }[] = JSON.parse(fila.Productos);
+
+        return {
+            id: fila.FacturaID,
+            codigo: fila.CodigoFactura,
+            fechaHora: enIsoUtc(fila.FechaHora),
+            subtotal: Number(fila.Subtotal),
+            impuestos: Number(fila.Impuestos),
+            descuentos: Number(fila.Descuentos),
+            total: Number(fila.Total),
+            saldoPendiente: Number(fila.SaldoPendiente),
+            estado: fila.Estado ?? null,
+            estaAnulada: Boolean(fila.EstaAnulada),
+            motivoAnulacion: fila.MotivoAnulacion ?? null,
+            usuarioEmite: fila.UsuarioEmite ?? null,
+            cliente: {
+                nombre: fila.Cliente,
+                /* §11.2: las claves nulas del `FOR JSON` y el contrato que promete `null`. */
+                identificacion: fila.ClienteIdentificacion ?? null,
+                telefono: fila.ClienteTelefono ?? null,
+                correo: fila.ClienteCorreo ?? null,
+                direccion: fila.ClienteDireccion ?? null
+            },
+            taller: {
+                nombre: fila.Taller ?? null,
+                identificacion: fila.TallerIdentificacion ?? null,
+                direccion: fila.TallerDireccion ?? null,
+                telefono: fila.TallerTelefono ?? null,
+                correo: fila.TallerCorreo ?? null,
+                moneda: fila.TallerMoneda ?? null,
+                /* Criterio 3: puede venir nula, y entonces el documento sale sin logotipo. */
+                logotipo: fila.TallerLogotipo ?? null
+            },
+            origen: { venta: fila.Venta ?? null, ordenTrabajo: fila.OrdenTrabajo ?? null },
+            formasDePago: fila.FormasDePago ?? null,
+            servicios: servicios.map((linea) => ({
+                referenciaId: linea.ServicioID,
+                nombre: linea.Servicio,
+                cantidad: Number(linea.Cantidad),
+                precioUnitario: Number(linea.PrecioUnitario),
+                importe: Number(linea.Importe)
+            })),
+            productos: productos.map((linea) => ({
+                referenciaId: linea.ProductoID,
+                nombre: linea.Producto,
+                codigoInterno: linea.CodigoInterno ?? null,
+                cantidad: Number(linea.Cantidad),
+                precioUnitario: Number(linea.PrecioUnitario),
+                importe: Number(linea.Importe)
+            }))
         };
     }
 

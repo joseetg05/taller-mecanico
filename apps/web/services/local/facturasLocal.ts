@@ -72,5 +72,10 @@ export const facturasLocal: FacturasService = {
 
     async obtenerMotivoAnulacion() {
         return demora(null);
+    },
+
+    async obtenerParaImpresion() {
+        await demora(null);
+        throw new ErrorDeNegocio('La impresión de facturas no está disponible sin conexión.');
     }
 };

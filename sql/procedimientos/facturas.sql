@@ -1061,3 +1061,130 @@ BEGIN
     ORDER BY b.BitacoraID DESC;
 END;
 GO
+
+/* ============================================================
+   #109 — La factura para impresión
+   ============================================================
+
+   **Una sola consulta** con todo lo que el documento necesita: la
+   factura, su detalle, los datos del taller y el motivo de la
+   anulación si la tiene.
+
+   Es a propósito: un PDF armado con tres llamadas puede salir con la
+   cabecera de una factura y el detalle de otra si algo cambia en el
+   medio. Y §2.c dice que no hace falta crear el módulo de
+   configuraciones para esto — los datos del taller viajan acá.
+
+   ------------------------------------------------------------
+   EL LOGOTIPO PUEDE NO ESTAR
+   ------------------------------------------------------------
+
+   `ConfiguracionesGenerales.RutaLogotipo` es texto y **hoy está en
+   `NULL`** —medido—. El criterio 3 dice «cuando el taller tiene
+   logotipo configurado», así que:
+
+     - con ruta -> se manda y el documento lo muestra;
+     - sin ruta, o con una ruta que no resuelve -> **el documento sale
+       sin logotipo, no falla**.
+
+   La decisión de si la imagen carga es del navegador; el procedimiento
+   sólo dice qué hay configurado.
+   ============================================================ */
+IF OBJECT_ID('dbo.sp_Facturas_ObtenerParaImpresion', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Facturas_ObtenerParaImpresion;
+GO
+
+CREATE PROCEDURE dbo.sp_Facturas_ObtenerParaImpresion
+    @FacturaID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Facturas WHERE FacturaID = @FacturaID)
+    BEGIN
+        THROW 51906, 'La factura indicada no existe.', 1;
+    END
+
+    SELECT
+        f.FacturaID,
+        f.CodigoFactura,
+        f.FechaHora,
+        f.Subtotal,
+        f.Impuestos,
+        f.Descuentos,
+        f.Total,
+        f.SaldoPendiente,
+        Estado = e.Nombre,
+        /* Criterio 2: la marca que el documento usa para no confundirse con una válida. */
+        EstaAnulada = CASE WHEN LOWER(e.Nombre) = N'anulada' THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END,
+        UsuarioEmite = ISNULL(em.Nombre, u.NombreUsuario),
+
+        /* --- El cliente --- */
+        Cliente               = c.Nombre,
+        ClienteIdentificacion = c.Identificacion,
+        ClienteTelefono       = c.Telefono,
+        ClienteCorreo         = c.Correo,
+        ClienteDireccion      = c.Direccion,
+
+        /* --- El taller (criterio 3, §2.c) --- */
+        Taller               = cfg.NombreTaller,
+        TallerIdentificacion = cfg.IdentificacionJuridica,
+        TallerDireccion      = cfg.Direccion,
+        TallerTelefono       = cfg.Telefono,
+        TallerCorreo         = cfg.Correo,
+        TallerMoneda         = cfg.Moneda,
+        /* Puede venir nula: el documento sale igual, sin logotipo (ver el encabezado). */
+        TallerLogotipo       = cfg.RutaLogotipo,
+
+        /* --- El origen, para que el documento diga de dónde salió --- */
+        Venta        = v.CodigoVenta,
+        OrdenTrabajo = ot.CodigoOrdenTrabajo,
+
+        /*
+         * §2.b — **la forma de pago sale de los pagos**, no de la factura, que no la tiene. Una recién
+         * emitida no tiene ninguno, y ahí el documento escribe «Pendiente de pago» en vez de un blanco.
+         */
+        FormasDePago = STUFF((
+            SELECT DISTINCT ', ' + fp.Nombre
+            FROM dbo.PagosFacturas pg
+            INNER JOIN dbo.FormasPago fp ON fp.FormaPagoID = pg.FormaPagoID
+            WHERE pg.FacturaID = f.FacturaID
+            FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, ''),
+
+        Servicios = ISNULL((
+            SELECT d.ServicioID, Servicio = s.Nombre, d.Cantidad, d.PrecioUnitario,
+                   Importe = d.Cantidad * d.PrecioUnitario
+            FROM dbo.DetalleServiciosXFacturas d
+            INNER JOIN dbo.Servicios s ON s.ServicioID = d.ServicioID
+            WHERE d.FacturaID = f.FacturaID
+            ORDER BY d.DetalleServicioFacturaID
+            FOR JSON PATH), '[]'),
+
+        Productos = ISNULL((
+            SELECT d.ProductoID, Producto = p.Nombre, CodigoInterno = p.CodigoInterno, d.Cantidad,
+                   d.PrecioUnitario, Importe = d.Cantidad * d.PrecioUnitario
+            FROM dbo.DetalleProductosXFacturas d
+            INNER JOIN dbo.Productos p ON p.ProductoID = d.ProductoID
+            WHERE d.FacturaID = f.FacturaID
+            ORDER BY d.DetalleProductoFacturaID
+            FOR JSON PATH), '[]'),
+
+        /* Criterio 2: el motivo, para que la anulada diga **por qué** y no sólo que lo está. */
+        MotivoAnulacion = (
+            SELECT TOP 1 JSON_VALUE(b.ValoresNuevos, '$.motivo')
+            FROM dbo.Bitacoras b
+            WHERE b.Modulo = 'facturas' AND b.TablaAfectada = 'Facturas'
+              AND b.RegistroAfectadoID = f.FacturaID AND b.Accion = 'Anulación de factura'
+            ORDER BY b.BitacoraID DESC)
+    FROM dbo.Facturas f
+    INNER JOIN dbo.Clientes c ON c.ClienteID = f.ClienteID
+    LEFT  JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+    LEFT  JOIN dbo.Usuarios u ON u.UsuarioID = f.UsuarioEmiteID
+    LEFT  JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
+    LEFT  JOIN dbo.Ventas v ON v.VentaID = f.VentaID
+    LEFT  JOIN dbo.OrdenesTrabajo ot ON ot.OrdenTrabajoID = f.OrdenTrabajoID
+    /* Una sola fila de configuración; `CROSS JOIN` con `TOP 1` para no multiplicar si hubiera más. */
+    CROSS JOIN (SELECT TOP 1 * FROM dbo.ConfiguracionesGenerales ORDER BY ConfiguracionID) cfg
+    WHERE f.FacturaID = @FacturaID;
+END;
+GO

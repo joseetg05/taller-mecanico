@@ -22,6 +22,7 @@ import {
     CLAVE_ANULAR_FACTURA,
     CONFIRMAR_ANULACION_FACTURA,
     ESTADO_ANULADA,
+    ETIQUETA_VER_PDF,
     LARGO_MOTIVO_ANULACION,
     MENSAJE_ANULACION_FALLIDA,
     MENSAJE_FACTURA_ANULADA,
@@ -45,6 +46,7 @@ import {
     esDescuentoSobreLimite,
     severidadDeEstadoFactura
 } from '../../../data/facturas';
+import { useRouter } from 'next/navigation';
 import { ErrorDeNegocio, ErrorHttp, clientesService, facturasService, productosService, serviciosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
@@ -80,6 +82,7 @@ interface LineaEnEdicion {
  */
 const FacturasPage = () => {
     const toast = useRef<Toast>(null);
+    const router = useRouter();
     const permisos = usePermisos('facturas');
     const puedeFacturar = permisos.tiene(CLAVE_FACTURAR);
     const puedeAplicarDescuento = permisos.tiene(CLAVE_APLICAR_DESCUENTO);
@@ -373,10 +376,12 @@ const FacturasPage = () => {
                         />
                         <Column
                             header="Acciones"
-                            style={{ minWidth: '10rem' }}
+                            style={{ minWidth: '13rem' }}
                             body={(fila: Factura) => (
                                 <div className="flex gap-2">
                                     <Button icon="pi pi-eye" rounded outlined severity="secondary" onClick={() => void abrirDetalle(fila)} tooltip="Detalle" />
+                                    {/* #109 — el documento imprimible. El PDF lo hace el diálogo del navegador. */}
+                                    <Button icon="pi pi-print" rounded outlined onClick={() => router.push(`/facturas/${fila.id}/imprimir`)} tooltip={ETIQUETA_VER_PDF} />
                                     {/* Criterio 4 del #108: **sin la clave, sin botón**. La API rechaza igual. */}
                                     {puedeAnular && fila.estado !== ESTADO_ANULADA && (
                                         <Button

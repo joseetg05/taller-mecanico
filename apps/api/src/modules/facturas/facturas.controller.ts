@@ -85,6 +85,23 @@ export class FacturasController {
     }
 
     /**
+     * La factura lista para imprimir (#109).
+     *
+     * **Devuelve datos, no un PDF.** El documento se arma en el navegador y se imprime con el diálogo
+     * del sistema; la decisión y su costo están en el PR del #109. Todo viene en **una sola consulta**
+     * para que la cabecera y el detalle no puedan quedar de facturas distintas.
+     */
+    @RequierePermiso('facturas/consultar')
+    @Get(':id/impresion')
+    @ApiOperation({
+        summary: 'La factura con los datos del taller y el detalle, en una sola consulta.',
+        description: 'Incluye `estaAnulada` y el motivo, para que el documento impreso de una factura anulada no se confunda con uno válido.'
+    })
+    obtenerParaImpresion(@Param('id', ParseIntPipe) id: number) {
+        return this.facturasService.obtenerParaImpresion(id);
+    }
+
+    /**
      * Anula la factura (#108).
      *
      * **Clave `facturas/anular`**, que ya existía y está asignada a Administrador y Supervisor

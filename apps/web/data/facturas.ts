@@ -108,3 +108,31 @@ export const AVISO_ANULACION_NO_TOCA_INVENTARIO = 'Anular la factura no devuelve
 /** §2.b — el motivo vive sólo en la bitácora. */
 export const AVISO_MOTIVO_FACTURA_EN_BITACORA = 'El motivo queda registrado en la bitácora con tu usuario y la fecha.';
 export const MENSAJE_SIN_MOTIVO_FACTURA = 'No se registró un motivo para esta anulación.';
+
+/* ------------------------------------------------------------------
+   #109 — El PDF de la factura
+   ------------------------------------------------------------------ */
+
+/** Criterio 5, literal exacto. */
+export const MENSAJE_PDF_FALLIDO = 'No se pudo generar el PDF, intente nuevamente.';
+
+export const ETIQUETA_VER_PDF = 'Ver PDF';
+export const TITULO_IMPRESION = 'Factura';
+
+/**
+ * §2.a — **el PDF se genera en el navegador, sin librería nueva.**
+ *
+ * El documento se arma como HTML con una hoja de estilos de impresión y se manda a `window.print()`;
+ * el diálogo del sistema ofrece «Guardar como PDF». Alternativa descartada: Puppeteer en el servidor,
+ * que arrastra Chromium (~300 MB) por un documento de una página.
+ *
+ * El costo honesto está en el criterio 4: **el márgen y el encabezado del navegador los pone el
+ * diálogo**, no el sistema. La numeración y el contenido sí son idénticos.
+ */
+export const AVISO_IMPRESION_NAVEGADOR = 'Se abre el diálogo de impresión del navegador; desde ahí se puede guardar como PDF.';
+
+/** Criterio 2 — la marca que impide confundir una anulada con una válida. */
+export const MARCA_ANULADA = 'ANULADA';
+
+/** §2.b — una factura sin pagos no tiene forma de pago, y eso se escribe en vez de dejarlo en blanco. */
+export const SIN_FORMA_DE_PAGO = 'Pendiente de pago';

@@ -633,6 +633,30 @@ export interface MotivoDeAnulacionFactura {
     motivo: string | null;
 }
 
+/** La factura lista para imprimir (#109). Sale de **una sola consulta**. */
+export interface FacturaParaImpresion {
+    id: number;
+    codigo: string;
+    fechaHora: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estado: string | null;
+    /** Criterio 2. */
+    estaAnulada: boolean;
+    motivoAnulacion: string | null;
+    usuarioEmite: string | null;
+    cliente: { nombre: string; identificacion: string | null; telefono: string | null; correo: string | null; direccion: string | null };
+    taller: { nombre: string | null; identificacion: string | null; direccion: string | null; telefono: string | null; correo: string | null; moneda: string | null; logotipo: string | null };
+    origen: { venta: string | null; ordenTrabajo: string | null };
+    /** `null` mientras la factura no tenga pagos. */
+    formasDePago: string | null;
+    servicios: { referenciaId: number; nombre: string; cantidad: number; precioUnitario: number; importe: number }[];
+    productos: { referenciaId: number; nombre: string; codigoInterno: string | null; cantidad: number; precioUnitario: number; importe: number }[];
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

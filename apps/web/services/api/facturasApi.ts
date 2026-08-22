@@ -1,4 +1,4 @@
-import { DatosDelTaller, EstadoDeFactura, Factura, MotivoDeAnulacionFactura } from '@/types';
+import { DatosDelTaller, EstadoDeFactura, Factura, FacturaParaImpresion, MotivoDeAnulacionFactura } from '@/types';
 import { FacturasService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -24,5 +24,8 @@ export const facturasApi: FacturasService = {
     /* #108. Sin bandera: la autorización la concede el permiso de la sesión. */
     anular: (id, motivo) => pedir<Factura>(`/facturas/${id}/anular`, { method: 'PATCH', body: JSON.stringify({ motivo }) }),
 
-    obtenerMotivoAnulacion: (id) => pedir<MotivoDeAnulacionFactura | null>(`/facturas/${id}/motivo-anulacion`)
+    obtenerMotivoAnulacion: (id) => pedir<MotivoDeAnulacionFactura | null>(`/facturas/${id}/motivo-anulacion`),
+
+    /* #109. Datos, no PDF: el documento se arma e imprime en el navegador. */
+    obtenerParaImpresion: (id) => pedir<FacturaParaImpresion>(`/facturas/${id}/impresion`)
 };
