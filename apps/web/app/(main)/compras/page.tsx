@@ -11,6 +11,7 @@ import { Dropdown } from 'primereact/dropdown';
 import { FilterMatchMode } from 'primereact/api';
 import { InputNumber } from 'primereact/inputnumber';
 import { InputText } from 'primereact/inputtext';
+import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
@@ -18,6 +19,16 @@ import { Compra, FormaDePago, LineaDeCompraNueva, ModalidadDeCompra, Producto, P
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_FORMA_DE_PAGO,
+    AVISO_MOTIVO_EN_BITACORA,
+    AVISO_REVIERTE_INVENTARIO,
+    CLAVE_ANULAR,
+    CONFIRMAR_ANULACION,
+    ESTADO_ANULADA,
+    ESTADO_CONFIRMADA,
+    LARGO_MOTIVO_ANULACION,
+    MENSAJE_ANULACION_FALLIDA,
+    MENSAJE_COMPRA_ANULADA,
+    MENSAJE_MOTIVO_ANULACION_REQUERIDO,
     CONFIRMAR_COMPRA,
     ESTADO_PENDIENTE,
     MENSAJE_COMPRA_CONFIRMADA,
@@ -90,6 +101,8 @@ const ComprasPage = () => {
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('compras');
     const puedeRegistrar = permisos.tiene('compras/registrar');
+    /* #99: clave propia. Quien registra compras no es necesariamente quien puede deshacerlas. */
+    const puedeAnular = permisos.tiene(CLAVE_ANULAR);
 
     const [compras, setCompras] = useState<Compra[]>([]);
     const [proveedores, setProveedores] = useState<Proveedor[]>([]);
@@ -114,6 +127,16 @@ const ComprasPage = () => {
     const [costoUnitario, setCostoUnitario] = useState<number | null>(null);
     const [errores, setErrores] = useState<Record<string, string>>({});
     const [guardando, setGuardando] = useState(false);
+
+    /*
+     * #99 — el diálogo de anulación. **Un `Dialog` y no `confirmDialog`**: el criterio 2 pide
+     * confirmación **y** motivo, y `confirmDialog` no puede hospedar un campo obligatorio (§11.4).
+     */
+    const [anulacionVisible, setAnulacionVisible] = useState(false);
+    const [compraAAnular, setCompraAAnular] = useState<Compra | null>(null);
+    const [motivoAnulacion, setMotivoAnulacion] = useState('');
+    const [errorMotivo, setErrorMotivo] = useState<string | null>(null);
+    const [anulando, setAnulando] = useState(false);
 
     /* §11.1: `filters` con `global` envuelto en `useMemo`. Con `globalFilter` a secas la grilla revienta. */
     const filtros = useMemo<DataTableFilterMeta>(
@@ -317,6 +340,49 @@ const ComprasPage = () => {
         });
     };
 
+    const abrirAnulacion = (compra: Compra) => {
+        setCompraAAnular(compra);
+        setMotivoAnulacion('');
+        setErrorMotivo(null);
+        setAnulacionVisible(true);
+    };
+
+    const anular = async () => {
+        const motivo = motivoAnulacion.trim();
+
+        if (!motivo) {
+            setErrorMotivo(MENSAJE_MOTIVO_ANULACION_REQUERIDO);
+            return;
+        }
+
+        if (!compraAAnular) {
+            return;
+        }
+
+        setAnulando(true);
+
+        try {
+            await comprasService.anular(compraAAnular.id, motivo);
+            /* Criterio 5, literal exacto. */
+            toast.current?.show({ severity: 'success', summary: MENSAJE_COMPRA_ANULADA, detail: compraAAnular.codigo, life: 6000 });
+            setAnulacionVisible(false);
+            await cargar();
+        } catch (excepcion) {
+            /*
+             * El diálogo **no se cierra**: si faltó la autorización del criterio 4, el mensaje lo dice
+             * y quien tenga el permiso puede reintentar sin volver a escribir el motivo.
+             */
+            toast.current?.show({
+                severity: 'error',
+                summary: MENSAJE_ANULACION_FALLIDA,
+                detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                life: 10000
+            });
+        } finally {
+            setAnulando(false);
+        }
+    };
+
     const cabecera = (
         <div className="flex flex-wrap align-items-center justify-content-between gap-2">
             <h5 className="m-0">{TITULO_COMPRAS}</h5>
@@ -383,15 +449,25 @@ const ComprasPage = () => {
                         />
                         <Column
                             header="Acciones"
-                            style={{ minWidth: '9rem' }}
+                            style={{ minWidth: '15rem' }}
                             body={(fila: Compra) =>
                                 /*
                                  * El botón se ofrece **sólo en `Pendiente de confirmación`**: la API lo
                                  * rechaza igual, pero ofrecer una acción que va a fallar confunde (§6.4).
                                  */
-                                puedeRegistrar && fila.estado === ESTADO_PENDIENTE ? (
-                                    <Button icon="pi pi-check" label="Confirmar" size="small" outlined onClick={() => confirmar(fila)} />
-                                ) : null
+                                <div className="flex gap-2">
+                                    {puedeRegistrar && fila.estado === ESTADO_PENDIENTE && (
+                                        <Button icon="pi pi-check" label="Confirmar" size="small" outlined onClick={() => confirmar(fila)} />
+                                    )}
+                                    {/*
+                                     * Criterio 1: **el botón sólo con el permiso**, y sólo si no está
+                                     * ya anulada. La API rechaza igual con 403; esto evita ofrecer una
+                                     * acción que va a fallar (§6.4).
+                                     */}
+                                    {puedeAnular && fila.estado !== ESTADO_ANULADA && (
+                                        <Button icon="pi pi-ban" label="Anular" size="small" outlined severity="danger" onClick={() => abrirAnulacion(fila)} />
+                                    )}
+                                </div>
                             }
                         />
                     </DataTable>
@@ -612,6 +688,60 @@ const ComprasPage = () => {
                     <div className="col-12">
                         <Message severity="info" className="w-full justify-content-start mb-2" text={AVISO_FORMA_DE_PAGO} />
                         <Message severity="warn" className="w-full justify-content-start" text={AVISO_SIN_INVENTARIO} />
+                    </div>
+                </div>
+            </Dialog>
+
+            {/*
+              * #99 — la anulación. `Dialog` y no `confirmDialog`, porque el criterio 2 pide
+              * confirmación **y** un motivo obligatorio, y `confirmDialog` no valida campos (§11.4).
+              */}
+            <Dialog
+                header={compraAAnular?.codigo ?? ''}
+                visible={anulacionVisible}
+                style={{ width: '34rem' }}
+                modal
+                onHide={() => setAnulacionVisible(false)}
+                footer={
+                    <>
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setAnulacionVisible(false)} disabled={anulando} />
+                        <Button label="Anular" icon="pi pi-ban" severity="danger" onClick={() => void anular()} loading={anulando} />
+                    </>
+                }
+            >
+                <div className="grid formgrid">
+                    <div className="col-12">
+                        <p className="mt-0 font-medium">{CONFIRMAR_ANULACION}</p>
+                    </div>
+
+                    {/* Quien anula una compra confirmada tiene que saber que esto mueve existencias. */}
+                    {compraAAnular?.estado === ESTADO_CONFIRMADA && (
+                        <div className="col-12">
+                            <Message severity="warn" className="w-full justify-content-start mb-2" text={AVISO_REVIERTE_INVENTARIO} />
+                        </div>
+                    )}
+
+                    <div className="field col-12">
+                        <label htmlFor="motivoAnulacion">
+                            Motivo <span className="text-red-500">*</span>
+                        </label>
+                        <InputTextarea
+                            id="motivoAnulacion"
+                            value={motivoAnulacion}
+                            onChange={(evento) => {
+                                setMotivoAnulacion(evento.target.value);
+                                setErrorMotivo(null);
+                            }}
+                            rows={3}
+                            maxLength={LARGO_MOTIVO_ANULACION}
+                            className={`w-full ${errorMotivo ? 'p-invalid' : ''}`}
+                            autoResize
+                        />
+                        {errorMotivo && <small className="p-error">{errorMotivo}</small>}
+                    </div>
+
+                    <div className="col-12">
+                        <Message severity="info" className="w-full justify-content-start" text={AVISO_MOTIVO_EN_BITACORA} />
                     </div>
                 </div>
             </Dialog>

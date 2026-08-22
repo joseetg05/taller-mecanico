@@ -3,6 +3,7 @@ import { ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { ComprasService } from './compras.service';
 import { AgregarLineaDto, CrearCompraDto } from './dto/compra.dto';
+import { AnularCompraDto } from './dto/anular.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -91,6 +92,31 @@ export class ComprasController {
         @Query('bodegaId') bodegaId?: string
     ) {
         return this.comprasService.confirmar(id, actual.usuarioId, direccionIpDe(peticion), bodegaId ? Number(bodegaId) : undefined);
+    }
+
+    /**
+     * Anula la compra (#99).
+     *
+     * **Clave propia, `compras/anular`** —creada y asignada en el `.sql`, sólo a Administrador y
+     * Supervisor—: quien registra compras todos los días no es necesariamente quien puede deshacerlas.
+     *
+     * Si la compra estaba confirmada y la mercadería ya se consumió, hacen falta **dos** permisos:
+     * éste y `inventario/autorizar-negativo` (#93). El mensaje lo dice en vez de devolver un 403 pelado.
+     */
+    @RequierePermiso('compras/anular')
+    @Patch(':id/anular')
+    @ApiOperation({
+        summary: 'Anula la compra y, si estaba confirmada, revierte el inventario con un movimiento contrario.',
+        description:
+            'El movimiento original **no se borra**: se registra una `Devolución a proveedor` con el mismo código de compra. Una compra pendiente **no toca el inventario**. Si la existencia no alcanza, requiere `inventario/autorizar-negativo`. El motivo es obligatorio y queda en la bitácora.'
+    })
+    anular(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: AnularCompraDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.comprasService.anular(id, datos.motivo, actual, direccionIpDe(peticion));
     }
 
     /** Criterio 6. Sólo sobre una compra **pendiente de confirmación**. */

@@ -117,6 +117,10 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
     { nombre: 'compras/consultar', descripcion: 'Ver compras a proveedores', modulo: 'compras' },
     { nombre: 'compras/registrar', descripcion: 'Registrar compras a proveedores', modulo: 'compras' },
 
+    // Compras (#99). `compras/anular` se crea y se asigna en `sql/procedimientos/compras.sql`,
+    // sólo a Administrador y Supervisor: quien registra compras no es quien las deshace.
+    { nombre: 'compras/anular', descripcion: 'Anular compras registradas o confirmadas', modulo: 'compras' },
+
     // Ventas, facturación y cobros
     { nombre: 'ventas/consultar', descripcion: 'Ver ventas', modulo: 'ventas' },
     { nombre: 'ventas/registrar', descripcion: 'Registrar ventas', modulo: 'ventas' },

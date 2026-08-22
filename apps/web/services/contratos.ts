@@ -923,4 +923,12 @@ export interface ComprasService {
      * `bodegaId` opcional: sin él cada producto entra a su bodega por omisión.
      */
     confirmar(id: number, bodegaId?: number): Promise<Compra>;
+
+    /**
+     * #99 — anula la compra. **El motivo es obligatorio** y queda en la bitácora.
+     *
+     * Si estaba confirmada, revierte el inventario con un movimiento contrario. La autorización del
+     * negativo sale del permiso de la sesión, no del cuerpo.
+     */
+    anular(id: number, motivo: string): Promise<Compra>;
 }

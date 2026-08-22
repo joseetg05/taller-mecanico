@@ -820,3 +820,236 @@ BEGIN
     EXEC dbo.sp_Compras_Listar @CompraID = @CompraID;
 END;
 GO
+
+/* ============================================================
+   #99 — Anular compra con autorización
+   ============================================================
+
+   ------------------------------------------------------------
+   DOS CAMINOS, Y HAY QUE PROBAR LOS DOS
+   ------------------------------------------------------------
+
+   - **Compra confirmada** -> se revierte el inventario con un
+     movimiento contrario y se marca `Anulada`.
+   - **Compra pendiente**  -> nunca sumó existencia, así que anularla es
+     **sólo cambiar el estado**.
+
+   Revertir una compra que nunca entró dejaría el inventario en menos
+   sin razón: es el defecto más caro que este tiquete puede introducir
+   (§2.e).
+
+   ------------------------------------------------------------
+   EL MOVIMIENTO CONTRARIO
+   ------------------------------------------------------------
+
+   `Devolución a proveedor`, no `Ajuste negativo` (§2.c). Es lo que
+   realmente pasó —la mercadería vuelve o nunca llegó— y deja el kardex
+   del #92 legible sin abrir la bitácora. `Ajuste negativo` mezclaría
+   esto con los conteos físicos del #88.
+
+   El documento de referencia es **el mismo código de la compra**, así
+   el kardex muestra la entrada y la salida con el mismo
+   `COM-2026-0001` y el par se reconstruye de un vistazo — la misma
+   decisión que el #89 tomó para los traslados.
+
+   ------------------------------------------------------------
+   EL CRITERIO 4: CUANDO LA MERCADERÍA YA SE USÓ
+   ------------------------------------------------------------
+
+   Se compraron 10 bujías, se consumieron 8 en órdenes, y anular la
+   compra tendría que sacar 10 de un inventario que tiene 2.
+
+   **El inventario queda en negativo, y es correcto reflejarlo**: la
+   compra no existió, pero el consumo sí.
+
+   Se reusa lo que ya está: `@PermiteNegativo` y `@MensajeNegativo` de
+   `_Insertar`, que existen exactamente para esto. La autorización es
+   **el permiso `inventario/autorizar-negativo`** del #93, no una
+   bandera del cuerpo — y desde el #93 el negativo autorizado **exige
+   motivo**, que acá es el motivo de la anulación.
+
+   Con lo cual anular una compra ya consumida necesita **dos**
+   permisos: `compras/anular` e `inventario/autorizar-negativo`.
+
+   ------------------------------------------------------------
+   LOS PAGOS NO SE BORRAN
+   ------------------------------------------------------------
+
+   El criterio no los menciona. **Un pago hecho existió**: borrarlo
+   descuadra la caja. Se dejan, y lo que corresponde es que la pantalla
+   de saldos del #96 no cuente las compras anuladas — anotado para el
+   #112, que es quien lee saldos.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   El permiso del módulo  (#99, §2.a)
+
+   Medido: **`compras/anular` no existía.** Se crea **y se asigna**,
+   sólo a Administrador y Supervisor: anular una compra confirmada
+   mueve inventario y plata.
+
+   **No se reusa `compras/registrar`**: quien registra compras todos
+   los días no es necesariamente quien puede deshacerlas.
+   ------------------------------------------------------------ */
+INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+SELECT 'compras/anular', 'Anular compras registradas o confirmadas', 'compras', 1
+WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos p WHERE p.Nombre = 'compras/anular');
+GO
+
+INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
+SELECT r.RolID, nuevo.PermisoID
+FROM dbo.Roles r
+CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Nombre = 'compras/anular') AS nuevo
+WHERE r.Nombre IN ('Administrador', 'Supervisor')
+  AND NOT EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr WHERE pr.RolID = r.RolID AND pr.PermisoID = nuevo.PermisoID);
+GO
+
+IF OBJECT_ID('dbo.sp_Compras_Anular', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Compras_Anular;
+GO
+
+CREATE PROCEDURE dbo.sp_Compras_Anular
+    @CompraID  INT,
+    @UsuarioID INT,
+    /** Criterio 2: **obligatorio**. Va a la bitácora — `Compras` no tiene columna de motivo (§2.b). */
+    @Motivo    VARCHAR(300),
+    /**
+     * `1` **sólo** cuando la API comprobó `inventario/autorizar-negativo` (#93). Nunca se copia de la
+     * petición sin comprobar: si el front manda la marca y la API la pasa tal cual, el control no existe.
+     */
+    @PermiteNegativo BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    IF @Motivo IS NULL
+    BEGIN
+        THROW 51731, 'Debe indicar el motivo de la anulación.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Compras WHERE CompraID = @CompraID)
+    BEGIN
+        THROW 51709, 'La compra indicada no existe.', 1;
+    END
+
+    DECLARE @Anulada INT =
+        (SELECT TOP 1 EstadoCompraID FROM dbo.EstadosCompras
+         WHERE LOWER(Nombre) = N'anulada' AND Estado = 1 ORDER BY EstadoCompraID);
+
+    DECLARE @Confirmada INT =
+        (SELECT TOP 1 EstadoCompraID FROM dbo.EstadosCompras
+         WHERE LOWER(Nombre) = N'confirmada' AND Estado = 1 ORDER BY EstadoCompraID);
+
+    IF @Anulada IS NULL OR @Confirmada IS NULL
+    BEGIN
+        THROW 51708, 'Faltan estados de compra en el catálogo. Aplique sql/procedimientos/compras.sql.', 1;
+    END
+
+    DECLARE @EstadoActual INT = (SELECT EstadoCompraID FROM dbo.Compras WHERE CompraID = @CompraID);
+    DECLARE @Codigo VARCHAR(20) = (SELECT CodigoCompra FROM dbo.Compras WHERE CompraID = @CompraID);
+
+    /* Anular dos veces no tiene efecto y no debe parecer que sí. **409**: el estado no lo admite. */
+    IF @EstadoActual = @Anulada
+    BEGIN
+        THROW 51732, 'La compra ya fue anulada.', 1;
+    END
+
+    /* §2.e — **sólo si estaba confirmada** hay inventario que revertir. */
+    DECLARE @EstabaConfirmada BIT = CASE WHEN @EstadoActual = @Confirmada THEN 1 ELSE 0 END;
+
+    DECLARE @TipoDevolucion INT =
+        (SELECT TOP 1 TipoMovInventarioID FROM dbo.TiposMovimientosInventario
+         WHERE LOWER(Nombre) = N'devolución a proveedor' AND Estado = 1 ORDER BY TipoMovInventarioID);
+
+    IF @EstabaConfirmada = 1 AND @TipoDevolucion IS NULL
+    BEGIN
+        THROW 51733, 'Falta el tipo de movimiento ''Devolución a proveedor'' en el catálogo.', 1;
+    END
+
+    DECLARE @Lineas TABLE (ProductoID INT, Cantidad DECIMAL(9, 2), BodegaID INT);
+
+    IF @EstabaConfirmada = 1
+    BEGIN
+        /*
+         * **La bodega de la que salió la entrada**, no la de omisión del producto: si la compra entró a
+         * una bodega y la reversión saliera de otra, quedarían las dos descuadradas. Se lee del propio
+         * movimiento de la confirmación.
+         */
+        INSERT INTO @Lineas (ProductoID, Cantidad, BodegaID)
+        SELECT mi.ProductoID, SUM(mi.Cantidad), mi.BodegaID
+        FROM dbo.MovimientosInventario mi
+        INNER JOIN dbo.TiposMovimientosInventario t ON t.TipoMovInventarioID = mi.TipoMovInventarioID
+        WHERE mi.DocumentoReferencia = @Codigo
+          AND LOWER(t.Nombre) = N'compra'
+        GROUP BY mi.ProductoID, mi.BodegaID;
+    END
+
+    DECLARE @ProductoID INT, @Cantidad DECIMAL(9, 2), @Bodega INT;
+
+    BEGIN TRANSACTION;
+
+    BEGIN TRY
+        /* Candado optimista, como en la confirmación: dos anulaciones simultáneas, una gana. */
+        UPDATE dbo.Compras
+        SET EstadoCompraID = @Anulada
+        WHERE CompraID = @CompraID AND EstadoCompraID <> @Anulada;
+
+        IF @@ROWCOUNT = 0
+        BEGIN
+            THROW 51732, 'La compra ya fue anulada.', 1;
+        END
+
+        IF @EstabaConfirmada = 1
+        BEGIN
+            DECLARE reversas CURSOR LOCAL FAST_FORWARD FOR
+                SELECT ProductoID, Cantidad, BodegaID FROM @Lineas ORDER BY ProductoID;
+
+            OPEN reversas;
+            FETCH NEXT FROM reversas INTO @ProductoID, @Cantidad, @Bodega;
+
+            WHILE @@FETCH_STATUS = 0
+            BEGIN
+                /*
+                 * Criterio 3 — **un movimiento contrario, no un borrado.** El original queda: el kardex
+                 * del #92 tiene que poder mostrar que entró y que salió.
+                 *
+                 * La cantidad va **en positivo**: el signo lo pone el tipo, que es una salida.
+                 */
+                EXEC dbo.sp_MovimientosInventario_Insertar
+                        @ProductoID          = @ProductoID,
+                        @BodegaID            = @Bodega,
+                        @TipoMovInventarioID = @TipoDevolucion,
+                        @Cantidad            = @Cantidad,
+                        @UsuarioID           = @UsuarioID,
+                        @DocumentoReferencia = @Codigo,
+                        @Observaciones       = 'Reversión por anulación de compra.',
+                        @PermiteNegativo     = @PermiteNegativo,
+                        /* #93: el negativo autorizado exige motivo, y acá es el de la anulación. */
+                        @MotivoAutorizacion  = @Motivo,
+                        /* Criterio 4, con su literal exacto (§2.d del #88: el mensaje lo elige quien llama). */
+                        @MensajeNegativo     = 'La existencia actual no alcanza para revertir la compra.';
+
+                FETCH NEXT FROM reversas INTO @ProductoID, @Cantidad, @Bodega;
+            END
+
+            CLOSE reversas;
+            DEALLOCATE reversas;
+        END
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+
+    EXEC dbo.sp_Compras_Listar @CompraID = @CompraID;
+END;
+GO

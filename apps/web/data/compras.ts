@@ -78,3 +78,35 @@ export const ESTADO_ANULADA = 'Anulada';
 
 export const severidadDeEstado = (estado: string | null): 'success' | 'warning' | 'danger' | 'info' =>
     estado === ESTADO_CONFIRMADA ? 'success' : estado === ESTADO_ANULADA ? 'danger' : estado === ESTADO_PENDIENTE ? 'warning' : 'info';
+
+/* ------------------------------------------------------------------
+   #99 — Anular compra con autorización
+   ------------------------------------------------------------------ */
+
+/** Criterio 2, literal exacto. */
+export const CONFIRMAR_ANULACION = '¿Desea anular esta compra?';
+
+/** Criterio 5, literal exacto. */
+export const MENSAJE_COMPRA_ANULADA = 'Compra anulada correctamente.';
+
+/** Criterio 4, literal exacto. */
+export const MENSAJE_EXISTENCIA_INSUFICIENTE = 'La existencia actual no alcanza para revertir la compra.';
+
+export const MENSAJE_MOTIVO_ANULACION_REQUERIDO = 'Indicá el motivo de la anulación.';
+export const MENSAJE_ANULACION_FALLIDA = 'No se pudo anular la compra, intente nuevamente.';
+
+export const CLAVE_ANULAR = 'compras/anular';
+
+/**
+ * §2.b — **el motivo va a la bitácora, no a la compra.**
+ *
+ * `Compras` no tiene columna de motivo (medido), igual que pasó con la entrega autorizada del #77. La
+ * petición de `Compras.MotivoAnulacion varchar(300) NULL` está anotada.
+ */
+export const AVISO_MOTIVO_EN_BITACORA = 'El motivo queda registrado en la bitácora con tu usuario y la fecha.';
+
+/** Lo que se le advierte a quien anula una compra **ya confirmada**: esto mueve inventario. */
+export const AVISO_REVIERTE_INVENTARIO =
+    'Esta compra está confirmada: al anularla se registra un movimiento de devolución al proveedor y las existencias bajan. El movimiento original no se borra.';
+
+export const LARGO_MOTIVO_ANULACION = 300;

@@ -63,3 +63,32 @@ export const MENSAJE_SIN_LINEAS_QUE_CONFIRMAR = 'La compra no tiene líneas que 
 export const MENSAJE_SIN_BODEGA = 'Uno de los productos no tiene bodega asignada: indique la bodega de entrada.';
 
 export const ACCION_CONFIRMACION = 'Confirmación de compra';
+
+/* --- #99: anular compra con autorización --- */
+
+/** Criterio 2 del #99, literal exacto de la confirmación. */
+export const CONFIRMAR_ANULACION = '¿Desea anular esta compra?';
+
+/** Criterio 5 del #99, literal exacto. */
+export const MENSAJE_COMPRA_ANULADA = 'Compra anulada correctamente.';
+
+/** Criterio 4 del #99, literal exacto. Viaja a `_Insertar` como `@MensajeNegativo` (§2.d del #88). */
+export const MENSAJE_EXISTENCIA_INSUFICIENTE = 'La existencia actual no alcanza para revertir la compra.';
+
+export const MENSAJE_MOTIVO_ANULACION_REQUERIDO = 'Debe indicar el motivo de la anulación.';
+export const MENSAJE_YA_ANULADA = 'La compra ya fue anulada.';
+export const MENSAJE_FALTA_TIPO_DEVOLUCION = "Falta el tipo de movimiento 'Devolución a proveedor' en el catálogo.";
+
+/**
+ * Criterio 4 — lo que se le dice a quien **no** puede autorizar el negativo.
+ *
+ * No un 403 pelado: el mensaje tiene que decir **qué falta**. Anular una compra ya consumida necesita
+ * dos permisos, `compras/anular` e `inventario/autorizar-negativo`, y eso hay que poder entenderlo.
+ */
+export const MENSAJE_REQUIERE_AUTORIZACION_NEGATIVO =
+    'La existencia actual no alcanza para revertir la compra. Requiere autorización de existencia negativa.';
+
+export const ACCION_ANULACION = 'Anulación de compra';
+
+/** La clave del #93. La comprobación la hace el servicio con la sesión, nunca el cuerpo. */
+export const PERMISO_AUTORIZAR_NEGATIVO = 'inventario/autorizar-negativo';

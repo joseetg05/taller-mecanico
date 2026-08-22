@@ -5,6 +5,13 @@ import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
+    ACCION_ANULACION,
+    MENSAJE_EXISTENCIA_INSUFICIENTE,
+    MENSAJE_FALTA_TIPO_DEVOLUCION,
+    MENSAJE_MOTIVO_ANULACION_REQUERIDO,
+    MENSAJE_REQUIERE_AUTORIZACION_NEGATIVO,
+    MENSAJE_YA_ANULADA,
+    PERMISO_AUTORIZAR_NEGATIVO,
     ACCION_CONFIRMACION,
     MENSAJE_FALTA_TIPO_COMPRA,
     MENSAJE_SIN_BODEGA,
@@ -270,6 +277,67 @@ export class ComprasService {
         return compra;
     }
 
+    /**
+     * Anula la compra (#99, criterios 1 al 6).
+     *
+     * **La autorización del criterio 4 sale de los permisos de la sesión**, no del cuerpo: si viajara en
+     * la petición, cualquiera se autorizaría solo. Es la misma regla del #70 y del #93.
+     *
+     * La bitácora es **obligatoria y transaccional** (T4): `Compras` **no tiene columna de motivo**, así
+     * que el *por qué* de la anulación **no vive en ninguna otra parte**. Si la bitácora falla, la
+     * anulación no ocurre.
+     */
+    async anular(
+        id: number,
+        motivo: string,
+        actual: { usuarioId: number; permisos: string[] },
+        direccionIp: string | null
+    ): Promise<CompraRespuesta> {
+        const texto = motivo?.trim();
+
+        if (!texto) {
+            throw new BadRequestException(MENSAJE_MOTIVO_ANULACION_REQUERIDO);
+        }
+
+        const puedeAutorizarNegativo = actual.permisos.includes(PERMISO_AUTORIZAR_NEGATIVO);
+
+        return this.dataSource.transaction(async (manager) => {
+            let filas: FilaCompra[];
+
+            try {
+                filas = (await manager.query('EXEC sp_Compras_Anular @0, @1, @2, @3', [
+                    id,
+                    actual.usuarioId,
+                    texto,
+                    puedeAutorizarNegativo ? 1 : 0
+                ])) as FilaCompra[];
+            } catch (error) {
+                /* `traducir` y no `ejecutar`: la sentencia va por el `manager` de la transacción. */
+                throw this.traducir(error, puedeAutorizarNegativo);
+            }
+
+            const compra = this.deFila(filas[0]);
+
+            await this.bitacoras.registrarObligatorio(
+                {
+                    usuarioId: actual.usuarioId,
+                    direccionIp,
+                    modulo: MODULO_BITACORA,
+                    accion: ACCION_ANULACION,
+                    tipoOperacion: 'UPDATE',
+                    tablaAfectada: 'Compras',
+                    registroAfectadoId: compra.id,
+                    valoresNuevos: JSON.stringify({ estado: compra.estado, motivo: texto, autorizoNegativo: puedeAutorizarNegativo }),
+                    /* `varchar(300)` y CP1252: se recorta y se escribe `->`, nunca la flecha (§11.7). */
+                    descripcion: `${ACCION_ANULACION} ${compra.codigo}: ${compra.proveedor}. Motivo: ${texto}`.slice(0, 300)
+                },
+                manager
+            );
+
+            return compra;
+        });
+    }
+
     private deFila(fila: FilaCompra): CompraRespuesta {
         const lineas: {
             DetalleCompraID: number;
@@ -341,9 +409,32 @@ export class ComprasService {
     }
 
     /** Los `517xx` del módulo (§4.3 de la guía). */
-    protected traducir(error: unknown): unknown {
+    protected traducir(error: unknown, puedeAutorizarNegativo = false): unknown {
         const { number: numero } = error as { number?: number };
         const message = mensajeDelProcedimiento(error);
+
+        /*
+         * Criterio 4 del #99. El `51516` de `_Insertar` llega con **el literal que le mandó el
+         * llamador** —«La existencia actual no alcanza para revertir la compra.»—, y a quien **no**
+         * puede autorizar se le agrega qué le falta: un 403 pelado no explica que hacen falta dos
+         * permisos distintos.
+         */
+        if (numero === 51516) {
+            return new ConflictException(puedeAutorizarNegativo ? (message ?? MENSAJE_EXISTENCIA_INSUFICIENTE) : MENSAJE_REQUIERE_AUTORIZACION_NEGATIVO);
+        }
+
+        if (numero === 51731) {
+            return new BadRequestException(message ?? MENSAJE_MOTIVO_ANULACION_REQUERIDO);
+        }
+
+        /* **409**: la petición es válida; el estado del sistema no la admite (§4.3). */
+        if (numero === 51732) {
+            return new ConflictException(message ?? MENSAJE_YA_ANULADA);
+        }
+
+        if (numero === 51733) {
+            return new InternalServerErrorException(message ?? MENSAJE_FALTA_TIPO_DEVOLUCION);
+        }
 
         /* **400**: falta un dato y hay que escribirlo. */
         if (numero === 51701) {

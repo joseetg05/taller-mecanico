@@ -1,7 +1,7 @@
 import { Compra, EstadoDeCompra, FormaDePago } from '@/types';
 import { ComprasService, ErrorDeNegocio } from '../contratos';
 import { demora } from './almacen';
-import { MENSAJE_ABONO_SUPERA_TOTAL, MENSAJE_CAMPOS_OBLIGATORIOS } from '../../data/compras';
+import { MENSAJE_ABONO_SUPERA_TOTAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_MOTIVO_ANULACION_REQUERIDO } from '../../data/compras';
 
 /**
  * Mock de compras (#97).
@@ -57,5 +57,15 @@ export const comprasLocal: ComprasService = {
     async confirmar() {
         await demora(null);
         throw new ErrorDeNegocio('La confirmación de compras no está disponible sin conexión.');
+    },
+
+    /** #99. Reproduce el rechazo por motivo vacío y después rechaza: nunca más permisivo que la API. */
+    async anular(_id: number, motivo: string) {
+        if (!motivo?.trim()) {
+            throw new ErrorDeNegocio(MENSAJE_MOTIVO_ANULACION_REQUERIDO);
+        }
+
+        await demora(null);
+        throw new ErrorDeNegocio('La anulación de compras no está disponible sin conexión.');
     }
 };
