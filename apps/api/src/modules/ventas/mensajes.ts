@@ -53,3 +53,18 @@ export const PERMISO_AUTORIZAR_NEGATIVO = 'inventario/autorizar-negativo';
 
 /** Sembrada y asignada desde antes de este bloque (§2.d). */
 export const PERMISO_APLICAR_DESCUENTO = 'ventas/aplicar-descuento';
+
+/* --- #102: comprobante de la venta --- */
+
+/** Criterio 3 del #102, literal exacto. La respuesta trae **el id y el código** de la existente. */
+export const MENSAJE_YA_TIENE_COMPROBANTE = 'La venta ya tiene un comprobante generado.';
+
+/** Criterio 1 del #102. */
+export const MENSAJE_SOLO_VENTA_CONFIRMADA = 'Solo se puede generar el comprobante de una venta confirmada.';
+
+/** Criterio 5 del #102. */
+export const MENSAJE_COMPROBANTE_FALLIDO = 'No se pudo generar el comprobante, intente nuevamente.';
+
+export const MENSAJE_COMPROBANTE_GENERADO = 'Comprobante generado correctamente.';
+
+export const ACCION_COMPROBANTE = 'Generación de comprobante de venta';

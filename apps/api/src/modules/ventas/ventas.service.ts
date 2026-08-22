@@ -5,6 +5,9 @@ import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
+    ACCION_COMPROBANTE,
+    MENSAJE_SOLO_VENTA_CONFIRMADA,
+    MENSAJE_YA_TIENE_COMPROBANTE,
     ACCION_LINEA_AGREGADA,
     MENSAJE_CANTIDAD_O_PRECIO_INVALIDO,
     MENSAJE_CLIENTE_INEXISTENTE,
@@ -65,6 +68,47 @@ export interface VentaRespuesta {
     estadoId: number;
     estado: string | null;
     lineas: LineaDeVenta[];
+}
+
+/** La factura que el #102 genera desde la venta. La escribe **el escritor único** del #106. */
+export interface FacturaDeVenta {
+    id: number;
+    codigo: string;
+    clienteId: number;
+    cliente: string;
+    ventaId: number | null;
+    venta: string | null;
+    ordenTrabajoId: number | null;
+    fechaHora: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estadoId: number;
+    estado: string | null;
+    productos: { id: number; productoId: number; producto: string; codigoInterno: string; cantidad: number; precioUnitario: number; importe: number }[];
+    servicios: { id: number; servicioId: number; servicio: string; cantidad: number; precioUnitario: number; importe: number }[];
+}
+
+interface FilaFactura {
+    FacturaID: number;
+    CodigoFactura: string;
+    ClienteID: number;
+    Cliente: string;
+    VentaID: number | null;
+    Venta: string | null;
+    OrdenTrabajoID: number | null;
+    FechaHora: Date | string | null;
+    Subtotal: number | string;
+    Impuestos: number | string;
+    Descuentos: number | string;
+    Total: number | string;
+    SaldoPendiente: number | string;
+    EstadoFacturaID: number;
+    Estado: string | null;
+    Productos: string;
+    Servicios: string;
 }
 
 export interface EstadoDeVenta {
@@ -243,6 +287,120 @@ export class VentasService {
         return venta;
     }
 
+    /**
+     * Genera el comprobante de la venta (#102).
+     *
+     * **No inserta en `Facturas`**: el procedimiento delega en `sp_Facturas_Insertar`, que es el único
+     * escritor de esa tabla y lo comparte con el #106.
+     *
+     * El criterio 3 se comprueba **dos veces y a propósito**: acá, para poder devolver un 409 con el id
+     * y el código de la factura existente —sin eso la pantalla no puede «ofrecer abrirlo»—, y dentro
+     * del procedimiento con `UPDLOCK`, que es la que de verdad impide la carrera.
+     */
+    async generarComprobante(ventaId: number, usuarioId: number, direccionIp: string | null): Promise<FacturaDeVenta> {
+        /*
+         * El pre-chequeo existe **para dar un 409 entendible**, no para impedir la carrera: eso lo hace
+         * el `UPDLOCK` de `sp_Facturas_Insertar`, dentro de su transacción.
+         */
+        const existentes: FilaFactura[] = await this.ejecutar('EXEC sp_Facturas_Listar @0, @1', [null, ventaId]);
+
+        if (existentes.length > 0) {
+            throw new ConflictException(MENSAJE_YA_TIENE_COMPROBANTE);
+        }
+
+        const filas: FilaFactura[] = await this.ejecutar('EXEC sp_Ventas_GenerarComprobante @0, @1', [ventaId, usuarioId]);
+
+        const factura = this.deFilaFactura(filas[0]);
+
+        /*
+         * **Best-effort** (§7.4): la factura deja su propia fila con cliente, venta, totales y usuario
+         * emisor. Perder este registro no deja el hecho huérfano.
+         */
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_COMPROBANTE,
+            tipoOperacion: 'INSERT',
+            tablaAfectada: 'Facturas',
+            registroAfectadoId: factura.id,
+            valoresNuevos: JSON.stringify({ factura: factura.codigo, venta: factura.venta, total: factura.total }),
+            descripcion: `${ACCION_COMPROBANTE}: ${factura.codigo} desde ${factura.venta ?? ventaId}.`.slice(0, 300)
+        });
+
+        return factura;
+    }
+
+    /**
+     * El comprobante ya generado de una venta (#102, criterio 3).
+     *
+     * Existe para que la pantalla pueda **ofrecer abrirlo** después del 409. El filtro de excepciones
+     * del proyecto da una forma única a todos los errores —`{ statusCode, message, path, timestamp }`—
+     * y descarta cualquier campo extra, así que meter la factura dentro del 409 no habría llegado al
+     * front. Cambiar el filtro es tocar un archivo que usan todos los módulos; un `GET` no.
+     */
+    async obtenerComprobante(ventaId: number): Promise<FacturaDeVenta | null> {
+        const filas: FilaFactura[] = await this.ejecutar('EXEC sp_Facturas_Listar @0, @1', [null, ventaId]);
+
+        return filas.length > 0 ? this.deFilaFactura(filas[0]) : null;
+    }
+
+    private deFilaFactura(fila: FilaFactura): FacturaDeVenta {
+        const productos: {
+            DetalleProductoFacturaID: number;
+            ProductoID: number;
+            Producto: string;
+            CodigoInterno: string;
+            Cantidad: number | string;
+            PrecioUnitario: number | string;
+            Importe: number | string;
+        }[] = JSON.parse(fila.Productos);
+
+        const servicios: {
+            DetalleServicioFacturaID: number;
+            ServicioID: number;
+            Servicio: string;
+            Cantidad: number | string;
+            PrecioUnitario: number | string;
+            Importe: number | string;
+        }[] = JSON.parse(fila.Servicios);
+
+        return {
+            id: fila.FacturaID,
+            codigo: fila.CodigoFactura,
+            clienteId: fila.ClienteID,
+            cliente: fila.Cliente,
+            ventaId: fila.VentaID ?? null,
+            venta: fila.Venta ?? null,
+            ordenTrabajoId: fila.OrdenTrabajoID ?? null,
+            fechaHora: enIsoUtc(fila.FechaHora),
+            subtotal: Number(fila.Subtotal),
+            impuestos: Number(fila.Impuestos),
+            descuentos: Number(fila.Descuentos),
+            total: Number(fila.Total),
+            saldoPendiente: Number(fila.SaldoPendiente),
+            estadoId: fila.EstadoFacturaID,
+            estado: fila.Estado ?? null,
+            productos: productos.map((linea) => ({
+                id: linea.DetalleProductoFacturaID,
+                productoId: linea.ProductoID,
+                producto: linea.Producto,
+                codigoInterno: linea.CodigoInterno,
+                cantidad: Number(linea.Cantidad),
+                precioUnitario: Number(linea.PrecioUnitario),
+                importe: Number(linea.Importe)
+            })),
+            servicios: servicios.map((linea) => ({
+                id: linea.DetalleServicioFacturaID,
+                servicioId: linea.ServicioID,
+                servicio: linea.Servicio,
+                cantidad: Number(linea.Cantidad),
+                precioUnitario: Number(linea.PrecioUnitario),
+                importe: Number(linea.Importe)
+            }))
+        };
+    }
+
     private deFila(fila: FilaVenta): VentaRespuesta {
         const lineas: {
             DetalleVentaID: number;
@@ -364,6 +522,16 @@ export class VentasService {
 
         if (numero === 51811) {
             return new NotFoundException(message ?? MENSAJE_VENTA_INEXISTENTE);
+        }
+
+        /* Criterio 1 del #102. **409**: la venta existe; su estado no admite facturarla. */
+        if (numero === 51820) {
+            return new ConflictException(message ?? MENSAJE_SOLO_VENTA_CONFIRMADA);
+        }
+
+        /* El `51902` de facturación: la carrera que el `UPDLOCK` atrapó. */
+        if (numero === 51902) {
+            return new ConflictException(message ?? MENSAJE_YA_TIENE_COMPROBANTE);
         }
 
         if (numero === 51812) {

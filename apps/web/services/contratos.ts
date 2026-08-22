@@ -103,7 +103,8 @@ import {
     VentaNueva,
     LineaDeVentaNueva,
     EstadoDeVenta,
-    ConfiguracionDeVentas
+    ConfiguracionDeVentas,
+    FacturaDeVenta
 } from '@/types';
 
 
@@ -967,4 +968,12 @@ export interface VentasService {
     crear(datos: VentaNueva): Promise<Venta>;
 
     agregarLinea(id: number, datos: LineaDeVentaNueva & { bodegaId?: number; motivoAutorizacion?: string }): Promise<Venta>;
+
+    /* --- #102: comprobante --- */
+
+    /** Sólo desde una venta confirmada. Si ya tiene comprobante, rechaza. */
+    generarComprobante(ventaId: number): Promise<FacturaDeVenta>;
+
+    /** El comprobante ya generado, para poder **ofrecer abrirlo** tras el rechazo. `null` si no hay. */
+    obtenerComprobante(ventaId: number): Promise<FacturaDeVenta | null>;
 }

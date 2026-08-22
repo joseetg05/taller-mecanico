@@ -42,5 +42,15 @@ export const ventasLocal: VentasService = {
     async agregarLinea() {
         await demora(null);
         throw new ErrorDeNegocio('El registro de ventas no está disponible sin conexión.');
+    },
+
+    /** #102. Rechaza: emitir una factura con consecutivo real no se puede simular. */
+    async generarComprobante() {
+        await demora(null);
+        throw new ErrorDeNegocio('La generación de comprobantes no está disponible sin conexión.');
+    },
+
+    async obtenerComprobante() {
+        return demora(null);
     }
 };

@@ -53,3 +53,33 @@ export const esDescuentoSobreLimite = (mensaje: string): boolean => /descuento s
 
 export const severidadDeEstadoVenta = (estado: string | null): 'success' | 'danger' | 'info' =>
     estado === 'Confirmada' ? 'success' : estado === 'Anulada' ? 'danger' : 'info';
+
+/* ------------------------------------------------------------------
+   #102 — Comprobante de la venta
+   ------------------------------------------------------------------ */
+
+/** Criterio 3, literal exacto. */
+export const MENSAJE_YA_TIENE_COMPROBANTE = 'La venta ya tiene un comprobante generado.';
+
+/** Criterio 1. */
+export const MENSAJE_SOLO_VENTA_CONFIRMADA = 'Solo se puede generar el comprobante de una venta confirmada.';
+
+/** Criterio 5. */
+export const MENSAJE_COMPROBANTE_FALLIDO = 'No se pudo generar el comprobante, intente nuevamente.';
+
+export const MENSAJE_COMPROBANTE_GENERADO = 'Comprobante generado correctamente.';
+export const TITULO_COMPROBANTE = 'Comprobante de la venta';
+export const CLAVE_FACTURAR = 'facturas/registrar';
+
+/**
+ * §2.c — **el PDF es el #109 [FAC-04]**, no este tiquete.
+ *
+ * Meter una librería de PDF acá y otra allá deja dos formatos. Esta pantalla muestra el comprobante;
+ * imprimirlo llega con el #109.
+ */
+export const AVISO_PDF_ES_OTRO_TIQUETE = 'La impresión en PDF se agrega con el tiquete de impresión de facturas.';
+
+/** El saldo con el que nace la factura, y por qué. */
+export const AVISO_SALDO_INICIAL = 'La factura nace con el total pendiente: el cobro se registra aparte, en pagos.';
+
+export const esYaTieneComprobante = (mensaje: string): boolean => /ya tiene un comprobante/i.test(mensaje);

@@ -631,3 +631,128 @@ BEGIN
     END CATCH
 END;
 GO
+
+/* ============================================================
+   #102 — Generar el comprobante de la venta
+   ============================================================
+
+   **Este procedimiento no inserta en `Facturas`.** Llama a
+   `sp_Facturas_Insertar`, que vive en
+   `sql/procedimientos/facturacion.sql` y es **el único escritor** de
+   esa tabla — lo comparte con el #106.
+
+   Es la decisión del #63 con `sp_OrdenesTrabajo_Insertar`: la
+   conversión no escribe su propio `INSERT`, reusa el del dueño. Dos
+   caminos escribiendo la misma tabla es lo que costó tres tiquetes
+   desenredar con `ExistenciasProductos`.
+
+   **Orden de aplicación: `facturacion.sql` antes que `ventas.sql`.**
+
+   ------------------------------------------------------------
+   EL CRITERIO 3 Y LA CARRERA
+   ------------------------------------------------------------
+
+   La comprobación de «ya tiene comprobante» **no está acá**: está
+   dentro de `sp_Facturas_Insertar`, con `UPDLOCK, HOLDLOCK` y en la
+   misma transacción que inserta. Puesta acá, dos peticiones
+   simultáneas la pasarían las dos y crearían dos facturas — el mismo
+   riesgo que el #63 documentó para `OrdenesTrabajo.CotizacionID`.
+
+   Lo que sí hace este procedimiento es **devolver la factura existente**
+   cuando la hay, para que la pantalla pueda ofrecer abrirla (§2.b): un
+   409 sin el id no le sirve a nadie.
+
+   ------------------------------------------------------------
+   EL CRITERIO 4 ES EL #109
+   ------------------------------------------------------------
+
+   «Visualizar e imprimir en PDF» aparece igual en el **#109
+   [FAC-04]**, que es su tiquete. Acá **no se mete ninguna librería de
+   PDF**: esa decisión tomada dos veces deja dos librerías o dos
+   formatos. Este tiquete deja la factura creada y la devuelve para que
+   la pantalla la abra.
+   ============================================================ */
+IF OBJECT_ID('dbo.sp_Ventas_GenerarComprobante', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Ventas_GenerarComprobante;
+GO
+
+CREATE PROCEDURE dbo.sp_Ventas_GenerarComprobante
+    @VentaID   INT,
+    @UsuarioID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Ventas WHERE VentaID = @VentaID)
+    BEGIN
+        THROW 51811, 'La venta indicada no existe.', 1;
+    END
+
+    DECLARE @Estado VARCHAR(100) =
+        (SELECT LOWER(e.Nombre) FROM dbo.Ventas v
+         LEFT JOIN dbo.EstadosVentas e ON e.EstadoVentaID = v.EstadoVentaID
+         WHERE v.VentaID = @VentaID);
+
+    /*
+     * Criterio 1 — **sólo desde una venta confirmada.** Una anulada no genera comprobante: la
+     * mercadería volvió y facturarla sería cobrar algo que no se vendió.
+     */
+    IF @Estado <> N'confirmada'
+    BEGIN
+        THROW 51820, 'Solo se puede generar el comprobante de una venta confirmada.', 1;
+    END
+
+    /*
+     * §2.b — si ya existe, se devuelve **la factura existente** en vez de un 409 pelado, para que la
+     * pantalla pueda ofrecer abrirla. El rechazo lo decide el servicio con esta lectura.
+     */
+    IF EXISTS (SELECT 1 FROM dbo.Facturas WHERE VentaID = @VentaID)
+    BEGIN
+        EXEC dbo.sp_Facturas_Listar @VentaID = @VentaID;
+        RETURN;
+    END
+
+    DECLARE @ClienteID  INT            = (SELECT ClienteID FROM dbo.Ventas WHERE VentaID = @VentaID);
+    DECLARE @Subtotal   DECIMAL(12, 2) = (SELECT Subtotal FROM dbo.Ventas WHERE VentaID = @VentaID);
+    DECLARE @Impuestos  DECIMAL(12, 2) = (SELECT Impuestos FROM dbo.Ventas WHERE VentaID = @VentaID);
+    DECLARE @Descuentos DECIMAL(12, 2) = (SELECT Descuentos FROM dbo.Ventas WHERE VentaID = @VentaID);
+    DECLARE @Total      DECIMAL(12, 2) = (SELECT Total FROM dbo.Ventas WHERE VentaID = @VentaID);
+
+    /*
+     * Criterio 2 — **los precios aplicados en la venta**, no los del catálogo de hoy. Se leen de
+     * `DetallesVentas`, que ya los tiene congelados desde el #101.
+     *
+     * El descuento de línea **no viaja** al detalle de la factura: `DetalleProductosXFacturas` no
+     * tiene columna de descuento (medido). Va sumado en `Facturas.Descuentos`, a nivel documento —la
+     * misma salida que la ronda anterior eligió para el descuento por línea del #68—.
+     */
+    DECLARE @Productos NVARCHAR(MAX) =
+        (SELECT d.ProductoID AS productoId, d.Cantidad AS cantidad, d.PrecioUnitario AS precioUnitario
+         FROM dbo.DetallesVentas d
+         WHERE d.VentaID = @VentaID
+         FOR JSON PATH);
+
+    DECLARE @FacturaID INT;
+
+    /*
+     * **Delega.** La transacción la abre `sp_Facturas_Insertar` si nadie la abrió antes; acá no se
+     * abre otra para no anidar sin necesidad.
+     */
+    EXEC dbo.sp_Facturas_Insertar
+            @ClienteID      = @ClienteID,
+            @UsuarioEmiteID = @UsuarioID,
+            @Productos      = @Productos,
+            @Servicios      = NULL,
+            @VentaID        = @VentaID,
+            @OrdenTrabajoID = NULL,
+            @FechaHora      = NULL,
+            @Subtotal       = @Subtotal,
+            @Impuestos      = @Impuestos,
+            @Descuentos     = @Descuentos,
+            @Total          = @Total,
+            @FacturaID      = @FacturaID OUTPUT;
+
+    EXEC dbo.sp_Facturas_Listar @FacturaID = @FacturaID;
+END;
+GO

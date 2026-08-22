@@ -485,6 +485,28 @@ export interface ConfiguracionDeVentas {
     clienteContadoId: number | null;
 }
 
+/** La factura generada desde una venta (#102). La escribe el escritor único del módulo de facturación. */
+export interface FacturaDeVenta {
+    id: number;
+    codigo: string;
+    clienteId: number;
+    cliente: string;
+    ventaId: number | null;
+    venta: string | null;
+    ordenTrabajoId: number | null;
+    fechaHora: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    /** Nace igual al total: el cobro es el #111. */
+    saldoPendiente: number;
+    estadoId: number;
+    estado: string | null;
+    productos: { id: number; productoId: number; producto: string; codigoInterno: string; cantidad: number; precioUnitario: number; importe: number }[];
+    servicios: { id: number; servicioId: number; servicio: string; cantidad: number; precioUnitario: number; importe: number }[];
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

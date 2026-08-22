@@ -1,4 +1,4 @@
-import { ConfiguracionDeVentas, EstadoDeVenta, Venta } from '@/types';
+import { ConfiguracionDeVentas, EstadoDeVenta, FacturaDeVenta, Venta } from '@/types';
 import { VentasService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -14,5 +14,10 @@ export const ventasApi: VentasService = {
 
     crear: (datos) => pedir<Venta>('/ventas', { method: 'POST', body: JSON.stringify(datos) }),
 
-    agregarLinea: (id, datos) => pedir<Venta>(`/ventas/${id}/lineas`, { method: 'POST', body: JSON.stringify(datos) })
+    agregarLinea: (id, datos) => pedir<Venta>(`/ventas/${id}/lineas`, { method: 'POST', body: JSON.stringify(datos) }),
+
+    /* #102. El PDF es el #109: acá sólo se crea y se muestra. */
+    generarComprobante: (ventaId) => pedir<FacturaDeVenta>(`/ventas/${ventaId}/comprobante`, { method: 'POST' }),
+
+    obtenerComprobante: (ventaId) => pedir<FacturaDeVenta | null>(`/ventas/${ventaId}/comprobante`)
 };

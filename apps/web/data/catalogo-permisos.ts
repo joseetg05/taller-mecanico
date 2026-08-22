@@ -134,6 +134,10 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
     { nombre: 'ventas/anular', descripcion: 'Anular ventas', modulo: 'ventas' },
     { nombre: 'ventas/aplicar-descuento', descripcion: 'Aplicar descuentos en una venta', modulo: 'ventas' },
     { nombre: 'facturas/consultar', descripcion: 'Ver facturas', modulo: 'facturas' },
+
+    // Facturación (#102). `facturas/registrar` se crea y se asigna en
+    // `sql/procedimientos/facturacion.sql`: el módulo tenía consultar y anular, pero no registrar.
+    { nombre: 'facturas/registrar', descripcion: 'Emitir facturas y comprobantes', modulo: 'facturas' },
     { nombre: 'facturas/anular', descripcion: 'Anular facturas', modulo: 'facturas' },
     { nombre: 'pagos/registrar', descripcion: 'Registrar pagos de facturas', modulo: 'pagos' },
 

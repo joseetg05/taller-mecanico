@@ -61,6 +61,39 @@ export class VentasController {
         return this.ventasService.crear(datos, actual, direccionIpDe(peticion));
     }
 
+    /**
+     * El comprobante ya generado de la venta (#102, criterio 3).
+     *
+     * Es lo que la pantalla llama para **ofrecer abrirlo** cuando el `POST` responde 409. Devuelve
+     * `null` si la venta todavía no tiene comprobante.
+     */
+    @RequierePermiso('facturas/consultar')
+    @Get(':id/comprobante')
+    obtenerComprobante(@Param('id', ParseIntPipe) id: number) {
+        return this.ventasService.obtenerComprobante(id);
+    }
+
+    /**
+     * Genera el comprobante de la venta (#102).
+     *
+     * **Clave `facturas/registrar`**, creada y asignada en `sql/procedimientos/facturacion.sql`: emitir
+     * una factura no es lo mismo que registrar una venta, aunque hoy los dos permisos vayan juntos a
+     * los mismos roles.
+     *
+     * El **PDF es el #109**: acá no hay ninguna librería de PDF. Este endpoint deja la factura creada
+     * y la devuelve para que la pantalla la abra.
+     */
+    @RequierePermiso('facturas/registrar')
+    @Post(':id/comprobante')
+    @ApiOperation({
+        summary: 'Crea la factura de una venta confirmada, con su consecutivo y los precios de la venta.',
+        description:
+            '**No inserta en `Facturas` por su cuenta**: delega en `sp_Facturas_Insertar`, el escritor único que comparte con el #106. Si la venta ya tiene comprobante responde **409 con el id y el código** de la factura existente, para que la pantalla pueda ofrecer abrirla.'
+    })
+    generarComprobante(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.ventasService.generarComprobante(id, actual.usuarioId, direccionIpDe(peticion));
+    }
+
     /** Criterio 6. Descuenta inventario igual que el alta; se rechaza sobre una venta anulada. */
     @RequierePermiso('ventas/registrar')
     @Post(':id/lineas')

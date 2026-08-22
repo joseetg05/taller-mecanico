@@ -13,10 +13,17 @@ import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { Cliente, ConfiguracionDeVentas, Empleado, FormaDePago, LineaDeVentaNueva, Producto, Venta } from '@/types';
+import { Cliente, ConfiguracionDeVentas, Empleado, FacturaDeVenta, FormaDePago, LineaDeVentaNueva, Producto, Venta } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_CLIENTE_CONTADO,
+    AVISO_PDF_ES_OTRO_TIQUETE,
+    AVISO_SALDO_INICIAL,
+    CLAVE_FACTURAR,
+    MENSAJE_COMPROBANTE_FALLIDO,
+    MENSAJE_COMPROBANTE_GENERADO,
+    TITULO_COMPROBANTE,
+    esYaTieneComprobante,
     AVISO_VENTA_SIN_EXISTENCIA,
     CLAVE_APLICAR_DESCUENTO,
     CLAVE_AUTORIZAR_NEGATIVO,
@@ -74,6 +81,8 @@ const VentasPage = () => {
     const puedeRegistrar = permisos.tiene('ventas/registrar');
     const puedeAutorizarNegativo = permisos.tiene(CLAVE_AUTORIZAR_NEGATIVO);
     const puedeAplicarDescuento = permisos.tiene(CLAVE_APLICAR_DESCUENTO);
+    /* #102: clave propia. Emitir una factura no es lo mismo que registrar la venta. */
+    const puedeFacturar = permisos.tiene(CLAVE_FACTURAR);
 
     const [ventas, setVentas] = useState<Venta[]>([]);
     const [clientes, setClientes] = useState<Cliente[]>([]);
@@ -98,6 +107,10 @@ const VentasPage = () => {
     const [existencia, setExistencia] = useState<number | null>(null);
     const [errores, setErrores] = useState<Record<string, string>>({});
     const [guardando, setGuardando] = useState(false);
+
+    /* #102 — el comprobante generado, o el que ya existía. */
+    const [comprobante, setComprobante] = useState<FacturaDeVenta | null>(null);
+    const [comprobanteVisible, setComprobanteVisible] = useState(false);
 
     /*
      * El diálogo de autorización de existencia negativa. **`Dialog` y no `confirmDialog`**: el motivo
@@ -325,6 +338,40 @@ const VentasPage = () => {
         await registrar(texto);
     };
 
+    /**
+     * #102 — genera el comprobante, o **ofrece abrir el que ya existe**.
+     *
+     * El 409 del criterio 3 llega sin la factura adentro: el filtro de excepciones del proyecto da una
+     * forma única a todos los errores y descarta los campos extra. Por eso, cuando el rechazo es «ya
+     * tiene comprobante», la pantalla lo **pide con un `GET`** y lo abre — que es lo que el criterio
+     * llama «ofrecer abrirlo».
+     */
+    const generarComprobante = async (venta: Venta) => {
+        try {
+            const factura = await ventasService.generarComprobante(venta.id);
+
+            setComprobante(factura);
+            setComprobanteVisible(true);
+            toast.current?.show({ severity: 'success', summary: MENSAJE_COMPROBANTE_GENERADO, detail: factura.codigo, life: 6000 });
+        } catch (excepcion) {
+            const detalle = detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO);
+
+            if (esYaTieneComprobante(detalle)) {
+                const existente = await ventasService.obtenerComprobante(venta.id).catch(() => null);
+
+                if (existente) {
+                    setComprobante(existente);
+                    setComprobanteVisible(true);
+                }
+
+                toast.current?.show({ severity: 'warn', summary: detalle, detail: existente ? `Se abrió ${existente.codigo}.` : undefined, life: 8000 });
+                return;
+            }
+
+            toast.current?.show({ severity: 'error', summary: MENSAJE_COMPROBANTE_FALLIDO, detail: detalle, life: 8000 });
+        }
+    };
+
     const cabecera = (
         <div className="flex flex-wrap align-items-center justify-content-between gap-2">
             <h5 className="m-0">{TITULO_VENTAS}</h5>
@@ -378,6 +425,16 @@ const VentasPage = () => {
                             sortable
                             style={{ minWidth: '9rem' }}
                             body={(fila: Venta) => <Tag severity={severidadDeEstadoVenta(fila.estado)} value={fila.estado ?? '—'} />}
+                        />
+                        <Column
+                            header="Acciones"
+                            style={{ minWidth: '11rem' }}
+                            /* Criterio 1: sólo desde una venta **confirmada**. La API rechaza igual. */
+                            body={(fila: Venta) =>
+                                puedeFacturar && fila.estado === 'Confirmada' ? (
+                                    <Button icon="pi pi-file" label="Comprobante" size="small" outlined onClick={() => void generarComprobante(fila)} />
+                                ) : null
+                            }
                         />
                     </DataTable>
                 </div>
@@ -617,6 +674,62 @@ const VentasPage = () => {
                         </div>
                     )}
                 </div>
+            </Dialog>
+
+            {/* #102 — el comprobante. **Sin PDF**: eso es el #109. */}
+            <Dialog header={TITULO_COMPROBANTE} visible={comprobanteVisible} style={{ width: '46rem' }} modal onHide={() => setComprobanteVisible(false)}>
+                {comprobante && (
+                    <div className="grid">
+                        <div className="col-12 md:col-6">
+                            <div className="text-500 text-sm">Factura</div>
+                            <div className="text-xl font-bold">{comprobante.codigo}</div>
+                            <div className="mt-2">{comprobante.cliente}</div>
+                            <div className="text-500">Desde la venta {comprobante.venta ?? '—'}</div>
+                            <div className="text-500">{enFechaHora(comprobante.fechaHora)}</div>
+                            <Tag className="mt-2" severity="warning" value={comprobante.estado ?? '—'} />
+                        </div>
+
+                        <div className="col-12 md:col-6">
+                            <div className="surface-100 border-round p-3">
+                                <div className="flex justify-content-between">
+                                    <span>Subtotal</span>
+                                    <span>{enMoneda(comprobante.subtotal)}</span>
+                                </div>
+                                <div className="flex justify-content-between">
+                                    <span>Descuentos</span>
+                                    <span>-{enMoneda(comprobante.descuentos)}</span>
+                                </div>
+                                <div className="flex justify-content-between">
+                                    <span>Impuestos</span>
+                                    <span>{enMoneda(comprobante.impuestos)}</span>
+                                </div>
+                                <div className="flex justify-content-between font-bold mt-2 pt-2 border-top-1 surface-border">
+                                    <span>Total</span>
+                                    <span>{enMoneda(comprobante.total)}</span>
+                                </div>
+                                <div className="flex justify-content-between">
+                                    <span>Saldo</span>
+                                    <span className="text-orange-600">{enMoneda(comprobante.saldoPendiente)}</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="col-12">
+                            <DataTable value={comprobante.productos} dataKey="id" responsiveLayout="scroll">
+                                <Column field="codigoInterno" header="Código" />
+                                <Column field="producto" header="Producto" />
+                                <Column field="cantidad" header="Cantidad" />
+                                <Column header="Precio" body={(fila: { precioUnitario: number }) => enMoneda(fila.precioUnitario)} />
+                                <Column header="Importe" body={(fila: { importe: number }) => enMoneda(fila.importe)} />
+                            </DataTable>
+                        </div>
+
+                        <div className="col-12">
+                            <Message severity="info" className="w-full justify-content-start mb-2" text={AVISO_SALDO_INICIAL} />
+                            <Message severity="info" className="w-full justify-content-start" text={AVISO_PDF_ES_OTRO_TIQUETE} />
+                        </div>
+                    </div>
+                )}
             </Dialog>
 
             {/*
