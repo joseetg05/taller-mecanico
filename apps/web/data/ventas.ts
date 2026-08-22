@@ -83,3 +83,33 @@ export const AVISO_PDF_ES_OTRO_TIQUETE = 'La impresión en PDF se agrega con el 
 export const AVISO_SALDO_INICIAL = 'La factura nace con el total pendiente: el cobro se registra aparte, en pagos.';
 
 export const esYaTieneComprobante = (mensaje: string): boolean => /ya tiene un comprobante/i.test(mensaje);
+
+/* ------------------------------------------------------------------
+   #103 — Devolución de venta
+   ------------------------------------------------------------------ */
+
+/**
+ * Criterio 2, literal exacto.
+ *
+ * **Hoy no se puede disparar desde la pantalla.** `DevolucionesVentas` no tiene columna `Cantidad`,
+ * así que se devuelve la línea completa y la cantidad nunca puede superar la vendida. El literal está
+ * y el procedimiento lo valida, para el día que llegue la columna.
+ */
+export const MENSAJE_CANTIDAD_SUPERA_VENDIDA = 'La cantidad devuelta no puede superar la vendida.';
+
+export const TITULO_DEVOLUCION = 'Devolución de venta';
+export const MENSAJE_DEVOLUCION_REGISTRADA = 'Devolución registrada correctamente.';
+export const MENSAJE_DEVOLUCION_FALLIDA = 'No se pudo registrar la devolución, intente nuevamente.';
+export const MENSAJE_MOTIVO_DEVOLUCION_REQUERIDO = 'Indicá el motivo de la devolución.';
+export const MENSAJE_SIN_LINEAS_DEVOLVIBLES = 'Todas las líneas de esta venta ya fueron devueltas.';
+
+/**
+ * §2.a — **la cantidad se muestra y no se edita.**
+ *
+ * `DevolucionesVentas` no tiene dónde guardarla, así que la devolución es de la línea completa. Está
+ * pedida como columna; el día que exista sólo hay que habilitar el campo.
+ */
+export const AVISO_DEVOLUCION_TOTAL = 'La devolución es de la línea completa: el sistema todavía no puede registrar devoluciones parciales.';
+
+/** §2.c — el saldo baja, el total no. */
+export const AVISO_SALDO_FACTURA = 'Si la venta tiene factura, su saldo pendiente baja; el total de la factura no se modifica.';

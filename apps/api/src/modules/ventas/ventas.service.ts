@@ -1,10 +1,21 @@
 import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AgregarLineaVentaDto, CrearVentaDto } from './dto/venta.dto';
+import { RegistrarDevolucionDto } from './dto/devolucion.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
+    ACCION_DEVOLUCION,
+    MENSAJE_CANTIDAD_DEVUELTA_INVALIDA,
+    MENSAJE_CANTIDAD_SUPERA_VENDIDA,
+    MENSAJE_FACTURA_PAGADA,
+    MENSAJE_FALTA_TIPO_DEVOLUCION,
+    MENSAJE_LINEA_INEXISTENTE,
+    MENSAJE_LINEA_YA_DEVUELTA,
+    MENSAJE_MOTIVO_DEVOLUCION_REQUERIDO,
+    MENSAJE_SIN_BODEGA_DEVOLUCION,
+    MENSAJE_VENTA_ANULADA_DEVOLUCION,
     ACCION_COMPROBANTE,
     MENSAJE_SOLO_VENTA_CONFIRMADA,
     MENSAJE_YA_TIENE_COMPROBANTE,
@@ -109,6 +120,34 @@ interface FilaFactura {
     Estado: string | null;
     Productos: string;
     Servicios: string;
+}
+
+/** Una devolución registrada (#103). **Sin cantidad propia**: la tabla no la tiene. */
+export interface DevolucionDeVenta {
+    id: number;
+    detalleVentaId: number;
+    productoId: number;
+    producto: string;
+    /** La cantidad **de la línea de venta**, porque se devuelve completa. */
+    cantidad: number;
+    precioUnitario: number;
+    motivo: string | null;
+    fecha: string | null;
+    usuarioId: number;
+    usuario: string | null;
+}
+
+interface FilaDevolucion {
+    DevolucionVentaID: number;
+    DetalleVentaID: number;
+    ProductoID: number;
+    Producto: string;
+    Cantidad: number | string;
+    PrecioUnitario: number | string;
+    Motivo: string | null;
+    Fecha: Date | string | null;
+    UsuarioID: number;
+    Usuario: string | null;
 }
 
 export interface EstadoDeVenta {
@@ -345,6 +384,63 @@ export class VentasService {
         return filas.length > 0 ? this.deFilaFactura(filas[0]) : null;
     }
 
+    /**
+     * Registra la devolución (#103).
+     *
+     * **Se devuelve la línea completa**: `DevolucionesVentas` no tiene columna de cantidad. La cantidad
+     * viaja igual para poder validar el criterio 2 el día que la columna exista.
+     *
+     * El aumento de existencias lo hace el procedimiento **delegando** en el único escritor, y el saldo
+     * de la factura baja con piso en cero **sin tocar el total**.
+     */
+    async registrarDevolucion(datos: RegistrarDevolucionDto, usuarioId: number, direccionIp: string | null): Promise<VentaRespuesta> {
+        const filas: FilaVenta[] = await this.ejecutar('EXEC sp_DevolucionesVentas_Insertar @0, @1, @2, @3, @4', [
+            datos.detalleVentaId,
+            usuarioId,
+            datos.motivo.trim(),
+            datos.cantidad ?? null,
+            datos.bodegaId ?? null
+        ]);
+
+        const venta = this.deFila(filas[0]);
+
+        /*
+         * **Best-effort** (§7.4): `DevolucionesVentas` guarda quién, cuándo y el motivo, y el movimiento
+         * de inventario guarda su parte. El dato no queda huérfano si esto falla.
+         */
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_DEVOLUCION,
+            tipoOperacion: 'INSERT',
+            tablaAfectada: 'DevolucionesVentas',
+            registroAfectadoId: datos.detalleVentaId,
+            valoresNuevos: JSON.stringify({ detalleVentaId: datos.detalleVentaId, motivo: datos.motivo.trim() }),
+            descripcion: `${ACCION_DEVOLUCION} ${venta.codigo}: línea ${datos.detalleVentaId}. Motivo: ${datos.motivo.trim()}`.slice(0, 300)
+        });
+
+        return venta;
+    }
+
+    /** Las devoluciones ya registradas, para que la pantalla no ofrezca dos veces la misma línea. */
+    async listarDevoluciones(ventaId: number): Promise<DevolucionDeVenta[]> {
+        const filas: FilaDevolucion[] = await this.ejecutar('EXEC sp_DevolucionesVentas_ListarPorVenta @0', [ventaId]);
+
+        return filas.map((fila) => ({
+            id: fila.DevolucionVentaID,
+            detalleVentaId: fila.DetalleVentaID,
+            productoId: fila.ProductoID,
+            producto: fila.Producto,
+            cantidad: Number(fila.Cantidad),
+            precioUnitario: Number(fila.PrecioUnitario),
+            motivo: fila.Motivo ?? null,
+            fecha: enIsoUtc(fila.Fecha),
+            usuarioId: fila.UsuarioID,
+            usuario: fila.Usuario ?? null
+        }));
+    }
+
     private deFilaFactura(fila: FilaFactura): FacturaDeVenta {
         const productos: {
             DetalleProductoFacturaID: number;
@@ -522,6 +618,45 @@ export class VentasService {
 
         if (numero === 51811) {
             return new NotFoundException(message ?? MENSAJE_VENTA_INEXISTENTE);
+        }
+
+        /* #103 — los rechazos de la devolución. */
+        if (numero === 51831) {
+            return new BadRequestException(message ?? MENSAJE_MOTIVO_DEVOLUCION_REQUERIDO);
+        }
+
+        if (numero === 51832) {
+            return new NotFoundException(message ?? MENSAJE_LINEA_INEXISTENTE);
+        }
+
+        /* Criterio 2. **409**: la cantidad está bien formada; lo que no admite es superar lo vendido. */
+        if (numero === 51833) {
+            return new ConflictException(message ?? MENSAJE_CANTIDAD_SUPERA_VENDIDA);
+        }
+
+        if (numero === 51834) {
+            return new BadRequestException(message ?? MENSAJE_CANTIDAD_DEVUELTA_INVALIDA);
+        }
+
+        /* Criterio 4. **409**: el estado de la venta no admite la operación. */
+        if (numero === 51835) {
+            return new ConflictException(message ?? MENSAJE_VENTA_ANULADA_DEVOLUCION);
+        }
+
+        if (numero === 51836) {
+            return new ConflictException(message ?? MENSAJE_SIN_BODEGA_DEVOLUCION);
+        }
+
+        if (numero === 51837) {
+            return new InternalServerErrorException(message ?? MENSAJE_FALTA_TIPO_DEVOLUCION);
+        }
+
+        if (numero === 51838) {
+            return new ConflictException(message ?? MENSAJE_LINEA_YA_DEVUELTA);
+        }
+
+        if (numero === 51839) {
+            return new ConflictException(message ?? MENSAJE_FACTURA_PAGADA);
         }
 
         /* Criterio 1 del #102. **409**: la venta existe; su estado no admite facturarla. */

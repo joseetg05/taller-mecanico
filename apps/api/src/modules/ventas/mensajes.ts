@@ -68,3 +68,28 @@ export const MENSAJE_COMPROBANTE_FALLIDO = 'No se pudo generar el comprobante, i
 export const MENSAJE_COMPROBANTE_GENERADO = 'Comprobante generado correctamente.';
 
 export const ACCION_COMPROBANTE = 'Generación de comprobante de venta';
+
+/* --- #103: devolución de venta --- */
+
+/**
+ * Criterio 2 del #103, literal exacto.
+ *
+ * **Hoy no se puede disparar desde la pantalla.** `DevolucionesVentas` no tiene `Cantidad`, así que la
+ * devolución es siempre de la línea completa y la cantidad devuelta nunca puede superar la vendida.
+ * El procedimiento lo valida igual, para el día que llegue la columna.
+ */
+export const MENSAJE_CANTIDAD_SUPERA_VENDIDA = 'La cantidad devuelta no puede superar la vendida.';
+
+export const MENSAJE_MOTIVO_DEVOLUCION_REQUERIDO = 'Debe indicar el motivo de la devolución.';
+export const MENSAJE_LINEA_INEXISTENTE = 'La línea de venta indicada no existe.';
+export const MENSAJE_CANTIDAD_DEVUELTA_INVALIDA = 'La cantidad devuelta debe ser mayor que cero.';
+export const MENSAJE_VENTA_ANULADA_DEVOLUCION = 'No se puede registrar una devolución sobre una venta anulada.';
+export const MENSAJE_SIN_BODEGA_DEVOLUCION = 'El producto no tiene bodega asignada: indique la bodega de entrada.';
+export const MENSAJE_FALTA_TIPO_DEVOLUCION = "Falta el tipo de movimiento 'Devolución de cliente' en el catálogo.";
+export const MENSAJE_LINEA_YA_DEVUELTA = 'Esta línea de la venta ya tiene una devolución registrada.';
+
+/** §2.c: con la factura pagada, bajar el saldo lo dejaría negativo. Eso es el #110. */
+export const MENSAJE_FACTURA_PAGADA = 'La factura de esta venta ya está pagada: la devolución debe tramitarse anulando la factura.';
+
+export const MENSAJE_DEVOLUCION_REGISTRADA = 'Devolución registrada correctamente.';
+export const ACCION_DEVOLUCION = 'Devolución de venta';

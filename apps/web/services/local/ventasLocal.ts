@@ -1,7 +1,7 @@
-import { ConfiguracionDeVentas, EstadoDeVenta, Venta } from '@/types';
+import { ConfiguracionDeVentas, DevolucionDeVenta, EstadoDeVenta, Venta } from '@/types';
 import { ErrorDeNegocio, VentasService } from '../contratos';
 import { demora } from './almacen';
-import { MENSAJE_SIN_LINEAS } from '../../data/ventas';
+import { MENSAJE_MOTIVO_DEVOLUCION_REQUERIDO, MENSAJE_SIN_LINEAS } from '../../data/ventas';
 
 /**
  * Mock de ventas (#101).
@@ -52,5 +52,19 @@ export const ventasLocal: VentasService = {
 
     async obtenerComprobante() {
         return demora(null);
+    },
+
+    /** #103. Reproduce el rechazo por motivo vacío y después rechaza: nunca más permisivo. */
+    async registrarDevolucion(_ventaId: number, datos: { motivo: string }) {
+        if (!datos.motivo?.trim()) {
+            throw new ErrorDeNegocio(MENSAJE_MOTIVO_DEVOLUCION_REQUERIDO);
+        }
+
+        await demora(null);
+        throw new ErrorDeNegocio('Las devoluciones no están disponibles sin conexión.');
+    },
+
+    async listarDevoluciones() {
+        return demora([] as DevolucionDeVenta[]);
     }
 };

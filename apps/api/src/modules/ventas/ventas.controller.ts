@@ -3,6 +3,7 @@ import { ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { VentasService } from './ventas.service';
 import { AgregarLineaVentaDto, CrearVentaDto } from './dto/venta.dto';
+import { RegistrarDevolucionDto } from './dto/devolucion.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -59,6 +60,35 @@ export class VentasController {
     })
     crear(@Body() datos: CrearVentaDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.ventasService.crear(datos, actual, direccionIpDe(peticion));
+    }
+
+    /**
+     * Registra la devolución de una línea de la venta (#103).
+     *
+     * **Se devuelve la línea completa**: `DevolucionesVentas` no tiene columna de cantidad. Usa
+     * `ventas/registrar` — ningún criterio pide una clave propia y devolver es parte de operar la venta.
+     */
+    @RequierePermiso('ventas/registrar')
+    @Post(':id/devoluciones')
+    @ApiOperation({
+        summary: 'Devuelve una línea de la venta, aumenta la existencia y recalcula el saldo de la factura.',
+        description:
+            '**La devolución es de la línea completa**: la tabla no tiene columna de cantidad. Aumenta el inventario con `Devolución de cliente` delegando en el escritor único, y baja `Facturas.SaldoPendiente` **con piso en cero, sin tocar `Total`**. Con la factura ya pagada rechaza y remite a la anulación de factura.'
+    })
+    registrarDevolucion(
+        @Param('id', ParseIntPipe) _id: number,
+        @Body() datos: RegistrarDevolucionDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.ventasService.registrarDevolucion(datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /** Las devoluciones ya registradas, para no ofrecer dos veces la misma línea. */
+    @RequierePermiso('ventas/consultar')
+    @Get(':id/devoluciones')
+    listarDevoluciones(@Param('id', ParseIntPipe) id: number) {
+        return this.ventasService.listarDevoluciones(id);
     }
 
     /**

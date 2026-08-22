@@ -104,7 +104,9 @@ import {
     LineaDeVentaNueva,
     EstadoDeVenta,
     ConfiguracionDeVentas,
-    FacturaDeVenta
+    FacturaDeVenta,
+    DevolucionDeVenta,
+    DevolucionNueva
 } from '@/types';
 
 
@@ -976,4 +978,11 @@ export interface VentasService {
 
     /** El comprobante ya generado, para poder **ofrecer abrirlo** tras el rechazo. `null` si no hay. */
     obtenerComprobante(ventaId: number): Promise<FacturaDeVenta | null>;
+
+    /* --- #103: devoluciones --- */
+
+    /** **Devuelve la línea completa**: la tabla no tiene columna de cantidad. */
+    registrarDevolucion(ventaId: number, datos: DevolucionNueva): Promise<Venta>;
+
+    listarDevoluciones(ventaId: number): Promise<DevolucionDeVenta[]>;
 }

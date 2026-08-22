@@ -13,10 +13,17 @@ import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { Cliente, ConfiguracionDeVentas, Empleado, FacturaDeVenta, FormaDePago, LineaDeVentaNueva, Producto, Venta } from '@/types';
+import { Cliente, ConfiguracionDeVentas, DevolucionDeVenta, Empleado, FacturaDeVenta, FormaDePago, LineaDeVenta, LineaDeVentaNueva, Producto, Venta } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_CLIENTE_CONTADO,
+    AVISO_DEVOLUCION_TOTAL,
+    AVISO_SALDO_FACTURA,
+    MENSAJE_DEVOLUCION_FALLIDA,
+    MENSAJE_DEVOLUCION_REGISTRADA,
+    MENSAJE_MOTIVO_DEVOLUCION_REQUERIDO,
+    MENSAJE_SIN_LINEAS_DEVOLVIBLES,
+    TITULO_DEVOLUCION,
     AVISO_PDF_ES_OTRO_TIQUETE,
     AVISO_SALDO_INICIAL,
     CLAVE_FACTURAR,
@@ -107,6 +114,15 @@ const VentasPage = () => {
     const [existencia, setExistencia] = useState<number | null>(null);
     const [errores, setErrores] = useState<Record<string, string>>({});
     const [guardando, setGuardando] = useState(false);
+
+    /* #103 — la devolución. */
+    const [devolucionVisible, setDevolucionVisible] = useState(false);
+    const [ventaDevolucion, setVentaDevolucion] = useState<Venta | null>(null);
+    const [devolucionesPrevias, setDevolucionesPrevias] = useState<DevolucionDeVenta[]>([]);
+    const [lineaADevolver, setLineaADevolver] = useState<number | null>(null);
+    const [motivoDevolucion, setMotivoDevolucion] = useState('');
+    const [errorDevolucion, setErrorDevolucion] = useState<string | null>(null);
+    const [devolviendo, setDevolviendo] = useState(false);
 
     /* #102 — el comprobante generado, o el que ya existía. */
     const [comprobante, setComprobante] = useState<FacturaDeVenta | null>(null);
@@ -372,6 +388,70 @@ const VentasPage = () => {
         }
     };
 
+    /**
+     * #103 — abre la devolución con **las líneas que todavía se pueden devolver**.
+     *
+     * La tabla no impide devolver dos veces la misma línea —la `PK` es propia—, así que la pantalla no
+     * las ofrece y el procedimiento además lo valida con candado.
+     */
+    const abrirDevolucion = async (venta: Venta) => {
+        setVentaDevolucion(venta);
+        setLineaADevolver(null);
+        setMotivoDevolucion('');
+        setErrorDevolucion(null);
+
+        try {
+            setDevolucionesPrevias(await ventasService.listarDevoluciones(venta.id));
+        } catch {
+            setDevolucionesPrevias([]);
+        }
+
+        setDevolucionVisible(true);
+    };
+
+    const registrarDevolucion = async () => {
+        const texto = motivoDevolucion.trim();
+
+        if (!texto) {
+            setErrorDevolucion(MENSAJE_MOTIVO_DEVOLUCION_REQUERIDO);
+            return;
+        }
+
+        if (!lineaADevolver || !ventaDevolucion) {
+            setErrorDevolucion('Elegí la línea que se devuelve.');
+            return;
+        }
+
+        setDevolviendo(true);
+
+        try {
+            /* **Sin `cantidad`**: se devuelve la línea completa (§2.a). */
+            await ventasService.registrarDevolucion(ventaDevolucion.id, { detalleVentaId: lineaADevolver, motivo: texto });
+
+            toast.current?.show({ severity: 'success', summary: MENSAJE_DEVOLUCION_REGISTRADA, life: 5000 });
+            setDevolucionVisible(false);
+            await cargar();
+        } catch (excepcion) {
+            toast.current?.show({
+                severity: 'error',
+                summary: MENSAJE_DEVOLUCION_FALLIDA,
+                detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                life: 9000
+            });
+        } finally {
+            setDevolviendo(false);
+        }
+    };
+
+    /** Las líneas que todavía no se devolvieron. */
+    const lineasDevolvibles = useMemo(
+        () =>
+            (ventaDevolucion?.lineas ?? [])
+                .filter((linea) => !devolucionesPrevias.some((previa) => previa.detalleVentaId === linea.id))
+                .map((linea) => ({ label: `${linea.producto} — ${linea.cantidad} x ${enMoneda(linea.precioUnitario)}`, value: linea.id })),
+        [ventaDevolucion, devolucionesPrevias]
+    );
+
     const cabecera = (
         <div className="flex flex-wrap align-items-center justify-content-between gap-2">
             <h5 className="m-0">{TITULO_VENTAS}</h5>
@@ -428,12 +508,18 @@ const VentasPage = () => {
                         />
                         <Column
                             header="Acciones"
-                            style={{ minWidth: '11rem' }}
+                            style={{ minWidth: '15rem' }}
                             /* Criterio 1: sólo desde una venta **confirmada**. La API rechaza igual. */
                             body={(fila: Venta) =>
-                                puedeFacturar && fila.estado === 'Confirmada' ? (
-                                    <Button icon="pi pi-file" label="Comprobante" size="small" outlined onClick={() => void generarComprobante(fila)} />
-                                ) : null
+                                <div className="flex gap-2">
+                                    {puedeFacturar && fila.estado === 'Confirmada' && (
+                                        <Button icon="pi pi-file" label="Comprobante" size="small" outlined onClick={() => void generarComprobante(fila)} />
+                                    )}
+                                    {/* Criterio 4 del #103: no sobre una venta anulada. */}
+                                    {puedeRegistrar && fila.estado === 'Confirmada' && (
+                                        <Button icon="pi pi-replay" size="small" rounded outlined severity="secondary" onClick={() => void abrirDevolucion(fila)} tooltip="Devolución" />
+                                    )}
+                                </div>
                             }
                         />
                     </DataTable>
@@ -673,6 +759,94 @@ const VentasPage = () => {
                             />
                         </div>
                     )}
+                </div>
+            </Dialog>
+
+            {/*
+              * #103 — la devolución.
+              *
+              * **La cantidad se muestra y no se edita**: `DevolucionesVentas` no tiene dónde guardarla,
+              * así que se devuelve la línea completa. La pantalla lo dice en vez de simular un campo
+              * que no se persiste.
+              */}
+            <Dialog
+                header={TITULO_DEVOLUCION}
+                visible={devolucionVisible}
+                style={{ width: '36rem' }}
+                modal
+                onHide={() => setDevolucionVisible(false)}
+                footer={
+                    <>
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setDevolucionVisible(false)} disabled={devolviendo} />
+                        <Button label="Registrar devolución" icon="pi pi-check" onClick={() => void registrarDevolucion()} loading={devolviendo} disabled={lineasDevolvibles.length === 0} />
+                    </>
+                }
+            >
+                <div className="grid formgrid">
+                    <div className="col-12">
+                        <div className="text-500 text-sm">Venta</div>
+                        <div className="text-xl font-bold mb-3">{ventaDevolucion?.codigo ?? ''}</div>
+                    </div>
+
+                    {lineasDevolvibles.length === 0 ? (
+                        <div className="col-12">
+                            <Message severity="info" className="w-full justify-content-start" text={MENSAJE_SIN_LINEAS_DEVOLVIBLES} />
+                        </div>
+                    ) : (
+                        <>
+                            <div className="field col-12">
+                                <label htmlFor="lineaDevolucion">
+                                    Línea a devolver <span className="text-red-500">*</span>
+                                </label>
+                                <Dropdown
+                                    inputId="lineaDevolucion"
+                                    value={lineaADevolver}
+                                    options={lineasDevolvibles}
+                                    placeholder="Elegí la línea"
+                                    onChange={(evento) => {
+                                        setLineaADevolver(evento.value ?? null);
+                                        setErrorDevolucion(null);
+                                    }}
+                                    className="w-full"
+                                />
+                            </div>
+
+                            <div className="field col-12">
+                                <label htmlFor="motivoDevolucion">
+                                    Motivo <span className="text-red-500">*</span>
+                                </label>
+                                <InputTextarea
+                                    id="motivoDevolucion"
+                                    value={motivoDevolucion}
+                                    onChange={(evento) => {
+                                        setMotivoDevolucion(evento.target.value);
+                                        setErrorDevolucion(null);
+                                    }}
+                                    rows={3}
+                                    maxLength={300}
+                                    className={`w-full ${errorDevolucion ? 'p-invalid' : ''}`}
+                                    autoResize
+                                />
+                                {errorDevolucion && <small className="p-error">{errorDevolucion}</small>}
+                            </div>
+                        </>
+                    )}
+
+                    {devolucionesPrevias.length > 0 && (
+                        <div className="col-12">
+                            <h6 className="mb-2">Ya devueltas</h6>
+                            <DataTable value={devolucionesPrevias} dataKey="id" responsiveLayout="scroll">
+                                <Column field="producto" header="Producto" />
+                                <Column field="cantidad" header="Cantidad" />
+                                <Column field="motivo" header="Motivo" body={(fila: DevolucionDeVenta) => fila.motivo ?? '—'} />
+                            </DataTable>
+                        </div>
+                    )}
+
+                    <div className="col-12 mt-2">
+                        <Message severity="warn" className="w-full justify-content-start mb-2" text={AVISO_DEVOLUCION_TOTAL} />
+                        <Message severity="info" className="w-full justify-content-start" text={AVISO_SALDO_FACTURA} />
+                    </div>
                 </div>
             </Dialog>
 

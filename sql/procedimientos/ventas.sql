@@ -756,3 +756,260 @@ BEGIN
     EXEC dbo.sp_Facturas_Listar @FacturaID = @FacturaID;
 END;
 GO
+
+/* ============================================================
+   #103 — Registrar devolución de venta
+   ============================================================
+
+   ------------------------------------------------------------
+   EL CRITERIO 1 PIDE CANTIDAD Y LA TABLA NO LA TIENE
+   ------------------------------------------------------------
+
+   Medido, y es todo lo que hay:
+
+       DevolucionesVentas(DevolucionVentaID, DetalleVentaID, Motivo,
+                          Fecha, UsuarioID)
+
+   **No hay `Cantidad`.** La devolución es *por línea de venta*, no por
+   cantidad devuelta. Pero el criterio 1 pide «productos **y
+   cantidades**» y el criterio 2 valida «la cantidad a devolver supera
+   la vendida» — una comparación que **sólo tiene sentido si se puede
+   devolver menos que lo vendido**.
+
+   Lo que se hizo, que es la recomendación de §2.a: **devolución total
+   de la línea**. La cantidad se muestra pero **no se edita**, y la
+   petición de `Cantidad decimal(12,2) NOT NULL` queda anotada — es una
+   columna, no una tabla: barata de conceder.
+
+   Consecuencia honesta: **el criterio 2 no se puede cumplir hoy.** Al
+   devolver siempre la línea completa, la cantidad devuelta nunca puede
+   superar la vendida, así que ese literal **no se puede disparar**.
+   Está implementado igual, para que el día que llegue la columna sólo
+   haya que habilitar el campo.
+
+   ------------------------------------------------------------
+   LA MISMA LÍNEA NO SE DEVUELVE DOS VECES
+   ------------------------------------------------------------
+
+   La `PK` es propia (`DevolucionVentaID`), así que **la tabla no
+   impide** dos devoluciones de la misma línea. Sin cantidad, eso
+   devolvería al inventario dos veces lo mismo.
+
+   Se valida **dentro del procedimiento y con `UPDLOCK, HOLDLOCK`**,
+   en la misma transacción: puesta afuera, dos peticiones simultáneas
+   la pasarían las dos.
+
+   ------------------------------------------------------------
+   EL CRITERIO 5 TOCA LA FACTURA
+   ------------------------------------------------------------
+
+   - Si la venta **no tiene factura**, el criterio no aplica. No es un
+     error: es un `IF`.
+   - Se baja **sólo `SaldoPendiente`, con piso en cero**, y **no se
+     toca `Total`**: bajar el total de una factura emitida es delicado
+     contablemente y el esquema **no tiene notas de crédito**.
+   - Si la factura ya está **pagada**, la devolución se rechaza y se
+     remite a la anulación de factura (#110) — que es exactamente lo
+     que hace el criterio 4 del #104 para el caso hermano.
+   ============================================================ */
+IF OBJECT_ID('dbo.sp_DevolucionesVentas_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_DevolucionesVentas_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_DevolucionesVentas_Insertar
+    @DetalleVentaID INT,
+    @UsuarioID      INT,
+    /** Criterio 1: **obligatorio**, aunque la columna admita nulos. */
+    @Motivo         VARCHAR(300),
+    /**
+     * Se recibe **sólo para poder validar el criterio 2**; no se guarda porque la tabla no tiene
+     * dónde. Con `NULL` se devuelve la línea completa, que es lo que hace la pantalla hoy.
+     */
+    @Cantidad       DECIMAL(9, 2) = NULL,
+    @BodegaID       INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    IF @Motivo IS NULL
+    BEGIN
+        THROW 51831, 'Debe indicar el motivo de la devolución.', 1;
+    END
+
+    DECLARE @VentaID INT, @ProductoID INT, @CantidadVendida DECIMAL(9, 2), @Precio DECIMAL(12, 2), @DescuentoLinea DECIMAL(12, 2);
+
+    SELECT @VentaID = d.VentaID,
+           @ProductoID = d.ProductoID,
+           @CantidadVendida = d.Cantidad,
+           @Precio = d.PrecioUnitario,
+           @DescuentoLinea = d.Descuentos
+    FROM dbo.DetallesVentas d
+    WHERE d.DetalleVentaID = @DetalleVentaID;
+
+    IF @VentaID IS NULL
+    BEGIN
+        THROW 51832, 'La línea de venta indicada no existe.', 1;
+    END
+
+    /*
+     * Criterio 2, con su literal. **Hoy no se puede disparar** desde la pantalla, que manda la línea
+     * completa; queda implementado para el día que exista `DevolucionesVentas.Cantidad`.
+     */
+    IF @Cantidad IS NOT NULL AND @Cantidad > @CantidadVendida
+    BEGIN
+        THROW 51833, 'La cantidad devuelta no puede superar la vendida.', 1;
+    END
+
+    IF @Cantidad IS NOT NULL AND @Cantidad <= 0
+    BEGIN
+        THROW 51834, 'La cantidad devuelta debe ser mayor que cero.', 1;
+    END
+
+    /* Criterio 4 — no sobre una venta anulada. La mercadería ya volvió con la anulación. */
+    DECLARE @EstadoVenta VARCHAR(100) =
+        (SELECT LOWER(e.Nombre) FROM dbo.Ventas v
+         LEFT JOIN dbo.EstadosVentas e ON e.EstadoVentaID = v.EstadoVentaID
+         WHERE v.VentaID = @VentaID);
+
+    IF @EstadoVenta = N'anulada'
+    BEGIN
+        THROW 51835, 'No se puede registrar una devolución sobre una venta anulada.', 1;
+    END
+
+    DECLARE @Codigo VARCHAR(20) = (SELECT CodigoVenta FROM dbo.Ventas WHERE VentaID = @VentaID);
+    DECLARE @Bodega INT = ISNULL(@BodegaID, (SELECT BodegaID FROM dbo.Productos WHERE ProductoID = @ProductoID));
+
+    IF @Bodega IS NULL
+    BEGIN
+        THROW 51836, 'El producto no tiene bodega asignada: indique la bodega de entrada.', 1;
+    END
+
+    DECLARE @TipoDevolucion INT =
+        (SELECT TOP 1 TipoMovInventarioID FROM dbo.TiposMovimientosInventario
+         WHERE LOWER(Nombre) = N'devolución de cliente' AND Estado = 1 ORDER BY TipoMovInventarioID);
+
+    IF @TipoDevolucion IS NULL
+    BEGIN
+        THROW 51837, 'Falta el tipo de movimiento ''Devolución de cliente'' en el catálogo.', 1;
+    END
+
+    /* La factura de la venta, si existe (criterio 5). */
+    DECLARE @FacturaID INT = (SELECT TOP 1 FacturaID FROM dbo.Facturas WHERE VentaID = @VentaID ORDER BY FacturaID);
+
+    BEGIN TRANSACTION;
+
+    BEGIN TRY
+        /*
+         * **El candado del duplicado.** La `PK` propia no impide devolver dos veces la misma línea, y
+         * sin cantidad eso devolvería al inventario dos veces lo mismo.
+         */
+        IF EXISTS (SELECT 1 FROM dbo.DevolucionesVentas WITH (UPDLOCK, HOLDLOCK) WHERE DetalleVentaID = @DetalleVentaID)
+        BEGIN
+            THROW 51838, 'Esta línea de la venta ya tiene una devolución registrada.', 1;
+        END
+
+        IF @FacturaID IS NOT NULL
+        BEGIN
+            DECLARE @EstadoFactura VARCHAR(100) =
+                (SELECT LOWER(e.Nombre) FROM dbo.Facturas f
+                 LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+                 WHERE f.FacturaID = @FacturaID);
+
+            /*
+             * §2.c — con la factura pagada, bajar el saldo lo dejaría **negativo**. Eso es una
+             * devolución de dinero, no un ajuste de saldo, y el esquema no tiene notas de crédito.
+             * Se remite a la anulación de factura (#110), igual que el criterio 4 del #104.
+             */
+            IF @EstadoFactura = N'pagada'
+            BEGIN
+                THROW 51839, 'La factura de esta venta ya está pagada: la devolución debe tramitarse anulando la factura.', 1;
+            END
+        END
+
+        INSERT INTO dbo.DevolucionesVentas (DetalleVentaID, Motivo, Fecha, UsuarioID)
+        VALUES (@DetalleVentaID, @Motivo, SYSUTCDATETIME(), @UsuarioID);
+
+        /*
+         * Criterio 3 — **el aumento lo hace el procedimiento del inventario.** Es el cuarto módulo que
+         * quisiera escribir existencias a mano y la respuesta sigue siendo la misma: se delega.
+         *
+         * `DocumentoReferencia` es el código de la venta, para que el kardex del #92 muestre la salida
+         * y la devolución juntas.
+         */
+        EXEC dbo.sp_MovimientosInventario_Insertar
+                @ProductoID          = @ProductoID,
+                @BodegaID            = @Bodega,
+                @TipoMovInventarioID = @TipoDevolucion,
+                @Cantidad            = @CantidadVendida,
+                @UsuarioID           = @UsuarioID,
+                @DocumentoReferencia = @Codigo,
+                @Observaciones       = 'Entrada por devolución de venta.';
+
+        /*
+         * Criterio 5 — **sólo `SaldoPendiente`, con piso en cero.** `Total` no se toca: bajar el total
+         * de una factura emitida es delicado contablemente.
+         */
+        IF @FacturaID IS NOT NULL
+        BEGIN
+            DECLARE @Devuelto DECIMAL(12, 2) = (@CantidadVendida * @Precio) - ISNULL(@DescuentoLinea, 0);
+
+            UPDATE dbo.Facturas
+            SET SaldoPendiente = CASE WHEN SaldoPendiente - @Devuelto < 0 THEN 0 ELSE SaldoPendiente - @Devuelto END
+            WHERE FacturaID = @FacturaID;
+        END
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+
+    EXEC dbo.sp_Ventas_Listar @VentaID = @VentaID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_DevolucionesVentas_ListarPorVenta  (#103)
+
+   Lo que la pantalla necesita para saber **qué líneas ya se
+   devolvieron** y no ofrecerlas otra vez.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_DevolucionesVentas_ListarPorVenta', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_DevolucionesVentas_ListarPorVenta;
+GO
+
+CREATE PROCEDURE dbo.sp_DevolucionesVentas_ListarPorVenta
+    @VentaID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        dv.DevolucionVentaID,
+        dv.DetalleVentaID,
+        d.ProductoID,
+        Producto = p.Nombre,
+        /* La cantidad **de la línea**: la tabla de devoluciones no tiene la suya (ver el encabezado). */
+        Cantidad = d.Cantidad,
+        d.PrecioUnitario,
+        dv.Motivo,
+        dv.Fecha,
+        dv.UsuarioID,
+        Usuario = ISNULL(em.Nombre, u.NombreUsuario)
+    FROM dbo.DevolucionesVentas dv
+    INNER JOIN dbo.DetallesVentas d ON d.DetalleVentaID = dv.DetalleVentaID
+    INNER JOIN dbo.Productos p ON p.ProductoID = d.ProductoID
+    LEFT  JOIN dbo.Usuarios u ON u.UsuarioID = dv.UsuarioID
+    LEFT  JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
+    WHERE d.VentaID = @VentaID
+    ORDER BY dv.DevolucionVentaID;
+END;
+GO

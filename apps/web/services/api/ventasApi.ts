@@ -1,4 +1,4 @@
-import { ConfiguracionDeVentas, EstadoDeVenta, FacturaDeVenta, Venta } from '@/types';
+import { ConfiguracionDeVentas, DevolucionDeVenta, EstadoDeVenta, FacturaDeVenta, Venta } from '@/types';
 import { VentasService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -19,5 +19,10 @@ export const ventasApi: VentasService = {
     /* #102. El PDF es el #109: acá sólo se crea y se muestra. */
     generarComprobante: (ventaId) => pedir<FacturaDeVenta>(`/ventas/${ventaId}/comprobante`, { method: 'POST' }),
 
-    obtenerComprobante: (ventaId) => pedir<FacturaDeVenta | null>(`/ventas/${ventaId}/comprobante`)
+    obtenerComprobante: (ventaId) => pedir<FacturaDeVenta | null>(`/ventas/${ventaId}/comprobante`),
+
+    /* #103. La línea completa: la tabla no tiene cantidad. */
+    registrarDevolucion: (ventaId, datos) => pedir<Venta>(`/ventas/${ventaId}/devoluciones`, { method: 'POST', body: JSON.stringify(datos) }),
+
+    listarDevoluciones: (ventaId) => pedir<DevolucionDeVenta[]>(`/ventas/${ventaId}/devoluciones`)
 };

@@ -507,6 +507,29 @@ export interface FacturaDeVenta {
     servicios: { id: number; servicioId: number; servicio: string; cantidad: number; precioUnitario: number; importe: number }[];
 }
 
+/** Una devolución de venta (#103). **Sin cantidad propia**: la tabla no la tiene. */
+export interface DevolucionDeVenta {
+    id: number;
+    detalleVentaId: number;
+    productoId: number;
+    producto: string;
+    /** La de la línea de venta: se devuelve completa. */
+    cantidad: number;
+    precioUnitario: number;
+    motivo: string | null;
+    fecha: string | null;
+    usuarioId: number;
+    usuario: string | null;
+}
+
+export interface DevolucionNueva {
+    detalleVentaId: number;
+    motivo: string;
+    /** No se guarda: sólo valida el criterio 2. Hoy la pantalla no la manda. */
+    cantidad?: number;
+    bodegaId?: number;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;
