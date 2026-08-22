@@ -1,23 +1,207 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { Empleado } from './empleado.entity';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { CrearEmpleadoDto } from './dto/crear-empleado.dto';
+import { BitacorasService } from '../bitacoras/bitacoras.service';
+import { enIsoUtc } from '../../common/fechas';
+import {
+    ACCION_ALTA,
+    MENSAJE_CAMPOS_OBLIGATORIOS,
+    MENSAJE_EMPLEADO_INEXISTENTE,
+    MENSAJE_IDENTIFICACION_REPETIDA,
+    MENSAJE_USUARIO_INEXISTENTE,
+    MENSAJE_USUARIO_YA_VINCULADO,
+    MODULO_BITACORA
+} from './mensajes';
 
+/**
+ * Un empleado tal como lo devuelve la API.
+ *
+ * **`usuarioId` y `nombreUsuario` no son columnas de `Empleados`**: el vínculo vive en
+ * `Usuarios.EmpleadoID` y el procedimiento los resuelve. Ver §2.a del #73.
+ */
+export interface EmpleadoRespuesta {
+    id: number;
+    identificacion: string;
+    nombre: string;
+    telefono: string | null;
+    correo: string | null;
+    direccion: string | null;
+    fechaContratacion: string | null;
+    puesto: string | null;
+    especialidad: string | null;
+    activo: boolean;
+    usuarioId: number | null;
+    nombreUsuario: string | null;
+}
+
+/** Los valores ya usados de puesto y especialidad, como sugerencia (§2.d del #73). */
+export interface SugerenciasDeEmpleado {
+    puestos: string[];
+    especialidades: string[];
+}
+
+interface FilaEmpleado {
+    EmpleadoID: number;
+    Identificacion: string;
+    Nombre: string;
+    Telefono: string | null;
+    Correo: string | null;
+    Direccion: string | null;
+    FechaContratacion: Date | null;
+    Puesto: string | null;
+    Especialidad: string | null;
+    EstadoLaboral: boolean;
+    UsuarioID: number | null;
+    NombreUsuario: string | null;
+}
+
+function mensajeDelProcedimiento(error: unknown): string | undefined {
+    const { message, originalError } = error as { message?: string; originalError?: { message?: string } };
+
+    return originalError?.message ?? message?.replace(/^Error:\s*/, '');
+}
+
+/**
+ * Empleados (#73, #74 y #75).
+ *
+ * **Todo pasa por `sql/procedimientos/empleados.sql`** (criterio 6). Antes de este tiquete el módulo
+ * leía por `repository.find()`; se migró junto con el alta para no dejar dos caminos a la misma tabla.
+ */
 @Injectable()
 export class EmpleadosService {
-    constructor(@InjectRepository(Empleado) private readonly empleados: Repository<Empleado>) {}
+    constructor(
+        private readonly dataSource: DataSource,
+        private readonly bitacoras: BitacorasService
+    ) {}
 
-    listar(): Promise<Empleado[]> {
-        return this.empleados.find({ order: { nombre: 'ASC' } });
+    private deFila(fila: FilaEmpleado): EmpleadoRespuesta {
+        return {
+            id: fila.EmpleadoID,
+            identificacion: fila.Identificacion,
+            nombre: fila.Nombre,
+            telefono: fila.Telefono ?? null,
+            correo: fila.Correo ?? null,
+            direccion: fila.Direccion ?? null,
+            /* Toda fecha que sale de la base pasa por `enIsoUtc` (§11.3 de la guía). */
+            fechaContratacion: enIsoUtc(fila.FechaContratacion),
+            puesto: fila.Puesto ?? null,
+            especialidad: fila.Especialidad ?? null,
+            activo: Boolean(fila.EstadoLaboral),
+            usuarioId: fila.UsuarioID ?? null,
+            nombreUsuario: fila.NombreUsuario ?? null
+        };
     }
 
-    async obtener(id: number): Promise<Empleado> {
-        const empleado = await this.empleados.findOne({ where: { id } });
+    async listar(): Promise<EmpleadoRespuesta[]> {
+        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Listar @0', [null]);
 
-        if (!empleado) {
-            throw new NotFoundException('El empleado no existe.');
+        return filas.map((fila) => this.deFila(fila));
+    }
+
+    async obtener(id: number): Promise<EmpleadoRespuesta> {
+        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Obtener @0', [id]);
+
+        if (filas.length === 0) {
+            throw new NotFoundException(MENSAJE_EMPLEADO_INEXISTENTE);
         }
 
-        return empleado;
+        return this.deFila(filas[0]);
+    }
+
+    /**
+     * Las sugerencias de puesto y especialidad (§2.d).
+     *
+     * No es un catálogo: las dos columnas son texto libre. Pero sin la sugerencia terminan conviviendo
+     * `'Mecanico'`, `'Mecánico'` y `'mecanico'` como tres puestos distintos, y cualquier reporte por
+     * puesto miente.
+     */
+    async listarSugerencias(): Promise<SugerenciasDeEmpleado> {
+        const filas: { Puestos: string; Especialidades: string }[] = await this.ejecutar('EXEC sp_Empleados_ListarPuestos', []);
+        const fila = filas[0] ?? { Puestos: '[]', Especialidades: '[]' };
+
+        const valores = (json: string): string[] => (JSON.parse(json ?? '[]') as { valor: string }[]).map((item) => item.valor).sort((a, b) => a.localeCompare(b));
+
+        return { puestos: valores(fila.Puestos), especialidades: valores(fila.Especialidades) };
+    }
+
+    /**
+     * Alta (#73, criterios 1 a 6).
+     *
+     * **El vínculo con el usuario lo escribe el procedimiento en `Usuarios`, en la misma transacción**
+     * (§2.a): un empleado creado con su usuario a medias obligaría a corregirlo desde otra pantalla, y
+     * nadie se acordaría.
+     */
+    async crear(datos: CrearEmpleadoDto, usuarioId: number, direccionIp: string | null): Promise<EmpleadoRespuesta> {
+        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Insertar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9', [
+            datos.identificacion.trim(),
+            datos.nombre.trim(),
+            datos.puesto.trim(),
+            datos.telefono?.trim() || null,
+            datos.correo?.trim() || null,
+            datos.direccion?.trim() || null,
+            datos.fechaContratacion ?? null,
+            datos.especialidad?.trim() || null,
+            datos.activo === undefined ? 1 : datos.activo ? 1 : 0,
+            datos.usuarioId ?? null
+        ]);
+
+        const creado = this.deFila(filas[0]);
+
+        /* Best-effort: el empleado tiene su fila, así que el dato no vive sólo en la bitácora (§7.4). */
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_ALTA,
+            tipoOperacion: 'INSERT',
+            tablaAfectada: 'Empleados',
+            registroAfectadoId: creado.id,
+            valoresNuevos: JSON.stringify({
+                identificacion: creado.identificacion,
+                nombre: creado.nombre,
+                puesto: creado.puesto,
+                usuarioVinculado: creado.nombreUsuario
+            }),
+            descripcion: `Empleado ${creado.nombre} (${creado.identificacion}) creado.`
+        });
+
+        return creado;
+    }
+
+    protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
+        try {
+            return (await this.dataSource.query(sentencia, parametros)) as T;
+        } catch (error) {
+            throw this.traducir(error);
+        }
+    }
+
+    /** Los `THROW` del rango `511xx` (§4.3 de la guía). */
+    protected traducir(error: unknown): unknown {
+        const { number: numero } = error as { number?: number };
+        const message = mensajeDelProcedimiento(error);
+
+        if (numero === 51101) {
+            return new BadRequestException(message ?? MENSAJE_CAMPOS_OBLIGATORIOS);
+        }
+
+        /*
+         * **409 y no 400**: el dato puede estar perfectamente bien escrito; lo que pasa es que ya
+         * existe. «Arreglá el dato» es 400; «no en este momento / ya está» es 409 (§4.3 de la guía), y
+         * es lo mismo que hizo el #40 con la identificación del cliente.
+         */
+        if (numero === 51102) {
+            return new ConflictException(message ?? MENSAJE_IDENTIFICACION_REPETIDA);
+        }
+
+        if (numero === 51103) {
+            return new NotFoundException(message ?? MENSAJE_USUARIO_INEXISTENTE);
+        }
+
+        if (numero === 51104) {
+            return new ConflictException(message ?? MENSAJE_USUARIO_YA_VINCULADO);
+        }
+
+        return error;
     }
 }

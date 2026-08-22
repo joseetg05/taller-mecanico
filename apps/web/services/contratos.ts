@@ -63,7 +63,9 @@ import {
     EntregaDeVehiculo,
     EntregaNueva,
     AutorizacionDeEntrega,
-    PendienteDeOrden
+    PendienteDeOrden,
+    EmpleadoNuevo,
+    SugerenciasDeEmpleado
 } from '@/types';
 
 
@@ -112,6 +114,17 @@ export interface ContraseniaTemporal {
 export interface EmpleadosService {
     listar(): Promise<Empleado[]>;
     obtener(id: number): Promise<Empleado | null>;
+
+    /** #73. La identificación es única **por procedimiento**: la tabla no tiene índice. */
+    crear(datos: EmpleadoNuevo): Promise<Empleado>;
+
+    /**
+     * Los valores ya usados de puesto y especialidad (§2.d del #73).
+     *
+     * No es un catálogo —las dos columnas son texto libre— pero sin la sugerencia terminan conviviendo
+     * `'Mecanico'`, `'Mecánico'` y `'mecanico'` como tres puestos distintos.
+     */
+    listarSugerencias(): Promise<SugerenciasDeEmpleado>;
 }
 
 export interface RolesService {

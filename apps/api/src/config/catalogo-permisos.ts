@@ -61,6 +61,16 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
      */
     { nombre: 'ordenes/autorizar-entrega', descripcion: 'Autorizar la entrega de un vehículo con requisitos pendientes', modulo: 'ordenes' },
 
+    /*
+     * #73. **No había ninguna clave de `empleados`**: el `GET` del módulo usaba `usuarios/consultar`,
+     * un atajo del #49. Agregarlas acá alcanza sólo en una base nueva —`semilla.service.ts` siembra el
+     * catálogo con la tabla vacía—, así que `sql/procedimientos/empleados.sql` las crea y las asigna.
+     */
+    { nombre: 'empleados/consultar', descripcion: 'Ver y consultar empleados', modulo: 'empleados' },
+    { nombre: 'empleados/registrar', descripcion: 'Registrar empleados', modulo: 'empleados' },
+    { nombre: 'empleados/modificar', descripcion: 'Modificar empleados', modulo: 'empleados' },
+    { nombre: 'empleados/desactivar', descripcion: 'Cambiar el estado laboral de un empleado', modulo: 'empleados' },
+
     // Inventario y compras
     { nombre: 'inventario/consultar', descripcion: 'Consultar existencias', modulo: 'inventario' },
     { nombre: 'inventario/ajustar', descripcion: 'Registrar movimientos y ajustes de inventario', modulo: 'inventario' },
