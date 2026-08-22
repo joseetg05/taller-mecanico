@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { PagosService } from './pagos.service';
@@ -17,8 +17,45 @@ import { direccionIpDe } from '../../common/direccion-ip';
 export class PagosController {
     constructor(private readonly pagosService: PagosService) {}
 
+    /**
+     * #113 — el listado con su arqueo. Clave propia: `pagos/consultar`, creada por este tiquete.
+     *
+     * Sin la clave, 403 (criterio 4). Ocultar la opción del menú no es autorizar.
+     */
+    @RequierePermiso('pagos/consultar')
+    @Get('pagos')
+    @ApiOperation({
+        summary: 'Lista los pagos con el arqueo por forma de pago',
+        description: 'Filtros, orden y paginación en SQL. El resumen se calcula sobre el rango filtrado completo, no sobre la página.'
+    })
+    listar(
+        @Query('formaPagoId') formaPagoId?: string,
+        @Query('usuarioId') usuarioId?: string,
+        @Query('clienteId') clienteId?: string,
+        @Query('desde') desde?: string,
+        @Query('hasta') hasta?: string,
+        @Query('pagina') pagina?: string,
+        @Query('tamanioPagina') tamanioPagina?: string
+    ) {
+        return this.pagosService.listar({
+            formaPagoId: formaPagoId ? Number(formaPagoId) : undefined,
+            usuarioId: usuarioId ? Number(usuarioId) : undefined,
+            clienteId: clienteId ? Number(clienteId) : undefined,
+            desde: desde || undefined,
+            hasta: hasta || undefined,
+            pagina: pagina ? Number(pagina) : undefined,
+            tamanioPagina: tamanioPagina ? Number(tamanioPagina) : undefined
+        });
+    }
+
+    @RequierePermiso('pagos/consultar')
+    @Get('pagos/cajeros')
+    listarCajeros() {
+        return this.pagosService.listarCajeros();
+    }
+
     /** Los ids de forma de pago salen de acá, no de `apps/web/data/` (§11.5). */
-    @RequierePermiso('pagos/registrar')
+    @RequierePermiso('pagos/consultar')
     @Get('pagos/formas')
     listarFormasDePago() {
         return this.pagosService.listarFormasDePago();

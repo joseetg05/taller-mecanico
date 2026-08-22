@@ -119,7 +119,10 @@ import {
     FiltrosDeFacturas,
     PaginaDeFacturas,
     PagoNuevo,
-    CuadreDeFactura
+    CuadreDeFactura,
+    FiltrosDePagos,
+    PaginaDePagos,
+    CajeroConPagos
 } from '@/types';
 
 
@@ -1034,6 +1037,14 @@ export interface PagosService {
      * El total pagado lo suma **el servidor**, no el navegador sobre la página que tiene a mano.
      */
     obtenerCuadre(facturaId: number): Promise<CuadreDeFactura>;
+
+    /* --- #113 --- */
+
+    /** Paginado y filtrado **en el servidor**, con el arqueo del rango completo. */
+    listar(filtros?: FiltrosDePagos): Promise<PaginaDePagos>;
+
+    /** Los cajeros que efectivamente recibieron pagos. */
+    listarCajeros(): Promise<CajeroConPagos[]>;
 }
 
 export interface FacturasService {

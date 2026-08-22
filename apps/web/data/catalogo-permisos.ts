@@ -140,6 +140,8 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
     { nombre: 'facturas/registrar', descripcion: 'Emitir facturas y comprobantes', modulo: 'facturas' },
     { nombre: 'facturas/anular', descripcion: 'Anular facturas', modulo: 'facturas' },
     { nombre: 'pagos/registrar', descripcion: 'Registrar pagos de facturas', modulo: 'pagos' },
+    /* La estrena el #113: antes la única clave de pagos era `pagos/registrar`. */
+    { nombre: 'pagos/consultar', descripcion: 'Consultar pagos y el arqueo por forma de pago', modulo: 'pagos' },
 
     // Reportes
     { nombre: 'reportes/consultar', descripcion: 'Consultar los reportes del sistema', modulo: 'reportes' }

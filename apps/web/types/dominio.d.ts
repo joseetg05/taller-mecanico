@@ -632,6 +632,55 @@ export interface PagoNuevo {
     observaciones?: string;
 }
 
+/** Una fila del listado de pagos (#113, criterio 1). */
+export interface PagoListado {
+    id: number;
+    fechaHora: string | null;
+    facturaId: number;
+    factura: string;
+    clienteId: number | null;
+    cliente: string | null;
+    monto: number;
+    formaPagoId: number;
+    formaPago: string | null;
+    numeroReferencia: string | null;
+    usuarioRecibeId: number;
+    recibio: string | null;
+    observaciones: string | null;
+}
+
+/** El arqueo del criterio 3: **de todo el rango filtrado**, no de la página. */
+export interface ArqueoPorForma {
+    formaPagoId: number;
+    formaPago: string;
+    monto: number;
+    cantidad: number;
+}
+
+export interface FiltrosDePagos {
+    formaPagoId?: number;
+    usuarioId?: number;
+    clienteId?: number;
+    /** Día del taller (`YYYY-MM-DD`): el procedimiento traduce el límite a UTC. */
+    desde?: string;
+    hasta?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDePagos {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    pagos: PagoListado[];
+    resumen: ArqueoPorForma[];
+}
+
+export interface CajeroConPagos {
+    usuarioId: number;
+    nombre: string;
+}
+
 /** El cuadre de una factura (#112): el saldo guardado **y** el calculado. */
 export interface CuadreDeFactura {
     facturaId: number;

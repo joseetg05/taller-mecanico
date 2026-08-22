@@ -337,3 +337,166 @@ BEGIN
     WHERE f.FacturaID = @FacturaID;
 END;
 GO
+
+/* ============================================================
+   #113 — la consulta de pagos (arqueo de caja)
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   `pagos/consultar` **no existía**: la única clave de pagos era
+   `pagos/registrar` (42). Se crea **y se asigna**, porque una clave
+   sembrada sin fila en `PermisosXRoles` da 403 hasta al administrador
+   (defecto #44) y dejaría la pantalla inaccesible para todos.
+
+   Se asigna a Administrador y Cajero —los que cobran y arquean— y a
+   cualquier rol que ya pueda registrar pagos: si alguien puede cobrar,
+   puede ver lo que cobró.
+   ------------------------------------------------------------ */
+INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+SELECT 'pagos/consultar', 'Consultar pagos y el arqueo por forma de pago', 'pagos', 1
+WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos p WHERE p.Nombre = 'pagos/consultar');
+GO
+
+INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
+SELECT r.RolID, nuevo.PermisoID
+FROM dbo.Roles r
+CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Nombre = 'pagos/consultar') AS nuevo
+WHERE (r.Nombre IN ('Administrador', 'Cajero')
+       OR EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr
+                  INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
+                  WHERE pr.RolID = r.RolID AND p.Nombre = 'pagos/registrar'))
+  AND NOT EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr WHERE pr.RolID = r.RolID AND pr.PermisoID = nuevo.PermisoID);
+GO
+
+IF OBJECT_ID('dbo.sp_PagosFacturas_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_PagosFacturas_Listar;
+GO
+/**
+ * El listado de pagos con su arqueo (#113). **Sólo lectura.**
+ *
+ * Devuelve **una sola fila envolvente** —`Total`, `Pagina`, `TamanioPagina`, `Pagos`, `Resumen`— igual
+ * que el kardex del #92. No son dos `SELECT`: el driver de la API entrega **sólo el primer conjunto**,
+ * así que un segundo `SELECT` con el arqueo llegaría vacío. Probado, no supuesto.
+ *
+ * El resumen se calcula **sobre todo el rango filtrado**, no sobre la página. Es el criterio 3 y es
+ * donde el arqueo se rompe si se suma en el navegador: con paginación el cliente sólo ve una página.
+ *
+ * Los límites del rango son **días del taller**, no días UTC: `FechaHora` se guarda en UTC y «lo
+ * cobrado hoy» significa el día local. Un arqueo desplazado seis horas es un arqueo mal hecho.
+ */
+CREATE PROCEDURE dbo.sp_PagosFacturas_Listar
+    @FormaPagoID    INT = NULL,
+    @UsuarioID      INT = NULL,
+    @ClienteID      INT = NULL,
+    /* Días del taller: `2026-08-22` significa de 00:00 a 23:59:59 hora de Costa Rica. */
+    @Desde          DATE = NULL,
+    @Hasta          DATE = NULL,
+    @Pagina         INT = 1,
+    @TamanioPagina  INT = 25
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Pag INT = CASE WHEN ISNULL(@Pagina, 1) < 1 THEN 1 ELSE @Pagina END;
+    DECLARE @Tam INT = CASE WHEN ISNULL(@TamanioPagina, 25) BETWEEN 1 AND 200 THEN @TamanioPagina ELSE 25 END;
+
+    /*
+     * El día del taller convertido a instante UTC. `AT TIME ZONE` sobre la medianoche local da el
+     * instante que le corresponde en UTC, sin aritmética de offsets a mano y respetando que Costa Rica
+     * no cambia de horario. El límite superior es **el día siguiente, exclusivo**: así entra todo el
+     * día de `@Hasta` sin depender de la precisión del `datetime2`.
+     */
+    /*
+     * El orden importa y se paga caro al revés: `AT TIME ZONE 'Central America Standard Time'` sobre un
+     * `datetime2` **le pega el huso** —lo interpreta como hora del taller—, y el segundo `AT TIME ZONE
+     * 'UTC'` lo lleva al instante UTC. Hacerlo sobre un `datetimeoffset` sólo *convierte* y deja el
+     * mismo instante, que es el error que este procedimiento tuvo antes de probarlo con un pago en el
+     * borde del día.
+     */
+    DECLARE @DesdeUtc DATETIME2(3) = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(@Desde AS DATETIME2(3))
+                  AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2(3)) END;
+
+    DECLARE @HastaUtc DATETIME2(3) = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, @Hasta) AS DATETIME2(3))
+                  AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2(3)) END;
+
+    DECLARE @Filtrados TABLE (
+        PagoFacturaID    INT,
+        FechaHora        DATETIME2(3),
+        FacturaID        INT,
+        Factura          VARCHAR(50),
+        ClienteID        INT NULL,
+        Cliente          VARCHAR(200) NULL,
+        Monto            DECIMAL(12, 2),
+        FormaPagoID      INT,
+        FormaPago        VARCHAR(100) NULL,
+        NumeroReferencia VARCHAR(100) NULL,
+        UsuarioRecibeID  INT,
+        Recibio          VARCHAR(200) NULL,
+        Observaciones    VARCHAR(300) NULL
+    );
+
+    INSERT INTO @Filtrados
+    SELECT
+        p.PagoFacturaID, p.FechaHora, f.FacturaID, f.CodigoFactura, c.ClienteID, c.Nombre,
+        p.Monto, p.FormaPagoID, fp.Nombre, p.NumeroReferencia, p.UsuarioRecibeID,
+        ISNULL(emp.Nombre, u.NombreUsuario), p.Observaciones
+    FROM dbo.PagosFacturas p
+    INNER JOIN dbo.Facturas f   ON f.FacturaID = p.FacturaID
+    LEFT JOIN dbo.Clientes c    ON c.ClienteID = f.ClienteID
+    /* `LEFT JOIN`: una forma de pago desactivada no puede hacer desaparecer el pago (§2.a). */
+    LEFT JOIN dbo.FormasPago fp ON fp.FormaPagoID = p.FormaPagoID
+    LEFT JOIN dbo.Usuarios u    ON u.UsuarioID = p.UsuarioRecibeID
+    LEFT JOIN dbo.Empleados emp ON emp.EmpleadoID = u.EmpleadoID
+    WHERE (@FormaPagoID IS NULL OR p.FormaPagoID = @FormaPagoID)
+      AND (@UsuarioID IS NULL OR p.UsuarioRecibeID = @UsuarioID)
+      AND (@ClienteID IS NULL OR f.ClienteID = @ClienteID)
+      AND (@DesdeUtc IS NULL OR p.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR p.FechaHora < @HastaUtc);
+
+    SELECT
+        Total         = (SELECT COUNT(*) FROM @Filtrados),
+        Pagina        = @Pag,
+        TamanioPagina = @Tam,
+        Pagos = ISNULL((
+            SELECT PagoFacturaID, FechaHora, FacturaID, Factura, ClienteID, Cliente, Monto,
+                   FormaPagoID, FormaPago, NumeroReferencia, UsuarioRecibeID, Recibio, Observaciones
+            FROM @Filtrados
+            ORDER BY FechaHora DESC, PagoFacturaID DESC
+            OFFSET ((@Pag - 1) * @Tam) ROWS FETCH NEXT @Tam ROWS ONLY
+            FOR JSON PATH
+        ), '[]'),
+        /*
+         * Criterio 3 — el arqueo, **sobre el rango filtrado completo** y con los mismos filtros: si el
+         * usuario filtró por cajero, el arqueo es de ese cajero.
+         */
+        Resumen = ISNULL((
+            SELECT FormaPagoID, FormaPago = ISNULL(FormaPago, 'Sin forma registrada'),
+                   Monto = SUM(Monto), Cantidad = COUNT(*)
+            FROM @Filtrados
+            GROUP BY FormaPagoID, FormaPago
+            ORDER BY SUM(Monto) DESC
+            FOR JSON PATH
+        ), '[]');
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_PagosFacturas_ListarCajeros', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_PagosFacturas_ListarCajeros;
+GO
+/** Los usuarios que efectivamente recibieron algún pago: el filtro por cajero del criterio 2. */
+CREATE PROCEDURE dbo.sp_PagosFacturas_ListarCajeros
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT DISTINCT
+        UsuarioID = u.UsuarioID,
+        Nombre    = ISNULL(emp.Nombre, u.NombreUsuario)
+    FROM dbo.PagosFacturas p
+    INNER JOIN dbo.Usuarios u ON u.UsuarioID = p.UsuarioRecibeID
+    LEFT JOIN dbo.Empleados emp ON emp.EmpleadoID = u.EmpleadoID
+    ORDER BY Nombre;
+END;
+GO

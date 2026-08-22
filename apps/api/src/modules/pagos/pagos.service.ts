@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { FacturasService } from '../facturas/facturas.service';
 import { RegistrarPagoDto } from './dto/pago.dto';
+import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_DISCREPANCIA,
     ACCION_PAGO_REGISTRADO,
@@ -18,6 +19,29 @@ import {
     MENSAJE_USUARIO_INEXISTENTE,
     MODULO_BITACORA
 } from './mensajes';
+
+interface FilaDePago {
+    PagoFacturaID: number;
+    FechaHora: Date | string | null;
+    FacturaID: number;
+    Factura: string;
+    ClienteID: number | null;
+    Cliente: string | null;
+    Monto: number;
+    FormaPagoID: number;
+    FormaPago: string | null;
+    NumeroReferencia: string | null;
+    UsuarioRecibeID: number;
+    Recibio: string | null;
+    Observaciones: string | null;
+}
+
+interface FilaDeArqueo {
+    FormaPagoID: number;
+    FormaPago: string;
+    Monto: number;
+    Cantidad: number;
+}
 
 /** SQL Server **descarta el desplazamiento** al convertir a `datetime2` (§11.3). */
 const aUtc = (valor: string): string => new Date(valor).toISOString();
@@ -46,6 +70,55 @@ export interface CuadreDeFactura {
     hayDiscrepancia: boolean;
     /** El literal del aviso, o `null` si cuadra. */
     aviso: string | null;
+}
+
+/** Una fila del listado de pagos (#113, criterio 1). */
+export interface PagoListado {
+    id: number;
+    fechaHora: string | null;
+    facturaId: number;
+    factura: string;
+    clienteId: number | null;
+    cliente: string | null;
+    monto: number;
+    formaPagoId: number;
+    formaPago: string | null;
+    numeroReferencia: string | null;
+    usuarioRecibeId: number;
+    recibio: string | null;
+    observaciones: string | null;
+}
+
+/** El arqueo del criterio 3: **sobre todo el rango filtrado**, no sobre la página. */
+export interface ArqueoPorForma {
+    formaPagoId: number;
+    formaPago: string;
+    monto: number;
+    cantidad: number;
+}
+
+export interface FiltrosDePagos {
+    formaPagoId?: number;
+    usuarioId?: number;
+    clienteId?: number;
+    /** Días del taller (`YYYY-MM-DD`): el procedimiento traduce el límite a UTC. */
+    desde?: string;
+    hasta?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDePagos {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    pagos: PagoListado[];
+    resumen: ArqueoPorForma[];
+}
+
+export interface CajeroConPagos {
+    usuarioId: number;
+    nombre: string;
 }
 
 export interface FormaPagoDisponible {
@@ -169,6 +242,79 @@ export class PagosService {
             hayDiscrepancia,
             aviso: hayDiscrepancia ? MENSAJE_DISCREPANCIA_DE_SALDO : null
         };
+    }
+
+    /**
+     * #113 — la página de pagos **y** el arqueo por forma de pago.
+     *
+     * El procedimiento devuelve **una sola fila envolvente** con los dos JSON, como el kardex del #92:
+     * un segundo `SELECT` no llegaría, porque el driver entrega sólo el primer conjunto.
+     *
+     * `FOR JSON PATH` omite las claves nulas, de ahí los `?? null`, y emite los instantes sin zona, de
+     * ahí `enIsoUtc` (§11.3).
+     */
+    async listar(filtros: FiltrosDePagos): Promise<PaginaDePagos> {
+        const filas: {
+            Total: number;
+            Pagina: number;
+            TamanioPagina: number;
+            Pagos: string;
+            Resumen: string;
+        }[] = await this.ejecutar(
+            'EXEC sp_PagosFacturas_Listar @FormaPagoID = @0, @UsuarioID = @1, @ClienteID = @2, @Desde = @3, @Hasta = @4, @Pagina = @5, @TamanioPagina = @6',
+            [
+                filtros.formaPagoId ?? null,
+                filtros.usuarioId ?? null,
+                filtros.clienteId ?? null,
+                filtros.desde ?? null,
+                filtros.hasta ?? null,
+                filtros.pagina ?? 1,
+                filtros.tamanioPagina ?? 25
+            ]
+        );
+
+        const sobre = filas[0];
+
+        if (!sobre) {
+            return { total: 0, pagina: filtros.pagina ?? 1, tamanioPagina: filtros.tamanioPagina ?? 25, pagos: [], resumen: [] };
+        }
+
+        const pagos = JSON.parse(sobre.Pagos || '[]') as FilaDePago[];
+        const resumen = JSON.parse(sobre.Resumen || '[]') as FilaDeArqueo[];
+
+        return {
+            total: Number(sobre.Total),
+            pagina: Number(sobre.Pagina),
+            tamanioPagina: Number(sobre.TamanioPagina),
+            pagos: pagos.map((fila) => ({
+                id: fila.PagoFacturaID,
+                fechaHora: enIsoUtc(fila.FechaHora),
+                facturaId: fila.FacturaID,
+                factura: fila.Factura,
+                clienteId: fila.ClienteID ?? null,
+                cliente: fila.Cliente ?? null,
+                monto: Number(fila.Monto),
+                formaPagoId: fila.FormaPagoID,
+                formaPago: fila.FormaPago ?? null,
+                numeroReferencia: fila.NumeroReferencia ?? null,
+                usuarioRecibeId: fila.UsuarioRecibeID,
+                recibio: fila.Recibio ?? null,
+                observaciones: fila.Observaciones ?? null
+            })),
+            resumen: resumen.map((fila) => ({
+                formaPagoId: fila.FormaPagoID,
+                formaPago: fila.FormaPago,
+                monto: Number(fila.Monto),
+                cantidad: Number(fila.Cantidad)
+            }))
+        };
+    }
+
+    /** Los cajeros que efectivamente recibieron pagos: el filtro del criterio 2. */
+    async listarCajeros(): Promise<CajeroConPagos[]> {
+        const filas: { UsuarioID: number; Nombre: string }[] = await this.ejecutar('EXEC sp_PagosFacturas_ListarCajeros', []);
+
+        return filas.map((fila) => ({ usuarioId: fila.UsuarioID, nombre: fila.Nombre }));
     }
 
     private async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {

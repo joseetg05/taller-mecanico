@@ -64,3 +64,30 @@ export const MENSAJE_DISCREPANCIA = 'El saldo guardado no coincide con la difere
  */
 export const AVISO_SIN_ANULAR_PAGOS =
     'Los pagos registrados no se pueden anular todavía: la tabla de pagos no tiene cómo marcarlos como anulados.';
+
+/* ------------------------------------------------------------------
+   #113 — la consulta de pagos (arqueo de caja)
+   ------------------------------------------------------------------ */
+
+export const CLAVE_CONSULTAR_PAGOS = 'pagos/consultar';
+
+export const TITULO_PAGOS = 'Pagos';
+export const TITULO_ARQUEO = 'Total cobrado por forma de pago';
+
+/** Criterio 5, literal exacto. */
+export const MENSAJE_PAGOS_FALLIDOS = 'No se pudieron cargar los pagos, intente nuevamente.';
+
+export const MENSAJE_SIN_PAGOS_REGISTRADOS = 'Todavía no hay pagos registrados.';
+export const MENSAJE_SIN_PAGOS_FILTRADOS = 'Ningún pago coincide con los filtros.';
+
+/**
+ * §2.a del #113 — **un pago combinado se ve como varias líneas.**
+ *
+ * Es consecuencia directa de que `PagosFacturas` guarde una forma por fila y no tenga columna
+ * agrupadora (ver `AVISO_COMBINADO_SIN_AGRUPAR`). Para el arqueo está bien —lo que importa es el total
+ * por forma—, pero conviene decirlo para que no se lea como filas duplicadas.
+ */
+export const AVISO_COMBINADO_EN_LISTA = 'Un pago combinado aparece como una línea por forma de pago: no son filas repetidas.';
+
+/** El arqueo se calcula en el servidor sobre **todo el rango filtrado**, no sobre la página. */
+export const AVISO_ARQUEO_DEL_RANGO = 'El total corresponde a todos los pagos del filtro, no sólo a los de esta página.';

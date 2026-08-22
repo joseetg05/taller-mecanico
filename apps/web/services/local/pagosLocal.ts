@@ -1,4 +1,4 @@
-import { CuadreDeFactura, Factura, FormaDePago } from '@/types';
+import { CajeroConPagos, CuadreDeFactura, Factura, FormaDePago, PaginaDePagos } from '@/types';
 import { PagosService } from '../contratos';
 import { demora } from './almacen';
 
@@ -40,5 +40,20 @@ export const pagosLocal: PagosService = {
             hayDiscrepancia: false,
             aviso: null
         });
+    },
+
+    /* Más pobre, nunca más permisivo: pagina y resume igual que la API, aunque sin datos. */
+    async listar(filtros = {}) {
+        return demora<PaginaDePagos>({
+            total: 0,
+            pagina: filtros.pagina ?? 1,
+            tamanioPagina: filtros.tamanioPagina ?? 25,
+            pagos: [],
+            resumen: []
+        });
+    },
+
+    async listarCajeros() {
+        return demora<CajeroConPagos[]>([]);
     }
 };
