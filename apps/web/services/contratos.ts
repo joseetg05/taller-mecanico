@@ -1,4 +1,71 @@
-import { ConversionEnOrden, FiltrosDeOrdenes, OrdenDeTrabajo, OrdenDeTrabajoNueva, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, FotoDeRecepcion, FiltrosDeRecepciones, Recepcion, RecepcionNueva, UltimoKilometraje, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CatalogosDeVehiculos, Cliente, HistorialDelVehiculo, ClienteNuevo, CompraDelCliente, Vehiculo, VehiculoNuevo, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolNuevo, Usuario, UsuarioNuevo } from '@/types';
+import {
+    ConversionEnOrden,
+    FiltrosDeOrdenes,
+    MecanicoAsignable,
+    OrdenDeTrabajo,
+    OrdenDeTrabajoNueva,
+    ResolucionDeCotizacion,
+    CambiosDeCotizacion,
+    Cotizacion,
+    CotizacionNueva,
+    FiltrosDeCotizaciones,
+    PrecargaDeCotizacion,
+    CambiosDeDiagnostico,
+    EventoDeDiagnostico,
+    Diagnostico,
+    DiagnosticoNuevo,
+    FiltrosDeDiagnosticos,
+    FotoDeRecepcion,
+    FiltrosDeRecepciones,
+    Recepcion,
+    RecepcionNueva,
+    UltimoKilometraje,
+    DisponibilidadDelMecanico,
+    CambiosDeCita,
+    CambioDeEstadoDeCita,
+    CatalogosDeCitas,
+    Cita,
+    CitaNueva,
+    FiltrosDeCitas,
+    CambiosDeElemento,
+    ClaveDeCatalogo,
+    DefinicionDeCatalogo,
+    ElementoDeCatalogo,
+    ElementoNuevo,
+    CatalogosDeVehiculos,
+    Cliente,
+    HistorialDelVehiculo,
+    ClienteNuevo,
+    CompraDelCliente,
+    Vehiculo,
+    VehiculoNuevo,
+    ConsultaPermisos,
+    FacturaDelCliente,
+    FacturacionDelCliente,
+    ReparacionDelCliente,
+    VehiculoDelCliente,
+    Empleado,
+    PaginaDePermisos,
+    Permiso,
+    PermisoNuevo,
+    Rol,
+    RolNuevo,
+    Usuario,
+    UsuarioNuevo,
+    CatalogoDeLineasDeOrden,
+    LineaDeRepuestoNueva,
+    LineaDeServicioNueva,
+    ActividadDeOrden,
+    CambioDeEstadoDeOrden,
+    CambioDeEstadoDeOrdenNuevo,
+    EstadoDeOrden,
+    ContextoDeEntrega,
+    EntregaDeVehiculo,
+    EntregaNueva,
+    AutorizacionDeEntrega,
+    PendienteDeOrden
+} from '@/types';
+
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -471,8 +538,124 @@ export interface CotizacionesService {
  * orden», pero **la API la exige hoy** porque `OrdenesTrabajo.CotizacionID` es `NOT NULL`. Cuando eso
  * cambie, este contrato no cambia. Ver `docs/DUDAS-41-65.md`.
  */
+/**
+ * Entrega del vehículo (#76).
+ *
+ * Cuelga de la orden porque **la entrega es de la orden**: no hay entrega sin orden.
+ */
+export interface EntregasService {
+    /** El contexto del formulario: kilometraje de ingreso, plazo de garantía y estados de pago. */
+    obtenerContexto(ordenTrabajoId: number): Promise<ContextoDeEntrega>;
+
+    obtenerPorOrden(ordenTrabajoId: number): Promise<EntregaDeVehiculo | null>;
+
+    /**
+     * Registra la entrega y deja la orden en `'Entregada'`.
+     *
+     * El kilometraje de salida menor al de ingreso **se rechaza** —al contrario de la recepción (#53),
+     * que advierte y permite continuar—.
+     */
+    registrar(ordenTrabajoId: number, datos: EntregaNueva): Promise<EntregaDeVehiculo>;
+
+    /**
+     * #77. Los requisitos pendientes de la orden: **la misma lista** que bloquea la entrega normal.
+     *
+     * La pantalla los muestra en el diálogo de autorización porque el criterio 1 pide un literal fijo,
+     * pero **quien firma la excepción tiene que ver qué firma**.
+     */
+    listarPendientes(ordenTrabajoId: number): Promise<PendienteDeOrden[]>;
+
+    /**
+     * #77. Registra la entrega **salteando la lista de pendientes**, con el motivo obligatorio.
+     *
+     * Pide `ordenes/autorizar-entrega`, que **no es `ordenes/cerrar`**: quien registra una entrega
+     * normal no es por eso quien autoriza la excepción.
+     */
+    autorizarConPendientes(ordenTrabajoId: number, datos: AutorizacionDeEntrega): Promise<EntregaDeVehiculo>;
+}
+
 export interface OrdenesService {
     listar(filtros?: FiltrosDeOrdenes): Promise<OrdenDeTrabajo[]>;
     obtener(id: number): Promise<OrdenDeTrabajo | null>;
     crear(datos: OrdenDeTrabajoNueva): Promise<OrdenDeTrabajo>;
+
+    /**
+     * Aprobación (#66). Devuelve la orden ya aprobada —con su historial— para que el detalle refleje
+     * el estado nuevo **sin recargar la lista** (criterio 4).
+     *
+     * Sin cuerpo: la observación del historial la pone el procedimiento.
+     */
+    aprobar(id: number): Promise<OrdenDeTrabajo>;
+
+    /* --- #67 --- */
+
+    /**
+     * El desplegable del criterio 1 del #67: **el mismo filtro que la agenda de citas** —activo y con
+     * especialidad—, porque «mecánico» no es un dato del esquema sino una convención.
+     */
+    listarMecanicosAsignables(ordenTrabajoId?: number): Promise<MecanicoAsignable[]>;
+
+    /** #67. **Aditivo**: agrega los que falten y no duplica los que ya están. */
+    asignarMecanicos(id: number, empleadoIds: number[]): Promise<OrdenDeTrabajo>;
+
+    /**
+     * #67. `confirmado` es la advertencia del criterio 3 hecha regla: sin ella, una asignación **con
+     * actividad** se rechaza en vez de tocarse. Con ella la fila se marca retirada, no se borra.
+     */
+    quitarMecanico(id: number, empleadoId: number, confirmado?: boolean): Promise<OrdenDeTrabajo>;
+
+    /** Los dos desplegables del detalle (#68). Los productos vienen **con su existencia**. */
+    listarCatalogoDeLineas(): Promise<CatalogoDeLineasDeOrden>;
+
+    /**
+     * #68. **Sin precio**: lo lee el servidor del catálogo y lo congela en la línea (criterio 3).
+     * Si la línea ya existe, la API **suma la cantidad** conservando el precio original.
+     */
+    agregarServicio(id: number, linea: LineaDeServicioNueva): Promise<OrdenDeTrabajo>;
+
+    /**
+     * #68. Por encima de la existencia responde con el literal del criterio 4 salvo que el usuario
+     * tenga `inventario/autorizar-negativo`: **la autorización es del permiso, no de un parámetro**.
+     */
+    agregarRepuesto(id: number, linea: LineaDeRepuestoNueva): Promise<OrdenDeTrabajo>;
+
+    /** El id es el de la **línea**, no el del servicio o el producto. */
+    quitarServicio(id: number, lineaId: number): Promise<OrdenDeTrabajo>;
+    quitarRepuesto(id: number, lineaId: number): Promise<OrdenDeTrabajo>;
+
+    /**
+     * Registro de actividad y horas (#69).
+     *
+     * **Actualiza** la asignación del #67, no agrega una fila. Devuelve la orden completa con el total
+     * ya recalculado, para que el detalle muestre el número nuevo sin recargar (criterio 4).
+     *
+     * Un mecánico sólo puede registrar **la suya y en órdenes que tiene asignadas** (criterio 5); con
+     * `ordenes/aprobar` se puede registrar la de otro. **La regla la impone la API**, no la pantalla.
+     */
+    registrarActividad(id: number, datos: ActividadDeOrden): Promise<OrdenDeTrabajo>;
+
+    /**
+     * Consumo de repuestos (#70). **Sin parámetros de línea**: consume lo que falte de la orden.
+     *
+     * Devuelve la orden con la existencia ya actualizada y la señal de existencia mínima, así que la
+     * pantalla no necesita una segunda llamada (criterio 4). **Consumir dos veces no descuenta dos
+     * veces.**
+     */
+    consumirRepuestos(id: number): Promise<OrdenDeTrabajo>;
+
+    /**
+     * El catálogo de estados (#71). **Del servidor**, no de una constante del front: los ids arrancan
+     * en 1002 y una lista numerada 1..10 consultaría estados que no existen (§11.5 de la guía).
+     */
+    listarEstados(): Promise<EstadoDeOrden[]>;
+
+    /** El historial con **estado anterior y nuevo** (#71, criterio 4). */
+    listarHistorial(id: number): Promise<CambioDeEstadoDeOrden[]>;
+
+    /**
+     * Cambio de estado (#71). La observación es **obligatoria**.
+     *
+     * `'Aprobada'` y `'Entregada'` **se rechazan**: tienen su propia acción (#66 y #76).
+     */
+    cambiarEstado(id: number, datos: CambioDeEstadoDeOrdenNuevo): Promise<OrdenDeTrabajo>;
 }

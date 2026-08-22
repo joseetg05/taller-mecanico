@@ -1057,6 +1057,23 @@ export interface RepuestoDeOrden {
     codigoInterno: string | null;
     cantidad: number | null;
     precioUnitario: number | null;
+    /** #68, criterio 2: la existencia **sumada entre bodegas** al momento de la consulta. */
+    existencia: number | null;
+
+    /** #70: la existencia **sumada entre bodegas**, para verla antes y después del consumo. */
+    existencia: number | null;
+    existenciaMinima: number | null;
+    /**
+     * **La alerta del criterio 5 del #70**, que hoy **no se persiste**: no hay tabla de alertas
+     * —`Notificaciones` es del #118/#119 y el mínimo es el #91—, así que la señal viaja en la respuesta
+     * y la pantalla la muestra. Cuando el #91 exista, el dato ya sale de la API.
+     */
+    bajoMinimo: boolean;
+    /**
+     * #70 §2.e: la marca que el esquema no tiene. Se **deriva** de que ya exista un movimiento de «uso
+     * en orden de trabajo» con el código de la orden, así que consumir dos veces no descuenta dos veces.
+     */
+    consumido: boolean;
 }
 
 /**
@@ -1095,9 +1112,120 @@ export interface OrdenDeTrabajo {
     estadoOrdenId: number;
     estado: string | null;
     observaciones: string | null;
+    /**
+     * #69, criterio 4. **No es una columna**: la API lo calcula sumando servicios, repuestos **y la
+     * mano de obra**. La misma fórmula está en el historial del cliente (#43) y del vehículo (#47).
+     * `null` cuando no hay nada que sumar — que no es lo mismo que `0`.
+     */
+    total: number | null;
+    /** El desglose de la mano de obra, que es lo que hace revisable el total. */
+    totalManoObra: number | null;
+    /**
+     * #72, criterio 3. **La calcula la base**: una orden sin fecha estimada no está atrasada, y las
+     * finalizadas, facturadas, entregadas y canceladas tampoco. El «hoy» es el del servidor.
+     */
+    estaAtrasada: boolean;
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
+    /**
+     * La asignación (#67) **y su actividad** (#69): el esquema las puso en la misma fila; incluye las
+     * retiradas. El #72 los muestra como chips en la grilla y filtra por ellos.
+     */
+    mecanicos: MecanicoDeOrden[];
     historial: EventoDeOrden[];
+}
+
+/**
+ * Un mecánico asignado a la orden (#67).
+ *
+ * Los campos de actividad son de la **misma fila** y los llena el #69; acá viajan porque el criterio 3
+ * necesita saber si hay actividad registrada antes de quitar a alguien.
+ *
+ * `estadoActividad === 'Retirado'` es una asignación que se quitó **conservando las horas** (§2.c del
+ * #67): no cuenta como asignación vigente, pero su costo sigue siendo de la orden.
+
+ * La asignación de un mecánico a la orden **con su actividad**.
+ *
+ * §2.a del #69: registrar actividad **actualiza** esta fila en vez de agregar otra, así que un mecánico
+ * tiene **una** actividad por orden. Varias jornadas por mecánico pedirían una tabla de detalle.
+ */
+export interface MecanicoDeOrden {
+    id: number;
+    empleadoId: number;
+    nombre: string;
+    especialidad: string | null;
+    actividad: string | null;
+    fechaInicio: string | null;
+    fechaFin: string | null;
+    horasTrabajadas: number | null;
+    costoHora: number | null;
+    /** `'Pendiente'`, `'En proceso'` o `'Finalizada'`: la columna es `varchar(20)` sin CHECK. */
+    estadoActividad: string | null;
+    observaciones: string | null;
+    /** `horasTrabajadas * costoHora`, ya resuelto por la base: es lo que entra en el total. */
+    costoManoObra: number | null;
+}
+
+/** Una fila del desplegable de mecánicos asignables (#67, criterio 1). */
+export interface MecanicoAsignable {
+    empleadoId: number;
+    nombre: string;
+    puesto: string | null;
+    especialidad: string | null;
+    asignado: boolean;
+}
+
+/** Una opción del desplegable de servicios (#68, criterio 1). */
+export interface OpcionDeServicioDeOrden {
+    servicioId: number;
+    codigoInterno: string | null;
+    nombre: string;
+    precio: number | null;
+}
+
+/** Una opción del desplegable de repuestos, **con su existencia** (#68, criterio 2). */
+export interface OpcionDeProductoDeOrden {
+    productoId: number;
+    codigoInterno: string | null;
+    nombre: string;
+    precio: number | null;
+    /** Sumada entre bodegas (§2.b del #68): el desglose por bodega es del #89. */
+    existencia: number | null;
+}
+
+export interface CatalogoDeLineasDeOrden {
+    servicios: OpcionDeServicioDeOrden[];
+    productos: OpcionDeProductoDeOrden[];
+}
+
+/** Lo que la pantalla manda para agregar una línea. **Sin precio**: lo pone el servidor (criterio 3). */
+export interface LineaDeServicioNueva {
+    servicioId: number;
+    cantidad: number;
+}
+
+export interface LineaDeRepuestoNueva {
+    productoId: number;
+    cantidad: number;
+}
+
+/** Lo que la pantalla manda para registrar actividad (#69, criterio 1). */
+export interface ActividadDeOrden {
+    empleadoId: number;
+    actividadRealizada: string;
+    fechaInicio?: string;
+    fechaFin?: string;
+    horasTrabajadas: number;
+    costoHora: number;
+    estadoActividad?: string;
+    observaciones?: string;
+}
+
+/** Un mecánico como lo muestra la grilla del #72: sólo lo que el chip necesita. */
+export interface MecanicoAsignadoALaOrden {
+    empleadoId: number;
+    nombre: string;
+    especialidad: string | null;
 }
 
 export interface LineaDeOrdenNueva {
@@ -1127,14 +1255,121 @@ export interface OrdenDeTrabajoNueva {
     repuestos?: { productoId: number; cantidad: number; precioUnitario: number }[];
 }
 
+/** Un estado del catálogo de órdenes (#71). **Sale del servidor**: los ids arrancan en 1002. */
+export interface EstadoDeOrden {
+    estadoOrdenId: number;
+    nombre: string;
+    activo: boolean;
+}
+
+/**
+ * Una fila del historial con **el estado anterior derivado** (#71, criterio 4).
+ *
+ * `estadoAnterior` es `null` en la primera fila: el `'Registrada'` que escribe el #65 no viene de
+ * ningún estado.
+ */
+export interface CambioDeEstadoDeOrden {
+    id: number;
+    estadoOrdenId: number;
+    estado: string | null;
+    estadoAnterior: string | null;
+    usuarioId: number;
+    usuarioNombre: string | null;
+    fechaHora: string | null;
+    observaciones: string | null;
+}
+
+/** Lo que la pantalla manda para cambiar el estado (#71). La observación es **obligatoria**. */
+export interface CambioDeEstadoDeOrdenNuevo {
+    estadoOrdenId: number;
+    observaciones: string;
+}
+
+/** Una entrega registrada (#76). */
+export interface EntregaDeVehiculo {
+    id: number;
+    ordenTrabajoId: number;
+    codigoOrden: string;
+    clienteNombre: string;
+    placa: string;
+    kilometrajeSalida: number | null;
+    fechaHoraEntrega: string | null;
+    personaRecibe: string | null;
+    observaciones: string | null;
+    recomendaciones: string | null;
+    proximaFechaServicio: string | null;
+    estadoPagoId: number;
+    estadoPago: string | null;
+    aceptacionCliente: boolean;
+}
+
+/**
+ * Lo que el formulario de entrega necesita **antes** de abrirse (#76, criterio 1).
+ *
+ * `kilometrajeIngreso` es contra lo que el criterio 2 valida: con el campo libre, el usuario descubriría
+ * el rechazo después de llenar once campos.
+ *
+ * `plazoGarantiaDias` **se muestra y no se registra**: la garantía es el #114.
+ */
+export interface ContextoDeEntrega {
+    ordenTrabajoId: number;
+    codigoOrden: string;
+    estado: string | null;
+    placa: string;
+    kilometrajeIngreso: number | null;
+    /** `'recepcion'` o `'vehiculo'`: la pantalla dice de dónde salió el número. */
+    origenKilometraje: string;
+    plazoGarantiaDias: number | null;
+    yaTieneEntrega: boolean;
+    estadosPago: { estadoPagoId: number; nombre: string }[];
+}
+
+/**
+ * Lo que la pantalla manda para registrar la entrega (#76).
+ *
+ * `trabajosConfirmados` **no es un dato que se guarde**: no hay columna. Es una condición de la
+ * operación, como el `kilometrajeConfirmado` del #53.
+ */
+export interface EntregaNueva {
+    kilometrajeSalida: number;
+    personaRecibe: string;
+    estadoPagoId: number;
+    aceptacionCliente: boolean;
+    trabajosConfirmados: boolean;
+    fechaHoraEntrega?: string;
+    observaciones?: string;
+    recomendaciones?: string;
+    proximaFechaServicio?: string;
+}
+
+/**
+ * Un requisito pendiente de la orden (#77).
+ *
+ * La lista es **la misma** que bloquea la entrega normal: dos definiciones distintas de «pendiente»
+ * dejarían un hueco por el que se cuela una entrega sin autorizar.
+ */
+export interface PendienteDeOrden {
+    clave: string;
+    detalle: string;
+}
+
+/** Lo que la pantalla manda para autorizar la entrega con pendientes (#77). */
+export interface AutorizacionDeEntrega extends EntregaNueva {
+    /** Criterio 3: obligatorio. **Su único registro es la bitácora**: no hay columna. */
+    motivoAutorizacion: string;
+}
+
 export interface FiltrosDeOrdenes {
     clienteId?: number;
     vehiculoId?: number;
     cotizacionId?: number;
     estadoOrdenId?: number;
     prioridad?: string;
+    /** Días del taller (`2026-08-20`), no instantes: la API traduce el borde a UTC (§2.b del #72). */
     desde?: string;
     hasta?: string;
+    /** #72: el mecánico **asignado**. Es también el filtro del atajo «mis órdenes». */
+    empleadoId?: number;
 }
 
 /**

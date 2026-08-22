@@ -7,6 +7,8 @@ import { CrearDiagnosticoDto } from './dto/crear-diagnostico.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
+import { ApiOperation, ApiTags, ApiQuery } from '@nestjs/swagger';
+import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
 /**
  * Diagnósticos (#55 a #59).
@@ -15,11 +17,20 @@ import { direccionIpDe } from '../../common/direccion-ip';
  * estaban— y **`diagnosticos/modificar`, que este tiquete agrega** (§2.d del #55): el catálogo no lo
  * tenía y el #56 es «modificar diagnóstico». Quinta vez que pasa en estas fases.
  */
+@ApiTags('Diagnósticos')
+@ApiErroresDeSesion()
 @Controller('diagnosticos')
 export class DiagnosticosController {
     constructor(private readonly diagnosticosService: DiagnosticosService) {}
 
     @RequierePermiso('diagnosticos/consultar')
+    @ApiOperation({ summary: 'Listar diagnósticos', description: 'El filtro por mecánico incluye a los asignados y no sólo al responsable: un diagnóstico puede tener varios.' })
+    @ApiQuery({ name: 'recepcionId', required: false, type: String })
+    @ApiQuery({ name: 'estadoDiagnosticoId', required: false, type: String })
+    @ApiQuery({ name: 'vehiculoId', required: false, type: String })
+    @ApiQuery({ name: 'desde', required: false, type: String })
+    @ApiQuery({ name: 'hasta', required: false, type: String })
+    @ApiQuery({ name: 'empleadoId', required: false, type: String })
     @Get()
     listar(
         @Query('recepcionId') recepcionId?: string,
@@ -44,12 +55,18 @@ export class DiagnosticosController {
      * como un id y el `ParseIntPipe` respondería 400.
      */
     @RequierePermiso('diagnosticos/consultar')
+    @ApiOperation({
+        summary: 'Catálogo de estados de diagnóstico',
+        description:
+            'Con los identificadores de la base. Existe porque tomarlos de una constante del cliente hacía que el filtro por estado consultara un estado distinto del elegido.'
+    })
     @Get('estados')
     listarEstados() {
         return this.diagnosticosService.listarEstados();
     }
 
     @RequierePermiso('diagnosticos/consultar')
+    @ApiOperation({ summary: 'Obtener un diagnóstico', description: 'Con sus servicios, repuestos y mecánicos anidados.' })
     @Get(':id')
     obtener(@Param('id', ParseIntPipe) id: number) {
         return this.diagnosticosService.obtener(id);
@@ -63,12 +80,14 @@ export class DiagnosticosController {
      * Sale de `Bitacoras`, porque `Diagnosticos` no tiene columnas de «quién y cuándo».
      */
     @RequierePermiso('diagnosticos/consultar')
+    @ApiOperation({ summary: 'Historial de cambios del diagnóstico', description: 'Sale de la bitácora: Diagnosticos no tiene columnas de quién cambió el estado ni cuándo.' })
     @Get(':id/historial')
     listarHistorial(@Param('id', ParseIntPipe) id: number) {
         return this.diagnosticosService.listarHistorial(id);
     }
 
     @RequierePermiso('diagnosticos/registrar')
+    @ApiOperation({ summary: 'Registrar un diagnóstico', description: 'Nace en Pendiente. Guarda qué servicios y qué repuestos hacen falta; los precios no se congelan acá —el esquema los pone en la cotización— así que el costo estimado se calcula con los precios vigentes del catálogo.' })
     @Post()
     crear(@Body() datos: CrearDiagnosticoDto) {
         return this.diagnosticosService.crear(datos);
@@ -80,6 +99,7 @@ export class DiagnosticosController {
      * Pide **`diagnosticos/modificar`**, la clave que el #55 agregó al catálogo porque no existía.
      */
     @RequierePermiso('diagnosticos/modificar')
+    @ApiOperation({ summary: 'Modificar un diagnóstico', description: 'Sólo en Pendiente o En revisión: aprobado o rechazado responde 409. Las tres listas se reemplazan completas, y una lista vacía las vacía; el mecánico responsable siempre queda asignado.' })
     @Patch(':id')
     actualizar(
         @Param('id', ParseIntPipe) id: number,
@@ -103,6 +123,7 @@ export class DiagnosticosController {
      * su propia regla, su propia auditoría obligatoria y su propio permiso.
      */
     @RequierePermiso('diagnosticos/aprobar')
+    @ApiOperation({ summary: 'Aprobar el diagnóstico', description: 'Sólo desde Finalizado. El cambio de estado y su registro en la bitácora van en la misma transacción: como el quién y el cuándo sólo existen en la bitácora, si ese registro falla la aprobación no ocurre.' })
     @Post(':id/aprobar')
     aprobar(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.diagnosticosService.aprobar(id, actual.usuarioId, direccionIpDe(peticion));
@@ -121,6 +142,7 @@ export class DiagnosticosController {
      * auditoría obligatoria y su permiso.
      */
     @RequierePermiso('diagnosticos/rechazar')
+    @ApiOperation({ summary: 'Registrar el rechazo del cliente', description: 'Desde Finalizado o Aprobado: el cliente puede cambiar de opinión después de haber aprobado. Exige motivo, que queda en la bitácora porque la tabla no tiene columna para él.' })
     @Post(':id/rechazar')
     registrarRechazo(
         @Param('id', ParseIntPipe) id: number,
@@ -139,6 +161,7 @@ export class DiagnosticosController {
      * rechazo del #58, cada uno con su propio proceso y su propio permiso.
      */
     @RequierePermiso('diagnosticos/modificar')
+    @ApiOperation({ summary: 'Cambiar el estado del diagnóstico', description: 'Sólo entre Pendiente, En revisión y Finalizado. Aprobar y rechazar tienen su propio endpoint, su propio permiso y su propia auditoría, así que este responde 409 si se los pide.' })
     @Patch(':id/estado')
     cambiarEstado(
         @Param('id', ParseIntPipe) id: number,

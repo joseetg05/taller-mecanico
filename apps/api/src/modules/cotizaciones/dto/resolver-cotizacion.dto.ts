@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { ArrayMaxSize, IsArray, IsBoolean, IsDefined, IsIn, IsInt, IsOptional, IsPositive, IsString, MaxLength } from 'class-validator';
 import { MENSAJE_MOTIVO_REQUERIDO, MENSAJE_TIPO_INVALIDO } from '../mensajes';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
@@ -18,6 +19,7 @@ export type TipoDeResolucion = 'total' | 'parcial' | 'rechazo';
 export class ResolverCotizacionDto {
     @IsDefined({ message: MENSAJE_TIPO_INVALIDO })
     @IsIn(['total', 'parcial', 'rechazo'], { message: MENSAJE_TIPO_INVALIDO })
+    @ApiProperty({ required: true })
     tipo: TipoDeResolucion;
 
     /** Sólo se leen en `'parcial'`. En `'total'` y `'rechazo'` el procedimiento las ignora. */
@@ -26,6 +28,7 @@ export class ResolverCotizacionDto {
     @ArrayMaxSize(MAXIMO_LINEAS)
     @IsInt({ each: true })
     @IsPositive({ each: true })
+    @ApiProperty({ type: Number, isArray: true, required: false, description: 'Sólo se leen en `\'parcial\'`. En `\'total\'` y `\'rechazo\'` el procedimiento las ignora.' })
     servicios?: number[];
 
     @IsOptional()
@@ -33,6 +36,7 @@ export class ResolverCotizacionDto {
     @ArrayMaxSize(MAXIMO_LINEAS)
     @IsInt({ each: true })
     @IsPositive({ each: true })
+    @ApiProperty({ type: Number, isArray: true, required: false })
     repuestos?: number[];
 
     /**
@@ -44,6 +48,7 @@ export class ResolverCotizacionDto {
     @IsString({ message: MENSAJE_MOTIVO_REQUERIDO })
     @MaxLength(500)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: 'Criterio 3: obligatorio al rechazar. La validación de «obligatorio» la hace el procedimiento —es una regla de negocio, no de forma— y acá sólo se valida el tipo y el largo: si el DTO lo exigiera, un rechazo sin motivo daría un mensaje de campo y no el del criterio.' })
     motivo?: string;
 
     /**
@@ -54,5 +59,6 @@ export class ResolverCotizacionDto {
      */
     @IsOptional()
     @IsBoolean()
+    @ApiProperty({ type: Boolean, required: false, description: 'Criterio 4. **La advertencia no rechaza**: el criterio permite continuar, así que lo único que la API puede hacer es exigir que el llamador diga explícitamente que ya la vio. Sin esta marca, el criterio se cumpliría sólo mientras nadie llame a la API directo — la misma solución que el #53 usó con el kilometraje.' })
     confirmaVencida?: boolean;
 }

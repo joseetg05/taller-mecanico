@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { IsDefined, IsString, MaxLength, MinLength } from 'class-validator';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
 
@@ -26,5 +27,6 @@ export class RechazarDiagnosticoDto {
     @MinLength(5, { message: `${MOTIVO_REQUERIDO} Debe tener al menos 5 caracteres.` })
     @MaxLength(500)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: true, description: '`IsDefined` con su propio mensaje, y **antes** de los demás: con `stopAtFirstError` el pipe informa el primer validador que falle, y sin esto un cuerpo vacío respondía `\'motivo must be shorter than or equal to 500 characters\'` — cierto pero incomprensible.' })
     motivo: string;
 }
