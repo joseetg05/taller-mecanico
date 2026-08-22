@@ -1,4 +1,4 @@
-import { CatalogosDeGarantias, Garantia } from '@/types';
+import { CatalogosDeGarantias, Garantia, PaginaDeGarantias } from '@/types';
 import { GarantiasService } from '../contratos';
 import { demora } from './almacen';
 
@@ -22,6 +22,21 @@ export const garantiasLocal: GarantiasService = {
             ],
             plazoGarantiasDefault: 90
         });
+    },
+
+    /* Más pobre, nunca más permisivo: pagina igual que la API, aunque sin datos. */
+    async listar(filtros = {}) {
+        return demora<PaginaDeGarantias>({
+            total: 0,
+            pagina: filtros.pagina ?? 1,
+            tamanioPagina: filtros.tamanioPagina ?? 25,
+            diasUmbral: 30,
+            garantias: []
+        });
+    },
+
+    async notificarProximasAVencer() {
+        return demora({ generadas: 0 });
     },
 
     async obtener() {

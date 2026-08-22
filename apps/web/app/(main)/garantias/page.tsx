@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Column } from 'primereact/column';
-import { DataTable } from 'primereact/datatable';
+import { Checkbox } from 'primereact/checkbox';
+import { DataTable, DataTablePageEvent } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
 import { InputTextarea } from 'primereact/inputtextarea';
@@ -12,7 +13,7 @@ import { Message } from 'primereact/message';
 import { MultiSelect } from 'primereact/multiselect';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { CatalogosDeGarantias, CoberturaDeGarantia, Garantia, OrdenDeTrabajo, Venta } from '@/types';
+import { CatalogosDeGarantias, Cliente, FiltrosDeGarantias, Garantia, GarantiaListada, OrdenDeTrabajo, Venta } from '@/types';
 import {
     AVISO_COBERTURA_POR_TIPO,
     AVISO_DOCUMENTO_OBLIGATORIO,
@@ -26,10 +27,22 @@ import {
     MENSAJE_VENCIMIENTO_ANTERIOR,
     TITULO_GARANTIAS,
     TITULO_NUEVA_GARANTIA,
-    avisoDePlazo
+    avisoDePlazo,
+    AVISO_AVISOS_APARTE,
+    AVISO_ESTADO_CALCULADO,
+    AVISO_VEHICULO_SOLO_EN_ORDENES,
+    CLAVE_CONSULTAR_GARANTIAS,
+    ETIQUETA_NOTIFICAR,
+    ETIQUETA_SOLO_POR_VENCER,
+    MENSAJE_AVISOS_FALLIDOS,
+    MENSAJE_GARANTIAS_FALLIDAS,
+    MENSAJE_SIN_GARANTIAS,
+    MENSAJE_SIN_GARANTIAS_FILTRADAS,
+    avisoDeGenerados,
+    severidadDeVigencia
 } from '../../../data/garantias';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
-import { ErrorDeNegocio, ErrorHttp, garantiasService, ordenesService, ventasService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, clientesService, garantiasService, ordenesService, ventasService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSearchParams } from 'next/navigation';
 
@@ -75,11 +88,26 @@ const GarantiasPage = () => {
     const parametros = useSearchParams();
     const permisos = usePermisos('garantias');
     const puedeRegistrar = permisos.tiene(CLAVE_REGISTRAR_GARANTIA);
+    const puedeConsultar = permisos.tiene(CLAVE_CONSULTAR_GARANTIAS);
 
     const [catalogos, setCatalogos] = useState<CatalogosDeGarantias | null>(null);
     const [ordenes, setOrdenes] = useState<OrdenDeTrabajo[]>([]);
     const [ventas, setVentas] = useState<Venta[]>([]);
-    const [registradas, setRegistradas] = useState<Garantia[]>([]);
+    /* #115 — el listado, paginado y filtrado en el servidor. */
+    const [garantias, setGarantias] = useState<GarantiaListada[]>([]);
+    const [total, setTotal] = useState(0);
+    const [diasUmbral, setDiasUmbral] = useState(30);
+    const [cargando, setCargando] = useState(true);
+    const [fallo, setFallo] = useState(false);
+    const [notificando, setNotificando] = useState(false);
+    const [clientes, setClientes] = useState<Cliente[]>([]);
+    const [filtroEstado, setFiltroEstado] = useState<number | null>(null);
+    const [filtroCliente, setFiltroCliente] = useState<number | null>(null);
+    const [filtroDesde, setFiltroDesde] = useState<Date | null>(null);
+    const [filtroHasta, setFiltroHasta] = useState<Date | null>(null);
+    const [soloPorVencer, setSoloPorVencer] = useState(false);
+    const [primeraFila, setPrimeraFila] = useState(0);
+    const [tamanioPagina, setTamanioPagina] = useState(25);
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
     const [documento, setDocumento] = useState<'orden' | 'venta'>('orden');
@@ -93,6 +121,50 @@ const GarantiasPage = () => {
     const [errores, setErrores] = useState<Record<string, string>>({});
     const [guardando, setGuardando] = useState(false);
 
+    const filtros = useMemo<FiltrosDeGarantias>(
+        () => ({
+            estadoGarantiaId: filtroEstado ?? undefined,
+            clienteId: filtroCliente ?? undefined,
+            /* `date`: días sueltos, sin instante ni zona. */
+            desde: filtroDesde ? enDia(filtroDesde) : undefined,
+            hasta: filtroHasta ? enDia(filtroHasta) : undefined,
+            soloPorVencer: soloPorVencer || undefined,
+            pagina: Math.floor(primeraFila / tamanioPagina) + 1,
+            tamanioPagina
+        }),
+        [filtroEstado, filtroCliente, filtroDesde, filtroHasta, soloPorVencer, primeraFila, tamanioPagina]
+    );
+
+    const cargar = useCallback(async () => {
+        setCargando(true);
+
+        try {
+            const pagina = await garantiasService.listar(filtros);
+
+            setGarantias(pagina.garantias);
+            setTotal(pagina.total);
+            /* El umbral de «por vencer» lo define el procedimiento; acá sólo se muestra. */
+            setDiasUmbral(pagina.diasUmbral);
+            setFallo(false);
+        } catch {
+            setGarantias([]);
+            setTotal(0);
+            /* Criterio 5, literal exacto. */
+            setFallo(true);
+        } finally {
+            setCargando(false);
+        }
+    }, [filtros]);
+
+    useEffect(() => {
+        if (!puedeConsultar) {
+            setCargando(false);
+            return;
+        }
+
+        void cargar();
+    }, [cargar, puedeConsultar]);
+
     useEffect(() => {
         void (async () => {
             try {
@@ -103,10 +175,15 @@ const GarantiasPage = () => {
             }
 
             try {
-                const [listaOrdenes, ventasPagina] = await Promise.all([ordenesService.listar(), ventasService.listar()]);
+                const [listaOrdenes, ventasPagina, listaClientes] = await Promise.all([
+                    ordenesService.listar(),
+                    ventasService.listar(),
+                    clientesService.listar()
+                ]);
 
                 setOrdenes(listaOrdenes);
                 setVentas(ventasPagina.ventas);
+                setClientes(listaClientes);
             } catch {
                 /* Los desplegables son una ayuda: sin ellos el formulario igual no se puede enviar. */
             }
@@ -179,9 +256,9 @@ const GarantiasPage = () => {
 
             /* Criterio 5, literal exacto. */
             toast.current?.show({ severity: 'success', summary: MENSAJE_GARANTIA_REGISTRADA, life: 6000 });
-            setRegistradas((previas) => [garantia, ...previas]);
             setDialogoVisible(false);
             limpiar();
+            await cargar();
         } catch (excepcion) {
             /* Criterio 5, el otro literal. El detalle del servidor va abajo, sin reemplazarlo. */
             toast.current?.show({
@@ -195,19 +272,130 @@ const GarantiasPage = () => {
         }
     };
 
+    const alFiltrar = (aplicar: () => void) => {
+        aplicar();
+        setPrimeraFila(0);
+    };
+
+    const hayFiltros = Boolean(filtroEstado || filtroCliente || filtroDesde || filtroHasta || soloPorVencer);
+
+    /** #115, criterio 3 — los avisos, a pedido. **Nunca al abrir la pantalla** (§2.b). */
+    const notificar = async () => {
+        setNotificando(true);
+
+        try {
+            const { generadas } = await garantiasService.notificarProximasAVencer();
+
+            toast.current?.show({ severity: 'success', summary: avisoDeGenerados(generadas), life: 6000 });
+        } catch (excepcion) {
+            toast.current?.show({
+                severity: 'error',
+                summary: MENSAJE_AVISOS_FALLIDOS,
+                detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                life: 8000
+            });
+        } finally {
+            setNotificando(false);
+        }
+    };
+
     const cabecera = (
-        <div className="flex flex-wrap align-items-center justify-content-between gap-2">
-            <h5 className="m-0">{TITULO_GARANTIAS}</h5>
-            {puedeRegistrar && (
-                <Button
-                    label="Nueva garantía"
-                    icon="pi pi-plus"
-                    onClick={() => {
-                        limpiar();
-                        setDialogoVisible(true);
-                    }}
-                />
-            )}
+        <div className="flex flex-column gap-3">
+            <div className="flex flex-wrap align-items-center justify-content-between gap-2">
+                <h5 className="m-0">{TITULO_GARANTIAS}</h5>
+                <div className="flex gap-2">
+                    {puedeRegistrar && (
+                        <Button label={ETIQUETA_NOTIFICAR} icon="pi pi-bell" outlined onClick={() => void notificar()} loading={notificando} />
+                    )}
+                    {puedeRegistrar && (
+                        <Button
+                            label="Nueva garantía"
+                            icon="pi pi-plus"
+                            onClick={() => {
+                                limpiar();
+                                setDialogoVisible(true);
+                            }}
+                        />
+                    )}
+                </div>
+            </div>
+
+            {/* Criterio 2 — los filtros van al procedimiento, no al navegador. */}
+            <div className="formgrid grid">
+                <div className="field col-12 md:col-3 mb-0">
+                    <label htmlFor="filtroEstadoGarantia" className="text-sm">
+                        Estado guardado
+                    </label>
+                    <Dropdown
+                        inputId="filtroEstadoGarantia"
+                        value={filtroEstado}
+                        options={catalogos?.estados ?? []}
+                        optionLabel="nombre"
+                        optionValue="id"
+                        showClear
+                        placeholder="Todos"
+                        onChange={(evento) => alFiltrar(() => setFiltroEstado(evento.value ?? null))}
+                        className="w-full"
+                    />
+                </div>
+
+                <div className="field col-12 md:col-3 mb-0">
+                    <label htmlFor="filtroClienteGarantia" className="text-sm">
+                        Cliente
+                    </label>
+                    <Dropdown
+                        inputId="filtroClienteGarantia"
+                        value={filtroCliente}
+                        options={clientes}
+                        optionLabel="nombre"
+                        optionValue="id"
+                        filter
+                        showClear
+                        placeholder="Todos"
+                        onChange={(evento) => alFiltrar(() => setFiltroCliente(evento.value ?? null))}
+                        className="w-full"
+                    />
+                </div>
+
+                <div className="field col-6 md:col-2 mb-0">
+                    <label htmlFor="filtroDesdeGarantia" className="text-sm">
+                        Vence desde
+                    </label>
+                    <Calendar
+                        inputId="filtroDesdeGarantia"
+                        value={filtroDesde}
+                        onChange={(evento) => alFiltrar(() => setFiltroDesde((evento.value as Date) ?? null))}
+                        dateFormat="dd/mm/yy"
+                        showButtonBar
+                        className="w-full"
+                    />
+                </div>
+
+                <div className="field col-6 md:col-2 mb-0">
+                    <label htmlFor="filtroHastaGarantia" className="text-sm">
+                        Vence hasta
+                    </label>
+                    <Calendar
+                        inputId="filtroHastaGarantia"
+                        value={filtroHasta}
+                        onChange={(evento) => alFiltrar(() => setFiltroHasta((evento.value as Date) ?? null))}
+                        dateFormat="dd/mm/yy"
+                        showButtonBar
+                        className="w-full"
+                    />
+                </div>
+
+                <div className="field col-12 md:col-2 mb-0 flex align-items-end gap-2">
+                    <Checkbox
+                        inputId="filtroPorVencer"
+                        checked={soloPorVencer}
+                        onChange={(evento) => alFiltrar(() => setSoloPorVencer(Boolean(evento.checked)))}
+                    />
+                    <label htmlFor="filtroPorVencer" className="text-sm mb-0">
+                        {ETIQUETA_SOLO_POR_VENCER} ({diasUmbral} d)
+                    </label>
+                </div>
+            </div>
         </div>
     );
 
@@ -217,33 +405,68 @@ const GarantiasPage = () => {
 
             <div className="col-12">
                 <div className="card">
+                    {/* Criterio 5 — el aviso se queda y ofrece reintentar. */}
+                    {fallo && (
+                        <Message
+                            severity="error"
+                            className="w-full justify-content-start mb-3"
+                            content={
+                                <div className="flex flex-wrap align-items-center gap-3">
+                                    <span>{MENSAJE_GARANTIAS_FALLIDAS}</span>
+                                    <Button label="Reintentar" icon="pi pi-refresh" size="small" outlined onClick={() => void cargar()} loading={cargando} />
+                                </div>
+                            }
+                        />
+                    )}
+
                     <DataTable
-                        value={registradas}
+                        value={garantias}
+                        loading={cargando}
                         dataKey="id"
                         header={cabecera}
-                        emptyMessage="Todavía no registraste garantías en esta sesión."
+                        emptyMessage={hayFiltros ? MENSAJE_SIN_GARANTIAS_FILTRADAS : MENSAJE_SIN_GARANTIAS}
+                        lazy
+                        paginator
+                        first={primeraFila}
+                        rows={tamanioPagina}
+                        totalRecords={total}
+                        onPage={(evento: DataTablePageEvent) => {
+                            setPrimeraFila(evento.first);
+                            setTamanioPagina(evento.rows);
+                        }}
+                        rowsPerPageOptions={[25, 50, 100]}
+                        /* Criterio 4 — la vencida se diferencia por la fila entera, no sólo por un `Tag`. */
+                        rowClassName={(fila: GarantiaListada) => (fila.vigencia === 'Vencida' ? 'surface-100 text-500' : '')}
                         responsiveLayout="scroll"
                     >
-                        <Column field="id" header="#" style={{ width: '5rem' }} />
-                        <Column header="Documento" body={(fila: Garantia) => fila.ordenTrabajo ?? fila.venta ?? '—'} />
-                        {/* El cliente sale por la orden o por la venta: `Garantias` no tiene `ClienteID`. */}
-                        <Column header="Cliente" body={(fila: Garantia) => fila.cliente ?? '—'} />
-                        <Column header="Inicio" body={(fila: Garantia) => enFecha(fila.fechaInicio)} />
-                        <Column header="Vencimiento" body={(fila: Garantia) => enFecha(fila.fechaVencimiento)} />
+                        {/* Criterio 1 — las siete columnas. */}
+                        <Column header="Cliente" body={(fila: GarantiaListada) => fila.cliente ?? '—'} style={{ minWidth: '13rem' }} />
+                        {/* Vacío en las garantías de venta: no hay vehículo, y eso es correcto. */}
+                        <Column header="Vehículo" body={(fila: GarantiaListada) => fila.vehiculo ?? '—'} style={{ minWidth: '8rem' }} />
+                        <Column header="Documento" body={(fila: GarantiaListada) => fila.documento ?? '—'} style={{ minWidth: '11rem' }} />
+                        <Column header="Cobertura" body={(fila: GarantiaListada) => fila.coberturas ?? '—'} style={{ minWidth: '15rem' }} />
+                        <Column header="Inicio" body={(fila: GarantiaListada) => enFecha(fila.fechaInicio)} style={{ minWidth: '8rem' }} />
+                        <Column header="Vencimiento" body={(fila: GarantiaListada) => enFecha(fila.fechaVencimiento)} style={{ minWidth: '8rem' }} />
                         <Column
-                            header="Coberturas"
-                            body={(fila: Garantia) => (
-                                <div className="flex flex-wrap gap-1">
-                                    {fila.coberturas.map((cobertura: CoberturaDeGarantia) => (
-                                        <Tag key={cobertura.id} severity="info" value={cobertura.nombre} />
-                                    ))}
+                            header="Estado"
+                            style={{ minWidth: '14rem' }}
+                            body={(fila: GarantiaListada) => (
+                                <div className="flex flex-column gap-1">
+                                    <div className="flex align-items-center gap-2">
+                                        <Tag severity={severidadDeVigencia(fila.vigencia)} value={fila.vigencia} />
+                                        {fila.vigencia === 'Por vencer' && <span className="text-sm text-orange-600">faltan {fila.diasParaVencer} d</span>}
+                                    </div>
+                                    {/* El estado guardado envejece: cuando difiere, se muestran los dos. */}
+                                    {fila.estadoDesactualizado && <small className="text-500">guardado: {fila.estadoGuardado ?? '—'}</small>}
                                 </div>
                             )}
                         />
-                        <Column header="Estado" body={(fila: Garantia) => <Tag severity="success" value={fila.estado ?? '—'} />} />
                     </DataTable>
 
                     <Message severity="info" className="w-full mt-3 justify-content-start" text={AVISO_COBERTURA_POR_TIPO} />
+                    <Message severity="info" className="w-full mt-2 justify-content-start" text={AVISO_VEHICULO_SOLO_EN_ORDENES} />
+                    <Message severity="info" className="w-full mt-2 justify-content-start" text={AVISO_ESTADO_CALCULADO} />
+                    <Message severity="info" className="w-full mt-2 justify-content-start" text={AVISO_AVISOS_APARTE} />
                 </div>
             </div>
 

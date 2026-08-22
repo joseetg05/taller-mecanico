@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { GarantiasService } from './garantias.service';
@@ -22,6 +22,45 @@ export class GarantiasController {
     @Get('catalogos')
     listarCatalogos() {
         return this.garantiasService.listarCatalogos();
+    }
+
+    /** #115 — el listado, con filtros y paginación en SQL. */
+    @RequierePermiso('garantias/consultar')
+    @Get()
+    listar(
+        @Query('estadoGarantiaId') estadoGarantiaId?: string,
+        @Query('clienteId') clienteId?: string,
+        @Query('desde') desde?: string,
+        @Query('hasta') hasta?: string,
+        @Query('soloPorVencer') soloPorVencer?: string,
+        @Query('pagina') pagina?: string,
+        @Query('tamanioPagina') tamanioPagina?: string
+    ) {
+        return this.garantiasService.listar({
+            estadoGarantiaId: estadoGarantiaId ? Number(estadoGarantiaId) : undefined,
+            clienteId: clienteId ? Number(clienteId) : undefined,
+            desde: desde || undefined,
+            hasta: hasta || undefined,
+            soloPorVencer: soloPorVencer === 'true',
+            pagina: pagina ? Number(pagina) : undefined,
+            tamanioPagina: tamanioPagina ? Number(tamanioPagina) : undefined
+        });
+    }
+
+    /**
+     * #115, criterio 3 — dispara los avisos de garantías por vencer.
+     *
+     * **No se llama al abrir la pantalla**: es un proceso que corre una vez al día o a pedido. Si se
+     * generaran al listar, cada recarga duplicaría la campana (defecto documentado en el #91).
+     */
+    @RequierePermiso('garantias/registrar')
+    @Post('notificar-por-vencer')
+    @ApiOperation({
+        summary: 'Genera las notificaciones de garantías próximas a vencer',
+        description: 'Idempotente: no repite el aviso mientras la garantía siga en la misma ventana, leído o no.'
+    })
+    notificarProximasAVencer() {
+        return this.garantiasService.notificarProximasAVencer();
     }
 
     @RequierePermiso('garantias/consultar')

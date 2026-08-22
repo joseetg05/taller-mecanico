@@ -40,3 +40,53 @@ export const avisoDePlazo = (dias: number | null): string =>
     dias
         ? `Si no indicás vencimiento, se calcula sumando ${dias} días a la fecha de inicio.`
         : 'No hay un plazo de garantía configurado: la fecha de vencimiento es obligatoria.';
+
+/* ------------------------------------------------------------------
+   #115 — la consulta de garantías
+   ------------------------------------------------------------------ */
+
+/** Criterio 5, literal exacto. */
+export const MENSAJE_GARANTIAS_FALLIDAS = 'No se pudieron cargar las garantías, intente nuevamente.';
+
+export const MENSAJE_SIN_GARANTIAS = 'Todavía no hay garantías registradas.';
+export const MENSAJE_SIN_GARANTIAS_FILTRADAS = 'Ninguna garantía coincide con los filtros.';
+
+export const ETIQUETA_SOLO_POR_VENCER = 'Sólo por vencer';
+export const ETIQUETA_NOTIFICAR = 'Generar avisos de vencimiento';
+export const MENSAJE_AVISOS_FALLIDOS = 'No se pudieron generar los avisos.';
+export const avisoDeGenerados = (cantidad: number): string =>
+    cantidad > 0 ? `Se generaron ${cantidad} avisos de vencimiento.` : 'No había avisos nuevos que generar.';
+
+/**
+ * §2.a del #115 — **el vehículo queda vacío en las garantías de venta**, y eso es correcto.
+ *
+ * El vehículo sale por la orden de trabajo; una venta de mostrador no tiene ninguno. Se muestra un guion,
+ * no «null», y la pantalla explica por qué.
+ */
+export const AVISO_VEHICULO_SOLO_EN_ORDENES = 'Las garantías que cuelgan de una venta no tienen vehículo: el vehículo sale de la orden de trabajo.';
+
+/**
+ * §2.c del #115 — **la vigencia se calcula, el estado guardado puede estar viejo.**
+ *
+ * Nada actualiza `EstadosGarantias` cuando pasa la fecha, así que la columna «vigencia» se compara contra
+ * la fecha del taller en cada consulta. Cuando el estado guardado no coincide, se muestran los dos.
+ */
+export const AVISO_ESTADO_CALCULADO = 'La vigencia se calcula con la fecha de vencimiento: el estado guardado no se actualiza solo al vencer.';
+
+/** §2.b — la notificación **no** se genera al abrir la pantalla. */
+export const AVISO_AVISOS_APARTE =
+    'Los avisos de vencimiento se generan con el botón o por proceso diario, no al abrir la pantalla: si no, cada recarga duplicaría la campana.';
+
+/** Las tres vigencias tienen color propio; el `Tag` de PrimeReact espera una severidad. */
+export const severidadDeVigencia = (vigencia: string): 'success' | 'warning' | 'danger' | 'info' => {
+    if (vigencia === 'Vencida') {
+        return 'danger';
+    }
+
+    if (vigencia === 'Por vencer') {
+        return 'warning';
+    }
+
+    /* `Tag` no acepta `secondary`: la anulada va en `info`, que es la neutra del design system. */
+    return vigencia === 'Anulada' ? 'info' : 'success';
+};

@@ -123,6 +123,8 @@ import {
     CatalogosDeGarantias,
     Garantia,
     GarantiaNueva,
+    FiltrosDeGarantias,
+    PaginaDeGarantias,
     FiltrosDePagos,
     PaginaDePagos,
     CajeroConPagos
@@ -1053,6 +1055,13 @@ export interface PagosService {
 /** Garantías (#114 al #117). */
 export interface GarantiasService {
     listarCatalogos(): Promise<CatalogosDeGarantias>;
+
+    /** #115 — paginado y filtrado **en el servidor**. */
+    listar(filtros?: FiltrosDeGarantias): Promise<PaginaDeGarantias>;
+
+    /** #115, criterio 3 — **no se llama al abrir la pantalla**: duplicaría la campana en cada recarga. */
+    notificarProximasAVencer(): Promise<{ generadas: number }>;
+
     obtener(id: number): Promise<Garantia>;
 
     /** Sin `fechaVencimiento`, la calcula el procedimiento con el plazo configurado. */

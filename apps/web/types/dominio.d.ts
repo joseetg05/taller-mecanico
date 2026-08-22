@@ -2348,3 +2348,48 @@ export interface GarantiaNueva {
     observaciones?: string;
     coberturas?: number[];
 }
+
+/** Una fila del listado de garantías (#115). */
+export interface GarantiaListada {
+    id: number;
+    documento: string | null;
+    ordenTrabajoId: number | null;
+    ordenTrabajo: string | null;
+    ventaId: number | null;
+    venta: string | null;
+    clienteId: number | null;
+    cliente: string | null;
+    vehiculoId: number | null;
+    /** **Vacío en las garantías de venta**: no hay vehículo que mostrar. */
+    vehiculo: string | null;
+    fechaInicio: string | null;
+    fechaVencimiento: string | null;
+    estadoId: number;
+    estadoGuardado: string | null;
+    /** `Vigente`, `Por vencer`, `Vencida` o `Anulada`, calculada contra la fecha del taller. */
+    vigencia: string;
+    diasParaVencer: number;
+    estadoDesactualizado: boolean;
+    coberturas: string | null;
+    condiciones: string | null;
+    observaciones: string | null;
+}
+
+export interface FiltrosDeGarantias {
+    estadoGarantiaId?: number;
+    clienteId?: number;
+    desde?: string;
+    hasta?: string;
+    soloPorVencer?: boolean;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDeGarantias {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    /** El umbral de «por vencer» **lo define el procedimiento**, no el front. */
+    diasUmbral: number;
+    garantias: GarantiaListada[];
+}

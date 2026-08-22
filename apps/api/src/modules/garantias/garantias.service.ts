@@ -66,11 +66,82 @@ export interface GarantiaRespuesta {
     coberturas: CoberturaDeGarantia[];
 }
 
+/** Una fila del listado (#115, criterio 1). */
+export interface GarantiaListada {
+    id: number;
+    documento: string | null;
+    ordenTrabajoId: number | null;
+    ordenTrabajo: string | null;
+    ventaId: number | null;
+    venta: string | null;
+    clienteId: number | null;
+    cliente: string | null;
+    vehiculoId: number | null;
+    /** **Vacío en las garantías de venta**: una venta de mostrador no tiene vehículo. */
+    vehiculo: string | null;
+    fechaInicio: string | null;
+    fechaVencimiento: string | null;
+    estadoId: number;
+    estadoGuardado: string | null;
+    /** Calculada contra la fecha del taller: `Vigente`, `Por vencer`, `Vencida` o `Anulada`. */
+    vigencia: string;
+    diasParaVencer: number;
+    /** El estado guardado no coincide con la vigencia real: nadie lo actualiza al pasar la fecha. */
+    estadoDesactualizado: boolean;
+    coberturas: string | null;
+    condiciones: string | null;
+    observaciones: string | null;
+}
+
+export interface FiltrosDeGarantias {
+    estadoGarantiaId?: number;
+    clienteId?: number;
+    desde?: string;
+    hasta?: string;
+    soloPorVencer?: boolean;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDeGarantias {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    /** El umbral de «por vencer», **definido en el procedimiento** y no repetido en el front. */
+    diasUmbral: number;
+    garantias: GarantiaListada[];
+}
+
 export interface CatalogosDeGarantias {
     coberturas: CoberturaDeGarantia[];
     estados: { id: number; nombre: string }[];
     /** `int NULL`: sin plazo configurado, el vencimiento es obligatorio. */
     plazoGarantiasDefault: number | null;
+}
+
+interface FilaListado {
+    GarantiaID: number;
+    Documento: string | null;
+    OrdenTrabajoID: number | null;
+    OrdenTrabajo: string | null;
+    VentaID: number | null;
+    Venta: string | null;
+    ClienteID: number | null;
+    Cliente: string | null;
+    VehiculoID: number | null;
+    Vehiculo: string | null;
+    FechaInicio: Date | string | null;
+    FechaVencimiento: Date | string | null;
+    EstadoGarantiaID: number;
+    EstadoGuardado: string | null;
+    Vigencia: string;
+    DiasParaVencer: number;
+    EstadoDesactualizado: boolean;
+    Coberturas: string | null;
+    Condiciones: string | null;
+    Observaciones: string | null;
+    DiasUmbral: number;
+    TotalRegistros: number;
 }
 
 interface FilaGarantia {
@@ -124,6 +195,72 @@ export class GarantiasService {
             })),
             plazoGarantiasDefault: fila?.PlazoGarantiasDefault ?? null
         };
+    }
+
+    /**
+     * #115 — el listado. **Sólo lectura**: la notificación del criterio 3 **no se genera acá**.
+     *
+     * Generarla al abrir la pantalla llenaría la campana de duplicados con cada recarga —el defecto que
+     * el #91 documentó—, así que vive en `sp_Garantias_NotificarProximasAVencer`, que es idempotente.
+     */
+    async listar(filtros: FiltrosDeGarantias): Promise<PaginaDeGarantias> {
+        const pagina = filtros.pagina && filtros.pagina > 0 ? filtros.pagina : 1;
+        const tamanioPagina = filtros.tamanioPagina && filtros.tamanioPagina > 0 ? filtros.tamanioPagina : 25;
+
+        const filas: FilaListado[] = await this.ejecutar(
+            'EXEC sp_Garantias_Listar @EstadoGarantiaID = @0, @ClienteID = @1, @Desde = @2, @Hasta = @3, @SoloPorVencer = @4, @Pagina = @5, @TamanioPagina = @6',
+            [
+                filtros.estadoGarantiaId ?? null,
+                filtros.clienteId ?? null,
+                /* `date`: día suelto, **sin `aUtc`**. */
+                filtros.desde ? filtros.desde.slice(0, 10) : null,
+                filtros.hasta ? filtros.hasta.slice(0, 10) : null,
+                filtros.soloPorVencer ? 1 : 0,
+                pagina,
+                tamanioPagina
+            ]
+        );
+
+        return {
+            total: filas.length > 0 ? Number(filas[0].TotalRegistros) : 0,
+            pagina,
+            tamanioPagina,
+            diasUmbral: filas.length > 0 ? Number(filas[0].DiasUmbral) : 30,
+            garantias: filas.map((fila) => ({
+                id: fila.GarantiaID,
+                documento: fila.Documento ?? null,
+                ordenTrabajoId: fila.OrdenTrabajoID ?? null,
+                ordenTrabajo: fila.OrdenTrabajo ?? null,
+                ventaId: fila.VentaID ?? null,
+                venta: fila.Venta ?? null,
+                clienteId: fila.ClienteID ?? null,
+                cliente: fila.Cliente ?? null,
+                vehiculoId: fila.VehiculoID ?? null,
+                vehiculo: fila.Vehiculo ?? null,
+                fechaInicio: enDia(fila.FechaInicio),
+                fechaVencimiento: enDia(fila.FechaVencimiento),
+                estadoId: fila.EstadoGarantiaID,
+                estadoGuardado: fila.EstadoGuardado ?? null,
+                vigencia: fila.Vigencia,
+                diasParaVencer: Number(fila.DiasParaVencer),
+                estadoDesactualizado: Boolean(fila.EstadoDesactualizado),
+                coberturas: fila.Coberturas ?? null,
+                condiciones: fila.Condiciones ?? null,
+                observaciones: fila.Observaciones ?? null
+            }))
+        };
+    }
+
+    /**
+     * #115, criterio 3 — genera los avisos de garantías por vencer. **Idempotente.**
+     *
+     * No escribe `Notificaciones` directo: llama al escritor único del #118,
+     * `sp_Notificaciones_Insertar`, que este bloque estrenó en `notificaciones.sql`.
+     */
+    async notificarProximasAVencer(): Promise<{ generadas: number }> {
+        const filas: { Generadas: number }[] = await this.ejecutar('EXEC sp_Garantias_NotificarProximasAVencer', []);
+
+        return { generadas: Number(filas[0]?.Generadas ?? 0) };
     }
 
     async obtener(id: number): Promise<GarantiaRespuesta> {

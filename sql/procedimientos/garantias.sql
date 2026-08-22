@@ -400,3 +400,254 @@ BEGIN
     WHERE g.GarantiaID = @GarantiaID;
 END;
 GO
+
+/* ============================================================
+   #115 — la consulta de garantías
+   ============================================================
+
+   ------------------------------------------------------------
+   LA VIGENCIA SE **CALCULA**, NO SE LEE
+   ------------------------------------------------------------
+
+   `EstadosGarantias` tiene `Vigente` y `Vencida`, pero **nada
+   actualiza el estado cuando pasa la fecha**: una garantía que venció
+   ayer sigue diciendo `Vigente` hasta que alguien la toque.
+
+   Así que la vigencia real se calcula comparando `FechaVencimiento`
+   contra **la fecha del taller** —no `GETUTCDATE()`, que cerca de
+   medianoche da otro día—, y se devuelven **las dos cosas**: el estado
+   guardado y la vigencia calculada. Si difieren, la pantalla lo dice.
+
+   Mantener el estado al día sería un proceso aparte, y es un tiquete
+   propio.
+
+   ------------------------------------------------------------
+   «PRÓXIMA A VENCER» SON 30 DÍAS, DEFINIDOS **ACÁ**
+   ------------------------------------------------------------
+
+   Ningún criterio dice cuántos días. `PlazoGarantiasDefault` no sirve:
+   es el plazo total, no la antesala del vencimiento.
+
+   El umbral es un parámetro con valor por omisión **30**, y la API y
+   la pantalla lo reciben del procedimiento en vez de repetirlo. Un
+   umbral repartido entre el SQL y el front se desincroniza.
+   ============================================================ */
+
+IF OBJECT_ID('dbo.sp_Garantias_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Garantias_Listar;
+GO
+/**
+ * El listado de garantías (#115). **Sólo lectura**: no notifica (ver
+ * `sp_Garantias_NotificarProximasAVencer` y por qué está separado).
+ *
+ * El cliente y el vehículo se derivan por **dos caminos**: la orden lleva a vehículo y cliente; la venta
+ * sólo al cliente. **El vehículo queda vacío en las garantías de venta** —una venta de mostrador no tiene
+ * vehículo— y eso es correcto, no un dato faltante.
+ *
+ * Todos los `JOIN` son `LEFT`: con `INNER` desaparecería la mitad de las garantías.
+ */
+CREATE PROCEDURE dbo.sp_Garantias_Listar
+    @EstadoGarantiaID INT = NULL,
+    @ClienteID        INT = NULL,
+    /* Sobre la fecha de **vencimiento**: es la que se consulta cuando se buscan garantías por caducar. */
+    @Desde            DATE = NULL,
+    @Hasta            DATE = NULL,
+    @SoloPorVencer    BIT = 0,
+    @DiasPorVencer    INT = 30,
+    @Pagina           INT = 1,
+    @TamanioPagina    INT = 25
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Pag INT = CASE WHEN ISNULL(@Pagina, 1) < 1 THEN 1 ELSE @Pagina END;
+    DECLARE @Tam INT = CASE WHEN ISNULL(@TamanioPagina, 25) BETWEEN 1 AND 200 THEN @TamanioPagina ELSE 25 END;
+    DECLARE @Dias INT = CASE WHEN ISNULL(@DiasPorVencer, 30) < 0 THEN 30 ELSE @DiasPorVencer END;
+
+    /* **La fecha del taller**, no la UTC: son columnas `date` y cerca de medianoche el día cambia. */
+    DECLARE @Hoy DATE = CAST(SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Central America Standard Time' AS DATE);
+
+    SELECT
+        GarantiaID       = g.GarantiaID,
+        OrdenTrabajoID   = g.OrdenTrabajoID,
+        OrdenTrabajo     = ot.CodigoOrdenTrabajo,
+        VentaID          = g.VentaID,
+        Venta            = v.CodigoVenta,
+        Documento        = COALESCE(ot.CodigoOrdenTrabajo, v.CodigoVenta),
+        ClienteID        = COALESCE(veh.ClienteID, v.ClienteID),
+        Cliente          = COALESCE(cl.Nombre, clv.Nombre),
+        VehiculoID       = veh.VehiculoID,
+        /* Vacío en las garantías de venta: no hay vehículo que mostrar. */
+        Vehiculo         = veh.Placa,
+        FechaInicio      = g.FechaInicio,
+        FechaVencimiento = g.FechaVencimiento,
+        EstadoGarantiaID = g.EstadoGarantiaID,
+        EstadoGuardado   = e.Nombre,
+        /* Criterio 4 — la vigencia **calculada**, que siempre es verdad. */
+        Vigencia = CASE
+                       WHEN LOWER(ISNULL(e.Nombre, '')) = N'anulada' THEN 'Anulada'
+                       WHEN g.FechaVencimiento < @Hoy THEN 'Vencida'
+                       WHEN DATEDIFF(DAY, @Hoy, g.FechaVencimiento) <= @Dias THEN 'Por vencer'
+                       ELSE 'Vigente'
+                   END,
+        DiasParaVencer = DATEDIFF(DAY, @Hoy, g.FechaVencimiento),
+        /* Si el estado guardado no coincide con la vigencia real, la pantalla muestra las dos. */
+        EstadoDesactualizado = CASE
+                                   WHEN LOWER(ISNULL(e.Nombre, '')) = N'anulada' THEN CAST(0 AS BIT)
+                                   WHEN g.FechaVencimiento < @Hoy AND LOWER(ISNULL(e.Nombre, '')) <> N'vencida' THEN CAST(1 AS BIT)
+                                   WHEN g.FechaVencimiento >= @Hoy AND LOWER(ISNULL(e.Nombre, '')) = N'vencida' THEN CAST(1 AS BIT)
+                                   ELSE CAST(0 AS BIT)
+                               END,
+        /* La cobertura del criterio 1: N filas concatenadas para la lista. */
+        Coberturas = STUFF((
+            SELECT ', ' + t.Nombre
+            FROM dbo.TiposCuberturaXGarantias x
+            INNER JOIN dbo.TiposCuberturasGarantias t ON t.TipoCuberturaGarantia = x.TipoCuberturaGarantia
+            WHERE x.GarantiaID = g.GarantiaID
+            ORDER BY t.Nombre
+            FOR XML PATH(''), TYPE).value('.', 'VARCHAR(500)'), 1, 2, ''),
+        Condiciones    = g.Condiciones,
+        Observaciones  = g.Observaciones,
+        DiasUmbral     = @Dias,
+        TotalRegistros = COUNT(*) OVER()
+    FROM dbo.Garantias g
+    LEFT JOIN dbo.EstadosGarantias e  ON e.EstadoGarantiaID = g.EstadoGarantiaID
+    LEFT JOIN dbo.OrdenesTrabajo ot   ON ot.OrdenTrabajoID = g.OrdenTrabajoID
+    LEFT JOIN dbo.Vehiculos veh       ON veh.VehiculoID = ot.VehiculoID
+    LEFT JOIN dbo.Clientes cl         ON cl.ClienteID = veh.ClienteID
+    LEFT JOIN dbo.Ventas v            ON v.VentaID = g.VentaID
+    LEFT JOIN dbo.Clientes clv        ON clv.ClienteID = v.ClienteID
+    WHERE (@EstadoGarantiaID IS NULL OR g.EstadoGarantiaID = @EstadoGarantiaID)
+      /* El filtro es sobre el cliente **derivado**: si se hiciera antes de los JOIN se perderían las de venta. */
+      AND (@ClienteID IS NULL OR COALESCE(veh.ClienteID, v.ClienteID) = @ClienteID)
+      AND (@Desde IS NULL OR g.FechaVencimiento >= @Desde)
+      AND (@Hasta IS NULL OR g.FechaVencimiento <= @Hasta)
+      AND (@SoloPorVencer = 0
+           OR (g.FechaVencimiento >= @Hoy
+               AND DATEDIFF(DAY, @Hoy, g.FechaVencimiento) <= @Dias
+               AND LOWER(ISNULL(e.Nombre, '')) <> N'anulada'))
+    ORDER BY g.FechaVencimiento ASC, g.GarantiaID ASC
+    OFFSET ((@Pag - 1) * @Tam) ROWS FETCH NEXT @Tam ROWS ONLY;
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_Garantias_NotificarProximasAVencer', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Garantias_NotificarProximasAVencer;
+GO
+/**
+ * Genera las notificaciones de garantías próximas a vencer (#115, criterio 3).
+ *
+ * **Está separado del listado a propósito.** Si la notificación se generara al abrir la pantalla, cada
+ * recarga crearía filas nuevas y la campana se llenaría de duplicados: es el defecto que el #91 documentó.
+ * Este procedimiento se dispara una vez al día —o desde el módulo de notificaciones del #118—.
+ *
+ * **No escribe `Notificaciones` directo**: llama a `sp_Notificaciones_Insertar`, el escritor único.
+ *
+ * Reinserta **cuando la garantía cambia de ventana** (30 -> 7 días) y no antes: el mensaje lleva la
+ * ventana —y **no** los días que faltan, que cambiarían a diario—, así que la guarda de idempotencia lo
+ * distingue solo. Una garantía que sigue en la misma ventana no vuelve a avisar **aunque el usuario ya
+ * haya leído el aviso**: para eso se pasa `@SoloSiNoLeida = 0`.
+ */
+CREATE PROCEDURE dbo.sp_Garantias_NotificarProximasAVencer
+    @Ventanas   VARCHAR(100) = '30,7',
+    @Generadas  INT = NULL OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @Propia BIT = CASE WHEN @@TRANCOUNT = 0 THEN 1 ELSE 0 END;
+
+    BEGIN TRY
+        IF @Propia = 1
+        BEGIN
+            BEGIN TRANSACTION;
+        END
+
+        SET @Generadas = 0;
+
+        /* El tipo se siembra acá con `NOT EXISTS`, coordinado con el #90 para no duplicar nombres. */
+        INSERT INTO dbo.TiposNotificaciones (Nombre, Estado)
+        SELECT N'Garantía por vencer', 1
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposNotificaciones WHERE LOWER(Nombre) = N'garantía por vencer');
+
+        DECLARE @Tipo INT = (SELECT TOP 1 TipoNotificacionID FROM dbo.TiposNotificaciones
+                             WHERE LOWER(Nombre) = N'garantía por vencer' AND Estado = 1
+                             ORDER BY TipoNotificacionID);
+
+        IF @Tipo IS NULL
+        BEGIN
+            THROW 52110, 'Falta el tipo de notificación de garantías.', 1;
+        END
+
+        DECLARE @Hoy DATE = CAST(SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Central America Standard Time' AS DATE);
+
+        /* La ventana **más chica** que cada garantía alcanza: primero «faltan 7», después «faltan 30». */
+        DECLARE @Pendientes TABLE (GarantiaID INT PRIMARY KEY, Ventana INT, Documento VARCHAR(50), Vence DATE);
+
+        INSERT INTO @Pendientes (GarantiaID, Ventana, Documento, Vence)
+        SELECT g.GarantiaID,
+               MIN(CAST(v.value AS INT)),
+               COALESCE(ot.CodigoOrdenTrabajo, ve.CodigoVenta, CONCAT('Garantía ', g.GarantiaID)),
+               g.FechaVencimiento
+        FROM dbo.Garantias g
+        LEFT JOIN dbo.EstadosGarantias e ON e.EstadoGarantiaID = g.EstadoGarantiaID
+        LEFT JOIN dbo.OrdenesTrabajo ot  ON ot.OrdenTrabajoID = g.OrdenTrabajoID
+        LEFT JOIN dbo.Ventas ve          ON ve.VentaID = g.VentaID
+        CROSS APPLY STRING_SPLIT(@Ventanas, ',') AS v
+        WHERE LOWER(ISNULL(e.Nombre, '')) <> N'anulada'
+          AND g.FechaVencimiento >= @Hoy
+          AND DATEDIFF(DAY, @Hoy, g.FechaVencimiento) <= CAST(v.value AS INT)
+        GROUP BY g.GarantiaID, g.FechaVencimiento, ot.CodigoOrdenTrabajo, ve.CodigoVenta;
+
+        DECLARE @GarantiaID INT, @Ventana INT, @Documento VARCHAR(50), @Vence DATE, @Insertadas INT;
+        DECLARE aviso CURSOR LOCAL FAST_FORWARD FOR SELECT GarantiaID, Ventana, Documento, Vence FROM @Pendientes;
+
+        OPEN aviso;
+        FETCH NEXT FROM aviso INTO @GarantiaID, @Ventana, @Documento, @Vence;
+
+        WHILE @@FETCH_STATUS = 0
+        BEGIN
+            /*
+             * El mensaje **no lleva los días que faltan**: cambiaría todos los días y la guarda de
+             * idempotencia dejaría de reconocerlo, con lo que el proceso diario duplicaría el aviso.
+             * Lleva la ventana, que es justo lo que distingue «faltan menos de 30» de «faltan menos de 7».
+             */
+            DECLARE @Mensaje VARCHAR(400) =
+                CONCAT('La garantía de ', @Documento, ' vence el ', FORMAT(@Vence, 'dd/MM/yyyy'),
+                       ' (aviso de ', CAST(@Ventana AS VARCHAR(10)), ' días).');
+
+            EXEC dbo.sp_Notificaciones_Insertar
+                @TipoNotificacionID = @Tipo,
+                @Mensaje = @Mensaje,
+                @TablaReferencia = 'Garantias',
+                @RegistroReferenciaID = @GarantiaID,
+                @ClavePermiso = 'garantias/consultar',
+                /* El aviso es **único por ventana**, leído o no: la garantía sigue siendo la misma. */
+                @SoloSiNoLeida = 0,
+                @Insertadas = @Insertadas OUTPUT;
+
+            SET @Generadas = @Generadas + ISNULL(@Insertadas, 0);
+            FETCH NEXT FROM aviso INTO @GarantiaID, @Ventana, @Documento, @Vence;
+        END
+
+        CLOSE aviso;
+        DEALLOCATE aviso;
+
+        IF @Propia = 1
+        BEGIN
+            COMMIT TRANSACTION;
+        END
+
+        SELECT Generadas = @Generadas;
+    END TRY
+    BEGIN CATCH
+        IF @Propia = 1 AND XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+END;
+GO
