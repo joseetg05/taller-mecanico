@@ -77,12 +77,25 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
+    /*
+     * **Los cinco nombres del criterio 1 del #107, exactos.**
+     *
+     * §2.a lo dice y vale repetirlo: **el nombre es el contrato**. El #104 busca `'Pagada'` para
+     * bloquear la anulación de la venta y el #110 filtra por estado; un `Pagado` en vez de `Pagada`
+     * rompe los dos **en silencio**.
+     *
+     * `Reembolsada` se siembra aunque **hoy nada la produzca**: el criterio 1 pide manejar los cinco
+     * estados, y tener el catálogo completo es lo que permite que el día que exista el reembolso sólo
+     * haya que escribir la transición.
+     */
     INSERT INTO dbo.EstadosFactura (Nombre, Estado)
     SELECT e.Nombre, 1
     FROM (VALUES
-            ('Pendiente de pago'),
+            ('Pendiente'),
+            ('Parcialmente pagada'),
             ('Pagada'),
-            ('Anulada')
+            ('Anulada'),
+            ('Reembolsada')
          ) AS e(Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosFactura x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
@@ -247,7 +260,7 @@ GO
    QUÉ SALDO NACE LA FACTURA
    ------------------------------------------------------------
 
-   `SaldoPendiente = Total` y estado `Pendiente de pago`.
+   `SaldoPendiente = Total` y estado `Pendiente`.
 
    `Ventas` tiene `FormaPagoID` pero **no dice si se cobró** (§2.e del
    #102), así que dar por pagada una venta de contado sería inventar un
@@ -395,11 +408,11 @@ BEGIN
 
         DECLARE @Pendiente INT =
             (SELECT TOP 1 EstadoFactura FROM dbo.EstadosFactura
-             WHERE LOWER(Nombre) = N'pendiente de pago' AND Estado = 1 ORDER BY EstadoFactura);
+             WHERE LOWER(Nombre) = N'pendiente' AND Estado = 1 ORDER BY EstadoFactura);
 
         IF @Pendiente IS NULL
         BEGIN
-            THROW 51904, 'Falta el estado ''Pendiente de pago'' en el catálogo. Aplique sql/procedimientos/facturas.sql.', 1;
+            THROW 51904, 'Falta el estado ''Pendiente'' en el catálogo. Aplique sql/procedimientos/facturas.sql.', 1;
         END
 
         DECLARE @Anio CHAR(4) = CAST(YEAR(@FechaHora) AS CHAR(4));
@@ -425,6 +438,13 @@ BEGIN
 
         INSERT INTO dbo.DetalleServiciosXFacturas (FacturaID, ServicioID, Cantidad, PrecioUnitario)
         SELECT @FacturaID, ServicioID, Cantidad, PrecioUnitario FROM @DetServicios;
+
+        /*
+         * #107 — el saldo y el estado iniciales **por el escritor único**, no por el `INSERT` de
+         * arriba. Sin pagos todavía, deja `SaldoPendiente = Total` y `Pendiente`, que es el criterio 5
+         * del #106 — pero calculado por el mismo procedimiento que lo va a mover después.
+         */
+        EXEC dbo.sp_Facturas_ActualizarEstadoYSaldo @FacturaID = @FacturaID;
 
         IF @Propia = 1
         BEGIN
@@ -479,9 +499,6 @@ BEGIN
     DECLARE @SubViejo  DECIMAL(12, 2) = (SELECT Subtotal FROM dbo.Facturas WHERE FacturaID = @FacturaID);
     DECLARE @DescViejo DECIMAL(12, 2) = (SELECT Descuentos FROM dbo.Facturas WHERE FacturaID = @FacturaID);
     DECLARE @ImpViejo  DECIMAL(12, 2) = (SELECT Impuestos FROM dbo.Facturas WHERE FacturaID = @FacturaID);
-    DECLARE @Pagado    DECIMAL(12, 2) =
-        ISNULL((SELECT SUM(Monto) FROM dbo.PagosFacturas WHERE FacturaID = @FacturaID), 0);
-
     DECLARE @PctImp DECIMAL(9, 4) =
         CASE WHEN ISNULL(@SubViejo, 0) - ISNULL(@DescViejo, 0) = 0 THEN 0
              ELSE (@ImpViejo * 100.0) / (@SubViejo - @DescViejo) END;
@@ -493,13 +510,19 @@ BEGIN
     DECLARE @Imp   DECIMAL(12, 2) = ROUND((@Subtotal - ISNULL(@DescViejo, 0)) * (@PctImp / 100.0), 2);
     DECLARE @Total DECIMAL(12, 2) = @Subtotal - ISNULL(@DescViejo, 0) + @Imp;
 
+    /* Acá **sólo los totales**: el saldo y el estado los escribe un único procedimiento (#107). */
     UPDATE dbo.Facturas
     SET Subtotal  = @Subtotal,
         Impuestos = @Imp,
-        Total     = @Total,
-        /* El saldo se recalcula contra **lo ya pagado**, o un abono previo se perdería. */
-        SaldoPendiente = CASE WHEN @Total - @Pagado < 0 THEN 0 ELSE @Total - @Pagado END
+        Total     = @Total
     WHERE FacturaID = @FacturaID;
+
+    /*
+     * #107 — **el saldo se delega.** Cambiar el total cambia el saldo, y recalcularlo acá sería el
+     * segundo escritor de `SaldoPendiente`. El procedimiento del #107 lo rearma desde los pagos, así
+     * que un abono previo no se pierde.
+     */
+    EXEC dbo.sp_Facturas_ActualizarEstadoYSaldo @FacturaID = @FacturaID;
 END;
 GO
 
@@ -524,9 +547,9 @@ BEGIN
          LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
          WHERE f.FacturaID = @FacturaID);
 
-    IF @Estado <> N'pendiente de pago'
+    IF @Estado <> N'pendiente'
     BEGIN
-        THROW 51907, 'Solo se puede modificar el detalle de una factura pendiente de pago.', 1;
+        THROW 51907, 'Solo se puede modificar el detalle de una factura pendiente.', 1;
     END
 END;
 GO
@@ -674,5 +697,214 @@ BEGIN
         PorcentajeImpuestoDefault = ISNULL(PorcentajeImpuestoDefault, 0)
     FROM dbo.ConfiguracionesGenerales
     ORDER BY ConfiguracionID;
+END;
+GO
+
+/* ============================================================
+   #107 — El estado y el saldo de la factura
+   ============================================================
+
+   ------------------------------------------------------------
+   **ESTE ES EL ÚNICO PROCEDIMIENTO QUE ESCRIBE
+   `Facturas.SaldoPendiente` Y `Facturas.EstadoFacturaID`**
+   ------------------------------------------------------------
+
+   El #107, el #111 y el #112 son tres nombres para lo mismo: mover el
+   saldo de una factura. Con tres escritores, el saldo termina
+   dependiendo de cuál corrió último — es exactamente lo que costó tres
+   tiquetes desenredar con `ExistenciasProductos`.
+
+   Los que **delegan** en este procedimiento:
+
+     - `sp_DevolucionesVentas_Insertar` (#103), al bajar el saldo por la
+       línea devuelta;
+     - `sp_Ventas_Anular` (#104), al anular la factura de la venta;
+     - `sp_Facturas_RecalcularTotales` (#106), al cambiar el detalle;
+     - los pagos del #111 y del #112.
+
+   ------------------------------------------------------------
+   EL SALDO SE CALCULA, NO SE ACUMULA
+   ------------------------------------------------------------
+
+   `SaldoPendiente = Total - SUM(PagosFacturas.Monto)`, **recalculado
+   desde cero en cada llamada** (§2.b).
+
+   Nunca `SaldoPendiente = SaldoPendiente - @Monto`: un doble llamado,
+   un reintento o un pago anulado dejan el saldo mal **y no hay forma de
+   notarlo**. Recalculando, el saldo siempre se puede reconstruir desde
+   los pagos.
+
+   ------------------------------------------------------------
+   EL ESTADO SALE DEL SALDO
+   ------------------------------------------------------------
+
+       pagado = 0            y total > 0  -> Pendiente
+       0 < pagado < total                 -> Parcialmente pagada
+       pagado >= total                    -> Pagada
+
+   **`Anulada` y `Reembolsada` no se derivan**: son decisiones de
+   alguien, no consecuencias del saldo. Por eso el procedimiento acepta
+   `@EstadoForzado` y, cuando la factura ya está en uno de esos dos,
+   **no la mueve** — anular una factura y que un pago posterior la
+   devuelva a «Pagada» sería un desastre silencioso.
+   ============================================================ */
+IF OBJECT_ID('dbo.sp_Facturas_ActualizarEstadoYSaldo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Facturas_ActualizarEstadoYSaldo;
+GO
+
+CREATE PROCEDURE dbo.sp_Facturas_ActualizarEstadoYSaldo
+    @FacturaID INT,
+    /**
+     * `Anulada` o `Reembolsada` cuando alguien lo decide. `NULL` = el estado se deriva del saldo.
+     *
+     * Se recibe **por nombre y no por id** a propósito: el id depende de la semilla y el nombre es el
+     * contrato (§2.a).
+     */
+    @EstadoForzado VARCHAR(50) = NULL,
+    /** Para que el llamador pueda registrar el cambio en la bitácora sin volver a leer. */
+    @EstadoAnterior VARCHAR(100) = NULL OUTPUT,
+    @EstadoNuevo    VARCHAR(100) = NULL OUTPUT,
+    @SaldoNuevo     DECIMAL(12, 2) = NULL OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @Propia BIT = CASE WHEN @@TRANCOUNT = 0 THEN 1 ELSE 0 END;
+
+    BEGIN TRY
+        IF @Propia = 1
+        BEGIN
+            BEGIN TRANSACTION;
+        END
+
+        IF NOT EXISTS (SELECT 1 FROM dbo.Facturas WHERE FacturaID = @FacturaID)
+        BEGIN
+            THROW 51906, 'La factura indicada no existe.', 1;
+        END
+
+        /*
+         * `UPDLOCK` sobre la factura: dos pagos simultáneos leerían el mismo total pagado y el segundo
+         * dejaría el saldo de más. Con el candado, el segundo espera y recalcula sobre lo ya escrito.
+         */
+        DECLARE @Total DECIMAL(12, 2) =
+            (SELECT Total FROM dbo.Facturas WITH (UPDLOCK, HOLDLOCK) WHERE FacturaID = @FacturaID);
+
+        SELECT @EstadoAnterior = e.Nombre
+        FROM dbo.Facturas f
+        LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+        WHERE f.FacturaID = @FacturaID;
+
+        /* §2.b — **desde cero**, no restando. */
+        DECLARE @Pagado DECIMAL(12, 2) =
+            ISNULL((SELECT SUM(Monto) FROM dbo.PagosFacturas WHERE FacturaID = @FacturaID), 0);
+
+        SET @SaldoNuevo = CASE WHEN @Total - @Pagado < 0 THEN 0 ELSE @Total - @Pagado END;
+
+        DECLARE @Nombre VARCHAR(50);
+
+        IF @EstadoForzado IS NOT NULL
+        BEGIN
+            SET @Nombre = @EstadoForzado;
+        END
+        ELSE IF LOWER(ISNULL(@EstadoAnterior, '')) IN (N'anulada', N'reembolsada')
+        BEGIN
+            /*
+             * **No se mueve.** Una factura anulada que recibe un pago no vuelve a «Pagada»: el estado
+             * lo decidió alguien y sólo alguien puede sacarla de ahí.
+             */
+            SET @Nombre = @EstadoAnterior;
+        END
+        ELSE IF @Pagado <= 0
+        BEGIN
+            SET @Nombre = 'Pendiente';
+        END
+        ELSE IF @Pagado < @Total
+        BEGIN
+            SET @Nombre = 'Parcialmente pagada';
+        END
+        ELSE
+        BEGIN
+            SET @Nombre = 'Pagada';
+        END
+
+        DECLARE @EstadoID INT =
+            (SELECT TOP 1 EstadoFactura FROM dbo.EstadosFactura
+             WHERE LOWER(Nombre) = LOWER(@Nombre) AND Estado = 1 ORDER BY EstadoFactura);
+
+        IF @EstadoID IS NULL
+        BEGIN
+            THROW 51904, 'Falta un estado de factura en el catálogo. Aplique sql/procedimientos/facturas.sql.', 1;
+        END
+
+        UPDATE dbo.Facturas
+        SET SaldoPendiente  = @SaldoNuevo,
+            EstadoFacturaID = @EstadoID
+        WHERE FacturaID = @FacturaID;
+
+        SET @EstadoNuevo = @Nombre;
+
+        IF @Propia = 1
+        BEGIN
+            COMMIT TRANSACTION;
+        END
+    END TRY
+    BEGIN CATCH
+        IF @Propia = 1 AND XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Facturas_ValidarEliminable  (#107, criterio 4)
+
+   *«Cuando una factura está en estado `Pagada`, el sistema no debe
+   permitir eliminarla en ningún caso.»*
+
+   **No hay ningún `sp_Facturas_Eliminar`, y es deliberado**: el
+   proyecto no borra documentos —los anula (#108)—, y el criterio 6 no
+   nombra un procedimiento de borrado.
+
+   Este procedimiento existe para que la regla **esté escrita y se pueda
+   probar**: cualquier borrado que alguien agregue en el futuro tiene
+   que llamarlo primero. Hoy lo usa la API para responder el intento.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Facturas_ValidarEliminable', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Facturas_ValidarEliminable;
+GO
+
+CREATE PROCEDURE dbo.sp_Facturas_ValidarEliminable
+    @FacturaID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Facturas WHERE FacturaID = @FacturaID)
+    BEGIN
+        THROW 51906, 'La factura indicada no existe.', 1;
+    END
+
+    DECLARE @Estado VARCHAR(100) =
+        (SELECT LOWER(e.Nombre) FROM dbo.Facturas f
+         LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+         WHERE f.FacturaID = @FacturaID);
+
+    IF @Estado = N'pagada'
+    BEGIN
+        THROW 51911, 'Una factura pagada no se puede eliminar.', 1;
+    END;
+
+    /*
+     * Ninguna se puede eliminar, en realidad: el proyecto anula. El literal lo dice.
+     *
+     * El `;` del `END` de arriba no es decorativo: `THROW` exige que la sentencia anterior esté
+     * terminada, y sin él el archivo no compila (`Msg 102`).
+     */
+    THROW 51912, 'Las facturas no se eliminan: se anulan para conservar el histórico.', 1;
 END;
 GO

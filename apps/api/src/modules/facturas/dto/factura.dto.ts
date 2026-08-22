@@ -50,7 +50,7 @@ export class LineaServicioFacturaDto {
  * **Los cuatro orígenes del criterio 1** se expresan con las dos columnas nullable: orden de trabajo,
  * venta directa, servicios independientes (las dos en `null`) o una combinación.
  *
- * **No lleva forma de pago**: `Facturas` no la tiene y la factura nace `Pendiente de pago`, o sea sin
+ * **No lleva forma de pago**: `Facturas` no la tiene y la factura nace `Pendiente`, o sea sin
  * pago todavía. La registra el #111.
  */
 export class CrearFacturaDto {
@@ -112,6 +112,6 @@ export class CrearFacturaDto {
     descuentos?: number;
 }
 
-/** Agregar una línea a una factura **pendiente de pago** (#106, criterio 6). */
+/** Agregar una línea a una factura **pendiente** (#106, criterio 6). */
 export class AgregarProductoFacturaDto extends LineaProductoFacturaDto {}
 export class AgregarServicioFacturaDto extends LineaServicioFacturaDto {}

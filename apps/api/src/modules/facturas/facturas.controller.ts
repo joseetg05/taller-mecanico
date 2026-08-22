@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { FacturasService } from './facturas.service';
@@ -52,13 +52,51 @@ export class FacturasController {
     @ApiOperation({
         summary: 'Emite una factura desde una orden, una venta, servicios independientes o una combinación.',
         description:
-            'Los cuatro orígenes del criterio 1 se expresan con `ordenTrabajoId` y `ventaId`, las dos nullable. Nace en **`Pendiente de pago`** y **sin forma de pago**: `Facturas` no la tiene y la registra el #111. Un descuento sobre `ConfiguracionesGenerales.LimiteDescuentos` exige `ventas/aplicar-descuento`.'
+            'Los cuatro orígenes del criterio 1 se expresan con `ordenTrabajoId` y `ventaId`, las dos nullable. Nace en **`Pendiente`** y **sin forma de pago**: `Facturas` no la tiene y la registra el #111. Un descuento sobre `ConfiguracionesGenerales.LimiteDescuentos` exige `ventas/aplicar-descuento`.'
     })
     crear(@Body() datos: CrearFacturaDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.facturasService.crear(datos, actual, direccionIpDe(peticion));
     }
 
-    /** Criterio 6. Sólo sobre una factura **pendiente de pago**. */
+    /**
+     * Recalcula el estado y el saldo (#107).
+     *
+     * **Es el único camino por el que se escribe el saldo.** El saldo se rearma desde los pagos, así
+     * que llamarlo dos veces no cambia nada — probado.
+     *
+     * `estado` sólo se manda para forzar `Anulada` o `Reembolsada`, que **son decisiones**, no
+     * consecuencias del saldo.
+     */
+    @RequierePermiso('facturas/registrar')
+    @Patch(':id/estado')
+    @ApiOperation({
+        summary: 'Recalcula el saldo desde los pagos y deriva el estado.',
+        description:
+            'Sin pagos, `Pendiente`; con pagos parciales, `Parcialmente pagada`; cubierto el total, `Pagada`. Una factura **`Anulada` o `Reembolsada` no se mueve** aunque reciba pagos. El cambio queda en la bitácora con el valor anterior y el nuevo.'
+    })
+    actualizarEstadoYSaldo(
+        @Param('id', ParseIntPipe) id: number,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request,
+        @Query('estado') estado?: string
+    ) {
+        return this.facturasService.actualizarEstadoYSaldo(id, actual.usuarioId, direccionIpDe(peticion), estado);
+    }
+
+    /**
+     * Criterio 4 del #107 — **las facturas no se eliminan.**
+     *
+     * El endpoint existe para responder con sentido en vez de un 404 de ruta: siempre rechaza, y con
+     * una factura pagada lo dice con su propio literal.
+     */
+    @RequierePermiso('facturas/anular')
+    @Delete(':id')
+    @ApiOperation({ summary: 'Siempre rechaza: el proyecto anula facturas, no las borra.' })
+    eliminar(@Param('id', ParseIntPipe) id: number) {
+        return this.facturasService.validarEliminable(id);
+    }
+
+    /** Criterio 6. Sólo sobre una factura **pendiente**. */
     @RequierePermiso('facturas/registrar')
     @Post(':id/productos')
     agregarProducto(

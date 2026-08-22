@@ -22,7 +22,7 @@ export const MENSAJE_VENTA_YA_FACTURADA = 'La venta ya tiene un comprobante gene
 export const MENSAJE_SIN_DETALLE = 'La factura debe tener al menos un producto o servicio.';
 export const MENSAJE_FALTA_ESTADO = 'Falta el estado inicial en el catálogo. Aplique sql/procedimientos/facturas.sql.';
 export const MENSAJE_FACTURA_INEXISTENTE = 'La factura indicada no existe.';
-export const MENSAJE_SOLO_PENDIENTE = 'Solo se puede modificar el detalle de una factura pendiente de pago.';
+export const MENSAJE_SOLO_PENDIENTE = 'Solo se puede modificar el detalle de una factura pendiente.';
 export const MENSAJE_CANTIDAD_O_PRECIO = 'La cantidad debe ser mayor que cero y el precio no puede ser negativo.';
 export const MENSAJE_PRODUCTO_INEXISTENTE = 'El producto indicado no existe.';
 export const MENSAJE_SERVICIO_INEXISTENTE = 'El servicio indicado no existe.';
@@ -41,4 +41,25 @@ export const ACCION_LINEA_AGREGADA = 'Línea agregada a la factura';
 export const PERMISO_APLICAR_DESCUENTO = 'ventas/aplicar-descuento';
 
 /** El estado con el que nace, según el criterio 5. */
-export const ESTADO_PENDIENTE = 'Pendiente de pago';
+export const ESTADO_PENDIENTE = 'Pendiente';
+
+/* --- #107: estado y saldo --- */
+
+/**
+ * Los cinco estados del criterio 1, **exactos**.
+ *
+ * §2.a: el nombre es el contrato. El #104 busca `'Pagada'` para bloquear la anulación de la venta y el
+ * #110 filtra por estado; un `Pagado` en vez de `Pagada` rompe los dos **en silencio**.
+ */
+export const ESTADOS_FACTURA = ['Pendiente', 'Parcialmente pagada', 'Pagada', 'Anulada', 'Reembolsada'] as const;
+
+export type EstadoDeFacturaNombre = (typeof ESTADOS_FACTURA)[number];
+
+/** Criterio 4 del #107. */
+export const MENSAJE_PAGADA_NO_SE_ELIMINA = 'Una factura pagada no se puede eliminar.';
+
+/** El proyecto no borra documentos: los anula (#108). */
+export const MENSAJE_FACTURAS_NO_SE_ELIMINAN = 'Las facturas no se eliminan: se anulan para conservar el histórico.';
+
+/** Criterio 5 del #107 — el cambio de estado queda en la bitácora con el valor anterior y el nuevo. */
+export const ACCION_CAMBIO_ESTADO = 'Cambio de estado de factura';

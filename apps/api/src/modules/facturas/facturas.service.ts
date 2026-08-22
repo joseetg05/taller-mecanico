@@ -5,6 +5,10 @@ import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
+    ACCION_CAMBIO_ESTADO,
+    ESTADOS_FACTURA,
+    MENSAJE_FACTURAS_NO_SE_ELIMINAN,
+    MENSAJE_PAGADA_NO_SE_ELIMINA,
     ACCION_LINEA_AGREGADA,
     MENSAJE_CANTIDAD_O_PRECIO,
     MENSAJE_CLIENTE_INEXISTENTE,
@@ -205,7 +209,7 @@ export class FacturasService {
         return factura;
     }
 
-    /** Criterio 6 — sólo sobre una factura **pendiente de pago**. */
+    /** Criterio 6 — sólo sobre una factura **pendiente**. */
     async agregarProducto(id: number, datos: AgregarProductoFacturaDto, usuarioId: number, direccionIp: string | null): Promise<FacturaRespuesta> {
         const filas: FilaFactura[] = await this.ejecutar('EXEC sp_DetalleProductosXFacturas_Insertar @0, @1, @2, @3', [
             id,
@@ -244,6 +248,70 @@ export class FacturasService {
             valoresNuevos: JSON.stringify(detalle),
             descripcion: `${ACCION_LINEA_AGREGADA} ${facturaId}: ${JSON.stringify(detalle)}`.slice(0, 300)
         });
+    }
+
+    /**
+     * Recalcula el estado y el saldo de la factura (#107, criterios 1 al 6).
+     *
+     * **Éste es el único camino por el que se escribe `Facturas.SaldoPendiente`.** El #103, el #104, el
+     * #106 y los pagos del #111 y del #112 delegan en el mismo procedimiento: con tres escritores, el
+     * saldo terminaría dependiendo de cuál corrió último.
+     *
+     * El saldo **se recalcula desde los pagos**, no se resta (§2.b): un doble llamado o un reintento
+     * dejarían el saldo mal sin forma de notarlo. Verificado: llamarlo dos veces no cambia nada.
+     *
+     * La bitácora del criterio 5 es **best-effort** (§7.4): el estado y el saldo quedan en la propia
+     * factura, así que perder el registro no deja el hecho huérfano — sí pierde el «de qué a qué», que
+     * es lo que el criterio pide, y por eso se registra siempre que cambie.
+     */
+    async actualizarEstadoYSaldo(
+        id: number,
+        usuarioId: number,
+        direccionIp: string | null,
+        estadoForzado?: string
+    ): Promise<FacturaRespuesta> {
+        if (estadoForzado && !ESTADOS_FACTURA.includes(estadoForzado as (typeof ESTADOS_FACTURA)[number])) {
+            throw new BadRequestException(`El estado '${estadoForzado}' no es válido.`);
+        }
+
+        const filas: { EstadoAnterior: string | null; EstadoNuevo: string | null; SaldoNuevo: number | string }[] = await this.ejecutar(
+            'DECLARE @a VARCHAR(100), @n VARCHAR(100), @s DECIMAL(12,2); EXEC sp_Facturas_ActualizarEstadoYSaldo @FacturaID = @0, @EstadoForzado = @1, @EstadoAnterior = @a OUTPUT, @EstadoNuevo = @n OUTPUT, @SaldoNuevo = @s OUTPUT; SELECT EstadoAnterior = @a, EstadoNuevo = @n, SaldoNuevo = @s;',
+            [id, estadoForzado ?? null]
+        );
+
+        const cambio = filas[0];
+
+        /* Criterio 5: **sólo si cambió**. Registrar «de Pagada a Pagada» ensucia la bitácora. */
+        if (cambio && cambio.EstadoAnterior !== cambio.EstadoNuevo) {
+            await this.bitacoras.registrar({
+                usuarioId,
+                direccionIp,
+                modulo: MODULO_BITACORA,
+                accion: ACCION_CAMBIO_ESTADO,
+                tipoOperacion: 'UPDATE',
+                tablaAfectada: 'Facturas',
+                registroAfectadoId: id,
+                valoresAnteriores: JSON.stringify({ estado: cambio.EstadoAnterior }),
+                valoresNuevos: JSON.stringify({ estado: cambio.EstadoNuevo, saldo: Number(cambio.SaldoNuevo) }),
+                /* `->` y no la flecha: CP1252 la guarda como `?` (§11.7). */
+                descripcion: `${ACCION_CAMBIO_ESTADO}: ${cambio.EstadoAnterior ?? '—'} -> ${cambio.EstadoNuevo ?? '—'}. Saldo ${Number(cambio.SaldoNuevo)}.`.slice(0, 300)
+            });
+        }
+
+        return this.obtener(id);
+    }
+
+    /**
+     * Criterio 4 — **no hay borrado, y menos de una factura pagada.**
+     *
+     * No existe `sp_Facturas_Eliminar`: el proyecto anula (#108). Este método existe para que el
+     * intento reciba una respuesta con sentido en vez de un 404 de ruta.
+     */
+    async validarEliminable(id: number): Promise<never> {
+        await this.ejecutar('EXEC sp_Facturas_ValidarEliminable @0', [id]);
+
+        /* El procedimiento siempre lanza; esto es para que el tipo cierre. */
+        throw new ConflictException(MENSAJE_FACTURAS_NO_SE_ELIMINAN);
     }
 
     private deFila(fila: FilaFactura): FacturaRespuesta {
@@ -365,6 +433,15 @@ export class FacturasService {
 
         if (numero === 51910) {
             return new NotFoundException(message ?? MENSAJE_SERVICIO_INEXISTENTE);
+        }
+
+        /* Criterio 4 del #107. **409**: la petición es válida; el estado no la admite. */
+        if (numero === 51911) {
+            return new ConflictException(message ?? MENSAJE_PAGADA_NO_SE_ELIMINA);
+        }
+
+        if (numero === 51912) {
+            return new ConflictException(message ?? MENSAJE_FACTURAS_NO_SE_ELIMINAN);
         }
 
         return error;

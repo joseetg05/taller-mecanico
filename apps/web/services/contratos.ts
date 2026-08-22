@@ -1018,7 +1018,7 @@ export interface FacturasService {
     obtenerDatosDelTaller(): Promise<DatosDelTaller>;
 
     /**
-     * Emite la factura. Nace **`Pendiente de pago` y sin forma de pago**: la registra el #111.
+     * Emite la factura. Nace **`Pendiente` y sin forma de pago**: la registra el #111.
      *
      * El descuento sobre el límite exige `ventas/aplicar-descuento`, que sale de la sesión.
      */

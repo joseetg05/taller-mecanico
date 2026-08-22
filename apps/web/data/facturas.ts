@@ -45,11 +45,35 @@ export const ORIGENES = [
 export const AVISO_FORMA_PAGO_EN_PAGOS = 'La forma de pago se registra al cobrar: la factura nace pendiente y sin pagos.';
 export const AVISO_SIN_MANO_DE_OBRA = 'La factura todavía no separa la mano de obra: el esquema no tiene dónde guardarla.';
 
-export const ESTADO_PENDIENTE = 'Pendiente de pago';
+/**
+ * Los cinco estados del criterio 1 del #107, **exactos**.
+ *
+ * §2.a: **el nombre es el contrato.** El #104 busca `Pagada` para bloquear la anulación de la venta y
+ * el #110 filtra por estado; un `Pagado` en vez de `Pagada` rompe los dos en silencio.
+ *
+ * `Reembolsada` está en el catálogo aunque **hoy nada la produzca**: el criterio pide manejar los
+ * cinco, y tenerlo completo es lo que permite que el reembolso sea sólo una transición más.
+ */
+export const ESTADO_PENDIENTE = 'Pendiente';
+export const ESTADO_PARCIAL = 'Parcialmente pagada';
 export const ESTADO_PAGADA = 'Pagada';
 export const ESTADO_ANULADA = 'Anulada';
+export const ESTADO_REEMBOLSADA = 'Reembolsada';
 
 export const severidadDeEstadoFactura = (estado: string | null): 'success' | 'warning' | 'danger' | 'info' =>
-    estado === ESTADO_PAGADA ? 'success' : estado === ESTADO_ANULADA ? 'danger' : estado === ESTADO_PENDIENTE ? 'warning' : 'info';
+    estado === ESTADO_PAGADA
+        ? 'success'
+        : estado === ESTADO_ANULADA || estado === ESTADO_REEMBOLSADA
+          ? 'danger'
+          : estado === ESTADO_PENDIENTE || estado === ESTADO_PARCIAL
+            ? 'warning'
+            : 'info';
+
+/** Criterio 4 del #107. */
+export const MENSAJE_PAGADA_NO_SE_ELIMINA = 'Una factura pagada no se puede eliminar.';
+export const AVISO_NO_SE_ELIMINAN = 'Las facturas no se eliminan: se anulan para conservar el histórico.';
+
+/** §2.b del #107 — el saldo se rearma desde los pagos, no se resta. */
+export const AVISO_SALDO_DERIVADO = 'El saldo y el estado se recalculan desde los pagos registrados.';
 
 export const esDescuentoSobreLimite = (mensaje: string): boolean => /descuento supera el l[íi]mite/i.test(mensaje);

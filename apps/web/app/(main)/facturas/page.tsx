@@ -16,6 +16,8 @@ import { Cliente, DatosDelTaller, Factura, LineaDeFactura, Producto, Servicio } 
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_FORMA_PAGO_EN_PAGOS,
+    AVISO_NO_SE_ELIMINAN,
+    AVISO_SALDO_DERIVADO,
     AVISO_SIN_MANO_DE_OBRA,
     CLAVE_APLICAR_DESCUENTO,
     CLAVE_FACTURAR,
@@ -321,6 +323,8 @@ const FacturasPage = () => {
                             )}
                         />
                     </DataTable>
+
+                    <Message severity="info" className="w-full mt-3 justify-content-start" text={`${AVISO_SALDO_DERIVADO} ${AVISO_NO_SE_ELIMINAN}`} />
                 </div>
             </div>
 

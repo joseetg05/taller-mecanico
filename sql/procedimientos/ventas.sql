@@ -1001,9 +1001,19 @@ BEGIN
         BEGIN
             DECLARE @Devuelto DECIMAL(12, 2) = (@CantidadVendida * @Precio) - ISNULL(@DescuentoLinea, 0);
 
+            /*
+             * **El total baja acá; el saldo y el estado los escribe el #107.**
+             *
+             * Éste es el único caso del proyecto en que el total de una factura se mueve, y se hace
+             * porque la devolución cambia lo que se debe cobrar. `sp_Facturas_ActualizarEstadoYSaldo`
+             * rearma el saldo desde los pagos, así que un abono previo no se pierde y el estado queda
+             * consistente con lo pagado.
+             */
             UPDATE dbo.Facturas
-            SET SaldoPendiente = CASE WHEN SaldoPendiente - @Devuelto < 0 THEN 0 ELSE SaldoPendiente - @Devuelto END
+            SET Total = CASE WHEN Total - @Devuelto < 0 THEN 0 ELSE Total - @Devuelto END
             WHERE FacturaID = @FacturaID;
+
+            EXEC dbo.sp_Facturas_ActualizarEstadoYSaldo @FacturaID = @FacturaID;
         END
 
         COMMIT TRANSACTION;
@@ -1226,16 +1236,17 @@ BEGIN
          * Si la venta tenía factura **no pagada**, se anula con ella: dejar viva una factura de una
          * venta anulada es dejar una deuda que nadie va a cobrar.
          */
-        DECLARE @AnuladaFactura INT =
-            (SELECT TOP 1 EstadoFactura FROM dbo.EstadosFactura
-             WHERE LOWER(Nombre) = N'anulada' AND Estado = 1 ORDER BY EstadoFactura);
+        /*
+         * #107 — la anulación de la factura **se delega**: `Anulada` es una decisión, no una
+         * consecuencia del saldo, y por eso viaja como `@EstadoForzado`.
+         */
+        DECLARE @FacturaDeLaVenta INT = (SELECT TOP 1 FacturaID FROM dbo.Facturas WHERE VentaID = @VentaID ORDER BY FacturaID);
 
-        IF @AnuladaFactura IS NOT NULL
+        IF @FacturaDeLaVenta IS NOT NULL
         BEGIN
-            UPDATE dbo.Facturas
-            SET EstadoFacturaID = @AnuladaFactura,
-                SaldoPendiente  = 0
-            WHERE VentaID = @VentaID;
+            EXEC dbo.sp_Facturas_ActualizarEstadoYSaldo
+                    @FacturaID     = @FacturaDeLaVenta,
+                    @EstadoForzado = 'Anulada';
         END
 
         COMMIT TRANSACTION;
