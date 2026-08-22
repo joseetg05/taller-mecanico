@@ -120,6 +120,9 @@ import {
     PaginaDeFacturas,
     PagoNuevo,
     CuadreDeFactura,
+    CatalogosDeGarantias,
+    Garantia,
+    GarantiaNueva,
     FiltrosDePagos,
     PaginaDePagos,
     CajeroConPagos
@@ -1045,6 +1048,15 @@ export interface PagosService {
 
     /** Los cajeros que efectivamente recibieron pagos. */
     listarCajeros(): Promise<CajeroConPagos[]>;
+}
+
+/** Garantías (#114 al #117). */
+export interface GarantiasService {
+    listarCatalogos(): Promise<CatalogosDeGarantias>;
+    obtener(id: number): Promise<Garantia>;
+
+    /** Sin `fechaVencimiento`, la calcula el procedimiento con el plazo configurado. */
+    crear(datos: GarantiaNueva): Promise<Garantia>;
 }
 
 export interface FacturasService {

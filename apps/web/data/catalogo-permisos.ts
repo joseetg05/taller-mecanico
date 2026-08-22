@@ -142,6 +142,10 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
     { nombre: 'pagos/registrar', descripcion: 'Registrar pagos de facturas', modulo: 'pagos' },
     /* La estrena el #113: antes la única clave de pagos era `pagos/registrar`. */
     { nombre: 'pagos/consultar', descripcion: 'Consultar pagos y el arqueo por forma de pago', modulo: 'pagos' },
+    /* Las tres las estrena el #114: el catálogo no tenía ninguna clave de garantías. */
+    { nombre: 'garantias/consultar', descripcion: 'Consultar garantías y sus reclamos', modulo: 'garantias' },
+    { nombre: 'garantias/registrar', descripcion: 'Registrar garantías y reclamos de garantía', modulo: 'garantias' },
+    { nombre: 'garantias/resolver', descripcion: 'Resolver reclamos de garantía', modulo: 'garantias' },
 
     // Reportes
     { nombre: 'reportes/consultar', descripcion: 'Consultar los reportes del sistema', modulo: 'reportes' }

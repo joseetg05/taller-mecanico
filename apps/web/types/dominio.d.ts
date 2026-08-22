@@ -2293,3 +2293,58 @@ export interface ConversionEnOrden {
     prioridad?: string;
     observaciones?: string;
 }
+
+/* ------------------------------------------------------------------
+   Garantías (#114 al #117)
+   ------------------------------------------------------------------ */
+
+export interface CoberturaDeGarantia {
+    id: number;
+    nombre: string;
+}
+
+export interface EstadoDeGarantia {
+    id: number;
+    nombre: string;
+}
+
+export interface CatalogosDeGarantias {
+    coberturas: CoberturaDeGarantia[];
+    estados: EstadoDeGarantia[];
+    /** `int NULL`: sin plazo configurado, el vencimiento es obligatorio (criterio 4 del #114). */
+    plazoGarantiasDefault: number | null;
+}
+
+/**
+ * Una garantía.
+ *
+ * Las fechas son **días** (`YYYY-MM-DD`), no instantes: las columnas son `date` y convertirlas de zona
+ * las correría un día.
+ */
+export interface Garantia {
+    id: number;
+    ordenTrabajoId: number | null;
+    ordenTrabajo: string | null;
+    ventaId: number | null;
+    venta: string | null;
+    clienteId: number | null;
+    cliente: string | null;
+    fechaInicio: string | null;
+    fechaVencimiento: string | null;
+    condiciones: string | null;
+    observaciones: string | null;
+    estadoId: number;
+    estado: string | null;
+    coberturas: CoberturaDeGarantia[];
+}
+
+export interface GarantiaNueva {
+    fechaInicio: string;
+    fechaVencimiento?: string;
+    ordenTrabajoId?: number;
+    ventaId?: number;
+    estadoGarantiaId?: number;
+    condiciones?: string;
+    observaciones?: string;
+    coberturas?: number[];
+}

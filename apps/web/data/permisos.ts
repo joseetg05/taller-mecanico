@@ -77,7 +77,12 @@ export const MODULOS: Modulo[] = [
      * única clave de pagos era `pagos/registrar`. Estar acá es lo que oculta la opción del menú **y**
      * cierra la ruta (criterio 4); el 403 de la API es la otra mitad.
      */
-    { modulo: 'pagos', etiqueta: 'Pagos', ruta: '/pagos' }
+    { modulo: 'pagos', etiqueta: 'Pagos', ruta: '/pagos' },
+    /*
+     * El módulo y sus **tres claves** los estrena el #114: el catálogo no tenía ninguna clave del
+     * módulo de garantías. `garantias/resolver` la usa el #117.
+     */
+    { modulo: 'garantias', etiqueta: 'Garantías', ruta: '/garantias' }
 ];
 
 /**
@@ -109,6 +114,7 @@ const ETIQUETAS_DE_MODULO: Record<string, string> = {
     ventas: 'Ventas',
     facturas: 'Facturas',
     pagos: 'Pagos',
+    garantias: 'Garantías',
     reportes: 'Reportes'
 };
 
