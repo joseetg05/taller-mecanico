@@ -1,7 +1,7 @@
 import { CambiosDeEmpleado, Empleado, EmpleadoNuevo } from '@/types';
 import { EmpleadosService, ErrorDeNegocio } from '../contratos';
 import { demora, leerEmpleados } from './almacen';
-import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_EMPLEADO_INEXISTENTE, MENSAJE_IDENTIFICACION_REPETIDA } from '../../data/empleados';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_EMPLEADO_INEXISTENTE, MENSAJE_IDENTIFICACION_REPETIDA, MENSAJE_MOTIVO_REQUERIDO } from '../../data/empleados';
 
 /**
  * Empleados en memoria (#73).
@@ -141,7 +141,12 @@ export const empleadosLocal: EmpleadosService = {
      * —son dos almacenes—, así que **`tieneUsuarioActivo` siempre es `false`** y el aviso del criterio 4
      * no aparece sin API. No es más permisivo: la señal sólo abre una pregunta.
      */
-    async cambiarEstadoLaboral(id: number, activo: boolean) {
+    async cambiarEstadoLaboral(id: number, activo: boolean, situacion?: string, motivo?: string) {
+        /* La misma regla que la API: sin motivo no se desactiva. El mock no tiene bitácora, y lo dice. */
+        if (!activo && !motivo?.trim()) {
+            throw new ErrorDeNegocio(MENSAJE_MOTIVO_REQUERIDO);
+        }
+
         const actual = lista().find((empleado) => empleado.id === id);
 
         if (!actual) {

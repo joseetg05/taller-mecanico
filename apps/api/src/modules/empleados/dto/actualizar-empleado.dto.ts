@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsDateString, IsDefined, IsEmail, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
-import { MENSAJE_CAMPOS_OBLIGATORIOS } from '../mensajes';
+import { IsBoolean, IsDateString, IsDefined, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_MOTIVO_LARGO, MENSAJE_SITUACION_INVALIDA, SITUACIONES_LABORALES } from '../mensajes';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
 
 /**
@@ -87,4 +88,28 @@ export class CambiarEstadoLaboralDto {
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @IsBoolean({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     activo: boolean;
+
+    /**
+     * **La situación real, que la columna no distingue** (decisión de la ronda de dudas).
+     *
+     * `EstadoLaboral` es un `bit`, así que «Inactivo» y «Suspendido» se guardan igual. En vez de pedir
+     * la columna, la distinción viaja acá y queda **en la bitácora**: es lo único que después permite
+     * separar a quien se fue de quien está suspendido.
+     */
+    @IsOptional()
+    @IsIn(SITUACIONES_LABORALES, { message: MENSAJE_SITUACION_INVALIDA })
+    @ApiPropertyOptional({ enum: SITUACIONES_LABORALES, description: 'Sólo al desactivar. La columna no la distingue: queda en la bitácora.' })
+    situacion?: string;
+
+    /**
+     * El motivo, **obligatorio al desactivar**.
+     *
+     * Sin esto, desactivar a alguien no dejaba ninguna explicación: ni la columna ni la bitácora decían
+     * por qué, y el criterio 2 del #74 pide poder distinguir la suspensión de la baja.
+     */
+    @IsOptional()
+    @IsString()
+    @MaxLength(300, { message: MENSAJE_MOTIVO_LARGO })
+    @ApiPropertyOptional({ type: String, maxLength: 300, description: 'Obligatorio al desactivar: es lo que explica la baja o la suspensión.' })
+    motivo?: string;
 }

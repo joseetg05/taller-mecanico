@@ -176,6 +176,9 @@ export const MENSAJE_FECHAS_INVERTIDAS = 'La fecha de finalización no puede ser
 /** Criterio 3 del #69, literal exacto. */
 export const MENSAJE_HORAS_INVALIDAS = 'Las horas trabajadas deben ser mayores a cero.';
 
+/** Espejo del literal del procedimiento: `'Finalizada'` sin fecha de fin bloquearía la entrega (#77). */
+export const MENSAJE_FECHA_FIN_REQUERIDA = 'Para marcar la actividad como finalizada debe indicar la fecha de finalización.';
+
 /** Criterio 5 del #69, literal exacto. **La regla la impone la API**; acá está para poder mostrarla. */
 export const MENSAJE_NO_ASIGNADO = 'No está asignado a esta orden de trabajo.';
 
@@ -199,7 +202,18 @@ export const MENSAJE_ESTADO_ACTIVIDAD_INVALIDO = 'El estado de la actividad debe
  * anterior en vez de agregar una jornada nueva. Sin este aviso, alguien registraría dos veces
  * esperando que se sumen.
  */
-export const AVISO_UNA_ACTIVIDAD_POR_MECANICO = 'Cada mecánico tiene una actividad por orden: volver a registrar corrige la anterior.';
+/**
+ * Lo que la pantalla explica del registro de horas.
+ *
+ * Desde el cambio del #69 las horas **se acumulan**: un mecánico tiene una fila por orden, así que
+ * reemplazarlas borraba la jornada anterior en silencio. El detalle por día necesita la tabla que el
+ * documento de dudas pide como petición de esquema 5.
+ */
+export const AVISO_UNA_ACTIVIDAD_POR_MECANICO = 'Cada mecánico tiene una actividad por orden: las horas que registre se suman a las que ya tiene.';
+
+/** El aviso del campo de horas, con lo que la asignación ya lleva acumulado. */
+export const avisoDeHorasAcumuladas = (horas: number | null): string =>
+    Number(horas ?? 0) > 0 ? `Se suman a las ${horas} horas ya registradas.` : 'Es la primera jornada registrada de este mecánico.';
 
 /**
  * **No hay costo de hora de referencia en `Empleados`** —medido: la tabla no tiene esa columna—, así
@@ -267,6 +281,11 @@ export const AVISO_BAJO_MINIMO = 'quedó en o por debajo de su existencia mínim
 export const MENSAJE_BAJO_MINIMO = 'Hay productos en o por debajo de su existencia mínima.';
 
 export const ETIQUETA_CONSUMIDO = 'Consumido';
+
+/** El desplegable de bodega del consumo (#70, decisión de la ronda de dudas). */
+export const ETIQUETA_BODEGA_DE_SALIDA = 'Bodega de la que sale el material';
+
+export const AVISO_BODEGA_DE_SALIDA = 'Sin elegir, cada repuesto sale de su bodega por omisión.';
 
 /** Las líneas que todavía no se descontaron: es lo que el botón va a consumir. */
 export const pendientesDeConsumo = <T extends { consumido: boolean }>(repuestos: T[]): T[] => repuestos.filter((linea) => !linea.consumido);

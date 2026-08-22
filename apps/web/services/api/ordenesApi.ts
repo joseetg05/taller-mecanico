@@ -55,7 +55,8 @@ export const ordenesApi: OrdenesService = {
      * #70. Sin cuerpo: la autorización del criterio 2 la resuelve el servidor con los permisos de la
      * sesión, y qué líneas faltan lo deriva el procedimiento de los movimientos ya registrados.
      */
-    consumirRepuestos: (id) => pedir<OrdenDeTrabajo>(`/ordenes/${id}/consumos`, { method: 'POST' }),
+    consumirRepuestos: (id, bodegaId) =>
+        pedir<OrdenDeTrabajo>(`/ordenes/${id}/consumos`, { method: 'POST', body: JSON.stringify(bodegaId ? { bodegaId } : {}) }),
 
     /* #71. `catalogos/estados` y no `estados`: una ruta de un segmento competiría con `/ordenes/:id`. */
     listarEstados: () => pedir<EstadoDeOrden[]>('/ordenes/catalogos/estados'),

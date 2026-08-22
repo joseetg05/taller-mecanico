@@ -157,7 +157,12 @@ export interface EmpleadosService {
      *
      * §2.a: **dos estados, no tres.** `EstadoLaboral` es `bit`, así que «Suspendido» espera la columna.
      */
-    cambiarEstadoLaboral(id: number, activo: boolean): Promise<CambioDeEstadoLaboral>;
+    /**
+     * `situacion` y `motivo` son **obligatorios al desactivar** y viven sólo en la bitácora:
+     * `EstadoLaboral` es un `bit`, así que «Inactivo» y «Suspendido» se guardan igual y sin el texto no
+     * queda forma de separarlos después. Reactivar no los pide.
+     */
+    cambiarEstadoLaboral(id: number, activo: boolean, situacion?: string, motivo?: string): Promise<CambioDeEstadoLaboral>;
 }
 
 /**
@@ -799,7 +804,12 @@ export interface OrdenesService {
      * pantalla no necesita una segunda llamada (criterio 4). **Consumir dos veces no descuenta dos
      * veces.**
      */
-    consumirRepuestos(id: number): Promise<OrdenDeTrabajo>;
+    /**
+     * `bodegaId` es **de dónde sale el material**: cuando el repuesto está en varias bodegas, el
+     * mecánico elige. Omitida, cada línea usa la bodega por omisión de su producto —que es lo que se
+     * hacía siempre y dejaba una bodega en negativo teniendo existencia en otra—.
+     */
+    consumirRepuestos(id: number, bodegaId?: number): Promise<OrdenDeTrabajo>;
 
     /**
      * El catálogo de estados (#71). **Del servidor**, no de una constante del front: los ids arrancan

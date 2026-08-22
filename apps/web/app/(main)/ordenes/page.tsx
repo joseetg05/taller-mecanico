@@ -32,6 +32,7 @@ import {
     MecanicoDeOrden,
     CambioDeEstadoDeOrden,
     EstadoDeOrden,
+    Bodega,
     Cliente,
     Empleado,
     ContextoDeEntrega,
@@ -50,6 +51,7 @@ import {
     AVISO_SIN_DESCUENTO_POR_LINEA,
     AVISO_SIN_EMPLEADO_VINCULADO,
     AVISO_UNA_ACTIVIDAD_POR_MECANICO,
+    avisoDeHorasAcumuladas,
     CONFIRMAR_APROBACION,
     CONFIRMAR_CAMBIO_DE_ESTADO,
     CONFIRMAR_CONSUMO,
@@ -68,6 +70,8 @@ import {
     ESTADOS_DE_ACTIVIDAD,
     ESTADOS_DE_ORDEN,
     ETIQUETA_ATRASADA,
+    ETIQUETA_BODEGA_DE_SALIDA,
+    AVISO_BODEGA_DE_SALIDA,
     ETIQUETA_CONSUMIDO,
     ETIQUETA_MIS_ORDENES,
     LARGO_OBSERVACION_ESTADO,
@@ -94,6 +98,7 @@ import {
     MENSAJE_CONSUMO_REGISTRADO,
     MENSAJE_EXISTENCIA_INSUFICIENTE,
     MENSAJE_FECHAS_INVERTIDAS,
+    MENSAJE_FECHA_FIN_REQUERIDA,
     MENSAJE_HORAS_INVALIDAS,
     MENSAJE_MECANICO_RETIRADO,
     MENSAJE_MECANICOS_ASIGNADOS,
@@ -121,7 +126,7 @@ import {
     SIN_SERVICIOS,
     tieneActividad
 } from '../../../data/ordenes';
-import { ErrorDeNegocio, ErrorHttp, clientesService, cotizacionesService, empleadosService, entregasService, ordenesService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, bodegasService, clientesService, cotizacionesService, empleadosService, entregasService, ordenesService } from '../../../services';
 import {
     ACCION_AUTORIZAR,
     AVISO_AUTORIZACION_EN_BITACORA,
@@ -231,6 +236,15 @@ const OrdenesPage = () => {
     const [registrandoActividad, setRegistrandoActividad] = useState(false);
 
     const [consumiendo, setConsumiendo] = useState(false);
+    /*
+     * #70, decisión de la ronda de dudas: **de qué bodega sale el material.**
+     *
+     * Sin esto el consumo salía siempre de `Productos.BodegaID`, así que un producto con 0 en su bodega
+     * por omisión y 8 en otra dejaba la primera **en negativo** y pedía autorización teniendo material
+     * en el taller. Con una sola bodega el desplegable no se muestra: no hay nada que elegir.
+     */
+    const [bodegas, setBodegas] = useState<Bodega[]>([]);
+    const [bodegaDeSalida, setBodegaDeSalida] = useState<number | null>(null);
 
     /*
      * #71: el catálogo de estados **del servidor**. La constante del front traía ids 1..6 mientras la
@@ -626,6 +640,36 @@ const OrdenesPage = () => {
         };
     }, [detalleDe, puedeEntregar]);
 
+    /**
+     * Las bodegas activas, para el desplegable del consumo (#70).
+     *
+     * Se piden una sola vez y **sin bloquear nada**: si fallan, el consumo sigue funcionando con la
+     * bodega por omisión de cada producto, que es el comportamiento anterior.
+     */
+    useEffect(() => {
+        let vivo = true;
+
+        const traer = async () => {
+            try {
+                const lista = await bodegasService.listar();
+
+                if (vivo) {
+                    setBodegas(lista.filter((bodega: Bodega) => bodega.activo));
+                }
+            } catch {
+                if (vivo) {
+                    setBodegas([]);
+                }
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, []);
+
     /** El catálogo de estados, una sola vez: es un catálogo, no cambia mientras la pantalla vive. */
     useEffect(() => {
         let vivo = true;
@@ -985,11 +1029,34 @@ const OrdenesPage = () => {
             return;
         }
 
+        /* Con una sola bodega no hay nada que preguntar: se manda la que hay. */
+        const unica = bodegas.length === 1 ? bodegas[0].id : null;
+        const elegida = bodegaDeSalida ?? unica;
+
         confirmDialog({
             message: (
                 <div className="flex flex-column gap-2">
                     <span>{CONFIRMAR_CONSUMO}</span>
                     <small className="text-500">{DETALLE_CONSUMO}</small>
+                    {bodegas.length > 1 && (
+                        <div className="flex flex-column gap-1 mt-2">
+                            <label htmlFor="bodegaSalida" className="text-sm">
+                                {ETIQUETA_BODEGA_DE_SALIDA}
+                            </label>
+                            <Dropdown
+                                inputId="bodegaSalida"
+                                value={elegida}
+                                options={bodegas}
+                                optionLabel="nombre"
+                                optionValue="id"
+                                onChange={(evento) => setBodegaDeSalida(evento.value ?? null)}
+                                placeholder="Bodega por omisión de cada producto"
+                                showClear
+                                className="w-full"
+                            />
+                            <small className="text-500">{AVISO_BODEGA_DE_SALIDA}</small>
+                        </div>
+                    )}
                 </div>
             ),
             header: 'Consumir repuestos',
@@ -1002,7 +1069,7 @@ const OrdenesPage = () => {
                 setConsumiendo(true);
 
                 try {
-                    const actualizada = await ordenesService.consumirRepuestos(detalleDe.id);
+                    const actualizada = await ordenesService.consumirRepuestos(detalleDe.id, elegida ?? undefined);
 
                     setOrdenes((previas) => previas.map((item) => (item.id === actualizada.id ? actualizada : item)));
                     setDetalleDe((previa) => (previa && previa.id === actualizada.id ? actualizada : previa));
@@ -1169,7 +1236,12 @@ const OrdenesPage = () => {
         setActividadRealizada(mecanico.actividad ?? '');
         setFechaInicio(mecanico.fechaInicio ? new Date(mecanico.fechaInicio) : null);
         setFechaFin(mecanico.fechaFin ? new Date(mecanico.fechaFin) : null);
-        setHorasTrabajadas(mecanico.horasTrabajadas);
+        /*
+         * **Las horas no se precargan**: desde el cambio del #69 el registro **suma** a lo que la
+         * asignación ya tiene, así que este campo es «cuántas horas agrego», no el total. Precargarlas
+         * las duplicaría en el primer guardado.
+         */
+        setHorasTrabajadas(null);
         setCostoHora(mecanico.costoHora);
         setEstadoActividad(mecanico.estadoActividad);
         setObservacionesActividad(mecanico.observaciones ?? '');
@@ -1198,6 +1270,15 @@ const OrdenesPage = () => {
         /* Criterio 2: sólo se compara cuando vienen las dos —una actividad sin cerrar es normal—. */
         if (fechaInicio && fechaFin && fechaFin < fechaInicio) {
             nuevos.fechaFin = MENSAJE_FECHAS_INVERTIDAS;
+        }
+
+        /*
+         * Espejo de la validación nueva del procedimiento: `'Finalizada'` **exige fecha de fin**,
+         * porque la lista de pendientes del #77 cuenta como abierta la actividad sin ella —y el
+         * usuario descubría el bloqueo dos pantallas después, al intentar entregar—.
+         */
+        if (estadoActividad === 'Finalizada' && !fechaFin && !actividadDe.fechaFin) {
+            nuevos.fechaFin = MENSAJE_FECHA_FIN_REQUERIDA;
         }
 
         setErroresActividad(nuevos);
@@ -2015,13 +2096,15 @@ const OrdenesPage = () => {
                     </div>
 
                     <div className="field col-12 md:col-6">
-                        <label htmlFor="horas">Horas trabajadas *</label>
+                        <label htmlFor="horas">Horas a agregar *</label>
                         {/*
                           * §11.1 de la guía: `InputNumber` **confirma al perder el foco**. Con
                           * `onValueChange` el estado sigue al valor, así que guardar con el campo
                           * enfocado manda lo que el usuario ve y no lo anterior.
                           */}
                         <InputNumber inputId="horas" value={horasTrabajadas} onValueChange={(evento) => setHorasTrabajadas(evento.value ?? null)} min={0.01} maxFractionDigits={2} className="w-full" />
+                        {/* Las horas **suman** a las ya registradas: acá va la jornada de hoy, no el total. */}
+                        <small className="text-500 block mt-1">{avisoDeHorasAcumuladas(actividadDe?.horasTrabajadas ?? null)}</small>
                         {erroresActividad.horasTrabajadas && <small className="p-error block mt-1">{erroresActividad.horasTrabajadas}</small>}
                     </div>
 

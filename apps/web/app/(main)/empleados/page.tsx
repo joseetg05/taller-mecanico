@@ -39,7 +39,10 @@ import {
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_NO_SE_PUDO_LEER,
     MENSAJE_SIN_COINCIDENCIAS,
-    MENSAJE_SIN_EMPLEADOS
+    MENSAJE_SIN_EMPLEADOS,
+    MENSAJE_MOTIVO_REQUERIDO,
+    SITUACIONES_LABORALES,
+    AVISO_SITUACION_EN_BITACORA
 } from '../../../data/empleados';
 import { ErrorDeNegocio, ErrorHttp, empleadosService, usuariosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
@@ -79,6 +82,11 @@ const EmpleadosPage = () => {
     /* #74: `null` = alta; con empleado = edición precargada. Un solo diálogo, dos modos. */
     const [editando, setEditando] = useState<Empleado | null>(null);
     const [cambiandoEstado, setCambiandoEstado] = useState(false);
+    /* #74, decisión de la ronda de dudas: la baja pide situación y motivo, y los dos van a la bitácora. */
+    const [desactivarDe, setDesactivarDe] = useState<Empleado | null>(null);
+    const [situacionElegida, setSituacionElegida] = useState<string>(SITUACIONES_LABORALES[0].valor);
+    const [motivoBaja, setMotivoBaja] = useState('');
+    const [errorMotivo, setErrorMotivo] = useState<string | null>(null);
 
     /* #75: los dos filtros del criterio 3. El de especialidad se arma con **los valores reales**. */
     const [especialidadFiltrada, setEspecialidadFiltrada] = useState<string | null>(null);
@@ -314,7 +322,72 @@ const EmpleadosPage = () => {
      * segundo diálogo** y se llama al endpoint de usuarios del #33. No se duplica esa lógica: ahí vive
      * la regla de que nadie puede desactivarse a sí mismo, y si eso falla se muestra su mensaje.
      */
+    /**
+     * El cambio de estado laboral, en un solo lugar para los dos caminos.
+     *
+     * Activar no pide nada; **desactivar exige situación y motivo** (decisión de la ronda de dudas sobre
+     * el #74): `EstadoLaboral` es un `bit`, así que «Inactivo» y «Suspendido» se guardan igual y sin ese
+     * texto en la bitácora no queda forma de separarlos después.
+     */
+    const aplicarCambioDeEstado = async (empleado: Empleado, activo: boolean, situacion?: string, motivo?: string) => {
+        setCambiandoEstado(true);
+
+        try {
+            const resultado = await empleadosService.cambiarEstadoLaboral(empleado.id, activo, situacion, motivo);
+            setEmpleados((previos) => previos.map((item) => (item.id === resultado.empleado.id ? resultado.empleado : item)));
+            setDesactivarDe(null);
+
+            /* Criterio 4: sólo cuando queda **inactivo** y tiene usuario activo. */
+            if (!resultado.empleado.activo && resultado.tieneUsuarioActivo && resultado.usuarioId) {
+                confirmDialog({
+                    message: AVISO_USUARIO_ACTIVO,
+                    header: 'Acceso al sistema',
+                    icon: 'pi pi-exclamation-triangle',
+                    acceptLabel: 'Desactivar acceso',
+                    rejectLabel: 'Conservar acceso',
+                    style: { maxWidth: '32rem' },
+                    accept: async () => {
+                        try {
+                            await usuariosService.cambiarEstado(resultado.usuarioId!, false);
+                            toast.current?.show({ severity: 'success', summary: MENSAJE_ACCESO_DESACTIVADO, detail: resultado.nombreUsuario ?? '', life: 4000 });
+                            await cargar();
+                        } catch (excepcion) {
+                            /*
+                             * Acá cae, entre otros, el «no puede desactivarse a sí mismo» del #33. Se
+                             * muestra su mensaje en vez de dejar el diálogo colgado.
+                             */
+                            toast.current?.show({
+                                severity: 'error',
+                                summary: MENSAJE_ACCESO_NO_DESACTIVADO,
+                                detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                                life: 8000
+                            });
+                        }
+                    }
+                });
+            }
+        } catch (excepcion) {
+            toast.current?.show({ severity: 'error', summary: MENSAJE_ACTUALIZACION_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+        } finally {
+            setCambiandoEstado(false);
+        }
+    };
+
+    /**
+     * Activar va por confirmación simple; **desactivar abre el diálogo del motivo**.
+     *
+     * `confirmDialog` no sirve para pedir un texto obligatorio —no valida ni marca el campo—, así que la
+     * baja tiene su propio formulario.
+     */
     const confirmarCambioDeEstado = (empleado: Empleado) => {
+        if (empleado.activo) {
+            setDesactivarDe(empleado);
+            setSituacionElegida(SITUACIONES_LABORALES[0].valor);
+            setMotivoBaja('');
+            setErrorMotivo(null);
+            return;
+        }
+
         confirmDialog({
             message: (
                 <div className="flex flex-column gap-2">
@@ -322,55 +395,28 @@ const EmpleadosPage = () => {
                     <small className="text-500">{DETALLE_CAMBIO_ESTADO_LABORAL}</small>
                 </div>
             ),
-            header: empleado.activo ? 'Desactivar empleado' : 'Activar empleado',
+            header: 'Activar empleado',
             icon: 'pi pi-question-circle',
-            acceptLabel: empleado.activo ? 'Desactivar' : 'Activar',
+            acceptLabel: 'Activar',
             rejectLabel: 'Cancelar',
             /* §11.1: `confirmDialog` no tiene tope de ancho propio. */
             style: { maxWidth: '32rem' },
-            accept: async () => {
-                setCambiandoEstado(true);
-
-                try {
-                    const resultado = await empleadosService.cambiarEstadoLaboral(empleado.id, !empleado.activo);
-                    setEmpleados((previos) => previos.map((item) => (item.id === resultado.empleado.id ? resultado.empleado : item)));
-
-                    /* Criterio 4: sólo cuando queda **inactivo** y tiene usuario activo. */
-                    if (!resultado.empleado.activo && resultado.tieneUsuarioActivo && resultado.usuarioId) {
-                        confirmDialog({
-                            message: AVISO_USUARIO_ACTIVO,
-                            header: 'Acceso al sistema',
-                            icon: 'pi pi-exclamation-triangle',
-                            acceptLabel: 'Desactivar acceso',
-                            rejectLabel: 'Conservar acceso',
-                            style: { maxWidth: '32rem' },
-                            accept: async () => {
-                                try {
-                                    await usuariosService.cambiarEstado(resultado.usuarioId!, false);
-                                    toast.current?.show({ severity: 'success', summary: MENSAJE_ACCESO_DESACTIVADO, detail: resultado.nombreUsuario ?? '', life: 4000 });
-                                    await cargar();
-                                } catch (excepcion) {
-                                    /*
-                                     * Acá cae, entre otros, el «no puede desactivarse a sí mismo» del
-                                     * #33. Se muestra su mensaje en vez de dejar el diálogo colgado.
-                                     */
-                                    toast.current?.show({
-                                        severity: 'error',
-                                        summary: MENSAJE_ACCESO_NO_DESACTIVADO,
-                                        detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
-                                        life: 8000
-                                    });
-                                }
-                            }
-                        });
-                    }
-                } catch (excepcion) {
-                    toast.current?.show({ severity: 'error', summary: MENSAJE_ACTUALIZACION_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
-                } finally {
-                    setCambiandoEstado(false);
-                }
-            }
+            accept: () => aplicarCambioDeEstado(empleado, true)
         });
+    };
+
+    /** El guardado del diálogo de baja: el motivo es obligatorio y se valida acá también. */
+    const guardarDesactivacion = () => {
+        if (!desactivarDe) {
+            return;
+        }
+
+        if (!motivoBaja.trim()) {
+            setErrorMotivo(MENSAJE_MOTIVO_REQUERIDO);
+            return;
+        }
+
+        void aplicarCambioDeEstado(desactivarDe, false, situacionElegida, motivoBaja.trim());
     };
 
     const encabezado = (
@@ -616,6 +662,59 @@ const EmpleadosPage = () => {
                           * desplegable que siempre falla.
                           */}
                         <Message severity="warn" className="w-full" text={AVISO_VINCULO_NO_DISPONIBLE} />
+                    </div>
+                </div>
+            </Dialog>
+
+            {/* --- La baja del empleado: situación y motivo (#74, decisión de la ronda de dudas) --- */}
+            <Dialog
+                header={`Desactivar a ${desactivarDe?.nombre ?? ''}`}
+                visible={Boolean(desactivarDe)}
+                style={{ width: '32rem' }}
+                breakpoints={{ '960px': '95vw' }}
+                modal
+                onHide={() => setDesactivarDe(null)}
+                footer={
+                    <div className="flex justify-content-end gap-2">
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setDesactivarDe(null)} disabled={cambiandoEstado} />
+                        <Button label="Desactivar" icon="pi pi-check" severity="danger" onClick={guardarDesactivacion} loading={cambiandoEstado} />
+                    </div>
+                }
+            >
+                <div className="flex flex-column gap-3">
+                    <span className="text-500">{DETALLE_CAMBIO_ESTADO_LABORAL}</span>
+
+                    <div className="field">
+                        <label htmlFor="situacion">Situación *</label>
+                        <Dropdown
+                            inputId="situacion"
+                            value={situacionElegida}
+                            options={SITUACIONES_LABORALES}
+                            optionLabel="etiqueta"
+                            optionValue="valor"
+                            onChange={(evento) => setSituacionElegida(evento.value)}
+                            className="w-full"
+                        />
+                        {/* La columna es un `bit`: las dos se guardan igual y la diferencia vive en la bitácora. */}
+                        <small className="text-500 block mt-1">{AVISO_SITUACION_EN_BITACORA}</small>
+                    </div>
+
+                    <div className="field">
+                        <label htmlFor="motivoBaja">Motivo *</label>
+                        {/* `maxLength` = el largo real que la bitácora guarda, no un número redondo. */}
+                        <InputTextarea
+                            id="motivoBaja"
+                            value={motivoBaja}
+                            onChange={(evento) => {
+                                setMotivoBaja(evento.target.value);
+                                setErrorMotivo(null);
+                            }}
+                            rows={3}
+                            maxLength={300}
+                            className="w-full"
+                            autoResize
+                        />
+                        {errorMotivo && <small className="p-error block mt-1">{errorMotivo}</small>}
                     </div>
                 </div>
             </Dialog>

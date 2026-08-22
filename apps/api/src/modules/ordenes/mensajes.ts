@@ -139,6 +139,15 @@ export const ESTADOS_DE_ACTIVIDAD = ['Pendiente', 'En proceso', 'Finalizada'] as
 export const MENSAJE_ESTADO_ACTIVIDAD_INVALIDO = 'El estado de la actividad debe ser Pendiente, En proceso o Finalizada.';
 
 /**
+ * La fecha de fin al marcar la actividad como terminada.
+ *
+ * La lista de pendientes del #77 cuenta como abierta la actividad sin `FechaFin`, así que sin esto el
+ * mecánico marcaba «Finalizada», la entrega respondía «la orden tiene requisitos pendientes» y la
+ * pantalla de entrega no tenía nada que corregir.
+ */
+export const MENSAJE_FECHA_FIN_REQUERIDA = 'Para marcar la actividad como finalizada debe indicar la fecha de finalización.';
+
+/**
  * §2.c del #69: la clave que **exime** de la regla de pertenencia.
  *
  * El criterio 5 nombra al Mecánico; un Supervisor que corrige las horas de otro no debería quedar

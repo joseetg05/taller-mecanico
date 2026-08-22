@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query,
 import { Request } from 'express';
 import { OrdenesService } from './ordenes.service';
 import { CrearOrdenDto } from './dto/crear-orden.dto';
+import { ConsumirRepuestosDto } from './dto/consumir-repuestos.dto';
 import { AsignarMecanicosDto } from './dto/asignar-mecanicos.dto';
 import { AgregarRepuestoDto, AgregarServicioDto } from './dto/agregar-linea.dto';
 
@@ -358,8 +359,13 @@ export class OrdenesController {
     @ApiErrorNoEncontrado('La orden de trabajo no existe.')
     @ApiErrorDeConflicto('La existencia disponible es insuficiente, o falta configuración de inventario.')
     @Post(':id/consumos')
-    consumirRepuestos(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
-        return this.ordenesService.consumirRepuestos(id, actual, direccionIpDe(peticion));
+    consumirRepuestos(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: ConsumirRepuestosDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.ordenesService.consumirRepuestos(id, datos, actual, direccionIpDe(peticion));
     }
 
     /**
