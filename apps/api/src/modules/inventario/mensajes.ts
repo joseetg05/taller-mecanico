@@ -121,3 +121,23 @@ export const MENSAJE_BODEGA_INACTIVA = 'La bodega indicada no existe o está ina
 export const PREFIJO_TRASLADO = 'TRA-';
 
 export const ACCION_TRASLADO = 'Traslado entre bodegas';
+
+/* --- Actualización automática de existencias (#90) --- */
+
+/**
+ * §2.a del #90 — **de las tres fuentes del criterio, dos no existen todavía.**
+ *
+ * Las compras son el **#96** en adelante y las ventas el **#101**: `Compras` y `Ventas` están vacías y no
+ * hay `compras.sql` ni `ventas.sql`. Así que este tiquete **construye el contrato, no los tres
+ * llamadores** — y el contrato está escrito en el encabezado de `sql/procedimientos/inventario.sql`.
+ *
+ * Lo que sí funciona hoy es el criterio 3: el consumo de repuestos del **#70** ya descuenta por el camino
+ * correcto —`sp_MovimientosInventario_Insertar`, con el código de la orden como documento— y **no escribe
+ * `ExistenciasProductos` por su cuenta**. Medido.
+ */
+export const MENSAJE_ALERTA_MINIMO = 'Existencia mínima';
+
+/** Criterio 5 del #90: la alerta es **best-effort**; que falle no debe tumbar un consumo de repuestos. */
+export const MENSAJE_NOTIFICACION_INEXISTENTE = 'La notificación indicada no existe.';
+
+export const ACCION_NOTIFICACION_LEIDA = 'Alerta de inventario marcada como leída';

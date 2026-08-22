@@ -82,7 +82,8 @@ import {
     FiltrosDeMovimientos,
     AjusteDeInventario,
     BajaPorDanio,
-    TrasladoEntreBodegas
+    TrasladoEntreBodegas,
+    AlertaDeInventario
 } from '@/types';
 
 
@@ -258,6 +259,17 @@ export interface MovimientosService {
      * La existencia **total del producto no cambia**: es la diferencia entre un traslado y un ajuste.
      */
     registrarTraslado(datos: TrasladoEntreBodegas): Promise<MovimientoDeInventario[]>;
+
+    /**
+     * Las alertas de existencia mínima del usuario (#90, criterio 5).
+     *
+     * Sin esta lectura la notificación existiría en una tabla que ninguna pantalla lee. La bandeja
+     * completa de notificaciones es el #118/#119.
+     */
+    listarAlertas(soloNoLeidas?: boolean): Promise<AlertaDeInventario[]>;
+
+    /** Sólo las propias: la API filtra por el usuario de la sesión. */
+    marcarAlertaLeida(id: number): Promise<AlertaDeInventario[]>;
 }
 
 export interface RolesService {

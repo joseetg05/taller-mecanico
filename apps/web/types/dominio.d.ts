@@ -176,6 +176,22 @@ export interface TrasladoEntreBodegas {
     observaciones?: string;
 }
 
+/**
+ * Una alerta de existencia mínima (#90, criterio 5).
+ *
+ * `UsuarioDestinoID` es una sola columna, así que la alerta se genera **una por usuario** con
+ * `inventario/consultar`: no hay notificación «por rol». Es una limitación del esquema.
+ */
+export interface AlertaDeInventario {
+    id: number;
+    tipo: string;
+    mensaje: string;
+    tablaReferencia: string | null;
+    registroReferenciaId: number | null;
+    fechaGeneracion: string | null;
+    leida: boolean;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

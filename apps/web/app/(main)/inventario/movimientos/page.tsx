@@ -15,10 +15,15 @@ import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { Bodega, ExistenciaDeProducto, MovimientoDeInventario, TipoDeMovimiento } from '@/types';
+import { AlertaDeInventario, Bodega, ExistenciaDeProducto, MovimientoDeInventario, TipoDeMovimiento } from '@/types';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_ERROR_INESPERADO } from '../../../../data/errores';
 import {
     AVISO_AJUSTE_AUDITADO,
+    AVISO_ALERTA_POR_TOTAL,
+    AVISO_FUENTES_PENDIENTES,
+    MENSAJE_ALERTA_LEIDA,
+    MENSAJE_SIN_ALERTAS,
+    TITULO_ALERTAS,
     CONFIRMAR_TRASLADO,
     DETALLE_TRASLADO,
     MENSAJE_MISMA_BODEGA,
@@ -133,6 +138,9 @@ const MovimientosPage = () => {
     const [bodegaDestinoId, setBodegaDestinoId] = useState<number | null>(null);
     const [erroresTraslado, setErroresTraslado] = useState<{ productoId?: string; bodegaOrigenId?: string; bodegaDestinoId?: string; cantidad?: string }>({});
 
+    /* #90, criterio 5: las alertas de existencia mínima. */
+    const [alertas, setAlertas] = useState<AlertaDeInventario[]>([]);
+
     const cargar = useCallback(async () => {
         setCargando(true);
 
@@ -159,6 +167,34 @@ const MovimientosPage = () => {
     useEffect(() => {
         void cargar();
     }, [cargar]);
+
+    /**
+     * Criterio 5 del #90: **las alertas se recargan con la lista.**
+     *
+     * Un movimiento puede haber generado una, así que pedirlas una sola vez al montar dejaría la señal
+     * fuera de la pantalla justo cuando acaba de ocurrir.
+     */
+    const cargarAlertas = useCallback(async () => {
+        try {
+            setAlertas(await movimientosService.listarAlertas());
+        } catch {
+            /* Las alertas son un aviso: si fallan, la lista de movimientos sigue sirviendo. */
+            setAlertas([]);
+        }
+    }, []);
+
+    useEffect(() => {
+        void cargarAlertas();
+    }, [cargarAlertas, movimientos]);
+
+    const marcarLeida = async (alerta: AlertaDeInventario) => {
+        try {
+            setAlertas(await movimientosService.marcarAlertaLeida(alerta.id));
+            toast.current?.show({ severity: 'success', summary: MENSAJE_ALERTA_LEIDA, life: 3000 });
+        } catch (excepcion) {
+            toast.current?.show({ severity: 'error', summary: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 6000 });
+        }
+    };
 
     /** Los tres catálogos, una sola vez. Los ids **vienen del servidor** (§11.5). */
     useEffect(() => {
@@ -566,9 +602,16 @@ const MovimientosPage = () => {
                     )}
                 </div>
             </div>
-            <span className="text-500 text-sm">
-                {movimientos.length} {movimientos.length === 1 ? 'movimiento' : 'movimientos'}
-            </span>
+            <div className="flex flex-column gap-1">
+                <span className="text-500 text-sm">
+                    {movimientos.length} {movimientos.length === 1 ? 'movimiento' : 'movimientos'}
+                </span>
+                {/*
+                  * §2.a del #90: **dos de las tres fuentes automáticas no existen todavía.** Se dice, para
+                  * que nadie busque un movimiento de compra que no puede existir.
+                  */}
+                <span className="text-500 text-sm">{AVISO_FUENTES_PENDIENTES}</span>
+            </div>
         </div>
     );
 
@@ -578,6 +621,37 @@ const MovimientosPage = () => {
                 <div className="card">
                     <Toast ref={toast} />
                     <ConfirmDialog />
+
+                    {/*
+                      * Criterio 5 del #90: **la alerta se muestra donde se mira el inventario.**
+                      *
+                      * La señal la genera el procedimiento en la misma operación —best-effort, para que una
+                      * alerta caída no tumbe un consumo de repuestos— y acá se lee. Sin esto viviría en una
+                      * tabla que ninguna pantalla abre.
+                      */}
+                    {alertas.filter((alerta) => !alerta.leida).length > 0 && (
+                        <Message
+                            severity="warn"
+                            className="w-full mb-3"
+                            content={
+                                <div className="flex flex-column gap-2 w-full">
+                                    <strong>{TITULO_ALERTAS}</strong>
+                                    {alertas
+                                        .filter((alerta) => !alerta.leida)
+                                        .map((alerta) => (
+                                            <div key={alerta.id} className="flex flex-wrap align-items-center justify-content-between gap-2 w-full">
+                                                <span>{alerta.mensaje}</span>
+                                                <Button label="Marcar leída" icon="pi pi-check" size="small" text onClick={() => marcarLeida(alerta)} />
+                                            </div>
+                                        ))}
+                                    {/* §2.d: por qué el mínimo se compara contra el total y no por bodega. */}
+                                    <small>{AVISO_ALERTA_POR_TOTAL}</small>
+                                </div>
+                            }
+                        />
+                    )}
+
+                    {alertas.length > 0 && alertas.every((alerta) => alerta.leida) && <span className="text-500 text-sm block mb-3">{MENSAJE_SIN_ALERTAS}</span>}
 
                     {errorDeCarga && (
                         <Message
