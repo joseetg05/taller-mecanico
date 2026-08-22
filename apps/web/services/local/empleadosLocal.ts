@@ -1,13 +1,167 @@
-import { EmpleadosService } from '../contratos';
+import { CambiosDeEmpleado, Empleado, EmpleadoNuevo } from '@/types';
+import { EmpleadosService, ErrorDeNegocio } from '../contratos';
 import { demora, leerEmpleados } from './almacen';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_EMPLEADO_INEXISTENTE, MENSAJE_IDENTIFICACION_REPETIDA } from '../../data/empleados';
 
-/** Sólo consulta: el alta de empleados es de la fase de personal, no de #147. */
+/**
+ * Empleados en memoria (#73).
+ *
+ * Arranca con la semilla del almacén —el administrador y un mecánico— y el alta se guarda en la misma
+ * lista, así que un empleado creado acá aparece en los desplegables del mock.
+ *
+ * **Más pobre que la API en dos cosas, y anotado**: no hay bitácora, y **no puede vincular un usuario**
+ * —el vínculo vive en `Usuarios.EmpleadoID`, que el mock de usuarios administra por su cuenta—. No es
+ * más permisivo: `usuarioId` se ignora y el empleado queda sin usuario, que es lo que la API hace hoy
+ * de todos modos porque la columna no admite nulos.
+ */
+let empleados: Empleado[] | null = null;
+
+const lista = (): Empleado[] => {
+    if (empleados === null) {
+        empleados = [...leerEmpleados()];
+    }
+
+    return empleados;
+};
+
 export const empleadosLocal: EmpleadosService = {
     async listar() {
-        return demora(leerEmpleados());
+        return demora([...lista()].sort((a, b) => a.nombre.localeCompare(b.nombre)));
     },
 
     async obtener(id) {
-        return demora(leerEmpleados().find((empleado) => empleado.id === id) ?? null);
+        return demora(lista().find((empleado) => empleado.id === id) ?? null);
+    },
+
+    /**
+     * Criterios 1 a 5 del #73. **Las mismas reglas que `sp_Empleados_Insertar`**:
+     *
+     *   - identificación, nombre y **puesto** obligatorios, con el literal del criterio 2;
+     *   - identificación única **sin distinguir mayúsculas ni espacios**, con el literal del criterio 3.
+     */
+    async crear(datos: EmpleadoNuevo) {
+        const identificacion = datos.identificacion?.trim() ?? '';
+        const nombre = datos.nombre?.trim() ?? '';
+        const puesto = datos.puesto?.trim() ?? '';
+
+        if (!identificacion || !nombre || !puesto) {
+            throw new ErrorDeNegocio(MENSAJE_CAMPOS_OBLIGATORIOS);
+        }
+
+        /* `toLowerCase` **y** `trim`, como el `LOWER(LTRIM(RTRIM(...)))` del procedimiento. */
+        if (lista().some((empleado) => empleado.identificacion.trim().toLowerCase() === identificacion.toLowerCase())) {
+            throw new ErrorDeNegocio(MENSAJE_IDENTIFICACION_REPETIDA);
+        }
+
+        const nuevo: Empleado = {
+            id: lista().reduce((maximo, empleado) => Math.max(maximo, empleado.id), 0) + 1,
+            identificacion,
+            nombre,
+            puesto,
+            telefono: datos.telefono?.trim() || null,
+            correo: datos.correo?.trim() || null,
+            direccion: datos.direccion?.trim() || null,
+            fechaContratacion: datos.fechaContratacion ?? null,
+            especialidad: datos.especialidad?.trim() || null,
+            activo: datos.activo ?? true,
+            /* El vínculo con el usuario no se puede reproducir acá: ver el comentario del módulo. */
+            usuarioId: null,
+            nombreUsuario: null
+        };
+
+        empleados = [...lista(), nuevo];
+
+        return demora(nuevo);
+    },
+
+    /**
+     * Edición (#74, criterios 1 y 5). **Parcial**, con las mismas reglas del procedimiento:
+     *
+     *   - lo que no viaja no se toca;
+     *   - `null` o cadena vacía en un opcional **lo borran**;
+     *   - los obligatorios no se pueden vaciar;
+     *   - la identificación repetida se rechaza **excluyendo al propio empleado**.
+     */
+    async actualizar(id: number, cambios: CambiosDeEmpleado) {
+        const actual = lista().find((empleado) => empleado.id === id);
+
+        if (!actual) {
+            throw new ErrorDeNegocio(MENSAJE_EMPLEADO_INEXISTENTE);
+        }
+
+        const obligatorio = (nuevo: string | undefined, previo: string): string => {
+            if (nuevo === undefined) {
+                return previo;
+            }
+
+            if (!nuevo.trim()) {
+                throw new ErrorDeNegocio(MENSAJE_CAMPOS_OBLIGATORIOS);
+            }
+
+            return nuevo.trim();
+        };
+
+        /** `undefined` conserva; `null` o `''` borran. Es lo que hacen los interruptores del SP. */
+        const opcional = (nuevo: string | null | undefined, previo: string | null | undefined): string | null => {
+            if (nuevo === undefined) {
+                return previo ?? null;
+            }
+
+            return nuevo === null || nuevo.trim() === '' ? null : nuevo.trim();
+        };
+
+        const identificacion = obligatorio(cambios.identificacion, actual.identificacion);
+
+        /* §2.d: **excluyendo al propio empleado**, o guardar sin cambiarla fallaría. */
+        if (lista().some((empleado) => empleado.id !== id && empleado.identificacion.trim().toLowerCase() === identificacion.toLowerCase())) {
+            throw new ErrorDeNegocio(MENSAJE_IDENTIFICACION_REPETIDA);
+        }
+
+        const actualizado: Empleado = {
+            ...actual,
+            identificacion,
+            nombre: obligatorio(cambios.nombre, actual.nombre),
+            puesto: obligatorio(cambios.puesto, actual.puesto ?? ''),
+            telefono: opcional(cambios.telefono, actual.telefono),
+            correo: opcional(cambios.correo, actual.correo),
+            direccion: opcional(cambios.direccion, actual.direccion),
+            fechaContratacion: opcional(cambios.fechaContratacion, actual.fechaContratacion),
+            especialidad: opcional(cambios.especialidad, actual.especialidad)
+        };
+
+        empleados = lista().map((empleado) => (empleado.id === id ? actualizado : empleado));
+
+        return demora(actualizado);
+    },
+
+    /**
+     * Estado laboral (#74, criterios 2 y 4).
+     *
+     * **Más pobre que la API y anotado**: el mock de empleados no ve los usuarios del mock de usuarios
+     * —son dos almacenes—, así que **`tieneUsuarioActivo` siempre es `false`** y el aviso del criterio 4
+     * no aparece sin API. No es más permisivo: la señal sólo abre una pregunta.
+     */
+    async cambiarEstadoLaboral(id: number, activo: boolean) {
+        const actual = lista().find((empleado) => empleado.id === id);
+
+        if (!actual) {
+            throw new ErrorDeNegocio(MENSAJE_EMPLEADO_INEXISTENTE);
+        }
+
+        const actualizado: Empleado = { ...actual, activo };
+        empleados = lista().map((empleado) => (empleado.id === id ? actualizado : empleado));
+
+        return demora({ empleado: actualizado, tieneUsuarioActivo: false, usuarioId: null, nombreUsuario: null });
+    },
+
+    /** Las sugerencias salen de lo que ya hay, igual que `sp_Empleados_ListarPuestos`. */
+    async listarSugerencias() {
+        const unicos = (valores: (string | null | undefined)[]): string[] =>
+            Array.from(new Set(valores.filter((valor): valor is string => Boolean(valor && valor.trim())))).sort((a, b) => a.localeCompare(b));
+
+        return demora({
+            puestos: unicos(lista().map((empleado) => empleado.puesto)),
+            especialidades: unicos(lista().map((empleado) => empleado.especialidad))
+        });
     }
 };

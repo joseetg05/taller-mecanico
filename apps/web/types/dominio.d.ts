@@ -58,6 +58,77 @@ export interface Empleado {
     telefono?: string | null;
     puesto?: string | null;
     activo: boolean;
+    /* Los cuatro campos que el #73 agrega al contrato: la tabla ya los tenía. */
+    direccion?: string | null;
+    fechaContratacion?: string | null;
+    /**
+     * Texto libre, **y de acá sale «quién es mecánico»**: la agenda de citas (#49) y la asignación de
+     * la orden (#67) filtran por «tiene especialidad». El #73 no cambia esa convención.
+     */
+    especialidad?: string | null;
+    /**
+     * El «usuario asociado» del criterio 1 del #73. **No es una columna de `Empleados`**: el vínculo
+     * vive en `Usuarios.EmpleadoID` y la API lo resuelve.
+     */
+    usuarioId?: number | null;
+    nombreUsuario?: string | null;
+}
+
+/**
+ * Alta de empleado (#73).
+ *
+ * `puesto` es obligatorio **por criterio**, aunque la columna admita nulos.
+ *
+ * `usuarioId` es **opcional por diseño**: hoy `Usuarios.EmpleadoID` es `NOT NULL`, así que no existe
+ * ningún usuario sin empleado y el vínculo desde acá **siempre se rechaza**. Ver `data/empleados.ts`.
+ */
+export interface EmpleadoNuevo {
+    identificacion: string;
+    nombre: string;
+    puesto: string;
+    telefono?: string;
+    correo?: string;
+    direccion?: string;
+    fechaContratacion?: string;
+    especialidad?: string;
+    activo?: boolean;
+    usuarioId?: number;
+}
+
+/**
+ * Cambios de un empleado (#74). **Parcial**: lo que no viaja no se toca.
+ *
+ * `null` o cadena vacía en un opcional significa **borrarlo**. Los obligatorios no se pueden vaciar.
+ */
+export interface CambiosDeEmpleado {
+    identificacion?: string;
+    nombre?: string;
+    puesto?: string;
+    telefono?: string | null;
+    correo?: string | null;
+    direccion?: string | null;
+    fechaContratacion?: string | null;
+    especialidad?: string | null;
+}
+
+/**
+ * El resultado del cambio de estado laboral (#74, criterios 2 y 4).
+ *
+ * `tieneUsuarioActivo` es **la señal del criterio 4**: la pantalla pregunta si además hay que desactivar
+ * el acceso, y si el usuario acepta llama al endpoint de usuarios del #33. El módulo de empleados **no
+ * toca `Usuarios`**.
+ */
+export interface CambioDeEstadoLaboral {
+    empleado: Empleado;
+    tieneUsuarioActivo: boolean;
+    usuarioId: number | null;
+    nombreUsuario: string | null;
+}
+
+/** Los valores ya usados de puesto y especialidad, como sugerencia (§2.d del #73). */
+export interface SugerenciasDeEmpleado {
+    puestos: string[];
+    especialidades: string[];
 }
 
 /**

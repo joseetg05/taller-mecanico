@@ -1,0 +1,118 @@
+/**
+ * Reglas y literales del módulo de empleados (#73, #74 y #75).
+ *
+ * Las mismas reglas que `sql/procedimientos/empleados.sql`: si el mock fuera más permisivo, la pantalla
+ * parecería andar sin API y fallaría con ella.
+ */
+
+/** Criterio 5 del #73, literal exacto. */
+export const MENSAJE_ALTA_EXITOSA = 'Empleado creado correctamente.';
+export const MENSAJE_ALTA_FALLIDA = 'No se pudo crear el empleado, intente nuevamente.';
+
+/** Criterio 2 del #73: el literal compartido de todo el proyecto. */
+export const MENSAJE_CAMPOS_OBLIGATORIOS = 'Debe completar los campos obligatorios.';
+
+/** Criterio 3 del #73, literal exacto. **No hay índice único**: lo sostiene el procedimiento. */
+export const MENSAJE_IDENTIFICACION_REPETIDA = 'Ya existe un empleado con esa identificación.';
+
+export const MENSAJE_EMPLEADO_INEXISTENTE = 'El empleado no existe.';
+
+/**
+ * **El hallazgo del #73 que su documento no anticipaba: `Usuarios.EmpleadoID` es `NOT NULL`.**
+ *
+ * No existe ningún usuario sin empleado, así que **vincular un usuario al crear el empleado no es
+ * representable hoy**: cualquier usuario que se elija ya tiene uno, y vincularlo sería *moverlo* — justo
+ * lo que el criterio 4 prohíbe.
+ *
+ * El campo se conserva **opcional por diseño**, como el #65 hizo con la cotización de la orden: el día
+ * que la columna admita nulos, deja de rechazar y no hay nada que reescribir.
+ */
+export const AVISO_VINCULO_NO_DISPONIBLE =
+    'Hoy todo usuario del sistema ya tiene un empleado asociado —la columna Usuarios.EmpleadoID no admite nulos—, así que el vínculo se hace desde la pantalla de usuarios.';
+
+/** Los topes reales de las columnas. Un campo más ancho que su columna da un 500 en vez de un 400. */
+export const LARGOS_DE_EMPLEADO = {
+    identificacion: 20,
+    nombre: 150,
+    telefono: 20,
+    correo: 100,
+    direccion: 200,
+    puesto: 50,
+    especialidad: 100
+};
+
+/**
+ * §2.d del #73 — **la convención que este módulo no cambia.**
+ *
+ * `Puesto` y `Especialidad` son texto libre sin CHECK ni catálogo, y hoy «es mecánico» significa
+ * «tiene especialidad y está activo»: así lo filtra la agenda de citas (#49) y así lo usa la asignación
+ * de la orden (#67). Un catálogo cerrado acá cambiaría esa regla sin que nadie lo pidiera.
+ *
+ * Lo que sí se hace es **sugerir los valores ya usados**, para que no convivan `'Mecanico'`,
+ * `'Mecánico'` y `'mecanico'` como tres puestos distintos.
+ */
+export const AVISO_PUESTO_TEXTO_LIBRE = 'Puesto y especialidad son texto libre: elija uno de los ya usados para no crear variantes del mismo.';
+
+export const MENSAJE_SIN_EMPLEADOS = 'Todavía no hay empleados registrados.';
+export const MENSAJE_SIN_COINCIDENCIAS = 'No se encontraron empleados con ese criterio.';
+export const MENSAJE_CARGA_FALLIDA = 'No se pudieron cargar los empleados, intente nuevamente.';
+export const MENSAJE_NO_SE_PUDO_LEER = 'No se pudo leer la lista de empleados.';
+
+/** `EstadoLaboral` es `bit`: dos valores. «Suspendido» es del #74 y necesita otra columna. */
+export const ESTADO_LABORAL = { activo: 'Activo', inactivo: 'Inactivo' };
+
+/* --- Edición y estado laboral (#74) --- */
+
+/** Criterio 5 del #74, literal exacto. */
+export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar el empleado, intente nuevamente.';
+export const MENSAJE_ACTUALIZACION_EXITOSA = 'Empleado actualizado correctamente.';
+
+/** Criterio 2 del #74, literal exacto. */
+export const CONFIRMAR_CAMBIO_ESTADO_LABORAL = '¿Desea cambiar el estado laboral de este empleado?';
+
+/** Criterio 4 del #74, literal exacto —los signos de interrogación son parte del texto—. */
+export const AVISO_USUARIO_ACTIVO = 'Este empleado tiene un usuario activo. ¿Desea desactivar también su acceso al sistema?';
+
+export const MENSAJE_ACCESO_DESACTIVADO = 'Acceso al sistema desactivado.';
+export const MENSAJE_ACCESO_NO_DESACTIVADO = 'No se pudo desactivar el acceso del usuario.';
+
+/**
+ * §2.a del #74 — **el criterio 2 pide tres estados y `EstadoLaboral` es un `bit`.**
+ *
+ * Se ofrecen **dos** y se dice. Lo que no se hizo es mapear «Suspendido» a `0` y mostrarlo como si el
+ * sistema lo distinguiera: la asignación a citas y a órdenes rechaza igual a los dos, pero la pantalla
+ * estaría mintiendo sobre el dato y un reporte por estado laboral no podría separarlos.
+ *
+ * **Petición de esquema**: `TINYINT` con catálogo (`1 Activo · 2 Inactivo · 3 Suspendido`).
+ */
+export const ESTADOS_LABORALES = [
+    { etiqueta: 'Activo', valor: true },
+    { etiqueta: 'Inactivo', valor: false }
+];
+
+export const AVISO_SUSPENDIDO_PENDIENTE = 'El estado «Suspendido» todavía no existe en la base: la columna sólo admite Activo e Inactivo.';
+
+/** Criterio 3 del #74: lo que la desactivación implica, dicho antes de confirmar. */
+export const DETALLE_CAMBIO_ESTADO_LABORAL = 'Un empleado inactivo deja de ofrecerse para citas y órdenes nuevas; sus asignaciones anteriores se conservan.';
+
+/* --- Consulta y filtros (#75) --- */
+
+/** Criterio 5 del #75, literal exacto. */
+export const MENSAJE_CARGA_EMPLEADOS_FALLIDA = 'No se pudieron cargar los empleados, intente nuevamente.';
+
+/** Criterio 4 del #75: el tag del encabezado, con el molde del #37 y el #52. */
+export const ETIQUETA_SOLO_LECTURA = 'Solo lectura';
+
+/**
+ * Criterio 3 del #75 — **para qué existe el filtro de especialidad.**
+ *
+ * El criterio dice «para ver rápidamente los mecánicos disponibles para asignar», así que el atajo
+ * filtra por **«tiene especialidad»**, que es lo que «ser mecánico» significa hoy en todo el sistema
+ * (§2.d del #73): así lo filtra la agenda de citas (#49) y así lo usa la asignación de la orden (#67).
+ */
+export const ETIQUETA_SOLO_MECANICOS = 'Solo mecánicos';
+
+export const AVISO_SOLO_MECANICOS = 'Mecánico es quien tiene especialidad registrada: es el mismo criterio que usan la agenda de citas y la asignación de órdenes.';
+
+/** «Tiene especialidad» = es mecánico. La misma definición que el resto del sistema. */
+export const esMecanico = (empleado: { especialidad?: string | null }): boolean => Boolean(empleado.especialidad && empleado.especialidad.trim());
