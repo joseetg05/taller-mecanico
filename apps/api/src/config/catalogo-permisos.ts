@@ -71,6 +71,15 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
     { nombre: 'empleados/modificar', descripcion: 'Modificar empleados', modulo: 'empleados' },
     { nombre: 'empleados/desactivar', descripcion: 'Cambiar el estado laboral de un empleado', modulo: 'empleados' },
 
+    /*
+     * #79. **El catálogo no tenía ninguna clave `servicios/*`.** Son dos, y la distinción es el punto
+     * del criterio 1: se puede poder corregir el nombre de un servicio sin poder cambiar su tarifa.
+     * `sql/procedimientos/servicios.sql` las crea y las asigna —`modificar-precio` sólo a
+     * Administrador—. Coordinar con el #78, que es el dueño del catálogo.
+     */
+    { nombre: 'servicios/consultar', descripcion: 'Ver el catálogo de servicios y sus tarifas', modulo: 'servicios' },
+    { nombre: 'servicios/modificar-precio', descripcion: 'Modificar el precio base de un servicio', modulo: 'servicios' },
+
     // Inventario y compras
     { nombre: 'inventario/consultar', descripcion: 'Consultar existencias', modulo: 'inventario' },
     { nombre: 'inventario/ajustar', descripcion: 'Registrar movimientos y ajustes de inventario', modulo: 'inventario' },

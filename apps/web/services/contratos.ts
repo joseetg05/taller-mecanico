@@ -67,7 +67,8 @@ import {
     EmpleadoNuevo,
     SugerenciasDeEmpleado,
     CambiosDeEmpleado,
-    CambioDeEstadoLaboral
+    CambioDeEstadoLaboral,
+    Servicio
 } from '@/types';
 
 
@@ -142,6 +143,26 @@ export interface EmpleadosService {
      * §2.a: **dos estados, no tres.** `EstadoLaboral` es `bit`, así que «Suspendido» espera la columna.
      */
     cambiarEstadoLaboral(id: number, activo: boolean): Promise<CambioDeEstadoLaboral>;
+}
+
+/**
+ * Catálogo de servicios (#79).
+ *
+ * Sólo lo que el cambio de tarifa necesita: la lectura y el precio. **El alta y la edición general son
+ * el #78**, que extiende este contrato.
+ */
+export interface ServiciosService {
+    listar(): Promise<Servicio[]>;
+    obtener(id: number): Promise<Servicio | null>;
+
+    /**
+     * #79. Pide `servicios/modificar-precio`, que **no es `servicios/modificar`**: se puede poder
+     * corregir el nombre de un servicio sin poder cambiar su tarifa.
+     *
+     * El cambio queda en la bitácora **dentro de la misma transacción**: es el único registro del precio
+     * anterior.
+     */
+    actualizarPrecio(id: number, precioBase: number): Promise<Servicio>;
 }
 
 export interface RolesService {

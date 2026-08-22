@@ -18,6 +18,7 @@ import { CotizacionesModule } from './modules/cotizaciones/cotizaciones.module';
 import { OrdenesModule } from './modules/ordenes/ordenes.module';
 import { EntregasModule } from './modules/entregas/entregas.module';
 import { EmpleadosModule } from './modules/empleados/empleados.module';
+import { ServiciosModule } from './modules/servicios/servicios.module';
 import { PermisosModule } from './modules/permisos/permisos.module';
 import { RecepcionesModule } from './modules/recepciones/recepciones.module';
 import { VehiculosModule } from './modules/vehiculos/vehiculos.module';
@@ -56,6 +57,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         BitacorasModule,
         HealthModule,
         EmpleadosModule,
+        ServiciosModule,
         ClientesModule,
         VehiculosModule,
         CatalogosVehiculosModule,

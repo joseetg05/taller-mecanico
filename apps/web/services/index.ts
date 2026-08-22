@@ -1,7 +1,24 @@
-import { EntregasService, OrdenesService, CotizacionesService, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
+import {
+    EntregasService,
+    OrdenesService,
+    CotizacionesService,
+    CatalogosVehiculosService,
+    CitasService,
+    DiagnosticosService,
+    RecepcionesService,
+    ClientesService,
+    EmpleadosService,
+    PermisosService,
+    RolesService,
+    UsuariosService,
+    VehiculosService,
+    ServiciosService
+} from './contratos';
 import { cotizacionesApi } from './api/cotizacionesApi';
 import { ordenesApi } from './api/ordenesApi';
 import { entregasApi } from './api/entregasApi';
+
+import { serviciosApi } from './api/serviciosApi';
 import { catalogosVehiculosApi } from './api/catalogosVehiculosApi';
 import { citasApi } from './api/citasApi';
 import { diagnosticosApi } from './api/diagnosticosApi';
@@ -15,6 +32,8 @@ import { vehiculosApi } from './api/vehiculosApi';
 import { cotizacionesLocal } from './local/cotizacionesLocal';
 import { ordenesLocal } from './local/ordenesLocal';
 import { entregasLocal } from './local/entregasLocal';
+
+import { serviciosLocal } from './local/serviciosLocal';
 import { catalogosVehiculosLocal } from './local/catalogosVehiculosLocal';
 import { citasLocal } from './local/citasLocal';
 import { diagnosticosLocal } from './local/diagnosticosLocal';
@@ -50,6 +69,9 @@ export const ordenesService: OrdenesService = usaApi ? ordenesApi : ordenesLocal
 
 /** Entrega del vehículo (#76). Cuelga de la orden: no hay entrega sin orden. */
 export const entregasService: EntregasService = usaApi ? entregasApi : entregasLocal;
+
+/** Catálogo de servicios (#79). El alta y la edición general son el #78. */
+export const serviciosService: ServiciosService = usaApi ? serviciosApi : serviciosLocal;
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';
