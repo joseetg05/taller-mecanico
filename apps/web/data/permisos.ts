@@ -66,7 +66,12 @@ export const MODULOS: Modulo[] = [
      * El módulo y sus dos claves los estrena el #83 (§2 de su documento): el catálogo no tenía ninguna
      * clave `productos/*`. El #82 es su dueño y lo extiende.
      */
-    { modulo: 'productos', etiqueta: 'Productos', ruta: '/productos' }
+    { modulo: 'productos', etiqueta: 'Productos', ruta: '/productos' },
+    /*
+     * El módulo lo estrena el #86. Las claves `inventario/consultar` y `inventario/ajustar` **ya
+     * existían** desde el #22; `inventario/bodegas` la agrega ese tiquete.
+     */
+    { modulo: 'inventario', etiqueta: 'Inventario', ruta: '/inventario/bodegas' }
 ];
 
 /**

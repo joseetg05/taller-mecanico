@@ -50,6 +50,37 @@ export interface PaginaDePermisos {
 }
 
 /** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
+/**
+ * Una bodega (#86).
+ *
+ * **Sin `descripcion`**: la columna no existe (§2.a). Y las tres cuentas son las que hacen que la
+ * pantalla pueda explicar sus propias reglas: `productosConExistencia` es la del criterio 3 —cuenta
+ * **sólo los mayores que cero**—, `tieneMovimientos` es la del criterio 4 —por eso el borrado no se
+ * ofrece— y `productosPredeterminados` avisa de un efecto que el criterio no menciona.
+ */
+export interface Bodega {
+    id: number;
+    nombre: string;
+    ubicacion: string | null;
+    activo: boolean;
+    productosConExistencia: number;
+    unidadesEnExistencia: number;
+    tieneMovimientos: boolean;
+    productosPredeterminados: number;
+}
+
+export interface BodegaNueva {
+    nombre: string;
+    ubicacion?: string;
+    activo?: boolean;
+}
+
+/** **Parcial**: lo que no viaja no se toca. `null` o `''` borran la ubicación. */
+export interface CambiosDeBodega {
+    nombre?: string;
+    ubicacion?: string | null;
+}
+
 export interface Empleado {
     id: number;
     identificacion: string;

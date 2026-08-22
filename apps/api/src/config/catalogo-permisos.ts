@@ -99,6 +99,13 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
      * `sql/procedimientos/ordenes.sql` la asigna a los roles que ya pueden aprobar órdenes.
      */
     { nombre: 'inventario/autorizar-negativo', descripcion: 'Autorizar trabajo por encima de la existencia disponible', modulo: 'inventario' },
+
+    /*
+     * #86. Clave propia para administrar bodegas: **no se reusa `inventario/ajustar`**, que es la del
+     * #88 —ajustar existencias no es lo mismo que crear bodegas—. La crea y la asigna
+     * `sql/procedimientos/inventario.sql`, porque la constante no alcanza en una base ya sembrada.
+     */
+    { nombre: 'inventario/bodegas', descripcion: 'Administrar bodegas', modulo: 'inventario' },
     { nombre: 'compras/consultar', descripcion: 'Ver compras a proveedores', modulo: 'compras' },
     { nombre: 'compras/registrar', descripcion: 'Registrar compras a proveedores', modulo: 'compras' },
 

@@ -21,6 +21,8 @@ import { EmpleadosModule } from './modules/empleados/empleados.module';
 import { ServiciosModule } from './modules/servicios/servicios.module';
 
 import { ProductosModule } from './modules/productos/productos.module';
+
+import { InventarioModule } from './modules/inventario/inventario.module';
 import { PermisosModule } from './modules/permisos/permisos.module';
 import { RecepcionesModule } from './modules/recepciones/recepciones.module';
 import { VehiculosModule } from './modules/vehiculos/vehiculos.module';
@@ -59,6 +61,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         BitacorasModule,
         HealthModule,
         EmpleadosModule,
+        InventarioModule,
         ProductosModule,
         ServiciosModule,
         ClientesModule,

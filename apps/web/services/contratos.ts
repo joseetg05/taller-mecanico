@@ -71,7 +71,10 @@ import {
     Servicio,
     Producto,
     CompatibilidadDeProducto,
-    CompatibilidadNueva
+    CompatibilidadNueva,
+    Bodega,
+    BodegaNueva,
+    CambiosDeBodega
 } from '@/types';
 
 
@@ -188,6 +191,22 @@ export interface ProductosService {
 
     /** **Las tres claves**, porque la tabla no tiene id propio (§2.a del #83). */
     eliminarCompatibilidad(productoId: number, marcaVehiculoId: number, modeloVehiculoId: number): Promise<CompatibilidadDeProducto[]>;
+}
+
+/**
+ * Inventario — bodegas (#86).
+ *
+ * **Sin `eliminar`**: el criterio 6 no lo lista y el proyecto no borra catálogos, los desactiva. Borrar
+ * una bodega con movimientos rompería la trazabilidad del #87.
+ */
+export interface BodegasService {
+    listar(): Promise<Bodega[]>;
+    obtener(id: number): Promise<Bodega | null>;
+    crear(datos: BodegaNueva): Promise<Bodega>;
+    actualizar(id: number, cambios: CambiosDeBodega): Promise<Bodega>;
+
+    /** Criterio 3: **no se desactiva con existencias**. La regla la impone la API. */
+    cambiarEstado(id: number, activo: boolean): Promise<Bodega>;
 }
 
 export interface RolesService {
