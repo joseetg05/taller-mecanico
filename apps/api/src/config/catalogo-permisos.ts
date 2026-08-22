@@ -71,6 +71,23 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
     { nombre: 'empleados/modificar', descripcion: 'Modificar empleados', modulo: 'empleados' },
     { nombre: 'empleados/desactivar', descripcion: 'Cambiar el estado laboral de un empleado', modulo: 'empleados' },
 
+    /*
+     * #79. **El catálogo no tenía ninguna clave `servicios/*`.** Son dos, y la distinción es el punto
+     * del criterio 1: se puede poder corregir el nombre de un servicio sin poder cambiar su tarifa.
+     * `sql/procedimientos/servicios.sql` las crea y las asigna —`modificar-precio` sólo a
+     * Administrador—. Coordinar con el #78, que es el dueño del catálogo.
+     */
+    { nombre: 'servicios/consultar', descripcion: 'Ver el catálogo de servicios y sus tarifas', modulo: 'servicios' },
+    { nombre: 'servicios/modificar-precio', descripcion: 'Modificar el precio base de un servicio', modulo: 'servicios' },
+
+    /*
+     * #83. **El catálogo no tenía ninguna clave `productos/*`.** Las crea también
+     * `sql/procedimientos/productos.sql` —la constante no alcanza en una base ya sembrada— con
+     * `NOT EXISTS` para que el #82, que es el dueño del catálogo, no las duplique.
+     */
+    { nombre: 'productos/consultar', descripcion: 'Ver el catálogo de productos y repuestos', modulo: 'productos' },
+    { nombre: 'productos/modificar', descripcion: 'Modificar productos y su compatibilidad con vehículos', modulo: 'productos' },
+
     // Inventario y compras
     { nombre: 'inventario/consultar', descripcion: 'Consultar existencias', modulo: 'inventario' },
     { nombre: 'inventario/ajustar', descripcion: 'Registrar movimientos y ajustes de inventario', modulo: 'inventario' },
@@ -82,6 +99,13 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
      * `sql/procedimientos/ordenes.sql` la asigna a los roles que ya pueden aprobar órdenes.
      */
     { nombre: 'inventario/autorizar-negativo', descripcion: 'Autorizar trabajo por encima de la existencia disponible', modulo: 'inventario' },
+
+    /*
+     * #86. Clave propia para administrar bodegas: **no se reusa `inventario/ajustar`**, que es la del
+     * #88 —ajustar existencias no es lo mismo que crear bodegas—. La crea y la asigna
+     * `sql/procedimientos/inventario.sql`, porque la constante no alcanza en una base ya sembrada.
+     */
+    { nombre: 'inventario/bodegas', descripcion: 'Administrar bodegas', modulo: 'inventario' },
     { nombre: 'compras/consultar', descripcion: 'Ver compras a proveedores', modulo: 'compras' },
     { nombre: 'compras/registrar', descripcion: 'Registrar compras a proveedores', modulo: 'compras' },
 

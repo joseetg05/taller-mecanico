@@ -50,6 +50,259 @@ export interface PaginaDePermisos {
 }
 
 /** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
+/**
+ * Una bodega (#86).
+ *
+ * **Sin `descripcion`**: la columna no existe (§2.a). Y las tres cuentas son las que hacen que la
+ * pantalla pueda explicar sus propias reglas: `productosConExistencia` es la del criterio 3 —cuenta
+ * **sólo los mayores que cero**—, `tieneMovimientos` es la del criterio 4 —por eso el borrado no se
+ * ofrece— y `productosPredeterminados` avisa de un efecto que el criterio no menciona.
+ */
+export interface Bodega {
+    id: number;
+    nombre: string;
+    ubicacion: string | null;
+    activo: boolean;
+    productosConExistencia: number;
+    unidadesEnExistencia: number;
+    tieneMovimientos: boolean;
+    productosPredeterminados: number;
+}
+
+export interface BodegaNueva {
+    nombre: string;
+    ubicacion?: string;
+    activo?: boolean;
+}
+
+/** **Parcial**: lo que no viaja no se toca. `null` o `''` borran la ubicación. */
+export interface CambiosDeBodega {
+    nombre?: string;
+    ubicacion?: string | null;
+}
+
+/** Un tipo de movimiento de inventario (#87). **El id es el signo** (§2.a): sale del servidor. */
+export interface TipoDeMovimiento {
+    tipoMovimientoId: number;
+    nombre: string;
+    /** `+1` entrada, `-1` salida, `0` el traslado —que son dos movimientos y va por el #89—. */
+    signo: number;
+    disponibleEnAltaGeneral: boolean;
+}
+
+/** Un movimiento registrado (#87, criterio 1: los once datos). */
+export interface MovimientoDeInventario {
+    id: number;
+    productoId: number;
+    producto: string;
+    codigoProducto: string;
+    bodegaId: number;
+    bodega: string;
+    tipoMovimientoId: number;
+    tipoMovimiento: string;
+    signo: number;
+    cantidad: number | null;
+    fechaHora: string | null;
+    usuarioId: number;
+    usuario: string | null;
+    documentoReferencia: string | null;
+    /** Siempre llenas: son la trazabilidad por la que existe la tabla. */
+    existenciaAnterior: number | null;
+    existenciaPosterior: number | null;
+    observaciones: string | null;
+}
+
+/** La existencia de un producto en una bodega (#87, criterio 5). Incluye los pares **sin fila**. */
+export interface ExistenciaDeProducto {
+    productoId: number;
+    producto: string;
+    codigoProducto: string;
+    existenciaMinima: number | null;
+    bodegaId: number;
+    bodega: string;
+    existenciaActual: number;
+    bajoMinimo: boolean;
+}
+
+/**
+ * Lo que la pantalla manda para registrar un movimiento (#87).
+ *
+ * **Sin marca de «permitir negativo»**: la autorización del criterio 4 la resuelve el servidor con los
+ * permisos de la sesión. Una bandera que manda el cliente no autoriza nada.
+ */
+export interface MovimientoNuevo {
+    productoId: number;
+    bodegaId: number;
+    tipoMovimientoId: number;
+    /** **Siempre positiva**: el signo lo pone el tipo (§2.e). */
+    cantidad: number;
+    documentoReferencia?: string;
+    observaciones?: string;
+}
+
+/**
+ * Lo que la pantalla manda para un ajuste (#88).
+ *
+ * **La cantidad va con signo** —positiva suma, negativa resta— y **el tipo lo elige el servidor**: si
+ * viajara en la petición, un «ajuste» podría registrarse como «compra».
+ */
+export interface AjusteDeInventario {
+    productoId: number;
+    bodegaId: number;
+    cantidad: number;
+    /** Criterio 1: **siempre** obligatorio, aunque la columna admita nulos. */
+    motivo: string;
+}
+
+/** Lo que la pantalla manda para una baja por daño (#88, criterio 3). Cantidad **en positivo**. */
+export interface BajaPorDanio {
+    productoId: number;
+    bodegaId: number;
+    cantidad: number;
+    motivo: string;
+}
+
+/**
+ * Lo que la pantalla manda para un traslado (#89).
+ *
+ * **Sin marca de «permitir negativo»**, y no por olvido: un traslado que deja el origen en negativo no
+ * tiene sentido —si el material no estaba, no se movió—.
+ */
+export interface TrasladoEntreBodegas {
+    productoId: number;
+    bodegaOrigenId: number;
+    bodegaDestinoId: number;
+    cantidad: number;
+    observaciones?: string;
+}
+
+/**
+ * Una alerta de existencia mínima (#90, criterio 5).
+ *
+ * `UsuarioDestinoID` es una sola columna, así que la alerta se genera **una por usuario** con
+ * `inventario/consultar`: no hay notificación «por rol». Es una limitación del esquema.
+ */
+export interface AlertaDeInventario {
+    id: number;
+    tipo: string;
+    mensaje: string;
+    tablaReferencia: string | null;
+    registroReferenciaId: number | null;
+    fechaGeneracion: string | null;
+    leida: boolean;
+}
+
+export interface FiltrosDeMovimientos {
+    productoId?: number;
+    bodegaId?: number;
+    tipoMovimientoId?: number;
+    /** Días del taller (`2026-08-20`): la API traduce el borde a UTC. */
+    desde?: string;
+    hasta?: string;
+}
+
+export interface Empleado {
+    id: number;
+    identificacion: string;
+    nombre: string;
+    correo?: string | null;
+    telefono?: string | null;
+    puesto?: string | null;
+    activo: boolean;
+    /* Los cuatro campos que el #73 agrega al contrato: la tabla ya los tenía. */
+    direccion?: string | null;
+    fechaContratacion?: string | null;
+    /**
+     * Texto libre, **y de acá sale «quién es mecánico»**: la agenda de citas (#49) y la asignación de
+     * la orden (#67) filtran por «tiene especialidad». El #73 no cambia esa convención.
+     */
+    especialidad?: string | null;
+    /**
+     * El «usuario asociado» del criterio 1 del #73. **No es una columna de `Empleados`**: el vínculo
+     * vive en `Usuarios.EmpleadoID` y la API lo resuelve.
+     */
+    usuarioId?: number | null;
+    nombreUsuario?: string | null;
+}
+
+/** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
+/**
+ * Un servicio del catálogo (#79).
+ *
+ * `usosEnOrdenes` y `usosEnCotizaciones` son **lo que el criterio 4 protege**: documentos que ya
+ * congelaron su copia del precio y no se van a mover al cambiar la tarifa.
+ */
+export interface Servicio {
+    id: number;
+    codigoInterno: string;
+    nombre: string;
+    descripcion: string | null;
+    categoriaId: number | null;
+    categoria: string | null;
+    precioBase: number | null;
+    impuestoId: number | null;
+    porcentajeImpuesto: number | null;
+    activo: boolean;
+    usosEnOrdenes: number;
+    usosEnCotizaciones: number;
+}
+
+/** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
+/** Un producto del catálogo (#83). */
+export interface Producto {
+    id: number;
+    codigoInterno: string;
+    nombre: string;
+    descripcion: string | null;
+    precioVenta: number | null;
+    existenciaMinima: number | null;
+    existenciaMaxima: number | null;
+    bodegaId: number | null;
+    marca: string | null;
+    categoria: string | null;
+    /** Sumada entre bodegas, con el criterio del #55 y del #68. */
+    existencia: number | null;
+    compatibilidades: number;
+    /**
+     * Criterio 4 del #83. **`null` no es `false`**: `null` significa «no se preguntó por ningún
+     * vehículo»; `false`, «este producto no sirve para ese vehículo».
+     *
+     * Y `false` con `compatibilidades: 0` **no es un producto incompatible**: es un producto sin datos.
+     * La pantalla advierte, no bloquea.
+     */
+    esCompatible: boolean | null;
+    activo: boolean;
+}
+
+/**
+ * Una compatibilidad registrada (#83).
+ *
+ * **Sin id propio**: la clave son las tres columnas, porque la tabla no tiene columna de identificador
+ * (§2.a). Por eso el borrado viaja con marca y modelo en la ruta.
+ */
+export interface CompatibilidadDeProducto {
+    productoId: number;
+    marcaVehiculoId: number;
+    marca: string;
+    modeloVehiculoId: number;
+    modelo: string;
+    anioDesde: number | null;
+    anioHasta: number | null;
+}
+
+/**
+ * Lo que la pantalla manda para agregar una compatibilidad (#83).
+ *
+ * Los dos años son opcionales **y eso significa algo**: los dos ausentes son «sirve para cualquier
+ * año»; uno solo, «desde X en adelante» o «hasta X».
+ */
+export interface CompatibilidadNueva {
+    marcaVehiculoId: number;
+    modeloVehiculoId: number;
+    anioDesde?: number;
+    anioHasta?: number;
+}
+
 export interface Empleado {
     id: number;
     identificacion: string;

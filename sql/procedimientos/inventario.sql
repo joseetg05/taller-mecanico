@@ -1,55 +1,346 @@
 /* ============================================================
-   Inventario — el núcleo de movimientos y existencias
+   Inventario — bodegas (#86) y base del #87 al #90
    ============================================================
 
-   **Este archivo lo crea el #70** (consumir repuestos en la orden)
-   porque es el primer tiquete que mueve inventario, pero lo que
-   hay acá **no es del #70**: es la pieza que el #86, el #87, el
-   #88, el #89, el #90, las compras y las ventas van a usar.
+   **Este archivo abre el módulo de inventario**, así que empieza con
+   la decisión que los cuatro tiquetes siguientes necesitan tomada.
 
-   El #70 §2 y el #87 §2 lo dicen con letra: si cada tiquete
-   escribe su propio descuento, van a existir varios caminos a
-   `ExistenciasProductos` y se van a desincronizar. Así que el
-   camino es **uno**:
-
-       sp_MovimientosInventario_Insertar
-
-   Todo lo que mueva existencias pasa por ahí. El #87 —que es el
-   dueño de este procedimiento— tiene que **extenderlo, no
-   reescribirlo**; lo mismo el #88 (ajustes y daño), el #89
-   (traslados) y el #90 (automático).
+   Rango de códigos de error del módulo: **`515xx`** (§4.3 de la
+   guía; `511xx` lo tomó el #73, `512xx` el #76, `513xx` el #79 y
+   `514xx` el #83).
 
    ------------------------------------------------------------
-   LO QUE LA BASE NO GARANTIZA, Y ACÁ SÍ
+   CUÁL TABLA DICE LA VERDAD SOBRE DÓNDE ESTÁ UN PRODUCTO
    ------------------------------------------------------------
 
-   Medido: **no hay ningún `CHECK`** en `MovimientosInventario` ni
-   en `ExistenciasProductos`. La base **no** impide una existencia
-   negativa, ni una cantidad negativa, ni un movimiento sin su
-   contrapartida. Todo el control es de este procedimiento, y por
-   eso el criterio 6 pide que la escritura no tenga otra puerta.
+   Hay **dos** lugares que lo dicen, y no los creamos nosotros:
 
-   Tres cosas que son la razón de ser del código de abajo:
+     - `ExistenciasProductos(ProductoID, BodegaID, ExistenciaActual)`
+     - `Productos.BodegaID`
 
-   **1. `ExistenciasProductos` no tiene fila para todo par
-   (producto, bodega).** La `PK` es `(ProductoID, BodegaID)` y hay
-   8 filas para 8 productos en 1 bodega: si entra un producto a una
-   bodega donde nunca estuvo, **no hay fila que actualizar**. Un
-   `UPDATE` no falla —simplemente no afecta nada— y la existencia se
-   queda en cero mientras el movimiento dice que entraron diez. De
-   ahí el `MERGE`, y **dentro del candado**.
+   **La verdad es `ExistenciasProductos`.** Es la que tiene cantidad
+   y la única que permite el mismo producto en varias bodegas.
+   `Productos.BodegaID` es **la bodega por omisión** de ese producto
+   —de dónde sale cuando nadie elige, que es lo que usa el consumo
+   de repuestos del #70— y **nada más**.
 
-   **2. Sin `UPDLOCK, HOLDLOCK` hay carrera.** Dos salidas
-   simultáneas del mismo producto leen la misma
-   `ExistenciaAnterior`, y la segunda sobreescribe a la primera: la
-   existencia queda alta y los dos movimientos dicen lo mismo. El
-   candado se toma **antes** de calcular.
+   Consecuencias que el #87, el #88, el #89 y el #90 **no tienen que
+   volver a decidir**:
 
-   **3. El signo lo pone el tipo, no el llamador.** Si el signo
-   viniera en la petición, una «compra» podría restar. La cantidad
-   siempre es positiva y se valida `> 0`.
+     - un traslado (#89) mueve `ExistenciasProductos` y **no toca**
+       `Productos.BodegaID`: la bodega por omisión de un producto no
+       cambia porque una unidad se haya movido;
+     - cualquier cuenta de existencias —incluida la del criterio 3 de
+       este tiquete— va contra `ExistenciasProductos`;
+     - si las dos pantallas dijeran cosas distintas, la que tiene
+       razón es la de existencias.
+
+   ------------------------------------------------------------
+   LA DESCRIPCIÓN DEL CRITERIO 1 NO EXISTE
+   ------------------------------------------------------------
+
+   `Bodegas` tiene **cuatro** columnas —`BodegaID`, `Nombre`,
+   `Ubicacion varchar(175)`, `Estado`— y el criterio 1 pide cuatro
+   datos, pero no son los mismos: **`Descripcion` no está**.
+
+   Se implementa con los tres campos que existen y **el formulario no
+   muestra un campo que no se guarda** —eso es peor que no tenerlo—.
+
+   **Petición de esquema: `Bodegas.Descripcion varchar(300) NULL`.**
+   TODO(#86): cuando llegue, agregarla al `_Insertar`, al
+   `_Actualizar`, al `_Listar` y al formulario.
+
+   ------------------------------------------------------------
+   EL CRITERIO 4 PIDE UN BORRADO QUE EL CRITERIO 6 NO INCLUYE
+   ------------------------------------------------------------
+
+   El criterio 4 habla de **eliminar** una bodega; el criterio 6
+   lista `_Insertar`, `_Actualizar`, `_CambiarEstado` y `_Listar`:
+   **no hay `sp_Bodegas_Eliminar`**.
+
+   **No se implementa el borrado**, y no es una omisión: el proyecto
+   no borra catálogos, los desactiva —el #38 y el #40 ya lo
+   decidieron— y acá hay un argumento más fuerte todavía. Si una
+   bodega tiene movimientos históricos, borrarla **rompería la
+   trazabilidad que el #87 existe para dar**.
+
+   Lo que sí se hace: `sp_Bodegas_Listar` devuelve
+   `TieneMovimientos`, así que la pantalla puede explicar por qué esa
+   bodega no se toca — con el literal del criterio 4 y sin ofrecer un
+   botón que no debería existir.
    ============================================================ */
 
+/* ------------------------------------------------------------
+   El permiso de administrar bodegas  (#86, §2.e)
+
+   Medido: `inventario` ya tiene `consultar` y `ajustar`. **Ninguna
+   para administrar bodegas.**
+
+   **No se reusa `inventario/ajustar`**: es la del #88, y ajustar
+   existencias no es lo mismo que crear bodegas. Para **leer** la
+   lista alcanza `inventario/consultar`, que ya está repartida.
+   ------------------------------------------------------------ */
+INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+SELECT c.Nombre, c.Descripcion, 'inventario', 1
+FROM (VALUES ('inventario/bodegas', 'Administrar bodegas')) AS c(Nombre, Descripcion)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos p WHERE p.Nombre = c.Nombre);
+GO
+
+INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
+SELECT r.RolID, nuevo.PermisoID
+FROM dbo.Roles r
+CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Nombre = 'inventario/bodegas') AS nuevo
+WHERE r.Nombre IN ('Administrador', 'Supervisor', 'Encargado de inventario')
+  AND NOT EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr WHERE pr.RolID = r.RolID AND pr.PermisoID = nuevo.PermisoID);
+GO
+
+/* ------------------------------------------------------------
+   sp_Bodegas_Listar  (#86, criterio 6)
+
+   `@BodegaID` opcional para que el detalle **delegue** en vez de
+   duplicar el `SELECT`, como hicieron el #46 y el #59.
+
+   Trae dos cuentas que la pantalla necesita para explicar sus
+   propias reglas:
+
+   **`ProductosConExistencia`** — la del criterio 3. Cuenta **sólo
+   los mayores que cero**: `ExistenciasProductos` guarda también
+   filas en cero —un producto que estuvo y ya no— y contarlas todas
+   dejaría una bodega vacía imposible de desactivar sin razón.
+
+   **`TieneMovimientos`** — la del criterio 4, que es lo que hace que
+   el borrado no se ofrezca (ver el encabezado).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Bodegas_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Bodegas_Listar;
+GO
+
+CREATE PROCEDURE dbo.sp_Bodegas_Listar
+    @BodegaID INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        b.BodegaID,
+        b.Nombre,
+        b.Ubicacion,
+        b.Estado,
+        /* Criterio 3: **sólo las existencias mayores que cero** (§2.b). */
+        ProductosConExistencia = (SELECT COUNT(*) FROM dbo.ExistenciasProductos ex
+                                  WHERE ex.BodegaID = b.BodegaID AND ex.ExistenciaActual > 0),
+        UnidadesEnExistencia = ISNULL((SELECT SUM(ex.ExistenciaActual) FROM dbo.ExistenciasProductos ex
+                                       WHERE ex.BodegaID = b.BodegaID AND ex.ExistenciaActual > 0), 0),
+        /* Criterio 4: por esto el borrado no se ofrece. */
+        TieneMovimientos = CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.MovimientosInventario mi WHERE mi.BodegaID = b.BodegaID) THEN 1 ELSE 0 END AS BIT),
+        /*
+         * `Productos.BodegaID` es **la bodega por omisión** y no la verdad sobre dónde está el producto
+         * (ver el encabezado). Viaja igual porque desactivar una bodega que es la predeterminada de
+         * algún producto deja al #70 sin bodega de salida, y la pantalla puede avisarlo.
+         */
+        ProductosPredeterminados = (SELECT COUNT(*) FROM dbo.Productos p WHERE p.BodegaID = b.BodegaID)
+    FROM dbo.Bodegas b
+    WHERE (@BodegaID IS NULL OR b.BodegaID = @BodegaID)
+    ORDER BY b.Nombre ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Bodegas_ValidarNombre  (#86)
+
+   En su propio procedimiento porque **el `_Actualizar` la reusa** y
+   ahí hay que excluir a la propia bodega. Es la lección del #40 con
+   la identificación del cliente: si la validación vive dentro del
+   `_Insertar`, la edición la copia — y la copia sin el `LOWER`.
+
+   El nombre único no lo pide ningún criterio, y se agrega igual: dos
+   bodegas «Principal» no ayudan a nadie, y el día que alguien mire
+   un movimiento no va a saber de cuál era.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Bodegas_ValidarNombre', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Bodegas_ValidarNombre;
+GO
+
+CREATE PROCEDURE dbo.sp_Bodegas_ValidarNombre
+    @Nombre   VARCHAR(100),
+    @BodegaID INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF EXISTS (SELECT 1 FROM dbo.Bodegas b
+               WHERE LOWER(LTRIM(RTRIM(b.Nombre))) = LOWER(LTRIM(RTRIM(@Nombre)))
+                 AND (@BodegaID IS NULL OR b.BodegaID <> @BodegaID))
+    BEGIN
+        THROW 51502, 'Ya existe una bodega con ese nombre.', 1;
+    END
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Bodegas_Insertar  (#86, criterios 1, 2, 5 y 6)
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Bodegas_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Bodegas_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_Bodegas_Insertar
+    @Nombre    VARCHAR(100),
+    @Ubicacion VARCHAR(175) = NULL,
+    @Estado    BIT          = 1
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Nombre    = NULLIF(LTRIM(RTRIM(ISNULL(@Nombre, ''))), '');
+    SET @Ubicacion = NULLIF(LTRIM(RTRIM(ISNULL(@Ubicacion, ''))), '');
+
+    /* Criterio 2, con el literal exacto —es propio de este módulo, no el genérico del proyecto—. */
+    IF @Nombre IS NULL
+    BEGIN
+        THROW 51501, 'Debe ingresar el nombre de la bodega.', 1;
+    END
+
+    EXEC dbo.sp_Bodegas_ValidarNombre @Nombre = @Nombre;
+
+    INSERT INTO dbo.Bodegas (Nombre, Ubicacion, Estado)
+    VALUES (@Nombre, @Ubicacion, ISNULL(@Estado, 1));
+
+    DECLARE @BodegaID INT = CAST(SCOPE_IDENTITY() AS INT);
+
+    EXEC dbo.sp_Bodegas_Listar @BodegaID = @BodegaID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Bodegas_Actualizar  (#86, criterios 1, 2, 5 y 6)
+
+   **El estado no entra por acá**: tiene su propio procedimiento,
+   porque el criterio 3 le pone una regla que no aplica al resto de
+   los campos. Es la misma separación que usuarios, roles, clientes
+   y vehículos.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Bodegas_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Bodegas_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_Bodegas_Actualizar
+    @BodegaID  INT,
+    @Nombre    VARCHAR(100) = NULL,
+    @Ubicacion VARCHAR(175) = NULL,
+    /** Sin él no habría forma de **borrar** la ubicación: `NULL` ya significa «no vino» (#45). */
+    @LimpiarUbicacion BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Bodegas WHERE BodegaID = @BodegaID)
+    BEGIN
+        THROW 51503, 'La bodega indicada no existe.', 1;
+    END
+
+    SET @Nombre = NULLIF(LTRIM(RTRIM(ISNULL(@Nombre, ''))), '');
+
+    IF @Nombre IS NOT NULL
+    BEGIN
+        EXEC dbo.sp_Bodegas_ValidarNombre @Nombre = @Nombre, @BodegaID = @BodegaID;
+    END
+
+    UPDATE dbo.Bodegas
+    SET Nombre    = ISNULL(@Nombre, Nombre),
+        Ubicacion = CASE WHEN @LimpiarUbicacion = 1 THEN NULL
+                         ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Ubicacion, ''))), ''), Ubicacion) END
+    WHERE BodegaID = @BodegaID;
+
+    EXEC dbo.sp_Bodegas_Listar @BodegaID = @BodegaID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Bodegas_CambiarEstado  (#86, criterios 3, 5 y 6)
+
+   La regla del criterio 3 vive acá y no en el servicio: un `curl`
+   pasa por el mismo camino.
+
+   **El número de productos va aparte del literal.** El criterio pide
+   el texto fijo *y* «indicar cuántos productos», así que el conteo
+   viaja en un `SELECT` propio y la pantalla lo muestra en la segunda
+   línea del aviso. Meterlo dentro del mensaje rompería el literal
+   que el criterio exige — es lo que el #38 resolvió igual.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Bodegas_CambiarEstado', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Bodegas_CambiarEstado;
+GO
+
+CREATE PROCEDURE dbo.sp_Bodegas_CambiarEstado
+    @BodegaID INT,
+    @Estado   BIT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Bodegas WHERE BodegaID = @BodegaID)
+    BEGIN
+        THROW 51503, 'La bodega indicada no existe.', 1;
+    END
+
+    IF @Estado IS NULL
+    BEGIN
+        THROW 51501, 'Debe indicar el estado de la bodega.', 1;
+    END
+
+    /*
+     * Criterio 3. **Sólo al desactivar**: reactivar una bodega con existencias es exactamente lo que se
+     * quiere poder hacer. Y la cuenta va contra `ExistenciasProductos` **mayores que cero** (§2.b): con
+     * todas las filas, una bodega vacía quedaría bloqueada sin razón.
+     */
+    IF @Estado = 0
+    BEGIN
+        DECLARE @ConExistencia INT =
+            (SELECT COUNT(*) FROM dbo.ExistenciasProductos WHERE BodegaID = @BodegaID AND ExistenciaActual > 0);
+
+        IF @ConExistencia > 0
+        BEGIN
+            THROW 51504, 'No se puede desactivar: la bodega tiene existencias.', 1;
+        END
+    END
+
+    UPDATE dbo.Bodegas
+    SET Estado = @Estado
+    WHERE BodegaID = @BodegaID;
+
+    EXEC dbo.sp_Bodegas_Listar @BodegaID = @BodegaID;
+END;
+GO
+
+/* ============================================================
+   Movimientos de inventario — #87
+   ============================================================
+
+   **Es el corazón del inventario.** Todo lo demás —los ajustes del
+   #88, los traslados del #89, la actualización automática del #90 y
+   el consumo de repuestos del #70— **termina llamando a
+   `sp_MovimientosInventario_Insertar`**. Si acá la existencia y el
+   movimiento se pueden desincronizar, todo el módulo miente.
+
+   Y por eso el bloque que sigue **ya existía**: el #70 lo escribió
+   —el consumo de repuestos de la orden no podía esperar a este
+   tiquete— con el candado, el `MERGE` y el patrón de transacción
+   anidada resueltos. Acá se **conserva tal cual**, renumerado al
+   rango del módulo (`515xx`), y se le agrega lo que el #87 pide y
+   el #70 no necesitaba: **la lectura con filtros**.
+
+   Repetir el procedimiento en vez de reusarlo habría dejado dos
+   caminos a `ExistenciasProductos`, que es exactamente lo que este
+   tiquete existe para evitar.
+
+   Recordatorio de la decisión del #86, que sigue valiendo:
+   **`ExistenciasProductos` es la verdad** sobre dónde está un
+   producto; `Productos.BodegaID` es su bodega por omisión.
+   ============================================================ */
 /* ------------------------------------------------------------
    Los nueve tipos de movimiento  (#87, criterio 2)
 
@@ -200,6 +491,27 @@ CREATE PROCEDURE dbo.sp_MovimientosInventario_Insertar
      * cual, el control no existe.
      */
     @PermiteNegativo     BIT          = 0,
+    /**
+     * §2.d del #88 — **el mensaje del negativo lo elige quien llama.**
+     *
+     * El criterio 4 del #87 dice «La operación dejaría la existencia en negativo.» y el criterio 5 del
+     * #88 «El ajuste supera la existencia disponible.»: **es la misma validación con dos textos**. En vez
+     * de escribir tres validaciones paralelas que se van a desincronizar, el literal viaja: el ajuste
+     * manda el suyo, el consumo del #70 el suyo y el traslado del #89 el del criterio 3 de ese tiquete.
+     */
+    @MensajeNegativo     VARCHAR(200) = NULL,
+    /**
+     * §2.c del #89 — **el único caso en que el signo no lo pone el tipo.**
+     *
+     * El traslado usa **un solo tipo** para sus **dos** filas —una salida del origen y una entrada al
+     * destino—, así que `fn_SignoMovimientoInventario` no puede resolverlo: devuelve `0` a propósito. El
+     * traslado manda `-1` para la salida y `+1` para la entrada.
+     *
+     * **Sólo `sp_MovimientosInventario_Trasladar` lo usa.** Cualquier otro llamador tiene que dejarlo en
+     * `NULL`: con el signo forzado desde la API, una compra podría restar, que es exactamente lo que la
+     * regla del signo-por-tipo evita.
+     */
+    @SignoForzado        SMALLINT     = NULL,
     /** Para que el llamador sepa qué escribió sin volver a leer. */
     @MovInventarioID     INT          = NULL OUTPUT,
     @ExistenciaAnterior  DECIMAL(9,2) = NULL OUTPUT,
@@ -215,34 +527,35 @@ BEGIN
     /* §2.e del #87: la cantidad siempre positiva, o un «ajuste positivo» de -5 sería una salida oculta. */
     IF ISNULL(@Cantidad, 0) <= 0
     BEGIN
-        THROW 51101, 'La cantidad del movimiento debe ser mayor que cero.', 1;
+        THROW 51511, 'La cantidad del movimiento debe ser mayor que cero.', 1;
     END
 
     IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID AND Estado = 1)
     BEGIN
-        THROW 51102, 'El producto seleccionado no existe o está inactivo.', 1;
+        THROW 51512, 'El producto seleccionado no existe o está inactivo.', 1;
     END
 
     IF NOT EXISTS (SELECT 1 FROM dbo.Bodegas WHERE BodegaID = @BodegaID)
     BEGIN
-        THROW 51103, 'La bodega indicada no existe.', 1;
+        THROW 51513, 'La bodega indicada no existe.', 1;
     END
 
     IF NOT EXISTS (SELECT 1 FROM dbo.TiposMovimientosInventario WHERE TipoMovInventarioID = @TipoMovInventarioID AND Estado = 1)
     BEGIN
-        THROW 51104, 'El tipo de movimiento indicado no existe o está inactivo.', 1;
+        THROW 51514, 'El tipo de movimiento indicado no existe o está inactivo.', 1;
     END
 
-    DECLARE @Signo SMALLINT = dbo.fn_SignoMovimientoInventario(@TipoMovInventarioID);
+    DECLARE @Signo SMALLINT = ISNULL(@SignoForzado, dbo.fn_SignoMovimientoInventario(@TipoMovInventarioID));
 
     /*
      * §2.d del #87: el traslado toca **dos** bodegas y por lo tanto son **dos** movimientos. Acá se
      * rechaza en vez de registrar medio traslado, igual que el #71 rechaza `'Entregada'` en su endpoint
-     * genérico. El #89 es el que lo hace bien.
+     * genérico. El #89 es el que lo hace bien, y **es el único que llega con `@SignoForzado`**: por eso
+     * el rechazo mira el signo resuelto y no el tipo.
      */
     IF @Signo = 0
     BEGIN
-        THROW 51105, 'Para un traslado entre bodegas use la acción de traslado.', 1;
+        THROW 51515, 'Para un traslado entre bodegas use la acción de traslado.', 1;
     END
 
     DECLARE @Propia BIT = CASE WHEN @@TRANCOUNT = 0 THEN 1 ELSE 0 END;
@@ -275,7 +588,10 @@ BEGIN
          */
         IF @ExistenciaPosterior < 0 AND ISNULL(@PermiteNegativo, 0) = 0
         BEGIN
-            THROW 51106, 'La operación dejaría la existencia en negativo.', 1;
+            /* El literal por omisión es el del criterio 4 del #87; el llamador puede cambiarlo (§2.d del #88). */
+            DECLARE @Literal VARCHAR(200) = ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@MensajeNegativo, ''))), ''), 'La operación dejaría la existencia en negativo.');
+
+            THROW 51516, @Literal, 1;
         END
 
         /*
@@ -305,6 +621,75 @@ BEGIN
 
         SET @MovInventarioID = CAST(SCOPE_IDENTITY() AS INT);
 
+        /*
+         * ------------------------------------------------------------
+         * La alerta de existencia mínima  (#90, criterio 5)
+         * ------------------------------------------------------------
+         *
+         * *«En la misma operación»* dice el criterio, así que va acá y no en un proceso aparte. Pero es
+         * **best-effort**, no transaccional: que una alerta no se pueda escribir **no debe tumbar un
+         * consumo de repuestos**. De ahí el `TRY/CATCH` propio que se come el error — es lo contrario de
+         * la bitácora del #88, y la razón es la regla del §7.3 de la guía: el dato de la existencia ya
+         * quedó guardado en otro lado.
+         *
+         * Tres decisiones que se ven raras si no están escritas (§2.d del #90):
+         *
+         * **1. Se compara contra la suma de todas las bodegas**, no contra la de la bodega del
+         * movimiento. `Productos.ExistenciaMinima` es **una sola por producto** mientras la existencia
+         * vive por bodega: mirando una sola, un producto repartido en dos alertaría sin motivo.
+         *
+         * **2. Sólo cuando cruza.** Si el total ya estaba en o por debajo del mínimo antes de este
+         * movimiento, no se genera otra alerta — o el buzón se llena de la misma en cada salida.
+         *
+         * **3. Una notificación por usuario con `inventario/consultar`.** `UsuarioDestinoID` es una sola
+         * columna, así que no hay notificación «por rol»: la alerta de inventario no es de nadie en
+         * particular, así que le llega a todos los que pueden mirar el inventario.
+         */
+        BEGIN TRY
+            DECLARE @Minimo DECIMAL(9, 2) = (SELECT ExistenciaMinima FROM dbo.Productos WHERE ProductoID = @ProductoID);
+
+            IF ISNULL(@Minimo, 0) > 0
+            BEGIN
+                DECLARE @TotalPosterior DECIMAL(9, 2) =
+                    ISNULL((SELECT SUM(ex.ExistenciaActual) FROM dbo.ExistenciasProductos ex WHERE ex.ProductoID = @ProductoID), 0);
+
+                /* El total de antes: el actual menos lo que este movimiento acaba de mover. */
+                DECLARE @TotalAnterior DECIMAL(9, 2) = @TotalPosterior - (@Signo * @Cantidad);
+
+                IF @TotalPosterior <= @Minimo AND @TotalAnterior > @Minimo
+                BEGIN
+                    DECLARE @TipoAlerta INT =
+                        (SELECT TOP 1 TipoNotificacionID FROM dbo.TiposNotificaciones
+                         WHERE LOWER(Nombre) = N'existencia mínima' AND Estado = 1
+                         ORDER BY TipoNotificacionID);
+
+                    IF @TipoAlerta IS NOT NULL
+                    BEGIN
+                        DECLARE @Mensaje VARCHAR(400) =
+                            CONCAT('El producto ', (SELECT Nombre FROM dbo.Productos WHERE ProductoID = @ProductoID),
+                                   ' quedó en ', CAST(@TotalPosterior AS VARCHAR(20)),
+                                   ', en o por debajo de su existencia mínima (', CAST(@Minimo AS VARCHAR(20)), ').');
+
+                        INSERT INTO dbo.Notificaciones
+                            (TipoNotificacionID, Mensaje, UsuarioDestinoID, TablaReferencia, RegistroReferenciaID, FechaGeneracion, NotificacionLeida, EnviadaPorCorreo)
+                        SELECT DISTINCT @TipoAlerta, @Mensaje, u.UsuarioID, 'Productos', @ProductoID, SYSUTCDATETIME(), 0, 0
+                        FROM dbo.Usuarios u
+                        INNER JOIN dbo.RolesXUsuarios ru ON ru.UsuarioID = u.UsuarioID
+                        INNER JOIN dbo.PermisosXRoles pr ON pr.RolID = ru.RolID
+                        INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
+                        WHERE u.Estado = 1 AND p.Nombre = 'inventario/consultar';
+                    END
+                END
+            END
+        END TRY
+        BEGIN CATCH
+            /*
+             * Se traga el error a propósito: la alerta es un aviso, no el dato. **Nada de `THROW` acá.**
+             * Si se relanzara, una tabla de notificaciones mal configurada haría fallar todos los
+             * movimientos del taller.
+             */
+        END CATCH
+
         IF @Propia = 1
         BEGIN
             COMMIT TRANSACTION;
@@ -324,6 +709,855 @@ BEGIN
         /* El `;` de arriba no es decorativo: `THROW` sin argumentos exige que la sentencia anterior esté terminada. */
         THROW;
     END CATCH
+END;
+GO
+
+
+/* ------------------------------------------------------------
+   El permiso de la existencia negativa  (#87, §2.c)
+
+   El criterio 4 rechaza el negativo *«salvo autorización expresa»*
+   sin decir cómo se autoriza. La respuesta del proyecto es **un
+   permiso, no una casilla**: si el front manda `permitirNegativo` y
+   la API lo pasa tal cual, el control no existe.
+
+   **Y la clave es `inventario/autorizar-negativo`, no
+   `inventario/existencia-negativa`.** El documento de este tiquete
+   propone el segundo nombre, pero el #68 ya creó el primero —lo
+   necesitaba para el criterio 4 de las líneas de la orden— y el #70
+   lo usa. **Dos claves para autorizar lo mismo dejarían la mitad de
+   los roles autorizando y la otra mitad no**, así que se reusa la
+   que existe. El #93 (INV-09) es el que define la definitiva; si
+   elige otro nombre, es un renombre en un solo lugar.
+
+   Se asigna sólo a los roles que ya podían aprobar órdenes, que es
+   como el #68 la repartió: Administrador y Supervisor.
+   ------------------------------------------------------------ */
+INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+SELECT c.Nombre, c.Descripcion, 'inventario', 1
+FROM (VALUES ('inventario/autorizar-negativo', 'Autorizar trabajo por encima de la existencia disponible')) AS c(Nombre, Descripcion)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos p WHERE p.Nombre = c.Nombre);
+GO
+
+INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
+SELECT r.RolID, nuevo.PermisoID
+FROM dbo.Roles r
+CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Nombre = 'inventario/autorizar-negativo') AS nuevo
+WHERE r.Nombre IN ('Administrador', 'Supervisor')
+  AND NOT EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr WHERE pr.RolID = r.RolID AND pr.PermisoID = nuevo.PermisoID);
+GO
+
+/* ------------------------------------------------------------
+   sp_TiposMovimientosInventario_Listar  (#87, criterio 2)
+
+   El desplegable de los nueve tipos, **desde el servidor**.
+
+   §11.5 de la guía: si un id viaja al servidor, tiene que venir del
+   servidor. Y acá hay un motivo extra —los ids **son** el signo del
+   movimiento (§2.a), así que una lista escrita en el front podría
+   convertir una compra en una salida—.
+
+   `Naturaleza` viaja resuelta con la función, para que la pantalla
+   pueda decir «entrada» o «salida» sin volver a saberlo.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_TiposMovimientosInventario_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_TiposMovimientosInventario_Listar;
+GO
+
+CREATE PROCEDURE dbo.sp_TiposMovimientosInventario_Listar
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        t.TipoMovInventarioID,
+        t.Nombre,
+        t.Estado,
+        Signo = dbo.fn_SignoMovimientoInventario(t.TipoMovInventarioID),
+        /*
+         * El traslado tiene signo `0` porque toca **dos** bodegas: no es una entrada ni una salida, son
+         * dos movimientos. La pantalla lo usa para no ofrecerlo en el alta general (§2.d).
+         */
+        DisponibleEnAltaGeneral = CAST(CASE WHEN dbo.fn_SignoMovimientoInventario(t.TipoMovInventarioID) = 0 THEN 0 ELSE 1 END AS BIT)
+    FROM dbo.TiposMovimientosInventario t
+    WHERE t.Estado = 1
+    ORDER BY t.TipoMovInventarioID ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_MovimientosInventario_Listar  (#87)
+
+   La lectura del módulo, con los filtros que el tiquete pide:
+   producto, bodega, tipo y rango de fechas.
+
+   **Los días llegan como días del taller y se traducen a UTC**:
+   `FechaHora` se guarda con `SYSUTCDATETIME()` y el contenedor de la
+   base corre en UTC, así que comparar el día tal cual tomaría las
+   00:00 UTC como borde —las 18:00 del día anterior en hora del
+   taller— y seis horas de movimientos caerían en el día equivocado.
+   Es el defecto que el #64 pagó y que el #72 volvió a encontrar.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_MovimientosInventario_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_MovimientosInventario_Listar;
+GO
+
+CREATE PROCEDURE dbo.sp_MovimientosInventario_Listar
+    @MovInventarioID     INT = NULL,
+    @ProductoID          INT = NULL,
+    @BodegaID            INT = NULL,
+    @TipoMovInventarioID INT = NULL,
+    @Desde               DATETIME2 = NULL,
+    @Hasta               DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+                                       ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    /* El día `Hasta` es **inclusivo**, con la misma convención del #64, del #65 y del #72. */
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+                                       ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    SELECT
+        mi.MovInventarioID,
+        mi.ProductoID,
+        Producto = p.Nombre,
+        CodigoProducto = p.CodigoInterno,
+        mi.BodegaID,
+        Bodega = b.Nombre,
+        mi.TipoMovInventarioID,
+        TipoMovimiento = t.Nombre,
+        Signo = dbo.fn_SignoMovimientoInventario(mi.TipoMovInventarioID),
+        mi.Cantidad,
+        mi.FechaHora,
+        mi.UsuarioID,
+        Usuario = ISNULL(em.Nombre, u.NombreUsuario),
+        mi.DocumentoReferencia,
+        mi.ExistenciaAnterior,
+        mi.ExistenciaPosterior,
+        mi.Observaciones
+    FROM dbo.MovimientosInventario mi
+    INNER JOIN dbo.Productos p ON p.ProductoID = mi.ProductoID
+    INNER JOIN dbo.Bodegas b ON b.BodegaID = mi.BodegaID
+    INNER JOIN dbo.TiposMovimientosInventario t ON t.TipoMovInventarioID = mi.TipoMovInventarioID
+    LEFT  JOIN dbo.Usuarios u ON u.UsuarioID = mi.UsuarioID
+    LEFT  JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
+    WHERE (@MovInventarioID     IS NULL OR mi.MovInventarioID     = @MovInventarioID)
+      AND (@ProductoID          IS NULL OR mi.ProductoID          = @ProductoID)
+      AND (@BodegaID            IS NULL OR mi.BodegaID            = @BodegaID)
+      AND (@TipoMovInventarioID IS NULL OR mi.TipoMovInventarioID = @TipoMovInventarioID)
+      AND (@DesdeUtc            IS NULL OR mi.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc            IS NULL OR mi.FechaHora <  @HastaUtc)
+    ORDER BY mi.FechaHora DESC, mi.MovInventarioID DESC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_ExistenciasProductos_Listar  (#87, criterio 5)
+
+   La existencia por producto y bodega, que es lo que el diálogo de
+   alta necesita **antes** de confirmar —y lo que hay que poder ver
+   después—.
+
+   Con `@BodegaID` devuelve la de esa bodega; sin él, **la suma entre
+   bodegas**, que es el criterio del #55 y del #68.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_ExistenciasProductos_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ExistenciasProductos_Listar;
+GO
+
+CREATE PROCEDURE dbo.sp_ExistenciasProductos_Listar
+    @ProductoID INT = NULL,
+    @BodegaID   INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        p.ProductoID,
+        Producto = p.Nombre,
+        CodigoProducto = p.CodigoInterno,
+        p.ExistenciaMinima,
+        b.BodegaID,
+        Bodega = b.Nombre,
+        /*
+         * `LEFT JOIN` y `ISNULL(..., 0)`: **la fila puede no existir** (§2.b). Un `INNER JOIN` dejaría
+         * fuera al producto que nunca estuvo en esa bodega, que es justo el que hay que poder ver antes
+         * de meterle una entrada.
+         */
+        ExistenciaActual = ISNULL(ex.ExistenciaActual, 0),
+        BajoMinimo = CAST(CASE WHEN ISNULL(ex.ExistenciaActual, 0) <= ISNULL(p.ExistenciaMinima, 0) THEN 1 ELSE 0 END AS BIT)
+    FROM dbo.Productos p
+    CROSS JOIN dbo.Bodegas b
+    LEFT  JOIN dbo.ExistenciasProductos ex ON ex.ProductoID = p.ProductoID AND ex.BodegaID = b.BodegaID
+    WHERE p.Estado = 1
+      AND b.Estado = 1
+      AND (@ProductoID IS NULL OR p.ProductoID = @ProductoID)
+      AND (@BodegaID   IS NULL OR b.BodegaID   = @BodegaID)
+    ORDER BY p.Nombre ASC, b.Nombre ASC;
+END;
+GO
+
+/* ============================================================
+   Ajustes y producto dañado — #88
+   ============================================================
+
+   ------------------------------------------------------------
+   NO DUPLICAN AL #87: DELEGAN
+   ------------------------------------------------------------
+
+   La tentación es copiar el cuerpo de
+   `sp_MovimientosInventario_Insertar` tres veces. Acá cada
+   procedimiento hace **sólo lo suyo** —exigir el motivo y elegir el
+   tipo correcto— y **delega** el candado, el `MERGE`, la existencia
+   anterior y posterior y la validación del negativo. Es lo que el
+   #46 y el #59 hicieron con `_Obtener` sobre `_Listar`.
+
+   **El tipo lo elige el procedimiento, no el cliente.** Si llegara
+   desde la petición, un «ajuste» podría registrarse como «compra» y
+   la bitácora quedaría diciendo otra cosa. `_RegistrarAjuste` recibe
+   la cantidad **con dirección** y resuelve si es «ajuste positivo» o
+   «ajuste negativo»; `_RegistrarDanio` usa siempre «producto
+   dañado».
+
+   ------------------------------------------------------------
+   LA TRANSACCIÓN ANIDADA — Y POR QUÉ NO SE ABRE ACÁ
+   ------------------------------------------------------------
+
+   `_Insertar` ya resuelve el patrón: abre transacción **sólo si
+   `@@TRANCOUNT = 0`**, hace `COMMIT` sólo si la abrió él, y ante un
+   error relanza para que el llamador decida. Está escrito una vez y
+   comentado allá.
+
+   Estos dos procedimientos **no abren transacción propia**: la abre
+   **el servicio**, porque la bitácora obligatoria del criterio 4 la
+   escribe la API —el usuario y la IP los conoce la petición, no la
+   base— y tiene que caer en la misma. Así que la cadena es:
+
+       servicio (BEGIN TRAN)
+         └─ _RegistrarAjuste
+              └─ _Insertar   ← ve @@TRANCOUNT > 0 y no abre otra
+         └─ Bitacoras         ← si falla, ROLLBACK de todo
+
+   ------------------------------------------------------------
+   EL MOTIVO
+   ------------------------------------------------------------
+
+   La columna es `MovimientosInventario.Observaciones varchar(300)`,
+   **nullable**. El criterio 1 lo exige «siempre», así que la regla
+   es de aplicación y va **acá además del DTO**: un `curl` no pasa
+   por el DTO. Y se exige **algo más que espacios**.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_MovimientosInventario_RegistrarAjuste
+     (#88, criterios 1, 5 y 6)
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_MovimientosInventario_RegistrarAjuste', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_MovimientosInventario_RegistrarAjuste;
+GO
+
+CREATE PROCEDURE dbo.sp_MovimientosInventario_RegistrarAjuste
+    @ProductoID      INT,
+    @BodegaID        INT,
+    /** **Con dirección**: positiva es un ajuste positivo, negativa uno negativo. El tipo lo elige acá. */
+    @Cantidad        DECIMAL(9, 2),
+    @UsuarioID       INT,
+    /** Criterio 1: **siempre obligatorio**, aunque la columna admita nulos. */
+    @Motivo          VARCHAR(300),
+    @PermiteNegativo BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    IF @Motivo IS NULL
+    BEGIN
+        THROW 51521, 'Debe indicar el motivo del ajuste.', 1;
+    END
+
+    IF ISNULL(@Cantidad, 0) = 0
+    BEGIN
+        THROW 51522, 'El ajuste debe ser distinto de cero.', 1;
+    END
+
+    /*
+     * El tipo sale de la dirección de la cantidad, y **por nombre**: los ids son fijos por semilla
+     * (§2.a del #87), pero buscarlos por nombre deja el procedimiento legible y sobrevive a una base
+     * donde la semilla se corrió distinto.
+     */
+    DECLARE @Nombre VARCHAR(100) = CASE WHEN @Cantidad > 0 THEN 'ajuste positivo' ELSE 'ajuste negativo' END;
+
+    /*
+     * La cantidad se pasa **en valor absoluto**: `_Insertar` la exige `> 0` porque el signo lo pone el
+     * tipo. Mandar `-3` con el tipo «ajuste negativo» sería restar dos veces —o, con el tipo positivo,
+     * una salida disfrazada de entrada—.
+     */
+    DECLARE @CantidadPositiva DECIMAL(9, 2) = ABS(@Cantidad);
+
+    DECLARE @TipoID INT =
+        (SELECT TOP 1 TipoMovInventarioID FROM dbo.TiposMovimientosInventario
+         WHERE LOWER(Nombre) = @Nombre AND Estado = 1
+         ORDER BY TipoMovInventarioID);
+
+    IF @TipoID IS NULL
+    BEGIN
+        THROW 51523, 'Falta el tipo de movimiento de ajuste en el catálogo. Aplique sql/procedimientos/inventario.sql.', 1;
+    END
+
+    /*
+     * **La cantidad viaja en positivo**: el signo lo pone el tipo (§2.e del #87). Mandarla negativa
+     * convertiría un «ajuste positivo» en una salida sin rastro de que lo fue.
+     *
+     * Y el literal del criterio 5 viaja con ella (§2.d): es la misma validación del #87 con otro texto.
+     */
+    EXEC dbo.sp_MovimientosInventario_Insertar
+            @ProductoID          = @ProductoID,
+            @BodegaID            = @BodegaID,
+            @TipoMovInventarioID = @TipoID,
+            /* **En positivo**: el signo ya está en el tipo elegido arriba (§2.e del #87). */
+            @Cantidad            = @CantidadPositiva,
+            @UsuarioID           = @UsuarioID,
+            @DocumentoReferencia = NULL,
+            @Observaciones       = @Motivo,
+            @PermiteNegativo     = @PermiteNegativo,
+            @MensajeNegativo     = 'El ajuste supera la existencia disponible.';
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_MovimientosInventario_RegistrarDanio  (#88, criterios 3 y 6)
+
+   Siempre **una salida** de tipo «producto dañado»: la cantidad
+   viaja en positivo y el tipo pone el signo.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_MovimientosInventario_RegistrarDanio', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_MovimientosInventario_RegistrarDanio;
+GO
+
+CREATE PROCEDURE dbo.sp_MovimientosInventario_RegistrarDanio
+    @ProductoID      INT,
+    @BodegaID        INT,
+    @Cantidad        DECIMAL(9, 2),
+    @UsuarioID       INT,
+    /** Criterio 3: *«dejar el motivo registrado»*. Obligatorio. */
+    @Motivo          VARCHAR(300),
+    @PermiteNegativo BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    IF @Motivo IS NULL
+    BEGIN
+        THROW 51521, 'Debe indicar el motivo de la baja.', 1;
+    END
+
+    IF ISNULL(@Cantidad, 0) <= 0
+    BEGIN
+        THROW 51522, 'La cantidad de la baja debe ser mayor que cero.', 1;
+    END
+
+    DECLARE @TipoID INT =
+        (SELECT TOP 1 TipoMovInventarioID FROM dbo.TiposMovimientosInventario
+         WHERE LOWER(Nombre) = N'producto dañado' AND Estado = 1
+         ORDER BY TipoMovInventarioID);
+
+    IF @TipoID IS NULL
+    BEGIN
+        THROW 51523, 'Falta el tipo de movimiento ''Producto dañado'' en el catálogo. Aplique sql/procedimientos/inventario.sql.', 1;
+    END
+
+    EXEC dbo.sp_MovimientosInventario_Insertar
+            @ProductoID          = @ProductoID,
+            @BodegaID            = @BodegaID,
+            @TipoMovInventarioID = @TipoID,
+            @Cantidad            = @Cantidad,
+            @UsuarioID           = @UsuarioID,
+            @DocumentoReferencia = NULL,
+            @Observaciones       = @Motivo,
+            @PermiteNegativo     = @PermiteNegativo,
+            /* La baja también usa el literal del criterio 5: es el mismo caso desde el punto de vista del usuario. */
+            @MensajeNegativo     = 'El ajuste supera la existencia disponible.';
+END;
+GO
+
+/* ------------------------------------------------------------
+   La asignación de `inventario/ajustar`  (#88, §2.b)
+
+   **La clave ya existe** —está sembrada desde el #22— así que **no
+   se crea otra**: el criterio 2 habla de «el permiso de registrar
+   ajustes de inventario», y esa es.
+
+   Lo que sí hay que revisar es **a qué roles está**: si quedó sólo
+   en un rol operativo, el criterio 2 no se cumple. Se asegura que
+   Administrador y Supervisor la tengan, sin quitársela a nadie
+   —quitar un permiso que alguien ya usa no es de este tiquete—.
+   ------------------------------------------------------------ */
+INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
+SELECT r.RolID, nuevo.PermisoID
+FROM dbo.Roles r
+CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Nombre = 'inventario/ajustar') AS nuevo
+WHERE r.Nombre IN ('Administrador', 'Supervisor')
+  AND NOT EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr WHERE pr.RolID = r.RolID AND pr.PermisoID = nuevo.PermisoID);
+GO
+
+/* ============================================================
+   Traslados entre bodegas — #89
+   ============================================================
+
+   Un traslado son **cuatro escrituras**: resta en la existencia del
+   origen, suma en la del destino y **dos filas** en
+   `MovimientosInventario`. Las cuatro o ninguna.
+
+   ------------------------------------------------------------
+   DOS FILAS, UN TIPO, Y CÓMO SE RECONOCE EL PAR
+   ------------------------------------------------------------
+
+   Los nueve tipos del #87 incluyen **uno**: «traslado entre
+   bodegas». Pero el traslado necesita dos filas —salida y entrada—
+   y las dos con el mismo tipo, así que **no hay forma de saber por
+   el tipo cuál es cuál**.
+
+   Se resuelve con dos cosas:
+
+     - **`DocumentoReferencia` liga el par**: el mismo
+       `TRA-<año>-<4 dígitos>` en las dos filas. Sin eso la lista de
+       movimientos muestra dos filas idénticas salvo la bodega y
+       nadie puede reconstruir el traslado;
+     - **`Observaciones` dice a dónde y desde dónde**, que es lo que
+       hace legible la pantalla del #87.
+
+   La alternativa —dos tipos, «traslado salida» y «traslado
+   entrada»— es más limpia pero **contradice la enumeración del
+   criterio 2 del #87**, que lista nueve. Se eligió un tipo y el
+   documento de referencia.
+
+   ------------------------------------------------------------
+   ACÁ NO HAY AUTORIZACIÓN QUE SALTE LA VALIDACIÓN
+   ------------------------------------------------------------
+
+   El #87 y el #88 permiten la existencia negativa con permiso. **Un
+   traslado, no**: si el material no estaba en el origen, no se
+   movió. No es una decisión de negocio, es aritmética.
+
+   Por eso `_Insertar` se llama **siempre con `@PermiteNegativo = 0`**
+   y este procedimiento **no tiene** ese parámetro. Está escrito acá
+   para que nadie lo «unifique» con los otros dos después.
+
+   ------------------------------------------------------------
+   EL ORDEN DE LOS CANDADOS EVITA UN DEADLOCK REAL
+   ------------------------------------------------------------
+
+   Si los candados se tomaran en orden origen→destino, dos traslados
+   cruzados simultáneos —A→B y B→A— bloquearían cada uno la fila que
+   el otro necesita: *deadlock*. Tomándolos **siempre por `BodegaID`
+   ascendente**, uno espera al otro y los dos terminan.
+
+   Es una línea de código y es la clase de error que sólo aparece en
+   producción.
+
+   Y una decisión que ya estaba tomada y este tiquete respeta
+   (§2.d del #86): **`Productos.BodegaID` no se toca.** Es la bodega
+   por omisión del producto, no dónde está; cambiarla dejaría un
+   producto que existe en dos bodegas diciendo que está en una.
+   ============================================================ */
+
+IF OBJECT_ID('dbo.sp_MovimientosInventario_Trasladar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_MovimientosInventario_Trasladar;
+GO
+
+CREATE PROCEDURE dbo.sp_MovimientosInventario_Trasladar
+    @ProductoID      INT,
+    @BodegaOrigenID  INT,
+    @BodegaDestinoID INT,
+    @Cantidad        DECIMAL(9, 2),
+    @UsuarioID       INT,
+    @Observaciones   VARCHAR(300) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Observaciones = NULLIF(LTRIM(RTRIM(ISNULL(@Observaciones, ''))), '');
+
+    /* Criterio 2, con el literal exacto. Es una comparación de dos enteros: no hay excusa para el front. */
+    IF @BodegaOrigenID = @BodegaDestinoID
+    BEGIN
+        THROW 51531, 'La bodega de origen y destino no pueden ser la misma.', 1;
+    END
+
+    IF ISNULL(@Cantidad, 0) <= 0
+    BEGIN
+        THROW 51532, 'La cantidad del traslado debe ser mayor que cero.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID AND Estado = 1)
+    BEGIN
+        THROW 51533, 'El producto seleccionado no existe o está inactivo.', 1;
+    END
+
+    /* Las dos bodegas activas: trasladar a una bodega dada de baja es mover material a la nada. */
+    IF NOT EXISTS (SELECT 1 FROM dbo.Bodegas WHERE BodegaID = @BodegaOrigenID AND Estado = 1)
+       OR NOT EXISTS (SELECT 1 FROM dbo.Bodegas WHERE BodegaID = @BodegaDestinoID AND Estado = 1)
+    BEGIN
+        THROW 51534, 'La bodega indicada no existe o está inactiva.', 1;
+    END
+
+    DECLARE @TipoID INT =
+        (SELECT TOP 1 TipoMovInventarioID FROM dbo.TiposMovimientosInventario
+         WHERE LOWER(Nombre) = 'traslado entre bodegas' AND Estado = 1
+         ORDER BY TipoMovInventarioID);
+
+    IF @TipoID IS NULL
+    BEGIN
+        THROW 51535, 'Falta el tipo de movimiento ''Traslado entre bodegas'' en el catálogo. Aplique sql/procedimientos/inventario.sql.', 1;
+    END
+
+    DECLARE @NombreOrigen  VARCHAR(100) = (SELECT Nombre FROM dbo.Bodegas WHERE BodegaID = @BodegaOrigenID);
+    DECLARE @NombreDestino VARCHAR(100) = (SELECT Nombre FROM dbo.Bodegas WHERE BodegaID = @BodegaDestinoID);
+
+    BEGIN TRANSACTION;
+
+    /*
+     * §2.a — **los candados en orden fijo, por `BodegaID` ascendente**, y no en orden origen→destino.
+     * Dos traslados cruzados simultáneos (A→B y B→A) se bloquearían mutuamente; con el orden fijo, uno
+     * espera al otro.
+     *
+     * Se toman **antes** de comprobar la existencia: comprobar primero y bloquear después deja pasar dos
+     * traslados simultáneos que juntos vacían más de lo que hay.
+     */
+    DECLARE @Primera INT = CASE WHEN @BodegaOrigenID < @BodegaDestinoID THEN @BodegaOrigenID ELSE @BodegaDestinoID END;
+    DECLARE @Segunda INT = CASE WHEN @BodegaOrigenID < @BodegaDestinoID THEN @BodegaDestinoID ELSE @BodegaOrigenID END;
+
+    DECLARE @Descartar DECIMAL(9, 2);
+
+    SELECT @Descartar = ex.ExistenciaActual
+    FROM dbo.ExistenciasProductos ex WITH (UPDLOCK, HOLDLOCK)
+    WHERE ex.ProductoID = @ProductoID AND ex.BodegaID = @Primera;
+
+    SELECT @Descartar = ex.ExistenciaActual
+    FROM dbo.ExistenciasProductos ex WITH (UPDLOCK, HOLDLOCK)
+    WHERE ex.ProductoID = @ProductoID AND ex.BodegaID = @Segunda;
+
+    /*
+     * Criterio 3, con el literal exacto. **Por bodega, no total** (§2.b): el producto puede tener 50
+     * unidades y sólo 2 en la bodega de la que se quiere sacar.
+     *
+     * `ISNULL(..., 0)` porque la fila del origen también puede no existir — y entonces no hay nada que
+     * trasladar.
+     */
+    DECLARE @EnOrigen DECIMAL(9, 2) =
+        ISNULL((SELECT ex.ExistenciaActual FROM dbo.ExistenciasProductos ex
+                WHERE ex.ProductoID = @ProductoID AND ex.BodegaID = @BodegaOrigenID), 0);
+
+    IF @EnOrigen < @Cantidad
+    BEGIN
+        ROLLBACK TRANSACTION;
+        THROW 51536, 'La bodega de origen no tiene existencia suficiente.', 1;
+    END
+
+    /*
+     * El consecutivo que **liga las dos filas** (§2.c), con el patrón de los cinco consecutivos del
+     * proyecto: `UPDLOCK, HOLDLOCK` y contador por año sobre el propio documento.
+     */
+    DECLARE @Anio CHAR(4) = CAST(YEAR(SYSUTCDATETIME()) AS CHAR(4));
+    DECLARE @Prefijo VARCHAR(12) = CONCAT('TRA-', @Anio, '-');
+
+    DECLARE @Siguiente INT =
+        ISNULL((SELECT MAX(CAST(RIGHT(DocumentoReferencia, 4) AS INT))
+                FROM dbo.MovimientosInventario WITH (UPDLOCK, HOLDLOCK)
+                WHERE DocumentoReferencia LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
+
+    DECLARE @Documento VARCHAR(50) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
+
+    /*
+     * Las dos filas, **delegando en `_Insertar`** (§2.a): el `MERGE`, la existencia anterior y posterior
+     * y el candado por par (producto, bodega) ya están resueltos allá. Copiarlos acá sería la cuarta
+     * versión del mismo código.
+     *
+     * `@SignoForzado` es el único caso del proyecto en que el signo no lo pone el tipo: el traslado usa
+     * un tipo para las dos direcciones (§2.c).
+     *
+     * **`@PermiteNegativo = 0` siempre**: acá no hay autorización que salte la validación.
+     */
+    EXEC dbo.sp_MovimientosInventario_Insertar
+            @ProductoID          = @ProductoID,
+            @BodegaID            = @BodegaOrigenID,
+            @TipoMovInventarioID = @TipoID,
+            @Cantidad            = @Cantidad,
+            @UsuarioID           = @UsuarioID,
+            @DocumentoReferencia = @Documento,
+            @Observaciones       = @Observaciones,
+            @PermiteNegativo     = 0,
+            @SignoForzado        = -1;
+
+    EXEC dbo.sp_MovimientosInventario_Insertar
+            @ProductoID          = @ProductoID,
+            @BodegaID            = @BodegaDestinoID,
+            @TipoMovInventarioID = @TipoID,
+            @Cantidad            = @Cantidad,
+            @UsuarioID           = @UsuarioID,
+            @DocumentoReferencia = @Documento,
+            @Observaciones       = @Observaciones,
+            @PermiteNegativo     = 0,
+            @SignoForzado        = 1;
+
+    /*
+     * Las observaciones de cada fila dicen la dirección: es lo único que hace legible el par en la lista
+     * del #87, porque el tipo es el mismo en las dos. Se escriben acá y no en el `_Insertar` para no
+     * ensuciar la vía general con un concepto que sólo existe en el traslado.
+     */
+    UPDATE dbo.MovimientosInventario
+    SET Observaciones = LEFT(CONCAT('Traslado a ', @NombreDestino, CASE WHEN @Observaciones IS NULL THEN '' ELSE CONCAT('. ', @Observaciones) END), 300)
+    WHERE DocumentoReferencia = @Documento AND BodegaID = @BodegaOrigenID;
+
+    UPDATE dbo.MovimientosInventario
+    SET Observaciones = LEFT(CONCAT('Traslado desde ', @NombreOrigen, CASE WHEN @Observaciones IS NULL THEN '' ELSE CONCAT('. ', @Observaciones) END), 300)
+    WHERE DocumentoReferencia = @Documento AND BodegaID = @BodegaDestinoID;
+
+    COMMIT TRANSACTION;
+
+    /* Las dos filas del par, para que el llamador pueda mostrar el traslado completo. */
+    EXEC dbo.sp_MovimientosInventario_Listar @MovInventarioID = NULL, @ProductoID = @ProductoID;
+END;
+GO
+
+/* ============================================================
+   Actualización automática de existencias — #90
+   ============================================================
+
+   Es el tiquete **transversal** del módulo: dice que las existencias
+   se muevan solas cuando se confirma una compra, una venta o un
+   consumo. Y lo primero que hay que decir en voz alta es que **de
+   las tres fuentes, dos no existen todavía**.
+
+   ------------------------------------------------------------
+   QUÉ SE PUEDE Y QUÉ NO
+   ------------------------------------------------------------
+
+   **Criterio 1 (la compra suma) y criterio 2 (la venta resta): el
+   módulo de compras es el #96 en adelante y el de ventas el #101.**
+   `Compras` y `Ventas` están vacías y no hay `compras.sql` ni
+   `ventas.sql`. Así que este tiquete **no construye los tres
+   llamadores: construye el contrato** que esos dos van a usar, y lo
+   deja escrito acá abajo.
+
+   **Criterio 3 (el consumo en la orden): ya está hecho, y por el
+   camino correcto.** `sp_OrdenesTrabajo_ConsumirRepuestos` (#70)
+   **no escribe `ExistenciasProductos`**: abre su transacción, recorre
+   las líneas pendientes y llama a `sp_MovimientosInventario_Insertar`
+   con **el código de la orden** —`ORD-<año>-<4 dígitos>`— como
+   `DocumentoReferencia`. Medido: `ordenes.sql` no toca la tabla de
+   existencias por ningún otro lado.
+
+   **Criterio 4 (el `ROLLBACK` de punta a punta): es lo verificable
+   de verdad**, y sale del patrón de transacción anidada que
+   `_Insertar` ya tiene. Ver abajo.
+
+   ------------------------------------------------------------
+   EL CONTRATO PARA COMPRAS (#96) Y VENTAS (#101)
+   ------------------------------------------------------------
+
+   Cuando esos módulos existan, **así se conectan** —y no de otra
+   forma—:
+
+     1. **Al confirmar el documento, nunca al crear el borrador.** Un
+        borrador que ya movió existencias es un faltante que nadie
+        puede explicar.
+     2. **Dentro de la propia transacción del documento**: el
+        procedimiento de la compra abre `BEGIN TRAN`, inserta su
+        cabecera y sus detalles, y **por cada línea** llama a
+
+            EXEC dbo.sp_ExistenciasProductos_Actualizar
+                    @ProductoID          = <línea>,
+                    @BodegaID            = <la del detalle, o la del producto>,
+                    @TipoMovInventarioID = <1 Compra | 2 Venta>,
+                    @Cantidad            = <positiva>,
+                    @UsuarioID           = <quien confirma>,
+                    @DocumentoReferencia = <el código del documento>;
+
+        `_Actualizar` **no** hace `COMMIT` propio si ya hay
+        transacción abierta, así que el `ROLLBACK` del documento
+        deshace también sus movimientos. **Eso es el criterio 4.**
+     3. **La cantidad siempre positiva**: el signo lo pone el tipo.
+     4. **El documento de referencia es el código legible**
+        (`FAC-…`, `COM-…`), no el id: es lo que alguien va a buscar
+        en la lista de movimientos.
+     5. **No repitan la validación de la existencia negativa ni el
+        `MERGE`**: ya están adentro.
+
+   Lo que **no** hay que hacer, y conviene decirlo: que compras o
+   ventas escriban `ExistenciasProductos` por su cuenta. Sería el
+   segundo camino a la misma tabla, y el módulo entero está armado
+   para que haya uno.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   La semilla de `TiposNotificaciones`  (#90, criterio 5, §2.d)
+
+   La tabla estaba **vacía**. Se siembra el tipo que la alerta de
+   existencia mínima necesita —y sólo ése: los tipos del módulo de
+   notificaciones son del #118/#119, y adelantarme a nombrarlos
+   sería inventar un catálogo que otro tiquete va a definir.
+
+   Idempotente por nombre.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_TiposNotificaciones_SembrarInventario', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_TiposNotificaciones_SembrarInventario;
+GO
+
+CREATE PROCEDURE dbo.sp_TiposNotificaciones_SembrarInventario
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    INSERT INTO dbo.TiposNotificaciones (Nombre, Estado)
+    SELECT t.Nombre, 1
+    FROM (VALUES (N'Existencia mínima')) AS t(Nombre)
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposNotificaciones x WHERE LOWER(x.Nombre) = LOWER(t.Nombre));
+
+    SELECT TipoNotificacionID, Nombre, Estado FROM dbo.TiposNotificaciones ORDER BY TipoNotificacionID;
+END;
+GO
+
+EXEC dbo.sp_TiposNotificaciones_SembrarInventario;
+GO
+
+/* ------------------------------------------------------------
+   sp_ExistenciasProductos_Actualizar  (#90, criterio 6)
+
+   **El procedimiento que el criterio 6 nombra, como envoltorio
+   delgado de `sp_MovimientosInventario_Insertar`.**
+
+   El #87 ya construyó lo que este criterio describe: actualizar la
+   existencia y registrar el movimiento en una transacción. Crear un
+   segundo procedimiento que escribiera `ExistenciasProductos` sería
+   **exactamente** lo que el criterio 4 quiere evitar —dos caminos a
+   la misma tabla, desincronizándose—.
+
+   Así que este envoltorio cumple el criterio **al pie de la letra**
+   y deja **un solo lugar** que escribe existencias. Es el nombre
+   que compras (#96) y ventas (#101) van a invocar, y por eso vale
+   que exista: leyendo el código de una compra, `_Actualizar` dice
+   qué hace mejor que `_Insertar`.
+
+   No abre transacción: la hereda del llamador si la hay, y si no la
+   abre `_Insertar`. **Ese es el criterio 4.**
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_ExistenciasProductos_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ExistenciasProductos_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_ExistenciasProductos_Actualizar
+    @ProductoID          INT,
+    @BodegaID            INT,
+    @TipoMovInventarioID INT,
+    /** Siempre **positiva**: el signo lo pone el tipo. */
+    @Cantidad            DECIMAL(9, 2),
+    @UsuarioID           INT,
+    /** El **código legible** del documento (`ORD-…`, `COM-…`, `FAC-…`), no el id. */
+    @DocumentoReferencia VARCHAR(50)  = NULL,
+    @Observaciones       VARCHAR(300) = NULL,
+    /** Sólo en `1` cuando la API comprobó `inventario/autorizar-negativo`. */
+    @PermiteNegativo     BIT          = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    /*
+     * Diez líneas y ninguna lógica propia: el candado, el `MERGE`, la existencia anterior y posterior, la
+     * validación del negativo y la alerta de mínimo viven **una sola vez**, en `_Insertar`.
+     */
+    EXEC dbo.sp_MovimientosInventario_Insertar
+            @ProductoID          = @ProductoID,
+            @BodegaID            = @BodegaID,
+            @TipoMovInventarioID = @TipoMovInventarioID,
+            @Cantidad            = @Cantidad,
+            @UsuarioID           = @UsuarioID,
+            @DocumentoReferencia = @DocumentoReferencia,
+            @Observaciones       = @Observaciones,
+            @PermiteNegativo     = @PermiteNegativo;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Notificaciones_ListarInventario  (#90, criterio 5)
+
+   Las alertas de existencia mínima del usuario, para que la señal
+   que el criterio 5 genera **se pueda ver**. Sin esto, la
+   notificación existiría en una tabla que ninguna pantalla lee.
+
+   La bandeja completa de notificaciones es el #118/#119; acá va
+   sólo lo del tipo de inventario.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Notificaciones_ListarInventario', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_ListarInventario;
+GO
+
+CREATE PROCEDURE dbo.sp_Notificaciones_ListarInventario
+    @UsuarioID    INT,
+    @SoloNoLeidas BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        n.NotificacionID,
+        n.TipoNotificacionID,
+        Tipo = t.Nombre,
+        n.Mensaje,
+        n.UsuarioDestinoID,
+        n.TablaReferencia,
+        n.RegistroReferenciaID,
+        n.FechaGeneracion,
+        n.NotificacionLeida
+    FROM dbo.Notificaciones n
+    INNER JOIN dbo.TiposNotificaciones t ON t.TipoNotificacionID = n.TipoNotificacionID
+    WHERE n.UsuarioDestinoID = @UsuarioID
+      AND LOWER(t.Nombre) = N'existencia mínima'
+      AND (ISNULL(@SoloNoLeidas, 0) = 0 OR n.NotificacionLeida = 0)
+    ORDER BY n.FechaGeneracion DESC, n.NotificacionID DESC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Notificaciones_MarcarLeida  (#90, criterio 5)
+
+   Sin esto, la alerta del criterio 5 se queda en el buzón para
+   siempre y a la tercera nadie la mira.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Notificaciones_MarcarLeida', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_MarcarLeida;
+GO
+
+CREATE PROCEDURE dbo.sp_Notificaciones_MarcarLeida
+    @NotificacionID INT,
+    @UsuarioID      INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    /* El `AND UsuarioDestinoID` evita que alguien marque como leída la notificación de otro. */
+    IF NOT EXISTS (SELECT 1 FROM dbo.Notificaciones WHERE NotificacionID = @NotificacionID AND UsuarioDestinoID = @UsuarioID)
+    BEGIN
+        THROW 51541, 'La notificación indicada no existe.', 1;
+    END
+
+    UPDATE dbo.Notificaciones
+    SET NotificacionLeida = 1
+    WHERE NotificacionID = @NotificacionID AND UsuarioDestinoID = @UsuarioID;
 END;
 GO
 

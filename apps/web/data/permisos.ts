@@ -56,7 +56,22 @@ export const MODULOS: Modulo[] = [
      * El módulo y sus **cuatro claves de permiso** los estrena el #73 (§2.e de su documento): antes no
      * había ninguna clave `empleados/*` y el `GET` usaba `usuarios/consultar`, un atajo del #49.
      */
-    { modulo: 'empleados', etiqueta: 'Empleados', ruta: '/empleados' }
+    { modulo: 'empleados', etiqueta: 'Empleados', ruta: '/empleados' },
+    /*
+     * El módulo y sus **dos claves** los estrena el #79 (§2.a de su documento): el catálogo no tenía
+     * ninguna clave `servicios/*`, y `modificar-precio` es distinta de `modificar` a propósito.
+     */
+    { modulo: 'servicios', etiqueta: 'Servicios', ruta: '/servicios' },
+    /*
+     * El módulo y sus dos claves los estrena el #83 (§2 de su documento): el catálogo no tenía ninguna
+     * clave `productos/*`. El #82 es su dueño y lo extiende.
+     */
+    { modulo: 'productos', etiqueta: 'Productos', ruta: '/productos' },
+    /*
+     * El módulo lo estrena el #86. Las claves `inventario/consultar` y `inventario/ajustar` **ya
+     * existían** desde el #22; `inventario/bodegas` la agrega ese tiquete.
+     */
+    { modulo: 'inventario', etiqueta: 'Inventario', ruta: '/inventario/bodegas' }
 ];
 
 /**
@@ -79,6 +94,10 @@ const ETIQUETAS_DE_MODULO: Record<string, string> = {
     cotizaciones: 'Cotizaciones',
     ordenes: 'Órdenes de trabajo',
     empleados: 'Empleados',
+
+    servicios: 'Servicios',
+
+    productos: 'Productos',
     inventario: 'Inventario',
     compras: 'Compras',
     ventas: 'Ventas',

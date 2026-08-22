@@ -67,7 +67,23 @@ import {
     EmpleadoNuevo,
     SugerenciasDeEmpleado,
     CambiosDeEmpleado,
-    CambioDeEstadoLaboral
+    CambioDeEstadoLaboral,
+    Servicio,
+    Producto,
+    CompatibilidadDeProducto,
+    CompatibilidadNueva,
+    Bodega,
+    BodegaNueva,
+    CambiosDeBodega,
+    TipoDeMovimiento,
+    MovimientoDeInventario,
+    ExistenciaDeProducto,
+    MovimientoNuevo,
+    FiltrosDeMovimientos,
+    AjusteDeInventario,
+    BajaPorDanio,
+    TrasladoEntreBodegas,
+    AlertaDeInventario
 } from '@/types';
 
 
@@ -142,6 +158,118 @@ export interface EmpleadosService {
      * §2.a: **dos estados, no tres.** `EstadoLaboral` es `bit`, así que «Suspendido» espera la columna.
      */
     cambiarEstadoLaboral(id: number, activo: boolean): Promise<CambioDeEstadoLaboral>;
+}
+
+/**
+ * Catálogo de servicios (#79).
+ *
+ * Sólo lo que el cambio de tarifa necesita: la lectura y el precio. **El alta y la edición general son
+ * el #78**, que extiende este contrato.
+ */
+export interface ServiciosService {
+    listar(): Promise<Servicio[]>;
+    obtener(id: number): Promise<Servicio | null>;
+
+    /**
+     * #79. Pide `servicios/modificar-precio`, que **no es `servicios/modificar`**: se puede poder
+     * corregir el nombre de un servicio sin poder cambiar su tarifa.
+     *
+     * El cambio queda en la bitácora **dentro de la misma transacción**: es el único registro del precio
+     * anterior.
+     */
+    actualizarPrecio(id: number, precioBase: number): Promise<Servicio>;
+}
+
+/**
+ * Productos y su compatibilidad con vehículos (#83).
+ *
+ * Sólo lo que la compatibilidad necesita. **El alta y la edición del producto son el #82.**
+ */
+export interface ProductosService {
+    /**
+     * `vehiculoId` **marca** cada producto como compatible o no; `soloCompatibles` además **filtra**.
+     *
+     * Están separados a propósito: hoy la tabla de compatibilidades está vacía, así que filtrar de una
+     * dejaría la búsqueda de repuestos de la orden sin resultados y parecería rota.
+     */
+    listar(vehiculoId?: number, soloCompatibles?: boolean): Promise<Producto[]>;
+    obtener(id: number): Promise<Producto | null>;
+
+    listarCompatibilidades(productoId: number): Promise<CompatibilidadDeProducto[]>;
+    agregarCompatibilidad(productoId: number, datos: CompatibilidadNueva): Promise<CompatibilidadDeProducto[]>;
+
+    /** **Las tres claves**, porque la tabla no tiene id propio (§2.a del #83). */
+    eliminarCompatibilidad(productoId: number, marcaVehiculoId: number, modeloVehiculoId: number): Promise<CompatibilidadDeProducto[]>;
+}
+
+/**
+ * Inventario — bodegas (#86).
+ *
+ * **Sin `eliminar`**: el criterio 6 no lo lista y el proyecto no borra catálogos, los desactiva. Borrar
+ * una bodega con movimientos rompería la trazabilidad del #87.
+ */
+export interface BodegasService {
+    listar(): Promise<Bodega[]>;
+    obtener(id: number): Promise<Bodega | null>;
+    crear(datos: BodegaNueva): Promise<Bodega>;
+    actualizar(id: number, cambios: CambiosDeBodega): Promise<Bodega>;
+
+    /** Criterio 3: **no se desactiva con existencias**. La regla la impone la API. */
+    cambiarEstado(id: number, activo: boolean): Promise<Bodega>;
+}
+
+/**
+ * Movimientos de inventario (#87).
+ *
+ * **Es el único camino a las existencias**: los ajustes del #88, los traslados del #89, el automático
+ * del #90 y el consumo del #70 terminan todos en el mismo procedimiento.
+ */
+export interface MovimientosService {
+    /** Los nueve tipos, **del servidor**: los ids son el signo del movimiento (§2.a del #87). */
+    listarTipos(): Promise<TipoDeMovimiento[]>;
+
+    listar(filtros?: FiltrosDeMovimientos): Promise<MovimientoDeInventario[]>;
+
+    /** La existencia por producto y bodega, **incluidos los pares sin fila** (§2.b del #87). */
+    listarExistencias(productoId?: number, bodegaId?: number): Promise<ExistenciaDeProducto[]>;
+
+    /**
+     * Registra el movimiento y actualiza la existencia **en la misma transacción**.
+     *
+     * El negativo se rechaza salvo que el usuario tenga `inventario/autorizar-negativo`, y **el traslado
+     * se rechaza siempre**: toca dos bodegas y son dos movimientos (#89).
+     */
+    registrar(datos: MovimientoNuevo): Promise<MovimientoDeInventario>;
+
+    /**
+     * #88, criterios 1 y 5. **La cantidad va con signo** y el tipo lo elige el servidor.
+     *
+     * El motivo es obligatorio, y el registro en la bitácora entra en la **misma transacción**: sin él no
+     * hay ajuste.
+     */
+    registrarAjuste(datos: AjusteDeInventario): Promise<MovimientoDeInventario>;
+
+    /** #88, criterio 3. Siempre una salida de tipo `Producto dañado`, con su motivo. */
+    registrarDanio(datos: BajaPorDanio): Promise<MovimientoDeInventario>;
+
+    /**
+     * #89. **Devuelve las dos filas del par** —la salida y la entrada, ligadas por su documento—: mostrar
+     * sólo una haría creer que el material desapareció.
+     *
+     * La existencia **total del producto no cambia**: es la diferencia entre un traslado y un ajuste.
+     */
+    registrarTraslado(datos: TrasladoEntreBodegas): Promise<MovimientoDeInventario[]>;
+
+    /**
+     * Las alertas de existencia mínima del usuario (#90, criterio 5).
+     *
+     * Sin esta lectura la notificación existiría en una tabla que ninguna pantalla lee. La bandeja
+     * completa de notificaciones es el #118/#119.
+     */
+    listarAlertas(soloNoLeidas?: boolean): Promise<AlertaDeInventario[]>;
+
+    /** Sólo las propias: la API filtra por el usuario de la sesión. */
+    marcarAlertaLeida(id: number): Promise<AlertaDeInventario[]>;
 }
 
 export interface RolesService {
