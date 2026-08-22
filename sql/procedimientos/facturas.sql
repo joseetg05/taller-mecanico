@@ -167,11 +167,39 @@ IF OBJECT_ID('dbo.sp_Facturas_Listar', 'P') IS NOT NULL
 GO
 
 CREATE PROCEDURE dbo.sp_Facturas_Listar
-    @FacturaID INT = NULL,
-    @VentaID   INT = NULL
+    @FacturaID       INT = NULL,
+    @VentaID         INT = NULL,
+    /* #110 — los filtros del criterio 2. Todos opcionales. */
+    @ClienteID       INT = NULL,
+    @EstadoFacturaID INT = NULL,
+    /** Días **del taller**: el borde se traduce acá (§11.3). */
+    @Desde           DATETIME2 = NULL,
+    @Hasta           DATETIME2 = NULL,
+    @SoloConSaldo    BIT = 0,
+    @Pagina          INT = 1,
+    @TamanioPagina   INT = 25
 AS
 BEGIN
     SET NOCOUNT ON;
+
+    /*
+     * #110 §2.d — **la paginación se hace acá.** Junto con ventas, `Facturas` es la tabla que más va a
+     * crecer. Devuelve **filas** y el total como columna, por lo mismo que el #100 y el #105: los
+     * `_Insertar`, `_Anular` y `_ActualizarEstadoYSaldo` la llaman con `@FacturaID` para devolver la
+     * factura que acaban de escribir.
+     */
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+                                       ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+                                       ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    DECLARE @Pag INT = CASE WHEN ISNULL(@Pagina, 1) < 1 THEN 1 ELSE @Pagina END;
+    DECLARE @Tam INT = CASE WHEN ISNULL(@TamanioPagina, 25) < 1 THEN 25 ELSE @TamanioPagina END;
 
     SELECT
         f.FacturaID,
@@ -192,6 +220,53 @@ BEGIN
         Estado = e.Nombre,
         f.UsuarioEmiteID,
         UsuarioEmite = ISNULL(em.Nombre, u.NombreUsuario),
+        /*
+         * #110, criterio 1 — **el origen es calculado**: las dos columnas son nullable y las dos en
+         * `null` significa «servicios independientes» (§2.a).
+         */
+        Origen = CASE
+            WHEN ot.CodigoOrdenTrabajo IS NOT NULL THEN CONCAT('Orden ', ot.CodigoOrdenTrabajo)
+            WHEN v.CodigoVenta IS NOT NULL THEN CONCAT('Venta ', v.CodigoVenta)
+            ELSE 'Servicios independientes'
+        END,
+        /*
+         * #110, criterio 3 — **la mitad que sí se puede.** «Tiene saldo» es
+         * `SaldoPendiente > 0` sobre una factura que no está anulada ni reembolsada: nadie va a pagar
+         * esas dos.
+         *
+         * **«Vencida» no se puede calcular** —`Facturas` no tiene `FechaVencimiento` ni plazo de
+         * crédito, y el cliente tampoco tiene términos de pago (§2.b)—. Es el mismo hallazgo del #96
+         * con las compras. Se entrega la **antigüedad en días** para que la pantalla dé contexto sin
+         * afirmar que algo venció.
+         */
+        TieneSaldo = CASE WHEN ISNULL(f.SaldoPendiente, 0) > 0
+                           AND LOWER(ISNULL(e.Nombre, '')) NOT IN (N'anulada', N'reembolsada')
+                          THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END,
+        DiasDesdeEmision = DATEDIFF(DAY, f.FechaHora, SYSUTCDATETIME()),
+        TotalRegistros = COUNT(*) OVER(),
+        /*
+         * #110, criterio 4 — **los pagos con su forma de pago.** `LEFT JOIN` contra `FormasPago`: con
+         * un `INNER`, un pago cuya forma se desactivara **desaparecería sin error** y la factura
+         * parecería tener menos pagos de los que tiene (§2.c).
+         */
+        Pagos = ISNULL((
+            SELECT
+                pg.PagoFacturaID,
+                pg.Monto,
+                pg.FormaPagoID,
+                FormaPago = fp.Nombre,
+                pg.NumeroReferencia,
+                pg.FechaHora,
+                pg.Observaciones,
+                Recibio = ISNULL(emp.Nombre, ur.NombreUsuario)
+            FROM dbo.PagosFacturas pg
+            LEFT JOIN dbo.FormasPago fp ON fp.FormaPagoID = pg.FormaPagoID
+            LEFT JOIN dbo.Usuarios ur ON ur.UsuarioID = pg.UsuarioRecibeID
+            LEFT JOIN dbo.Empleados emp ON emp.EmpleadoID = ur.EmpleadoID
+            WHERE pg.FacturaID = f.FacturaID
+            ORDER BY pg.PagoFacturaID
+            FOR JSON PATH
+        ), '[]'),
         Productos = ISNULL((
             SELECT
                 d.DetalleProductoFacturaID,
@@ -229,9 +304,17 @@ BEGIN
     LEFT  JOIN dbo.Ventas v ON v.VentaID = f.VentaID
     LEFT  JOIN dbo.Usuarios u ON u.UsuarioID = f.UsuarioEmiteID
     LEFT  JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
-    WHERE (@FacturaID IS NULL OR f.FacturaID = @FacturaID)
-      AND (@VentaID   IS NULL OR f.VentaID   = @VentaID)
-    ORDER BY f.FechaHora DESC, f.FacturaID DESC;
+    WHERE (@FacturaID       IS NULL OR f.FacturaID       = @FacturaID)
+      AND (@VentaID         IS NULL OR f.VentaID         = @VentaID)
+      AND (@ClienteID       IS NULL OR f.ClienteID       = @ClienteID)
+      AND (@EstadoFacturaID IS NULL OR f.EstadoFacturaID = @EstadoFacturaID)
+      AND (@DesdeUtc        IS NULL OR f.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc        IS NULL OR f.FechaHora <  @HastaUtc)
+      /* La misma definición que `TieneSaldo`, o el filtro y la marca se contradirían (lección del #100). */
+      AND (ISNULL(@SoloConSaldo, 0) = 0
+           OR (ISNULL(f.SaldoPendiente, 0) > 0 AND LOWER(ISNULL(e.Nombre, '')) NOT IN (N'anulada', N'reembolsada')))
+    ORDER BY f.FechaHora DESC, f.FacturaID DESC
+    OFFSET ((@Pag - 1) * @Tam) ROWS FETCH NEXT @Tam ROWS ONLY;
 END;
 GO
 

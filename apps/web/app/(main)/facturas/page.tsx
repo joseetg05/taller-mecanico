@@ -3,17 +3,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
-import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
+import { Calendar } from 'primereact/calendar';
+import { Checkbox } from 'primereact/checkbox';
+import { DataTable, DataTablePageEvent } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
-import { FilterMatchMode } from 'primereact/api';
 import { InputNumber } from 'primereact/inputnumber';
-import { InputText } from 'primereact/inputtext';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { InputTextarea } from 'primereact/inputtextarea';
-import { Cliente, DatosDelTaller, Factura, LineaDeFactura, MotivoDeAnulacionFactura, Producto, Servicio } from '@/types';
+import { Cliente, DatosDelTaller, EstadoDeFactura, Factura, FiltrosDeFacturas, LineaDeFactura, MotivoDeAnulacionFactura, PagoAplicado, Producto, Servicio } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_ANULACION_NO_TOCA_INVENTARIO,
@@ -44,7 +44,13 @@ import {
     TITULO_FACTURAS,
     TITULO_NUEVA_FACTURA,
     esDescuentoSobreLimite,
-    severidadDeEstadoFactura
+    severidadDeEstadoFactura,
+    AVISO_SIN_VENCIMIENTO_FACTURA,
+    DIAS_PARA_RESALTAR,
+    ETIQUETA_CON_SALDO,
+    MENSAJE_FACTURAS_FALLIDAS,
+    MENSAJE_SIN_PAGOS,
+    TITULO_PAGOS_APLICADOS
 } from '../../../data/facturas';
 import { useRouter } from 'next/navigation';
 import { ErrorDeNegocio, ErrorHttp, clientesService, facturasService, productosService, serviciosService } from '../../../services';
@@ -70,7 +76,7 @@ interface LineaEnEdicion {
 }
 
 /**
- * Facturación (#106).
+ * Facturación (#106) y consulta de facturas (#110).
  *
  * Dos cosas del criterio 2 que **no se pueden mostrar** y la pantalla lo dice:
  *
@@ -79,6 +85,10 @@ interface LineaEnEdicion {
  *
  * Y el criterio 3 —el límite de descuento— usa **el mismo límite y la misma clave que el #101**, no
  * unos propios de facturación.
+ *
+ * Del #110: el listado **pagina y filtra en el servidor** (§4 de la guía; facturas es de las tablas que
+ * más crecen), y su criterio 3 se cumple **a medias**: se destaca el saldo, no el vencimiento, porque
+ * `Facturas` no tiene fecha de vencimiento ni plazo de crédito. Ver `AVISO_SIN_VENCIMIENTO_FACTURA`.
  */
 const FacturasPage = () => {
     const toast = useRef<Toast>(null);
@@ -90,12 +100,23 @@ const FacturasPage = () => {
     const puedeAnular = permisos.tiene(CLAVE_ANULAR_FACTURA);
 
     const [facturas, setFacturas] = useState<Factura[]>([]);
+    /* #110 — el total lo manda el servidor: el `DataTable` es `lazy`. */
+    const [totalFacturas, setTotalFacturas] = useState(0);
+    const [primeraFila, setPrimeraFila] = useState(0);
+    const [tamanioPagina, setTamanioPagina] = useState(10);
+    const [estados, setEstados] = useState<EstadoDeFactura[]>([]);
+    const [filtroCliente, setFiltroCliente] = useState<number | null>(null);
+    const [filtroEstado, setFiltroEstado] = useState<number | null>(null);
+    const [filtroDesde, setFiltroDesde] = useState<Date | null>(null);
+    const [filtroHasta, setFiltroHasta] = useState<Date | null>(null);
+    const [soloConSaldo, setSoloConSaldo] = useState(false);
+    /* Criterio 5: el aviso queda **en la pantalla** con su reintento, no sólo en un toast que se va. */
+    const [fallo, setFallo] = useState(false);
     const [clientes, setClientes] = useState<Cliente[]>([]);
     const [productos, setProductos] = useState<Producto[]>([]);
     const [servicios, setServicios] = useState<Servicio[]>([]);
     const [taller, setTaller] = useState<DatosDelTaller | null>(null);
     const [cargando, setCargando] = useState(true);
-    const [busqueda, setBusqueda] = useState('');
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
     const [clienteId, setClienteId] = useState<number | null>(null);
@@ -119,22 +140,40 @@ const FacturasPage = () => {
     const [errorAnulacion, setErrorAnulacion] = useState<string | null>(null);
     const [anulando, setAnulando] = useState(false);
 
-    const filtros = useMemo<DataTableFilterMeta>(
-        () => ({ global: { value: busqueda, matchMode: FilterMatchMode.CONTAINS } }),
-        [busqueda]
+    /** Los filtros que viajan al procedimiento. Nada se filtra en el navegador (§4). */
+    const filtrosActivos = useMemo<FiltrosDeFacturas>(
+        () => ({
+            clienteId: filtroCliente ?? undefined,
+            estadoFacturaId: filtroEstado ?? undefined,
+            /* La fecha va como **instante**: mandar `'2026-08-22'` la corre un día (lección del #97). */
+            desde: filtroDesde ? filtroDesde.toISOString() : undefined,
+            hasta: filtroHasta ? filtroHasta.toISOString() : undefined,
+            soloConSaldo: soloConSaldo || undefined,
+            pagina: Math.floor(primeraFila / tamanioPagina) + 1,
+            tamanioPagina
+        }),
+        [filtroCliente, filtroEstado, filtroDesde, filtroHasta, soloConSaldo, primeraFila, tamanioPagina]
     );
 
     const cargar = useCallback(async () => {
         setCargando(true);
 
         try {
-            setFacturas(await facturasService.listar());
+            const pagina = await facturasService.listar(filtrosActivos);
+
+            setFacturas(pagina.facturas);
+            setTotalFacturas(pagina.total);
+            setFallo(false);
         } catch {
-            toast.current?.show({ severity: 'error', summary: MENSAJE_CARGA_FALLIDA, life: 5000 });
+            setFacturas([]);
+            setTotalFacturas(0);
+            /* Criterio 5, literal exacto. */
+            setFallo(true);
+            toast.current?.show({ severity: 'error', summary: MENSAJE_FACTURAS_FALLIDAS, life: 5000 });
         } finally {
             setCargando(false);
         }
-    }, []);
+    }, [filtrosActivos]);
 
     useEffect(() => {
         void cargar();
@@ -143,14 +182,17 @@ const FacturasPage = () => {
     useEffect(() => {
         void (async () => {
             try {
-                const [listaClientes, listaProductos, listaServicios, datos] = await Promise.all([
+                const [listaClientes, listaProductos, listaServicios, datos, listaEstados] = await Promise.all([
                     clientesService.listar(),
                     productosService.listar(),
                     serviciosService.listar(),
                     /* Los datos del taller y el límite, **del servidor** (§11.5). */
-                    facturasService.obtenerDatosDelTaller()
+                    facturasService.obtenerDatosDelTaller(),
+                    /* Los ids de estado también: nada de listas quemadas en `data/` (§11.5). */
+                    facturasService.listarEstados()
                 ]);
 
+                setEstados(listaEstados);
                 setClientes(listaClientes);
                 setProductos(listaProductos);
                 setServicios(listaServicios);
@@ -312,14 +354,28 @@ const FacturasPage = () => {
         }
     };
 
+    /** Cualquier cambio de filtro vuelve a la primera página: si no, se queda en una página vacía. */
+    const alFiltrar = (aplicar: () => void) => {
+        aplicar();
+        setPrimeraFila(0);
+    };
+
+    const limpiarFiltros = () =>
+        alFiltrar(() => {
+            setFiltroCliente(null);
+            setFiltroEstado(null);
+            setFiltroDesde(null);
+            setFiltroHasta(null);
+            setSoloConSaldo(false);
+        });
+
+    const hayFiltros = Boolean(filtroCliente || filtroEstado || filtroDesde || filtroHasta || soloConSaldo);
+
     const cabecera = (
-        <div className="flex flex-wrap align-items-center justify-content-between gap-2">
-            <h5 className="m-0">{TITULO_FACTURAS}</h5>
-            <div className="flex gap-2">
-                <span className="p-input-icon-left">
-                    <i className="pi pi-search" />
-                    <InputText value={busqueda} onChange={(evento) => setBusqueda(evento.target.value)} placeholder="Buscar factura" />
-                </span>
+        <div className="flex flex-column gap-3">
+            <div className="flex flex-wrap align-items-center justify-content-between gap-2">
+                <h5 className="m-0">{TITULO_FACTURAS}</h5>
+                <div className="flex gap-2">
                 {puedeFacturar && (
                     <Button
                         label="Nueva factura"
@@ -330,6 +386,87 @@ const FacturasPage = () => {
                         }}
                     />
                 )}
+                </div>
+            </div>
+
+            {/* Criterio 2 — los cuatro filtros, todos resueltos en SQL. */}
+            <div className="formgrid grid">
+                <div className="field col-12 md:col-3 mb-0">
+                    <label htmlFor="filtroClienteFactura" className="text-sm">
+                        Cliente
+                    </label>
+                    <Dropdown
+                        inputId="filtroClienteFactura"
+                        value={filtroCliente}
+                        options={clientes}
+                        optionLabel="nombre"
+                        optionValue="id"
+                        filter
+                        showClear
+                        placeholder="Todos"
+                        onChange={(evento) => alFiltrar(() => setFiltroCliente(evento.value ?? null))}
+                        className="w-full"
+                    />
+                </div>
+
+                <div className="field col-12 md:col-2 mb-0">
+                    <label htmlFor="filtroEstadoFactura" className="text-sm">
+                        Estado
+                    </label>
+                    <Dropdown
+                        inputId="filtroEstadoFactura"
+                        value={filtroEstado}
+                        options={estados}
+                        optionLabel="nombre"
+                        optionValue="id"
+                        showClear
+                        placeholder="Todos"
+                        onChange={(evento) => alFiltrar(() => setFiltroEstado(evento.value ?? null))}
+                        className="w-full"
+                    />
+                </div>
+
+                <div className="field col-6 md:col-2 mb-0">
+                    <label htmlFor="filtroDesdeFactura" className="text-sm">
+                        Desde
+                    </label>
+                    <Calendar
+                        inputId="filtroDesdeFactura"
+                        value={filtroDesde}
+                        onChange={(evento) => alFiltrar(() => setFiltroDesde((evento.value as Date) ?? null))}
+                        dateFormat="dd/mm/yy"
+                        showButtonBar
+                        className="w-full"
+                    />
+                </div>
+
+                <div className="field col-6 md:col-2 mb-0">
+                    <label htmlFor="filtroHastaFactura" className="text-sm">
+                        Hasta
+                    </label>
+                    <Calendar
+                        inputId="filtroHastaFactura"
+                        value={filtroHasta}
+                        onChange={(evento) => alFiltrar(() => setFiltroHasta((evento.value as Date) ?? null))}
+                        dateFormat="dd/mm/yy"
+                        showButtonBar
+                        className="w-full"
+                    />
+                </div>
+
+                <div className="field col-12 md:col-3 mb-0 flex align-items-end gap-3">
+                    <div className="flex align-items-center gap-2">
+                        <Checkbox
+                            inputId="filtroSaldoFactura"
+                            checked={soloConSaldo}
+                            onChange={(evento) => alFiltrar(() => setSoloConSaldo(Boolean(evento.checked)))}
+                        />
+                        <label htmlFor="filtroSaldoFactura" className="text-sm mb-0">
+                            Sólo con saldo
+                        </label>
+                    </div>
+                    {hayFiltros && <Button label="Limpiar" icon="pi pi-filter-slash" text size="small" onClick={limpiarFiltros} />}
+                </div>
             </div>
         </div>
     );
@@ -339,16 +476,36 @@ const FacturasPage = () => {
             <Toast ref={toast} />
             <div className="col-12">
                 <div className="card">
+                    {/* Criterio 5 — el aviso se queda y ofrece reintentar. */}
+                    {fallo && (
+                        <Message
+                            severity="error"
+                            className="w-full justify-content-start mb-3"
+                            content={
+                                <div className="flex flex-wrap align-items-center gap-3">
+                                    <span>{MENSAJE_FACTURAS_FALLIDAS}</span>
+                                    <Button label="Reintentar" icon="pi pi-refresh" size="small" outlined onClick={() => void cargar()} loading={cargando} />
+                                </div>
+                            }
+                        />
+                    )}
+
                     <DataTable
                         value={facturas}
                         loading={cargando}
                         dataKey="id"
                         header={cabecera}
-                        filters={filtros}
-                        globalFilterFields={['codigo', 'cliente', 'estado', 'venta', 'ordenTrabajo']}
-                        emptyMessage={busqueda ? MENSAJE_SIN_FACTURAS_FILTRADAS : MENSAJE_SIN_FACTURAS}
+                        emptyMessage={hayFiltros ? MENSAJE_SIN_FACTURAS_FILTRADAS : MENSAJE_SIN_FACTURAS}
+                        /* Paginación **del servidor**: el navegador nunca tiene la tabla entera. */
+                        lazy
                         paginator
-                        rows={10}
+                        first={primeraFila}
+                        rows={tamanioPagina}
+                        totalRecords={totalFacturas}
+                        onPage={(evento: DataTablePageEvent) => {
+                            setPrimeraFila(evento.first);
+                            setTamanioPagina(evento.rows);
+                        }}
                         rowsPerPageOptions={[10, 25, 50]}
                         responsiveLayout="scroll"
                     >
@@ -357,15 +514,26 @@ const FacturasPage = () => {
                         <Column
                             header="Origen"
                             style={{ minWidth: '11rem' }}
-                            /* Los cuatro orígenes del criterio 1, leídos de las dos columnas nullable. */
-                            body={(fila: Factura) => fila.ordenTrabajo ?? fila.venta ?? 'Servicios independientes'}
+                            /* Los orígenes del criterio 1, ya resueltos en SQL para poder ordenar por ellos. */
+                            body={(fila: Factura) => fila.origen}
                         />
                         <Column header="Fecha" body={(fila: Factura) => enFechaHora(fila.fechaHora)} sortable sortField="fechaHora" style={{ minWidth: '12rem' }} />
                         <Column header="Total" body={(fila: Factura) => <strong>{enMoneda(fila.total)}</strong>} style={{ minWidth: '10rem' }} />
                         <Column
                             header="Saldo"
                             style={{ minWidth: '10rem' }}
-                            body={(fila: Factura) => (fila.saldoPendiente > 0 ? <span className="text-orange-600">{enMoneda(fila.saldoPendiente)}</span> : enMoneda(0))}
+                            /* #110, criterio 3 —la mitad computable—: se destaca el saldo, no el vencimiento. */
+                            body={(fila: Factura) =>
+                                fila.tieneSaldo ? (
+                                    <div className="flex align-items-center gap-2">
+                                        <span className="text-orange-600 font-medium">{enMoneda(fila.saldoPendiente)}</span>
+                                        <Tag severity="warning" value={ETIQUETA_CON_SALDO} />
+                                        {fila.diasDesdeEmision >= DIAS_PARA_RESALTAR && <span className="text-500 text-sm">{fila.diasDesdeEmision} d</span>}
+                                    </div>
+                                ) : (
+                                    enMoneda(fila.saldoPendiente)
+                                )
+                            }
                         />
                         <Column
                             field="estado"
@@ -404,6 +572,8 @@ const FacturasPage = () => {
                     </DataTable>
 
                     <Message severity="info" className="w-full mt-3 justify-content-start" text={`${AVISO_SALDO_DERIVADO} ${AVISO_NO_SE_ELIMINAN}`} />
+                    {/* No se afirma que algo venció: no hay con qué. */}
+                    <Message severity="warn" className="w-full mt-2 justify-content-start" text={AVISO_SIN_VENCIMIENTO_FACTURA} />
                 </div>
             </div>
 
@@ -648,6 +818,19 @@ const FacturasPage = () => {
                                 </DataTable>
                             </div>
                         )}
+
+                        {/* #110, criterio 4 — los pagos aplicados **con su forma de pago**. */}
+                        <div className="col-12">
+                            <h6 className="mb-2 mt-3">{TITULO_PAGOS_APLICADOS}</h6>
+                            <DataTable value={detalle.pagos} dataKey="id" emptyMessage={MENSAJE_SIN_PAGOS} responsiveLayout="scroll">
+                                <Column header="Fecha" body={(fila: PagoAplicado) => enFechaHora(fila.fechaHora)} />
+                                {/* `LEFT JOIN` en SQL: una forma de pago desactivada no hace desaparecer el pago. */}
+                                <Column header="Forma de pago" body={(fila: PagoAplicado) => fila.formaPago ?? '—'} />
+                                <Column header="Referencia" body={(fila: PagoAplicado) => fila.numeroReferencia ?? '—'} />
+                                <Column header="Recibió" body={(fila: PagoAplicado) => fila.recibio ?? '—'} />
+                                <Column header="Monto" body={(fila: PagoAplicado) => enMoneda(fila.monto)} />
+                            </DataTable>
+                        </div>
 
                         <div className="col-12">
                             <Message severity="info" className="w-full justify-content-start mb-2" text={AVISO_FORMA_PAGO_EN_PAGOS} />

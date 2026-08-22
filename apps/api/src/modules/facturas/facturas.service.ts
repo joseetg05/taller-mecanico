@@ -60,8 +60,47 @@ export interface FacturaRespuesta {
     estado: string | null;
     usuarioEmiteId: number;
     usuarioEmite: string | null;
+    /** #110, criterio 1 — calculado de las dos columnas nullable. */
+    origen: string;
+    /**
+     * #110, criterio 3 — **la mitad que sí se puede.** «Vencida» no es computable: `Facturas` no tiene
+     * fecha de vencimiento ni plazo de crédito.
+     */
+    tieneSaldo: boolean;
+    diasDesdeEmision: number;
     productos: LineaDeFactura[];
     servicios: LineaDeFactura[];
+    /** #110, criterio 4 — los pagos aplicados **con su forma de pago**. */
+    pagos: PagoAplicado[];
+}
+
+/** Un pago aplicado a la factura (#110, criterio 4). */
+export interface PagoAplicado {
+    id: number;
+    monto: number;
+    formaPagoId: number;
+    formaPago: string | null;
+    numeroReferencia: string | null;
+    fechaHora: string | null;
+    observaciones: string | null;
+    recibio: string | null;
+}
+
+export interface FiltrosDeFacturas {
+    clienteId?: number;
+    estadoFacturaId?: number;
+    desde?: string;
+    hasta?: string;
+    soloConSaldo?: boolean;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDeFacturas {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    facturas: FacturaRespuesta[];
 }
 
 /** Los datos del taller del criterio 2, **desde `ConfiguracionesGenerales`** y no de una constante. */
@@ -134,6 +173,11 @@ interface FilaFactura {
     Estado: string | null;
     UsuarioEmiteID: number;
     UsuarioEmite: string | null;
+    Origen?: string;
+    TieneSaldo?: boolean;
+    DiasDesdeEmision?: number;
+    TotalRegistros?: number;
+    Pagos?: string;
     Productos: string;
     Servicios: string;
 }
@@ -189,10 +233,26 @@ export class FacturasService {
         return filas.map((fila) => ({ estadoFacturaId: fila.EstadoFacturaID, nombre: fila.Nombre }));
     }
 
-    async listar(): Promise<FacturaRespuesta[]> {
-        const filas: FilaFactura[] = await this.ejecutar('EXEC sp_Facturas_Listar @0, @1', [null, null]);
+    /** La lista con sus filtros, **paginada en SQL** (#110, criterios 1, 2 y 3). */
+    async listar(filtros: FiltrosDeFacturas = {}): Promise<PaginaDeFacturas> {
+        const filas: FilaFactura[] = await this.ejecutar('EXEC sp_Facturas_Listar @0, @1, @2, @3, @4, @5, @6, @7, @8', [
+            null,
+            null,
+            filtros.clienteId ?? null,
+            filtros.estadoFacturaId ?? null,
+            filtros.desde ?? null,
+            filtros.hasta ?? null,
+            filtros.soloConSaldo ? 1 : 0,
+            filtros.pagina ?? 1,
+            filtros.tamanioPagina ?? 25
+        ]);
 
-        return filas.map((fila) => this.deFila(fila));
+        return {
+            total: Number(filas[0]?.TotalRegistros ?? 0),
+            pagina: filtros.pagina ?? 1,
+            tamanioPagina: filtros.tamanioPagina ?? 25,
+            facturas: filas.map((fila) => this.deFila(fila))
+        };
     }
 
     async obtener(id: number): Promise<FacturaRespuesta> {
@@ -577,6 +637,30 @@ export class FacturasService {
             estado: fila.Estado ?? null,
             usuarioEmiteId: fila.UsuarioEmiteID,
             usuarioEmite: fila.UsuarioEmite ?? null,
+            origen: fila.Origen ?? 'Servicios independientes',
+            tieneSaldo: Boolean(fila.TieneSaldo),
+            diasDesdeEmision: Number(fila.DiasDesdeEmision ?? 0),
+            pagos: (JSON.parse(fila.Pagos ?? '[]') as {
+                PagoFacturaID: number;
+                Monto: number | string;
+                FormaPagoID: number;
+                FormaPago: string | null;
+                NumeroReferencia: string | null;
+                FechaHora: string | null;
+                Observaciones: string | null;
+                Recibio: string | null;
+            }[]).map((pago) => ({
+                id: pago.PagoFacturaID,
+                monto: Number(pago.Monto),
+                formaPagoId: pago.FormaPagoID,
+                /* §11.2: las claves nulas no vienen en el `FOR JSON`. */
+                formaPago: pago.FormaPago ?? null,
+                numeroReferencia: pago.NumeroReferencia ?? null,
+                /* Dentro de `FOR JSON PATH` la fecha viaja **sin zona** (§11.3). */
+                fechaHora: enIsoUtc(pago.FechaHora),
+                observaciones: pago.Observaciones ?? null,
+                recibio: pago.Recibio ?? null
+            })),
             productos: productos.map((linea) => ({
                 id: linea.DetalleProductoFacturaID,
                 referenciaId: linea.ProductoID,

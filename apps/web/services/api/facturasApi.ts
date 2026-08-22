@@ -1,9 +1,20 @@
-import { DatosDelTaller, EstadoDeFactura, Factura, FacturaParaImpresion, MotivoDeAnulacionFactura } from '@/types';
+import { DatosDelTaller, EstadoDeFactura, Factura, FacturaParaImpresion, MotivoDeAnulacionFactura, PaginaDeFacturas } from '@/types';
 import { FacturasService } from '../contratos';
 import { pedir } from './cliente';
 
 export const facturasApi: FacturasService = {
-    listar: () => pedir<Factura[]>('/facturas'),
+    listar: (filtros = {}) =>
+        pedir<PaginaDeFacturas>(
+            `/facturas${consulta({
+                clienteId: filtros.clienteId,
+                estadoFacturaId: filtros.estadoFacturaId,
+                desde: filtros.desde,
+                hasta: filtros.hasta,
+                soloConSaldo: filtros.soloConSaldo ? 'true' : undefined,
+                pagina: filtros.pagina,
+                tamanioPagina: filtros.tamanioPagina
+            })}`
+        ),
 
     obtener: (id) => pedir<Factura>(`/facturas/${id}`),
 
@@ -29,3 +40,12 @@ export const facturasApi: FacturasService = {
     /* #109. Datos, no PDF: el documento se arma e imprime en el navegador. */
     obtenerParaImpresion: (id) => pedir<FacturaParaImpresion>(`/facturas/${id}/impresion`)
 };
+
+/** Descarta los vacíos para no mandar `?desde=` sin valor. */
+function consulta(filtros: Record<string, string | number | undefined>): string {
+    const partes = Object.entries(filtros)
+        .filter(([, valor]) => valor !== undefined && valor !== null && valor !== '')
+        .map(([clave, valor]) => `${clave}=${encodeURIComponent(String(valor))}`);
+
+    return partes.length > 0 ? `?${partes.join('&')}` : '';
+}

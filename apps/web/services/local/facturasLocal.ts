@@ -1,4 +1,4 @@
-import { DatosDelTaller, EstadoDeFactura, Factura } from '@/types';
+import { DatosDelTaller, EstadoDeFactura, Factura, PaginaDeFacturas } from '@/types';
 import { ErrorDeNegocio, FacturasService } from '../contratos';
 import { demora } from './almacen';
 import { MENSAJE_MOTIVO_ANULACION_FACTURA, MENSAJE_SIN_DETALLE } from '../../data/facturas';
@@ -12,7 +12,7 @@ import { MENSAJE_MOTIVO_ANULACION_FACTURA, MENSAJE_SIN_DETALLE } from '../../dat
  */
 export const facturasLocal: FacturasService = {
     async listar() {
-        return demora([] as Factura[]);
+        return demora({ total: 0, pagina: 1, tamanioPagina: 25, facturas: [] } as PaginaDeFacturas);
     },
 
     async obtener() {

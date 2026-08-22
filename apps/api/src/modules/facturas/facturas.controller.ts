@@ -36,10 +36,27 @@ export class FacturasController {
         return this.facturasService.obtenerDatosDelTaller();
     }
 
+    /** La lista con los filtros del criterio 2 del #110. `desde`/`hasta` son **días del taller**. */
     @RequierePermiso('facturas/consultar')
     @Get()
-    listar() {
-        return this.facturasService.listar();
+    listar(
+        @Query('clienteId') clienteId?: string,
+        @Query('estadoFacturaId') estadoFacturaId?: string,
+        @Query('desde') desde?: string,
+        @Query('hasta') hasta?: string,
+        @Query('soloConSaldo') soloConSaldo?: string,
+        @Query('pagina') pagina?: string,
+        @Query('tamanioPagina') tamanioPagina?: string
+    ) {
+        return this.facturasService.listar({
+            clienteId: clienteId ? Number(clienteId) : undefined,
+            estadoFacturaId: estadoFacturaId ? Number(estadoFacturaId) : undefined,
+            desde: desde || undefined,
+            hasta: hasta || undefined,
+            soloConSaldo: soloConSaldo === 'true',
+            pagina: pagina ? Number(pagina) : undefined,
+            tamanioPagina: tamanioPagina ? Number(tamanioPagina) : undefined
+        });
     }
 
     @RequierePermiso('facturas/consultar')

@@ -115,7 +115,9 @@ import {
     EstadoDeFactura,
     DatosDelTaller,
     MotivoDeAnulacionFactura,
-    FacturaParaImpresion
+    FacturaParaImpresion,
+    FiltrosDeFacturas,
+    PaginaDeFacturas
 } from '@/types';
 
 
@@ -1012,7 +1014,8 @@ export interface VentasService {
  * **`sp_Facturas_Insertar` es el escritor único de `Facturas`** y lo comparte con el #102.
  */
 export interface FacturasService {
-    listar(): Promise<Factura[]>;
+    /** #110 — paginada **en el servidor**, con los filtros del criterio 2. */
+    listar(filtros?: FiltrosDeFacturas): Promise<PaginaDeFacturas>;
     obtener(id: number): Promise<Factura | null>;
     listarEstados(): Promise<EstadoDeFactura[]>;
 

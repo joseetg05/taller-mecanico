@@ -136,3 +136,29 @@ export const MARCA_ANULADA = 'ANULADA';
 
 /** §2.b — una factura sin pagos no tiene forma de pago, y eso se escribe en vez de dejarlo en blanco. */
 export const SIN_FORMA_DE_PAGO = 'Pendiente de pago';
+
+/* ------------------------------------------------------------------
+   #110 — Consultar facturas
+   ------------------------------------------------------------------ */
+
+/** Criterio 5, literal exacto. */
+export const MENSAJE_FACTURAS_FALLIDAS = 'No se pudieron cargar las facturas, intente nuevamente.';
+
+export const TITULO_PAGOS_APLICADOS = 'Pagos aplicados';
+export const MENSAJE_SIN_PAGOS = 'Esta factura no tiene pagos aplicados.';
+export const ETIQUETA_CON_SALDO = 'Con saldo';
+
+/**
+ * §2.b — **«vencida» no se puede calcular: el criterio 3 se cumple a medias.**
+ *
+ * `Facturas` no tiene `FechaVencimiento` ni plazo de crédito, y el cliente tampoco tiene términos de
+ * pago. Es el mismo hallazgo del #96 con las compras.
+ *
+ * Lo que sí se hace: destacar el saldo pendiente —esa mitad sí es computable— y mostrar la antigüedad
+ * en días, sin afirmar que algo venció.
+ */
+export const AVISO_SIN_VENCIMIENTO_FACTURA =
+    'El sistema destaca las facturas con saldo, pero no puede decir cuáles están vencidas: no guarda una fecha de vencimiento.';
+
+/** A partir de acá la antigüedad se resalta, como contexto y no como veredicto. */
+export const DIAS_PARA_RESALTAR = 30;

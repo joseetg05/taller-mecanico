@@ -590,8 +590,49 @@ export interface Factura {
     estado: string | null;
     usuarioEmiteId: number;
     usuarioEmite: string | null;
+    /** Calculado de las dos columnas nullable (#110, criterio 1). */
+    origen: string;
+    /** #110, criterio 3 — la mitad computable: «vencida» no lo es. */
+    tieneSaldo: boolean;
+    diasDesdeEmision: number;
     productos: LineaDeFactura[];
     servicios: LineaDeFactura[];
+    /** #110, criterio 4. */
+    pagos: PagoAplicado[];
+}
+
+/**
+ * Un pago aplicado a una factura (#110, criterio 4).
+ *
+ * **No se llama `PagoDeFactura`**: ese nombre ya lo usa el historial del cliente (#43) con otra forma,
+ * y reusarlo rompería esa pantalla.
+ */
+export interface PagoAplicado {
+    id: number;
+    monto: number;
+    formaPagoId: number;
+    formaPago: string | null;
+    numeroReferencia: string | null;
+    fechaHora: string | null;
+    observaciones: string | null;
+    recibio: string | null;
+}
+
+export interface FiltrosDeFacturas {
+    clienteId?: number;
+    estadoFacturaId?: number;
+    desde?: string;
+    hasta?: string;
+    soloConSaldo?: boolean;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDeFacturas {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    facturas: Factura[];
 }
 
 export interface FacturaNueva {
