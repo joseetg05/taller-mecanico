@@ -116,3 +116,18 @@ export const AVISO_SOLO_MECANICOS = 'Mecánico es quien tiene especialidad regis
 
 /** «Tiene especialidad» = es mecánico. La misma definición que el resto del sistema. */
 export const esMecanico = (empleado: { especialidad?: string | null }): boolean => Boolean(empleado.especialidad && empleado.especialidad.trim());
+
+/* --- El motivo del cambio de estado laboral (decisión de la ronda de dudas sobre el #74) --- */
+
+/**
+ * Las dos situaciones que la columna **no distingue**: `EstadoLaboral` es un `bit`, así que las dos se
+ * guardan como inactivo y la diferencia queda en la bitácora.
+ */
+export const SITUACIONES_LABORALES = [
+    { valor: 'Inactivo', etiqueta: 'Inactivo — ya no trabaja en el taller' },
+    { valor: 'Suspendido', etiqueta: 'Suspendido — vuelve más adelante' }
+];
+
+export const MENSAJE_MOTIVO_REQUERIDO = 'Debe indicar el motivo para desactivar al empleado.';
+
+export const AVISO_SITUACION_EN_BITACORA = 'La base guarda un solo estado inactivo: la situación y el motivo quedan en la bitácora.';

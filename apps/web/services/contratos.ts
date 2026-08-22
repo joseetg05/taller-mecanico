@@ -157,7 +157,12 @@ export interface EmpleadosService {
      *
      * §2.a: **dos estados, no tres.** `EstadoLaboral` es `bit`, así que «Suspendido» espera la columna.
      */
-    cambiarEstadoLaboral(id: number, activo: boolean): Promise<CambioDeEstadoLaboral>;
+    /**
+     * `situacion` y `motivo` son **obligatorios al desactivar** y viven sólo en la bitácora:
+     * `EstadoLaboral` es un `bit`, así que «Inactivo» y «Suspendido» se guardan igual y sin el texto no
+     * queda forma de separarlos después. Reactivar no los pide.
+     */
+    cambiarEstadoLaboral(id: number, activo: boolean, situacion?: string, motivo?: string): Promise<CambioDeEstadoLaboral>;
 }
 
 /**

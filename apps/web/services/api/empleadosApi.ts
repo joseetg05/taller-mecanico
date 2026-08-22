@@ -15,5 +15,9 @@ export const empleadosApi: EmpleadosService = {
     actualizar: (id, cambios) => pedir<Empleado>(`/empleados/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
 
     /* #74. La respuesta trae la señal del criterio 4; desactivar el acceso lo hace la pantalla aparte. */
-    cambiarEstadoLaboral: (id, activo) => pedir<CambioDeEstadoLaboral>(`/empleados/${id}/estado-laboral`, { method: 'PATCH', body: JSON.stringify({ activo }) })
+    cambiarEstadoLaboral: (id, activo, situacion, motivo) =>
+        pedir<CambioDeEstadoLaboral>(`/empleados/${id}/estado-laboral`, {
+            method: 'PATCH',
+            body: JSON.stringify(activo ? { activo } : { activo, situacion, motivo })
+        })
 };

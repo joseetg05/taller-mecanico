@@ -73,3 +73,19 @@ export const ESTADO_LABORAL_PENDIENTE = 'Suspendido';
 
 export const ACCION_ACTUALIZACION = 'Modificación de empleado';
 export const ACCION_CAMBIO_ESTADO_LABORAL = 'Cambio de estado laboral';
+
+/* --- El motivo del cambio de estado laboral (decisión de la ronda de dudas sobre el #74) --- */
+
+/**
+ * Las dos situaciones que la columna **no distingue**.
+ *
+ * `Empleados.EstadoLaboral` es un `bit`, así que las dos se guardan como `0`. La distinción vive en la
+ * bitácora, que es lo único que después permite separar a quien se fue de quien está suspendido.
+ */
+export const SITUACIONES_LABORALES = ['Inactivo', 'Suspendido'];
+
+export const MENSAJE_SITUACION_INVALIDA = 'La situación debe ser Inactivo o Suspendido.';
+
+export const MENSAJE_MOTIVO_REQUERIDO = 'Debe indicar el motivo para desactivar al empleado.';
+
+export const MENSAJE_MOTIVO_LARGO = 'El motivo no puede pasar de 300 caracteres.';

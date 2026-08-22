@@ -11,6 +11,7 @@ import {
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_EMPLEADO_INEXISTENTE,
     MENSAJE_IDENTIFICACION_REPETIDA,
+    MENSAJE_MOTIVO_REQUERIDO,
     MENSAJE_USUARIO_INEXISTENTE,
     MENSAJE_USUARIO_YA_VINCULADO,
     MODULO_BITACORA
@@ -254,6 +255,19 @@ export class EmpleadosService {
     async cambiarEstadoLaboral(id: number, datos: CambiarEstadoLaboralDto, usuarioId: number, direccionIp: string | null): Promise<CambioDeEstadoLaboral> {
         const anterior = await this.obtener(id);
 
+        const motivo = datos.motivo?.trim() || null;
+
+        /*
+         * **El motivo es obligatorio al desactivar** (decisión de la ronda de dudas sobre el #74).
+         *
+         * `EstadoLaboral` es un `bit`, así que «Inactivo» y «Suspendido» se guardan igual: la única
+         * forma de distinguirlos después es este texto en la bitácora. Reactivar no lo pide —volver al
+         * trabajo no necesita explicación—.
+         */
+        if (!datos.activo && !motivo) {
+            throw new BadRequestException(MENSAJE_MOTIVO_REQUERIDO);
+        }
+
         const filas: { EmpleadoID: number; EstadoLaboral: boolean; UsuarioID: number | null; NombreUsuario: string | null; TieneUsuarioActivo: boolean }[] =
             await this.ejecutar('EXEC sp_Empleados_CambiarEstadoLaboral @0, @1', [id, datos.activo ? 1 : 0]);
 
@@ -269,8 +283,18 @@ export class EmpleadosService {
             tablaAfectada: 'Empleados',
             registroAfectadoId: id,
             valoresAnteriores: JSON.stringify({ activo: anterior.activo }),
-            valoresNuevos: JSON.stringify({ activo: empleado.activo }),
-            descripcion: `Empleado ${empleado.nombre}: estado laboral ${empleado.activo ? 'Activo' : 'Inactivo'}.`
+            /*
+             * La situación y el motivo van **acá y sólo acá**: la columna es un `bit` y no los guarda.
+             * Es lo que permite separar después a quien se fue de quien está suspendido.
+             */
+            valoresNuevos: JSON.stringify({
+                activo: empleado.activo,
+                situacion: empleado.activo ? 'Activo' : datos.situacion ?? 'Inactivo',
+                motivo
+            }),
+            descripcion: empleado.activo
+                ? `Empleado ${empleado.nombre}: estado laboral Activo.`
+                : `Empleado ${empleado.nombre}: ${datos.situacion ?? 'Inactivo'}. Motivo: ${motivo}`
         });
 
         return {
