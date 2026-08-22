@@ -192,6 +192,27 @@ export interface AlertaDeInventario {
     leida: boolean;
 }
 
+/**
+ * Un producto en o por debajo de su existencia mínima (#91, criterio 5).
+ *
+ * **`proveedorSugerido`, no «principal».** `ProductosXProveedores` no tiene con qué decir cuál es el
+ * principal, así que la API devuelve el de **menor precio de compra**. Los tres campos son `null`
+ * mientras no haya proveedores cargados (hasta el #94/#95) y la pantalla muestra «sin proveedor
+ * registrado»: no es un error.
+ */
+export interface ProductoBajoMinimo {
+    productoId: number;
+    codigoInterno: string;
+    nombre: string;
+    existenciaActual: number;
+    existenciaMinima: number;
+    /** La calcula el procedimiento, no el front: es lo que ordena la lista. */
+    diferencia: number;
+    proveedorSugeridoId: number | null;
+    proveedorSugerido: string | null;
+    proveedorSugeridoPrecio: number | null;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

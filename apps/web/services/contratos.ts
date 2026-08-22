@@ -83,7 +83,8 @@ import {
     AjusteDeInventario,
     BajaPorDanio,
     TrasladoEntreBodegas,
-    AlertaDeInventario
+    AlertaDeInventario,
+    ProductoBajoMinimo
 } from '@/types';
 
 
@@ -232,6 +233,14 @@ export interface BodegasService {
 export interface MovimientosService {
     /** Los nueve tipos, **del servidor**: los ids son el signo del movimiento (§2.a del #87). */
     listarTipos(): Promise<TipoDeMovimiento[]>;
+
+    /**
+     * Los productos bajo mínimo (#91, criterios 2 y 5).
+     *
+     * **Un solo método alimenta el indicador del panel y su detalle**: el conteo es `length`. Dos
+     * llamadas para el mismo dato se desincronizan.
+     */
+    listarBajoMinimo(): Promise<ProductoBajoMinimo[]>;
 
     listar(filtros?: FiltrosDeMovimientos): Promise<MovimientoDeInventario[]>;
 

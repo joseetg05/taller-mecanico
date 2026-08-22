@@ -135,6 +135,26 @@ interface FilaMovimiento {
  * `UsuarioDestinoID` es **una sola columna**, así que no hay notificación «por rol»: la alerta se genera
  * **una por usuario con `inventario/consultar`**. Es una limitación del esquema, no una decisión.
  */
+/**
+ * Una fila del listado de productos bajo mínimo (#91, criterio 5).
+ *
+ * `proveedorSugerido*` y no «principal»: el esquema no tiene con qué decir cuál es el principal
+ * —`ProductosXProveedores` es `(ProductoID, ProveedorID, PrecioCompra)` y nada más—, así que el
+ * procedimiento devuelve el de **menor precio de compra**. Los tres campos son nulos mientras la
+ * tabla de proveedores esté vacía (hasta el #94/#95); **eso no es un error**.
+ */
+export interface ProductoBajoMinimo {
+    productoId: number;
+    codigoInterno: string;
+    nombre: string;
+    existenciaActual: number;
+    existenciaMinima: number;
+    diferencia: number;
+    proveedorSugeridoId: number | null;
+    proveedorSugerido: string | null;
+    proveedorSugeridoPrecio: number | null;
+}
+
 export interface AlertaDeInventario {
     id: number;
     tipo: string;
@@ -605,6 +625,45 @@ export class InventarioService {
      * Sin esta lectura, la notificación que el criterio 5 genera existiría en una tabla que **ninguna
      * pantalla lee**. La bandeja completa de notificaciones es el #118/#119; acá va sólo lo de inventario.
      */
+    /**
+     * Los productos en o por debajo de su existencia mínima (#91, criterios 2, 5 y 6).
+     *
+     * **Un solo endpoint alimenta el indicador del panel y su detalle**: el conteo es el largo de esta
+     * lista. Dos consultas para el mismo dato se desincronizan (§2.a del documento).
+     *
+     * La diferencia viene **calculada por el procedimiento**, no por el front: es lo que ordena la
+     * lista, y calcularla en dos lados es tenerla mal en uno.
+     */
+    async listarBajoMinimo(): Promise<ProductoBajoMinimo[]> {
+        const filas: {
+            ProductoID: number;
+            CodigoInterno: string;
+            Nombre: string;
+            ExistenciaActual: number;
+            ExistenciaMinima: number;
+            Diferencia: number;
+            ProveedorSugeridoID: number | null;
+            ProveedorSugerido: string | null;
+            ProveedorSugeridoPrecio: number | null;
+        }[] = await this.ejecutar('EXEC sp_Productos_ListarBajoMinimo', []);
+
+        return filas.map((fila) => ({
+            productoId: fila.ProductoID,
+            codigoInterno: fila.CodigoInterno,
+            nombre: fila.Nombre,
+            existenciaActual: Number(fila.ExistenciaActual),
+            existenciaMinima: Number(fila.ExistenciaMinima),
+            diferencia: Number(fila.Diferencia),
+            /* §11.2: sin proveedor cargado las tres claves llegan `undefined`, y el contrato promete `null`. */
+            proveedorSugeridoId: fila.ProveedorSugeridoID ?? null,
+            proveedorSugerido: fila.ProveedorSugerido ?? null,
+            proveedorSugeridoPrecio:
+                fila.ProveedorSugeridoPrecio === null || fila.ProveedorSugeridoPrecio === undefined
+                    ? null
+                    : Number(fila.ProveedorSugeridoPrecio)
+        }));
+    }
+
     async listarAlertas(usuarioId: number, soloNoLeidas = false): Promise<AlertaDeInventario[]> {
         const filas: {
             NotificacionID: number;

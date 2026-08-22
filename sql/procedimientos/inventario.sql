@@ -677,7 +677,26 @@ BEGIN
                         INNER JOIN dbo.RolesXUsuarios ru ON ru.UsuarioID = u.UsuarioID
                         INNER JOIN dbo.PermisosXRoles pr ON pr.RolID = ru.RolID
                         INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
-                        WHERE u.Estado = 1 AND p.Nombre = 'inventario/consultar';
+                        WHERE u.Estado = 1 AND p.Nombre = 'inventario/consultar'
+                          /*
+                           * El criterio 4 del #91. «Sólo al cruzar» —la condición de arriba— cubre el
+                           * caso normal, pero **no** el del producto que cruza, sube y vuelve a cruzar
+                           * mientras la primera alerta sigue sin leer: ahí las dos son cruces legítimos
+                           * y se generaban dos avisos del mismo faltante.
+                           *
+                           * Se filtra **por usuario**, no globalmente, porque cada destinatario tiene su
+                           * propia fila: si uno ya la leyó y otro no, el que la leyó vuelve a recibirla
+                           * —que es lo correcto— y el que no, no la ve duplicada.
+                           */
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM dbo.Notificaciones n
+                              WHERE n.UsuarioDestinoID = u.UsuarioID
+                                AND n.TipoNotificacionID = @TipoAlerta
+                                AND n.TablaReferencia = 'Productos'
+                                AND n.RegistroReferenciaID = @ProductoID
+                                AND n.NotificacionLeida = 0
+                          );
                     END
                 END
             END
@@ -1590,5 +1609,92 @@ BEGIN
                              WHERE ex.ProductoID = p.ProductoID), 0)
     FROM dbo.Productos p
     WHERE p.ProductoID = @ProductoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Productos_ListarBajoMinimo  (#91, criterios 5 y 6)
+
+   La lista que alimenta **el indicador del panel y su detalle**:
+   un solo procedimiento para los dos, porque el conteo es el
+   largo de la lista. Dos consultas para el mismo dato se
+   desincronizan (§2.a del documento del #91).
+
+   ------------------------------------------------------------
+   «PROVEEDOR PRINCIPAL» NO EXISTE EN EL ESQUEMA
+   ------------------------------------------------------------
+
+   Medido: `ProductosXProveedores(ProductoID, ProveedorID,
+   PrecioCompra)`. **No hay columna de principal, ni de
+   preferencia, ni fecha de última compra.**
+
+   Lo que se hizo, que es la recomendación de §2.c: se devuelve el
+   proveedor **de menor `PrecioCompra`**, y se llama **sugerido**,
+   no principal. Es una regla explicable —a quién le compraría— y
+   no promete un dato que la base no tiene.
+
+   El desempate por `ProveedorID` no es cosmético: sin él, dos
+   proveedores con el mismo precio harían que la lista cambiara de
+   fila entre dos llamadas iguales.
+
+   Petición de esquema anotada: `ProductosXProveedores.EsPrincipal
+   bit`. El día que llegue, esto es cambiar el `ORDER BY`.
+
+   Ojo: la tabla está **vacía** hasta que el #94 y el #95 carguen
+   proveedores, así que la columna sale nula. **No es un error**;
+   la pantalla dice «sin proveedor registrado».
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Productos_ListarBajoMinimo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Productos_ListarBajoMinimo;
+GO
+
+CREATE PROCEDURE dbo.sp_Productos_ListarBajoMinimo
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    /*
+     * `ExistenciaMinima = 0` se excluye: un producto sin mínimo definido no tiene faltante que
+     * reportar, y con `<=` entrarían **todos** los productos agotados sin mínimo. Es el mismo
+     * `ISNULL(@Minimo, 0) > 0` que usa la alerta del #90, para que el indicador y el aviso hablen
+     * del mismo conjunto.
+     *
+     * Sólo productos activos: uno dado de baja no es un faltante que haya que comprar.
+     */
+    SELECT
+        p.ProductoID,
+        p.CodigoInterno,
+        p.Nombre,
+        ExistenciaActual  = ISNULL(ex.Total, 0),
+        p.ExistenciaMinima,
+        /* La diferencia la calcula el procedimiento, no el front: es lo que ordena la lista. */
+        Diferencia        = p.ExistenciaMinima - ISNULL(ex.Total, 0),
+        ProveedorSugeridoID     = prov.ProveedorID,
+        ProveedorSugerido       = prov.RazonSocial,
+        ProveedorSugeridoPrecio = prov.PrecioCompra
+    FROM dbo.Productos p
+    OUTER APPLY (
+        SELECT Total = SUM(e.ExistenciaActual)
+        FROM dbo.ExistenciasProductos e
+        WHERE e.ProductoID = p.ProductoID
+    ) ex
+    /*
+     * `OUTER APPLY`, no `INNER JOIN`: un producto bajo mínimo **sin proveedor cargado** tiene que
+     * salir igual en la lista. Con `INNER JOIN` desaparecería sin error — la trampa de §11.6 — y
+     * hoy, con la tabla vacía, la lista saldría entera en blanco.
+     */
+    OUTER APPLY (
+        SELECT TOP 1 pv.ProveedorID, pr.RazonSocial, pv.PrecioCompra
+        FROM dbo.ProductosXProveedores pv
+        INNER JOIN dbo.Proveedores pr ON pr.ProveedorID = pv.ProveedorID
+        WHERE pv.ProductoID = p.ProductoID
+          AND pr.Estado = 1
+        ORDER BY pv.PrecioCompra ASC, pv.ProveedorID ASC
+    ) prov
+    WHERE p.Estado = 1
+      AND p.ExistenciaMinima > 0
+      AND ISNULL(ex.Total, 0) <= p.ExistenciaMinima
+    /* Lo más grave primero: es lo que se compra antes. */
+    ORDER BY Diferencia DESC, p.Nombre ASC;
 END;
 GO

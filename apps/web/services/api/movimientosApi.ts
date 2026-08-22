@@ -1,4 +1,4 @@
-import { AlertaDeInventario, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, TipoDeMovimiento } from '@/types';
+import { AlertaDeInventario, ProductoBajoMinimo, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, TipoDeMovimiento } from '@/types';
 import { MovimientosService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -12,6 +12,9 @@ const consulta = (filtros: Record<string, string | number | undefined>): string 
 
 export const movimientosApi: MovimientosService = {
     listarTipos: () => pedir<TipoDeMovimiento[]>('/inventario/tipos-movimiento'),
+
+    /* #91. El mismo endpoint da el conteo del panel y el detalle: su largo es el indicador. */
+    listarBajoMinimo: () => pedir<ProductoBajoMinimo[]>('/inventario/bajo-minimo'),
 
     listar: (filtros: FiltrosDeMovimientos = {}) => pedir<MovimientoDeInventario[]>(`/inventario/movimientos${consulta({ ...filtros })}`),
 

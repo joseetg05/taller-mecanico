@@ -191,3 +191,30 @@ export const MENSAJE_ALERTAS_FALLIDAS = 'No se pudieron cargar las alertas.';
  * cruzar** el mínimo, no en cada salida posterior.
  */
 export const AVISO_ALERTA_POR_TOTAL = 'El mínimo se compara contra la existencia total del producto, no contra la de una bodega; la alerta se genera cuando la cruza.';
+
+/* ------------------------------------------------------------------
+   #91 — Existencias bajo mínimo
+   ------------------------------------------------------------------ */
+
+export const TITULO_BAJO_MINIMO = 'Existencias bajo mínimo';
+export const MENSAJE_SIN_BAJO_MINIMO = 'No hay productos en existencia mínima.';
+export const MENSAJE_SIN_BAJO_MINIMO_FILTRADOS = 'Ningún producto coincide con la búsqueda.';
+export const MENSAJE_CARGA_BAJO_MINIMO_FALLIDA = 'No se pudo cargar la lista de productos bajo mínimo.';
+
+/**
+ * §2.c del #91. **«Sugerido», no «principal»**: `ProductosXProveedores` no tiene columna que diga
+ * cuál es el principal, así que la API devuelve el de menor precio de compra.
+ */
+export const ETIQUETA_PROVEEDOR_SUGERIDO = 'Proveedor sugerido';
+
+/** Con la tabla de proveedores vacía (hasta el #94/#95) la columna sale así. No es un error. */
+export const MENSAJE_SIN_PROVEEDOR = 'Sin proveedor registrado';
+
+/** El rótulo de la tarjeta del panel (#91, criterio 2). */
+export const TARJETA_BAJO_MINIMO = 'Productos bajo mínimo';
+
+/**
+ * Lo que muestra la tarjeta cuando el endpoint falla: **un guion, no un error a pantalla completa**.
+ * El panel no se cae porque un indicador no cargue (§2.a).
+ */
+export const CONTEO_NO_DISPONIBLE = '—';

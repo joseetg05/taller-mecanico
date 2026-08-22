@@ -1,4 +1,4 @@
-import { AjusteDeInventario, AlertaDeInventario, BajaPorDanio, TrasladoEntreBodegas, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
+import { AjusteDeInventario, AlertaDeInventario, ProductoBajoMinimo, BajaPorDanio, TrasladoEntreBodegas, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
 import { ErrorDeNegocio, MovimientosService } from '../contratos';
 import { demora } from './almacen';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
@@ -291,6 +291,17 @@ export const movimientosLocal: MovimientosService = {
      * repuestos no la trae— así que **no puede generar la alerta**. Devuelve la lista vacía, que es lo
      * honesto: mejor ninguna alerta que una inventada.
      */
+    /**
+     * #91. El mock **no recalcula el bajo mínimo**: devuelve la lista vacía.
+     *
+     * Es más pobre que la API a propósito, nunca más permisivo — la regla del mock. Reproducir acá el
+     * `<=` contra la suma entre bodegas sería una segunda implementación de la misma regla, y la que
+     * manda es la del procedimiento.
+     */
+    async listarBajoMinimo() {
+        return demora([] as ProductoBajoMinimo[]);
+    },
+
     async listarAlertas() {
         return demora([] as AlertaDeInventario[]);
     },

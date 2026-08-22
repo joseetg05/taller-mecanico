@@ -136,6 +136,21 @@ export class InventarioController {
     }
 
     /**
+     * Los productos bajo mínimo (#91, criterios 2 y 5).
+     *
+     * Antes de `bodegas/:id` no importa —rutas distintas— pero sí está **antes de cualquier `:id`
+     * suelto**, como el resto de este controlador.
+     *
+     * Alcanza `inventario/consultar`: es la misma clave que decide a quién le llega la alerta del #90,
+     * así que quien recibe el aviso puede abrir el detalle.
+     */
+    @RequierePermiso('inventario/consultar')
+    @Get('bajo-minimo')
+    listarBajoMinimo() {
+        return this.inventarioService.listarBajoMinimo();
+    }
+
+    /**
      * Las alertas de existencia mínima (#90, criterio 5).
      *
      * Se filtran por el usuario de la sesión y no por parámetro: una alerta es de quien la recibió, y
