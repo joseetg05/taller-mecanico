@@ -9,11 +9,12 @@ import { DataTable, DataTablePageEvent } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
 import { InputNumber } from 'primereact/inputnumber';
+import { InputText } from 'primereact/inputtext';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { InputTextarea } from 'primereact/inputtextarea';
-import { Cliente, DatosDelTaller, EstadoDeFactura, Factura, FiltrosDeFacturas, LineaDeFactura, MotivoDeAnulacionFactura, PagoAplicado, Producto, Servicio } from '@/types';
+import { Cliente, DatosDelTaller, EstadoDeFactura, Factura, FiltrosDeFacturas, FormaDePago, LineaDeCobro, LineaDeFactura, MotivoDeAnulacionFactura, PagoAplicado, Producto, Servicio } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_ANULACION_NO_TOCA_INVENTARIO,
@@ -52,8 +53,20 @@ import {
     MENSAJE_SIN_PAGOS,
     TITULO_PAGOS_APLICADOS
 } from '../../../data/facturas';
+import {
+    AVISO_COMBINADO_SIN_AGRUPAR,
+    AVISO_CREDITO,
+    CLAVE_REGISTRAR_PAGO,
+    ETIQUETA_COBRAR,
+    MENSAJE_FORMAS_CARGA_FALLIDA,
+    MENSAJE_PAGO_FALLIDO,
+    MENSAJE_PAGO_REGISTRADO,
+    MENSAJE_SIN_FORMAS,
+    MENSAJE_SUMA_NO_COINCIDE,
+    TITULO_REGISTRAR_PAGO
+} from '../../../data/pagos';
 import { useRouter } from 'next/navigation';
-import { ErrorDeNegocio, ErrorHttp, clientesService, facturasService, productosService, serviciosService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, clientesService, facturasService, pagosService, productosService, serviciosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
 function detalleDelFallo(excepcion: unknown, respaldo: string): string {
@@ -98,6 +111,9 @@ const FacturasPage = () => {
     const puedeAplicarDescuento = permisos.tiene(CLAVE_APLICAR_DESCUENTO);
     /* #108, criterio 4: sin la clave, ni botón ni API. */
     const puedeAnular = permisos.tiene(CLAVE_ANULAR_FACTURA);
+    /* #111 — el cobro tiene su propia clave, distinta de la de emitir. */
+    const permisosDePagos = usePermisos('pagos');
+    const puedeCobrar = permisosDePagos.tiene(CLAVE_REGISTRAR_PAGO);
 
     const [facturas, setFacturas] = useState<Factura[]>([]);
     /* #110 — el total lo manda el servidor: el `DataTable` es `lazy`. */
@@ -139,6 +155,15 @@ const FacturasPage = () => {
     const [motivoAnulacion, setMotivoAnulacion] = useState('');
     const [errorAnulacion, setErrorAnulacion] = useState<string | null>(null);
     const [anulando, setAnulando] = useState(false);
+
+    /* #111 — el cobro. */
+    const [formasDePago, setFormasDePago] = useState<FormaDePago[]>([]);
+    const [cobroVisible, setCobroVisible] = useState(false);
+    const [facturaACobrar, setFacturaACobrar] = useState<Factura | null>(null);
+    const [lineasDeCobro, setLineasDeCobro] = useState<LineaDeCobro[]>([]);
+    const [observacionesCobro, setObservacionesCobro] = useState('');
+    const [errorCobro, setErrorCobro] = useState<string | null>(null);
+    const [cobrando, setCobrando] = useState(false);
 
     /** Los filtros que viajan al procedimiento. Nada se filtra en el navegador (§4). */
     const filtrosActivos = useMemo<FiltrosDeFacturas>(
@@ -202,6 +227,33 @@ const FacturasPage = () => {
             }
         })();
     }, []);
+
+    /* Las formas de pago, aparte: sin la clave de cobro la petición daría 403 y no hace falta. */
+    useEffect(() => {
+        if (!puedeCobrar) {
+            return;
+        }
+
+        void (async () => {
+            try {
+                setFormasDePago(await pagosService.listarFormasDePago());
+            } catch {
+                toast.current?.show({ severity: 'warn', summary: MENSAJE_FORMAS_CARGA_FALLIDA, life: 5000 });
+            }
+        })();
+    }, [puedeCobrar]);
+
+    /**
+     * #111, criterio 2 — el total del cobro es **la suma de las líneas**, recalculada en cada cambio.
+     *
+     * No hay un campo «monto» aparte que el usuario pueda dejar sin confirmar: `InputNumber` confirma al
+     * perder el foco (§11.2) y un total escrito a mano se enviaría viejo. Acá el total es derivado, así
+     * que no puede desincronizarse.
+     */
+    const totalDelCobro = useMemo(
+        () => lineasDeCobro.reduce((suma, linea) => suma + (linea.monto ?? 0), 0),
+        [lineasDeCobro]
+    );
 
     const opcionesDeLinea = useMemo(
         () =>
@@ -340,6 +392,77 @@ const FacturasPage = () => {
             });
         } finally {
             setAnulando(false);
+        }
+    };
+
+    const abrirCobro = (factura: Factura) => {
+        setFacturaACobrar(factura);
+        setLineasDeCobro([{ formaPagoId: null, monto: factura.saldoPendiente, numeroReferencia: '' }]);
+        setObservacionesCobro('');
+        setErrorCobro(null);
+        setCobroVisible(true);
+    };
+
+    const cambiarLinea = (indice: number, cambios: Partial<LineaDeCobro>) => {
+        setLineasDeCobro((previas) => previas.map((linea, posicion) => (posicion === indice ? { ...linea, ...cambios } : linea)));
+        setErrorCobro(null);
+    };
+
+    /** #111 — registra el cobro y **recarga la factura desde la API** (§2.f). */
+    const cobrar = async () => {
+        if (!facturaACobrar) {
+            return;
+        }
+
+        const formas = lineasDeCobro
+            .filter((linea) => linea.formaPagoId && (linea.monto ?? 0) > 0)
+            .map((linea) => ({
+                formaPagoId: linea.formaPagoId as number,
+                monto: linea.monto as number,
+                numeroReferencia: linea.numeroReferencia.trim() || undefined
+            }));
+
+        if (formas.length === 0) {
+            setErrorCobro(MENSAJE_SIN_FORMAS);
+            return;
+        }
+
+        const suma = formas.reduce((total, forma) => total + forma.monto, 0);
+
+        /* La validación de verdad está en el procedimiento; ésta ahorra el viaje y usa el mismo literal. */
+        if (suma !== totalDelCobro) {
+            setErrorCobro(MENSAJE_SUMA_NO_COINCIDE);
+            return;
+        }
+
+        setCobrando(true);
+
+        try {
+            const actualizada = await pagosService.registrar(facturaACobrar.id, {
+                monto: suma,
+                formas,
+                observaciones: observacionesCobro.trim() || undefined
+            });
+
+            /* Criterio 5, literal exacto. */
+            toast.current?.show({
+                severity: 'success',
+                summary: MENSAJE_PAGO_REGISTRADO,
+                detail: `${actualizada.codigo}: saldo ${enMoneda(actualizada.saldoPendiente)}`,
+                life: 6000
+            });
+            setCobroVisible(false);
+
+            /* El saldo nuevo lo dice el servidor. Nada se resta en el estado local (§2.f). */
+            if (detalleVisible && detalle?.id === actualizada.id) {
+                setDetalle(actualizada);
+            }
+
+            await cargar();
+        } catch (excepcion) {
+            setErrorCobro(detalleDelFallo(excepcion, MENSAJE_PAGO_FALLIDO));
+        } finally {
+            setCobrando(false);
         }
     };
 
@@ -550,6 +673,10 @@ const FacturasPage = () => {
                                     <Button icon="pi pi-eye" rounded outlined severity="secondary" onClick={() => void abrirDetalle(fila)} tooltip="Detalle" />
                                     {/* #109 — el documento imprimible. El PDF lo hace el diálogo del navegador. */}
                                     <Button icon="pi pi-print" rounded outlined onClick={() => router.push(`/facturas/${fila.id}/imprimir`)} tooltip={ETIQUETA_VER_PDF} />
+                                    {/* #111 — cobrar. Sólo si hay saldo y la factura no está anulada. */}
+                                    {puedeCobrar && fila.tieneSaldo && (
+                                        <Button icon="pi pi-dollar" rounded outlined severity="success" onClick={() => abrirCobro(fila)} tooltip={ETIQUETA_COBRAR} />
+                                    )}
                                     {/* Criterio 4 del #108: **sin la clave, sin botón**. La API rechaza igual. */}
                                     {puedeAnular && fila.estado !== ESTADO_ANULADA && (
                                         <Button
@@ -884,6 +1011,129 @@ const FacturasPage = () => {
                         <Message severity="info" className="w-full justify-content-start" text={AVISO_MOTIVO_FACTURA_EN_BITACORA} />
                     </div>
                 </div>
+            </Dialog>
+            {/* ---- #111: el cobro ---- */}
+            <Dialog
+                header={TITULO_REGISTRAR_PAGO}
+                visible={cobroVisible}
+                style={{ width: '46rem' }}
+                modal
+                onHide={() => setCobroVisible(false)}
+                footer={
+                    <>
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setCobroVisible(false)} disabled={cobrando} />
+                        <Button label={ETIQUETA_COBRAR} icon="pi pi-check" onClick={() => void cobrar()} loading={cobrando} />
+                    </>
+                }
+            >
+                {facturaACobrar && (
+                    <div className="grid formgrid">
+                        <div className="col-12">
+                            <div className="surface-100 border-round p-3 flex flex-wrap justify-content-between gap-2">
+                                <span className="font-bold">{facturaACobrar.codigo}</span>
+                                <span>{facturaACobrar.cliente}</span>
+                                <span>
+                                    Saldo pendiente <strong className="text-orange-600">{enMoneda(facturaACobrar.saldoPendiente)}</strong>
+                                </span>
+                            </div>
+                        </div>
+
+                        {/* Criterio 2 — una línea por forma de pago; se pueden combinar. */}
+                        {lineasDeCobro.map((linea, indice) => (
+                            <React.Fragment key={indice}>
+                                <div className="field col-12 md:col-4">
+                                    <label htmlFor={`formaPago${indice}`}>
+                                        Forma de pago <span className="text-red-500">*</span>
+                                    </label>
+                                    <Dropdown
+                                        inputId={`formaPago${indice}`}
+                                        value={linea.formaPagoId}
+                                        options={formasDePago}
+                                        optionLabel="nombre"
+                                        optionValue="formaPagoId"
+                                        placeholder="Elegí"
+                                        onChange={(evento) => cambiarLinea(indice, { formaPagoId: evento.value ?? null })}
+                                        className="w-full"
+                                    />
+                                </div>
+
+                                <div className="field col-12 md:col-3">
+                                    <label htmlFor={`montoPago${indice}`}>Monto</label>
+                                    <InputNumber
+                                        inputId={`montoPago${indice}`}
+                                        value={linea.monto}
+                                        onValueChange={(evento) => cambiarLinea(indice, { monto: evento.value ?? null })}
+                                        mode="currency"
+                                        currency="CRC"
+                                        locale="es-CR"
+                                        min={0}
+                                        className="w-full"
+                                    />
+                                </div>
+
+                                <div className="field col-12 md:col-4">
+                                    <label htmlFor={`refPago${indice}`}>Referencia</label>
+                                    <InputText
+                                        id={`refPago${indice}`}
+                                        value={linea.numeroReferencia}
+                                        onChange={(evento) => cambiarLinea(indice, { numeroReferencia: evento.target.value })}
+                                        className="w-full"
+                                    />
+                                </div>
+
+                                <div className="field col-12 md:col-1 flex align-items-end">
+                                    {lineasDeCobro.length > 1 && (
+                                        <Button
+                                            icon="pi pi-trash"
+                                            rounded
+                                            text
+                                            severity="danger"
+                                            onClick={() => setLineasDeCobro((previas) => previas.filter((__, posicion) => posicion !== indice))}
+                                        />
+                                    )}
+                                </div>
+                            </React.Fragment>
+                        ))}
+
+                        <div className="col-12 flex flex-wrap align-items-center justify-content-between gap-2">
+                            <Button
+                                label="Agregar forma de pago"
+                                icon="pi pi-plus"
+                                outlined
+                                size="small"
+                                onClick={() => setLineasDeCobro((previas) => [...previas, { formaPagoId: null, monto: null, numeroReferencia: '' }])}
+                            />
+                            {/* El total es **derivado de las líneas**: no hay un campo que quede sin confirmar (§11.2). */}
+                            <span>
+                                Total del pago <strong>{enMoneda(totalDelCobro)}</strong>
+                            </span>
+                        </div>
+
+                        <div className="field col-12">
+                            <label htmlFor="observacionesCobro">Observaciones</label>
+                            <InputTextarea
+                                id="observacionesCobro"
+                                value={observacionesCobro}
+                                onChange={(evento) => setObservacionesCobro(evento.target.value)}
+                                rows={2}
+                                maxLength={300}
+                                className="w-full"
+                                autoResize
+                            />
+                        </div>
+
+                        {errorCobro && (
+                            <div className="col-12">
+                                <Message severity="error" className="w-full justify-content-start" text={errorCobro} />
+                            </div>
+                        )}
+
+                        <div className="col-12">
+                            <Message severity="info" className="w-full justify-content-start mb-2" text={AVISO_COMBINADO_SIN_AGRUPAR} />
+                            <Message severity="info" className="w-full justify-content-start" text={AVISO_CREDITO} />
+                        </div>
+                    </div>
+                )}
             </Dialog>
         </div>
     );

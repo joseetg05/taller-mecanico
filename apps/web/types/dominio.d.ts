@@ -618,6 +618,20 @@ export interface PagoAplicado {
     recibio: string | null;
 }
 
+/** Una línea del cobro: el combinado son varias (#111, criterio 2). */
+export interface LineaDeCobro {
+    formaPagoId: number | null;
+    monto: number | null;
+    numeroReferencia: string;
+}
+
+export interface PagoNuevo {
+    monto: number;
+    formas: { formaPagoId: number; monto: number; numeroReferencia?: string }[];
+    fechaHora?: string;
+    observaciones?: string;
+}
+
 export interface FiltrosDeFacturas {
     clienteId?: number;
     estadoFacturaId?: number;

@@ -117,7 +117,8 @@ import {
     MotivoDeAnulacionFactura,
     FacturaParaImpresion,
     FiltrosDeFacturas,
-    PaginaDeFacturas
+    PaginaDeFacturas,
+    PagoNuevo
 } from '@/types';
 
 
@@ -1013,6 +1014,20 @@ export interface VentasService {
  *
  * **`sp_Facturas_Insertar` es el escritor único de `Facturas`** y lo comparte con el #102.
  */
+/**
+ * Pagos (#111).
+ *
+ * El cobro vive en su propio servicio aunque la ruta cuelgue de la factura: la clave es
+ * `pagos/registrar` y no `facturas/registrar`.
+ */
+export interface PagosService {
+    /** Los ids de forma de pago **vienen del servidor** (§11.5). */
+    listarFormasDePago(): Promise<FormaDePago[]>;
+
+    /** Devuelve la **factura recargada**, con su saldo y estado nuevos: la pantalla no resta nada. */
+    registrar(facturaId: number, datos: PagoNuevo): Promise<Factura>;
+}
+
 export interface FacturasService {
     /** #110 — paginada **en el servidor**, con los filtros del criterio 2. */
     listar(filtros?: FiltrosDeFacturas): Promise<PaginaDeFacturas>;
