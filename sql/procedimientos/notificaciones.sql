@@ -134,3 +134,429 @@ BEGIN
     END CATCH
 END;
 GO
+
+/* ============================================================
+   #118 — la consolidación y los eventos automáticos
+   ============================================================
+
+   ------------------------------------------------------------
+   LO PRIMERO ERA CONSOLIDAR, NO CONSTRUIR
+   ------------------------------------------------------------
+
+   El #90 había dejado dentro de `inventario.sql` un `INSERT` directo
+   a `Notificaciones` y tres procedimientos del módulo. Con este
+   tiquete:
+
+     - el `INSERT` de `sp_MovimientosInventario_Insertar` **llama a
+       `sp_Notificaciones_Insertar`**;
+     - `sp_Notificaciones_MarcarLeida` y el listado **viven acá**, ya
+       generalizados: el #119 los necesita para todas las
+       notificaciones, no sólo las de inventario;
+     - la semilla de tipos pasa a `sp_TiposNotificaciones_Sembrar`.
+
+   Sin eso quedaban **dos escritores de `Notificaciones`**, que es
+   exactamente lo que costó tres tiquetes desenredar con
+   `ExistenciasProductos`.
+
+   ------------------------------------------------------------
+   OCHO DE LOS NUEVE EVENTOS
+   ------------------------------------------------------------
+
+   **«Saldos vencidos» no se puede generar**: `Facturas` no tiene
+   fecha de vencimiento ni plazo de crédito. Es la misma columna que
+   pide el #96 para compras y el #110 para el listado de facturas —la
+   tercera vez que aparece en el rango—.
+
+   No se inventa un vencimiento a N días de la emisión: el usuario le
+   creería. El evento queda **pendiente de la columna**, y ni siquiera
+   se siembra su tipo, para que no aparezca un filtro que nunca trae
+   nada.
+   ============================================================ */
+
+IF OBJECT_ID('dbo.sp_TiposNotificaciones_Sembrar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_TiposNotificaciones_Sembrar;
+GO
+/**
+ * Los tipos de los ocho eventos implementables.
+ *
+ * `Existencia mínima` **reusa el nombre que sembró el #90**: cambiarlo dejaría huérfanas las
+ * notificaciones ya generadas. `Garantía por vencer` y `Reclamo de garantía` los estrenaron el #115 y el
+ * #116; están acá para que el archivo alcance por sí solo.
+ */
+CREATE PROCEDURE dbo.sp_TiposNotificaciones_Sembrar
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    INSERT INTO dbo.TiposNotificaciones (Nombre, Estado)
+    SELECT v.Nombre, 1
+    FROM (VALUES
+            (N'Existencia mínima'),
+            (N'Cotización pendiente'),
+            (N'Vehículo listo para entrega'),
+            (N'Cita próxima'),
+            (N'Factura pendiente'),
+            (N'Garantía por vencer'),
+            (N'Reclamo de garantía'),
+            (N'Orden atrasada'),
+            (N'Repuestos pendientes de recibir')
+         ) AS v(Nombre)
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposNotificaciones t WHERE LOWER(t.Nombre) = LOWER(v.Nombre));
+
+    /*
+     * El conjunto de resultados sólo cuando se llama directo. Desde
+     * `sp_Notificaciones_GenerarPendientes` este `SELECT` sería **el primero**, y el driver de la API
+     * entrega sólo ése: el barrido reportaría cero generadas aunque hubiera insertado. Pasó, y por eso
+     * está la guarda.
+     */
+    IF @@NESTLEVEL <= 1
+    BEGIN
+        SELECT TipoNotificacionID, Nombre, Estado FROM dbo.TiposNotificaciones ORDER BY TipoNotificacionID;
+    END
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_Notificaciones_ExistePendiente', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_ExistePendiente;
+GO
+/**
+ * ¿Ya hay una notificación viva de este evento para este usuario? (#118, criterio 3.)
+ *
+ * Existe como procedimiento porque el criterio 6 lo nombra, pero **la comprobación de verdad la hace
+ * `sp_Notificaciones_Insertar` en el mismo `INSERT`**: un `SELECT` desde la API y un `INSERT` en SQL son
+ * una carrera, y con nueve eventos por barrido la carrera se pierde seguido.
+ */
+CREATE PROCEDURE dbo.sp_Notificaciones_ExistePendiente
+    @TipoNotificacionID   INT,
+    @UsuarioDestinoID     INT,
+    @TablaReferencia      VARCHAR(100) = NULL,
+    @RegistroReferenciaID INT = NULL,
+    @Existe               BIT = NULL OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SET @Existe = CASE WHEN EXISTS (
+        SELECT 1 FROM dbo.Notificaciones n
+        WHERE n.TipoNotificacionID = @TipoNotificacionID
+          AND n.UsuarioDestinoID = @UsuarioDestinoID
+          AND ISNULL(n.TablaReferencia, '') = ISNULL(@TablaReferencia, '')
+          AND ISNULL(n.RegistroReferenciaID, -1) = ISNULL(@RegistroReferenciaID, -1)
+          AND n.NotificacionLeida = 0
+    ) THEN 1 ELSE 0 END;
+
+    SELECT Existe = @Existe;
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_Notificaciones_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_Listar;
+GO
+/**
+ * La bandeja del usuario (#119). Generaliza `sp_Notificaciones_ListarInventario`, que sólo miraba un tipo.
+ *
+ * **Cada quien ve las suyas**: el filtro por `UsuarioDestinoID` no es opcional ni configurable.
+ */
+CREATE PROCEDURE dbo.sp_Notificaciones_Listar
+    @UsuarioID          INT,
+    @SoloNoLeidas       BIT = 0,
+    @TipoNotificacionID INT = NULL,
+    @Pagina             INT = 1,
+    @TamanioPagina      INT = 25
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Pag INT = CASE WHEN ISNULL(@Pagina, 1) < 1 THEN 1 ELSE @Pagina END;
+    DECLARE @Tam INT = CASE WHEN ISNULL(@TamanioPagina, 25) BETWEEN 1 AND 200 THEN @TamanioPagina ELSE 25 END;
+
+    SELECT
+        NotificacionID       = n.NotificacionID,
+        TipoNotificacionID   = n.TipoNotificacionID,
+        Tipo                 = t.Nombre,
+        Mensaje              = n.Mensaje,
+        UsuarioDestinoID     = n.UsuarioDestinoID,
+        TablaReferencia      = n.TablaReferencia,
+        RegistroReferenciaID = n.RegistroReferenciaID,
+        /* `datetime2` en UTC: sale con `enIsoUtc` (§11.3). */
+        FechaGeneracion      = n.FechaGeneracion,
+        NotificacionLeida    = n.NotificacionLeida,
+        EnviadaPorCorreo     = n.EnviadaPorCorreo,
+        /* Los dos contadores, **sin filtrar por tipo ni por leídas**: son de la campana entera. */
+        TotalRegistros       = COUNT(*) OVER(),
+        NoLeidas             = (SELECT COUNT(*) FROM dbo.Notificaciones x
+                                WHERE x.UsuarioDestinoID = @UsuarioID AND x.NotificacionLeida = 0)
+    FROM dbo.Notificaciones n
+    /* `LEFT JOIN`: un tipo desactivado no puede hacer desaparecer la notificación del buzón. */
+    LEFT JOIN dbo.TiposNotificaciones t ON t.TipoNotificacionID = n.TipoNotificacionID
+    WHERE n.UsuarioDestinoID = @UsuarioID
+      AND (ISNULL(@SoloNoLeidas, 0) = 0 OR n.NotificacionLeida = 0)
+      AND (@TipoNotificacionID IS NULL OR n.TipoNotificacionID = @TipoNotificacionID)
+    ORDER BY n.NotificacionLeida ASC, n.FechaGeneracion DESC, n.NotificacionID DESC
+    OFFSET ((@Pag - 1) * @Tam) ROWS FETCH NEXT @Tam ROWS ONLY;
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_Notificaciones_GenerarPendientes', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_GenerarPendientes;
+GO
+/**
+ * El barrido de los eventos que dependen del paso del tiempo (#118, criterio 1).
+ *
+ * **Cómo se dispara**: un endpoint protegido (`POST /notificaciones/generar`). No hay programador de
+ * tareas en el proyecto, así que **queda pendiente el cron o el job que lo llame**; sin eso, alguien
+ * tiene que apretar el botón. Está dicho en el PR y en la pantalla.
+ *
+ * Cada bloque es **idempotente** por la guarda de `sp_Notificaciones_Insertar`: mismo tipo, mismo
+ * registro y mismo mensaje sin leer no se repite. El mensaje **no lleva datos que cambien a diario**
+ * —días que faltan, montos— porque eso rompería la guarda; lleva el hecho.
+ *
+ * Los destinatarios salen de la clave de permiso del módulo de cada evento (criterio 4). Si una clave no
+ * existe o no está asignada, el evento genera **cero notificaciones en silencio**: por eso
+ * `@ClavesFaltantes` lo devuelve, en vez de dejarlo pasar.
+ */
+CREATE PROCEDURE dbo.sp_Notificaciones_GenerarPendientes
+    /* Días de antelación para citas próximas. */
+    @DiasCita       INT = 2,
+    @Generadas      INT = NULL OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    EXEC dbo.sp_TiposNotificaciones_Sembrar;
+
+    SET @Generadas = 0;
+
+    DECLARE @Hoy DATE = CAST(SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Central America Standard Time' AS DATE);
+    DECLARE @Insertadas INT;
+
+    /* Las claves que el mapa de eventos necesita y que **no existen o no están asignadas a nadie**. */
+    DECLARE @ClavesFaltantes VARCHAR(400) =
+        STUFF((SELECT ', ' + v.Clave
+               FROM (VALUES ('cotizaciones/consultar'), ('ordenes/consultar'), ('citas/consultar'),
+                            ('facturas/consultar'), ('compras/consultar'), ('inventario/consultar')) AS v(Clave)
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM dbo.Permisos p
+                   INNER JOIN dbo.PermisosXRoles pr ON pr.PermisoID = p.PermisoID
+                   WHERE p.Nombre = v.Clave)
+               FOR XML PATH(''), TYPE).value('.', 'VARCHAR(400)'), 1, 2, '');
+
+    DECLARE @Tipo INT, @Mensaje VARCHAR(400), @Id INT, @Codigo VARCHAR(50);
+
+    /* ---- 1. Cotizaciones pendientes de aprobación ---- */
+    SET @Tipo = (SELECT TOP 1 TipoNotificacionID FROM dbo.TiposNotificaciones WHERE LOWER(Nombre) = N'cotización pendiente' ORDER BY TipoNotificacionID);
+
+    DECLARE cotiza CURSOR LOCAL FAST_FORWARD FOR
+        SELECT c.CotizacionID, c.CodigoCotizacion
+        FROM dbo.Cotizacion c
+        INNER JOIN dbo.EstadosCotizaciones e ON e.EstadoCotizacionID = c.EstadoCotizacionID
+        WHERE LOWER(e.Nombre) IN (N'pendiente', N'enviada');
+
+    OPEN cotiza;
+    FETCH NEXT FROM cotiza INTO @Id, @Codigo;
+
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        SET @Mensaje = CONCAT('La cotización ', @Codigo, ' está pendiente de aprobación.');
+        EXEC dbo.sp_Notificaciones_Insertar @TipoNotificacionID = @Tipo, @Mensaje = @Mensaje,
+             @TablaReferencia = 'Cotizacion', @RegistroReferenciaID = @Id,
+             @ClavePermiso = 'cotizaciones/consultar', @SoloSiNoLeida = 0, @Insertadas = @Insertadas OUTPUT;
+        SET @Generadas = @Generadas + ISNULL(@Insertadas, 0);
+        FETCH NEXT FROM cotiza INTO @Id, @Codigo;
+    END
+
+    CLOSE cotiza;
+    DEALLOCATE cotiza;
+
+    /* ---- 2. Vehículos listos para entrega: orden finalizada y sin entrega ---- */
+    SET @Tipo = (SELECT TOP 1 TipoNotificacionID FROM dbo.TiposNotificaciones WHERE LOWER(Nombre) = N'vehículo listo para entrega' ORDER BY TipoNotificacionID);
+
+    DECLARE listos CURSOR LOCAL FAST_FORWARD FOR
+        SELECT o.OrdenTrabajoID, o.CodigoOrdenTrabajo
+        FROM dbo.OrdenesTrabajo o
+        INNER JOIN dbo.EstadosOrdenTrabajo e ON e.EstadoOrdenTrabajoID = o.EstadoOrdenID
+        WHERE LOWER(e.Nombre) = N'finalizada'
+          AND NOT EXISTS (SELECT 1 FROM dbo.EntregasVehiculos ev WHERE ev.OrdenTrabajoID = o.OrdenTrabajoID);
+
+    OPEN listos;
+    FETCH NEXT FROM listos INTO @Id, @Codigo;
+
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        SET @Mensaje = CONCAT('El vehículo de la orden ', @Codigo, ' está listo para entrega.');
+        /* No hay clave `entregas/consultar`: la entrega vive dentro del módulo de órdenes. */
+        EXEC dbo.sp_Notificaciones_Insertar @TipoNotificacionID = @Tipo, @Mensaje = @Mensaje,
+             @TablaReferencia = 'OrdenesTrabajo', @RegistroReferenciaID = @Id,
+             @ClavePermiso = 'ordenes/consultar', @SoloSiNoLeida = 0, @Insertadas = @Insertadas OUTPUT;
+        SET @Generadas = @Generadas + ISNULL(@Insertadas, 0);
+        FETCH NEXT FROM listos INTO @Id, @Codigo;
+    END
+
+    CLOSE listos;
+    DEALLOCATE listos;
+
+    /* ---- 3. Citas próximas ---- */
+    SET @Tipo = (SELECT TOP 1 TipoNotificacionID FROM dbo.TiposNotificaciones WHERE LOWER(Nombre) = N'cita próxima' ORDER BY TipoNotificacionID);
+
+    DECLARE citas CURSOR LOCAL FAST_FORWARD FOR
+        SELECT c.CitaID, c.CodigoCita
+        FROM dbo.Citas c
+        INNER JOIN dbo.EstadosCitas e ON e.EstadoCitaID = c.EstadoCitaID
+        WHERE LOWER(e.Nombre) IN (N'programada', N'confirmada')
+          /* **El día del taller**, no el UTC: una cita de las 7 a. m. no puede caer en el día anterior. */
+          AND CAST(c.FechaHora AT TIME ZONE 'UTC' AT TIME ZONE 'Central America Standard Time' AS DATE)
+              BETWEEN @Hoy AND DATEADD(DAY, @DiasCita, @Hoy);
+
+    OPEN citas;
+    FETCH NEXT FROM citas INTO @Id, @Codigo;
+
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        SET @Mensaje = CONCAT('La cita ', @Codigo, ' está próxima.');
+        EXEC dbo.sp_Notificaciones_Insertar @TipoNotificacionID = @Tipo, @Mensaje = @Mensaje,
+             @TablaReferencia = 'Citas', @RegistroReferenciaID = @Id,
+             @ClavePermiso = 'citas/consultar', @SoloSiNoLeida = 0, @Insertadas = @Insertadas OUTPUT;
+        SET @Generadas = @Generadas + ISNULL(@Insertadas, 0);
+        FETCH NEXT FROM citas INTO @Id, @Codigo;
+    END
+
+    CLOSE citas;
+    DEALLOCATE citas;
+
+    /* ---- 4. Facturas pendientes: con saldo y no anuladas ---- */
+    SET @Tipo = (SELECT TOP 1 TipoNotificacionID FROM dbo.TiposNotificaciones WHERE LOWER(Nombre) = N'factura pendiente' ORDER BY TipoNotificacionID);
+
+    DECLARE facturas CURSOR LOCAL FAST_FORWARD FOR
+        SELECT f.FacturaID, f.CodigoFactura
+        FROM dbo.Facturas f
+        LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+        WHERE ISNULL(f.SaldoPendiente, 0) > 0
+          AND LOWER(ISNULL(e.Nombre, '')) NOT IN (N'anulada', N'reembolsada');
+
+    OPEN facturas;
+    FETCH NEXT FROM facturas INTO @Id, @Codigo;
+
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        /*
+         * **Sin el monto en el mensaje**: el saldo baja con cada abono y la guarda de idempotencia
+         * dejaría de reconocer el aviso, con lo que la campana se llenaría de una fila por pago.
+         */
+        SET @Mensaje = CONCAT('La factura ', @Codigo, ' tiene saldo pendiente.');
+        EXEC dbo.sp_Notificaciones_Insertar @TipoNotificacionID = @Tipo, @Mensaje = @Mensaje,
+             @TablaReferencia = 'Facturas', @RegistroReferenciaID = @Id,
+             @ClavePermiso = 'facturas/consultar', @SoloSiNoLeida = 0, @Insertadas = @Insertadas OUTPUT;
+        SET @Generadas = @Generadas + ISNULL(@Insertadas, 0);
+        FETCH NEXT FROM facturas INTO @Id, @Codigo;
+    END
+
+    CLOSE facturas;
+    DEALLOCATE facturas;
+
+    /* ---- 5. Órdenes atrasadas: fecha estimada pasada y sin entregar ---- */
+    SET @Tipo = (SELECT TOP 1 TipoNotificacionID FROM dbo.TiposNotificaciones WHERE LOWER(Nombre) = N'orden atrasada' ORDER BY TipoNotificacionID);
+
+    DECLARE atrasadas CURSOR LOCAL FAST_FORWARD FOR
+        SELECT o.OrdenTrabajoID, o.CodigoOrdenTrabajo
+        FROM dbo.OrdenesTrabajo o
+        INNER JOIN dbo.EstadosOrdenTrabajo e ON e.EstadoOrdenTrabajoID = o.EstadoOrdenID
+        WHERE o.FechaEstimadaEntrega IS NOT NULL
+          AND CAST(o.FechaEstimadaEntrega AT TIME ZONE 'UTC' AT TIME ZONE 'Central America Standard Time' AS DATE) < @Hoy
+          AND LOWER(e.Nombre) NOT IN (N'entregada', N'cancelada', N'facturada');
+
+    OPEN atrasadas;
+    FETCH NEXT FROM atrasadas INTO @Id, @Codigo;
+
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        SET @Mensaje = CONCAT('La orden ', @Codigo, ' pasó su fecha estimada de entrega.');
+        EXEC dbo.sp_Notificaciones_Insertar @TipoNotificacionID = @Tipo, @Mensaje = @Mensaje,
+             @TablaReferencia = 'OrdenesTrabajo', @RegistroReferenciaID = @Id,
+             @ClavePermiso = 'ordenes/consultar', @SoloSiNoLeida = 0, @Insertadas = @Insertadas OUTPUT;
+        SET @Generadas = @Generadas + ISNULL(@Insertadas, 0);
+        FETCH NEXT FROM atrasadas INTO @Id, @Codigo;
+    END
+
+    CLOSE atrasadas;
+    DEALLOCATE atrasadas;
+
+    /* ---- 6. Repuestos pendientes de recibir: compras sin confirmar ---- */
+    SET @Tipo = (SELECT TOP 1 TipoNotificacionID FROM dbo.TiposNotificaciones WHERE LOWER(Nombre) = N'repuestos pendientes de recibir' ORDER BY TipoNotificacionID);
+
+    DECLARE compras CURSOR LOCAL FAST_FORWARD FOR
+        SELECT c.CompraID, c.CodigoCompra
+        FROM dbo.Compras c
+        INNER JOIN dbo.EstadosCompras e ON e.EstadoCompraID = c.EstadoCompraID
+        /* La confirmación es la que mete el inventario (#98): sin confirmar, la mercadería no llegó. */
+        WHERE LOWER(e.Nombre) LIKE N'pendiente%';
+
+    OPEN compras;
+    FETCH NEXT FROM compras INTO @Id, @Codigo;
+
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        SET @Mensaje = CONCAT('La compra ', @Codigo, ' tiene repuestos pendientes de recibir.');
+        EXEC dbo.sp_Notificaciones_Insertar @TipoNotificacionID = @Tipo, @Mensaje = @Mensaje,
+             @TablaReferencia = 'Compras', @RegistroReferenciaID = @Id,
+             @ClavePermiso = 'compras/consultar', @SoloSiNoLeida = 0, @Insertadas = @Insertadas OUTPUT;
+        SET @Generadas = @Generadas + ISNULL(@Insertadas, 0);
+        FETCH NEXT FROM compras INTO @Id, @Codigo;
+    END
+
+    CLOSE compras;
+    DEALLOCATE compras;
+
+    /* ---- 7. Garantías próximas a vencer: **el del #115**, no una copia ---- */
+    IF OBJECT_ID('dbo.sp_Garantias_NotificarProximasAVencer', 'P') IS NOT NULL
+    BEGIN
+        DECLARE @Garantias INT;
+
+        EXEC dbo.sp_Garantias_NotificarProximasAVencer @Generadas = @Garantias OUTPUT;
+        SET @Generadas = @Generadas + ISNULL(@Garantias, 0);
+    END
+
+    /*
+     * ---- 8. Productos con existencia mínima ----
+     *
+     * **Se genera por evento, no por barrido**: lo hace
+     * `sp_MovimientosInventario_Insertar` (#90) cuando la existencia cruza el mínimo. Repetirlo acá
+     * duplicaría el aviso con otro mensaje.
+     */
+
+    SELECT Generadas = @Generadas, ClavesFaltantes = @ClavesFaltantes;
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_Notificaciones_MarcarLeida', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_MarcarLeida;
+GO
+/**
+ * Marca una notificación como leída (#119, criterio 3).
+ *
+ * **Se mudó desde `inventario.sql`**, donde lo creó el #90: el #119 lo necesita para todas las
+ * notificaciones y no sólo las de inventario. Dejarlo en los dos archivos habría dejado dos versiones
+ * del mismo procedimiento.
+ *
+ * `THROW 51541` se conserva **a propósito**, aunque el rango de este archivo sea `522xx`: ese número ya
+ * está traducido en el servicio de inventario que lo llama desde el #90, y cambiarlo rompería ese
+ * módulo por una cuestión de prolijidad. El `522xx` es para los códigos **nuevos**.
+ */
+CREATE PROCEDURE dbo.sp_Notificaciones_MarcarLeida
+    @NotificacionID INT,
+    @UsuarioID      INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    /* El `AND UsuarioDestinoID` evita que alguien marque como leída la notificación de otro. */
+    IF NOT EXISTS (SELECT 1 FROM dbo.Notificaciones WHERE NotificacionID = @NotificacionID AND UsuarioDestinoID = @UsuarioID)
+    BEGIN
+        THROW 51541, 'La notificación indicada no existe.', 1;
+    END
+
+    UPDATE dbo.Notificaciones
+    SET NotificacionLeida = 1
+    WHERE NotificacionID = @NotificacionID AND UsuarioDestinoID = @UsuarioID;
+END;
+GO

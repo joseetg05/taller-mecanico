@@ -27,6 +27,7 @@ import { VentasModule } from './modules/ventas/ventas.module';
 import { FacturasModule } from './modules/facturas/facturas.module';
 import { PagosModule } from './modules/pagos/pagos.module';
 import { GarantiasModule } from './modules/garantias/garantias.module';
+import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
 
 import { InventarioModule } from './modules/inventario/inventario.module';
 import { PermisosModule } from './modules/permisos/permisos.module';
@@ -74,6 +75,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         FacturasModule,
         PagosModule,
         GarantiasModule,
+        NotificacionesModule,
         ProductosModule,
         ServiciosModule,
         ClientesModule,

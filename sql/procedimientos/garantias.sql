@@ -639,7 +639,15 @@ BEGIN
             COMMIT TRANSACTION;
         END
 
-        SELECT Generadas = @Generadas;
+        /*
+         * El conjunto de resultados sólo cuando se llama directo. Llamado desde
+         * `sp_Notificaciones_GenerarPendientes` (#118) ensuciaría su salida: el driver entrega el primer
+         * conjunto y el del barrido dejaría de ser el primero.
+         */
+        IF @@NESTLEVEL <= 1
+        BEGIN
+            SELECT Generadas = @Generadas;
+        END
     END TRY
     BEGIN CATCH
         IF @Propia = 1 AND XACT_STATE() <> 0
