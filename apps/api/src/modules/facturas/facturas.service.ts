@@ -1,0 +1,372 @@
+import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { AgregarProductoFacturaDto, AgregarServicioFacturaDto, CrearFacturaDto } from './dto/factura.dto';
+import { BitacorasService } from '../bitacoras/bitacoras.service';
+import { enIsoUtc } from '../../common/fechas';
+import {
+    ACCION_ALTA,
+    ACCION_LINEA_AGREGADA,
+    MENSAJE_CANTIDAD_O_PRECIO,
+    MENSAJE_CLIENTE_INEXISTENTE,
+    MENSAJE_DESCUENTO_SOBRE_LIMITE,
+    MENSAJE_FACTURA_INEXISTENTE,
+    MENSAJE_FALTA_ESTADO,
+    MENSAJE_PRODUCTO_INEXISTENTE,
+    MENSAJE_SERVICIO_INEXISTENTE,
+    MENSAJE_SIN_DETALLE,
+    MENSAJE_SOLO_PENDIENTE,
+    MENSAJE_VENTA_YA_FACTURADA,
+    MODULO_BITACORA,
+    PERMISO_APLICAR_DESCUENTO
+} from './mensajes';
+
+/** SQL Server **descarta el desplazamiento** al convertir a `datetime2` (§11.3). */
+const aUtc = (valor: string): string => new Date(valor).toISOString();
+
+export interface LineaDeFactura {
+    id: number;
+    referenciaId: number;
+    nombre: string;
+    codigoInterno: string | null;
+    cantidad: number;
+    precioUnitario: number;
+    importe: number;
+}
+
+export interface FacturaRespuesta {
+    id: number;
+    codigo: string;
+    clienteId: number;
+    cliente: string;
+    ordenTrabajoId: number | null;
+    ordenTrabajo: string | null;
+    ventaId: number | null;
+    venta: string | null;
+    fechaHora: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estadoId: number;
+    estado: string | null;
+    usuarioEmiteId: number;
+    usuarioEmite: string | null;
+    productos: LineaDeFactura[];
+    servicios: LineaDeFactura[];
+}
+
+/** Los datos del taller del criterio 2, **desde `ConfiguracionesGenerales`** y no de una constante. */
+export interface DatosDelTaller {
+    nombreTaller: string | null;
+    identificacionJuridica: string | null;
+    direccion: string | null;
+    telefono: string | null;
+    correo: string | null;
+    moneda: string | null;
+    limiteDescuentos: number;
+    porcentajeImpuestoDefault: number;
+}
+
+interface FilaFactura {
+    FacturaID: number;
+    CodigoFactura: string;
+    ClienteID: number;
+    Cliente: string;
+    OrdenTrabajoID: number | null;
+    OrdenTrabajo: string | null;
+    VentaID: number | null;
+    Venta: string | null;
+    FechaHora: Date | string | null;
+    Subtotal: number | string;
+    Impuestos: number | string;
+    Descuentos: number | string;
+    Total: number | string;
+    SaldoPendiente: number | string;
+    EstadoFacturaID: number;
+    Estado: string | null;
+    UsuarioEmiteID: number;
+    UsuarioEmite: string | null;
+    Productos: string;
+    Servicios: string;
+}
+
+function mensajeDelProcedimiento(error: unknown): string | undefined {
+    const { message, originalError } = error as { message?: string; originalError?: { message?: string } };
+
+    return originalError?.message ?? message?.replace(/^Error:\s*/, '');
+}
+
+/**
+ * Facturación (#106, y base del #107 al #110).
+ *
+ * **`sp_Facturas_Insertar` es el único procedimiento que inserta en `Facturas`**, y lo comparte con el
+ * #102 —que lo creó, porque va antes en el orden de trabajo—. Este módulo lo extiende, no lo duplica.
+ */
+@Injectable()
+export class FacturasService {
+    constructor(
+        private readonly dataSource: DataSource,
+        private readonly bitacoras: BitacorasService
+    ) {}
+
+    async obtenerDatosDelTaller(): Promise<DatosDelTaller> {
+        const filas: {
+            NombreTaller: string | null;
+            IdentificacionJuridica: string | null;
+            Direccion: string | null;
+            Telefono: string | null;
+            Correo: string | null;
+            Moneda: string | null;
+            LimiteDescuentos: number | string;
+            PorcentajeImpuestoDefault: number | string;
+        }[] = await this.ejecutar('EXEC sp_Facturas_ObtenerDatosTaller', []);
+
+        const fila = filas[0];
+
+        return {
+            nombreTaller: fila?.NombreTaller ?? null,
+            identificacionJuridica: fila?.IdentificacionJuridica ?? null,
+            direccion: fila?.Direccion ?? null,
+            telefono: fila?.Telefono ?? null,
+            correo: fila?.Correo ?? null,
+            moneda: fila?.Moneda ?? null,
+            limiteDescuentos: Number(fila?.LimiteDescuentos ?? 0),
+            porcentajeImpuestoDefault: Number(fila?.PorcentajeImpuestoDefault ?? 0)
+        };
+    }
+
+    async listarEstados(): Promise<{ estadoFacturaId: number; nombre: string }[]> {
+        const filas: { EstadoFacturaID: number; Nombre: string }[] = await this.ejecutar('EXEC sp_Facturas_ListarEstados', []);
+
+        return filas.map((fila) => ({ estadoFacturaId: fila.EstadoFacturaID, nombre: fila.Nombre }));
+    }
+
+    async listar(): Promise<FacturaRespuesta[]> {
+        const filas: FilaFactura[] = await this.ejecutar('EXEC sp_Facturas_Listar @0, @1', [null, null]);
+
+        return filas.map((fila) => this.deFila(fila));
+    }
+
+    async obtener(id: number): Promise<FacturaRespuesta> {
+        const filas: FilaFactura[] = await this.ejecutar('EXEC sp_Facturas_Listar @0, @1', [id, null]);
+
+        if (filas.length === 0) {
+            throw new NotFoundException(MENSAJE_FACTURA_INEXISTENTE);
+        }
+
+        return this.deFila(filas[0]);
+    }
+
+    /**
+     * Emite la factura (#106, criterios 1 al 6).
+     *
+     * **La autorización del criterio 3 sale del permiso de la sesión**, no del cuerpo — y es la clave
+     * del módulo de ventas, no una nueva: dos claves para el mismo descuento dejarían la mitad de los
+     * roles autorizando y la otra mitad no.
+     */
+    async crear(datos: CrearFacturaDto, actual: { usuarioId: number; permisos: string[] }, direccionIp: string | null): Promise<FacturaRespuesta> {
+        const filas: { FacturaID: number }[] = await this.ejecutar(
+            'DECLARE @id INT; EXEC sp_Facturas_Insertar @ClienteID = @0, @UsuarioEmiteID = @1, @Productos = @2, @Servicios = @3, @VentaID = @4, @OrdenTrabajoID = @5, @FechaHora = @6, @Subtotal = NULL, @Impuestos = @7, @Descuentos = @8, @Total = NULL, @PermiteDescuento = @9, @FacturaID = @id OUTPUT; SELECT FacturaID = @id;',
+            [
+                datos.clienteId,
+                actual.usuarioId,
+                datos.productos?.length ? JSON.stringify(datos.productos) : null,
+                datos.servicios?.length ? JSON.stringify(datos.servicios) : null,
+                datos.ventaId ?? null,
+                datos.ordenTrabajoId ?? null,
+                /* `aUtc` **antes** del procedimiento (§11.3). */
+                datos.fechaHora ? aUtc(datos.fechaHora) : null,
+                datos.impuestos ?? 0,
+                datos.descuentos ?? 0,
+                actual.permisos.includes(PERMISO_APLICAR_DESCUENTO) ? 1 : 0
+            ]
+        );
+
+        const factura = await this.obtener(filas[0].FacturaID);
+
+        /*
+         * **Best-effort** (§7.4): la factura deja su propia fila con cliente, fecha, totales y usuario
+         * emisor. Perder este registro no deja el hecho huérfano.
+         */
+        await this.bitacoras.registrar({
+            usuarioId: actual.usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_ALTA,
+            tipoOperacion: 'INSERT',
+            tablaAfectada: 'Facturas',
+            registroAfectadoId: factura.id,
+            valoresNuevos: JSON.stringify({ codigo: factura.codigo, cliente: factura.cliente, total: factura.total }),
+            /* `varchar(300)` y CP1252: se recorta y se escribe `->`, nunca la flecha (§11.7). */
+            descripcion: `${ACCION_ALTA} ${factura.codigo}: ${factura.cliente}, total ${factura.total}.`.slice(0, 300)
+        });
+
+        return factura;
+    }
+
+    /** Criterio 6 — sólo sobre una factura **pendiente de pago**. */
+    async agregarProducto(id: number, datos: AgregarProductoFacturaDto, usuarioId: number, direccionIp: string | null): Promise<FacturaRespuesta> {
+        const filas: FilaFactura[] = await this.ejecutar('EXEC sp_DetalleProductosXFacturas_Insertar @0, @1, @2, @3', [
+            id,
+            datos.productoId,
+            datos.cantidad,
+            datos.precioUnitario
+        ]);
+
+        await this.auditarLinea(id, usuarioId, direccionIp, { productoId: datos.productoId, cantidad: datos.cantidad });
+
+        return this.deFila(filas[0]);
+    }
+
+    async agregarServicio(id: number, datos: AgregarServicioFacturaDto, usuarioId: number, direccionIp: string | null): Promise<FacturaRespuesta> {
+        const filas: FilaFactura[] = await this.ejecutar('EXEC sp_DetalleServiciosXFacturas_Insertar @0, @1, @2, @3', [
+            id,
+            datos.servicioId,
+            datos.cantidad,
+            datos.precioUnitario
+        ]);
+
+        await this.auditarLinea(id, usuarioId, direccionIp, { servicioId: datos.servicioId, cantidad: datos.cantidad });
+
+        return this.deFila(filas[0]);
+    }
+
+    private async auditarLinea(facturaId: number, usuarioId: number, direccionIp: string | null, detalle: Record<string, unknown>): Promise<void> {
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_LINEA_AGREGADA,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Facturas',
+            registroAfectadoId: facturaId,
+            valoresNuevos: JSON.stringify(detalle),
+            descripcion: `${ACCION_LINEA_AGREGADA} ${facturaId}: ${JSON.stringify(detalle)}`.slice(0, 300)
+        });
+    }
+
+    private deFila(fila: FilaFactura): FacturaRespuesta {
+        const productos: {
+            DetalleProductoFacturaID: number;
+            ProductoID: number;
+            Producto: string;
+            CodigoInterno: string;
+            Cantidad: number | string;
+            PrecioUnitario: number | string;
+            Importe: number | string;
+        }[] = JSON.parse(fila.Productos);
+
+        const servicios: {
+            DetalleServicioFacturaID: number;
+            ServicioID: number;
+            Servicio: string;
+            Cantidad: number | string;
+            PrecioUnitario: number | string;
+            Importe: number | string;
+        }[] = JSON.parse(fila.Servicios);
+
+        return {
+            id: fila.FacturaID,
+            codigo: fila.CodigoFactura,
+            clienteId: fila.ClienteID,
+            cliente: fila.Cliente,
+            /* §11.2: las claves nulas no vienen en el JSON y el contrato promete `null`. */
+            ordenTrabajoId: fila.OrdenTrabajoID ?? null,
+            ordenTrabajo: fila.OrdenTrabajo ?? null,
+            ventaId: fila.VentaID ?? null,
+            venta: fila.Venta ?? null,
+            fechaHora: enIsoUtc(fila.FechaHora),
+            subtotal: Number(fila.Subtotal),
+            impuestos: Number(fila.Impuestos),
+            descuentos: Number(fila.Descuentos),
+            total: Number(fila.Total),
+            saldoPendiente: Number(fila.SaldoPendiente),
+            estadoId: fila.EstadoFacturaID,
+            estado: fila.Estado ?? null,
+            usuarioEmiteId: fila.UsuarioEmiteID,
+            usuarioEmite: fila.UsuarioEmite ?? null,
+            productos: productos.map((linea) => ({
+                id: linea.DetalleProductoFacturaID,
+                referenciaId: linea.ProductoID,
+                nombre: linea.Producto,
+                codigoInterno: linea.CodigoInterno ?? null,
+                cantidad: Number(linea.Cantidad),
+                precioUnitario: Number(linea.PrecioUnitario),
+                importe: Number(linea.Importe)
+            })),
+            servicios: servicios.map((linea) => ({
+                id: linea.DetalleServicioFacturaID,
+                referenciaId: linea.ServicioID,
+                nombre: linea.Servicio,
+                codigoInterno: null,
+                cantidad: Number(linea.Cantidad),
+                precioUnitario: Number(linea.PrecioUnitario),
+                importe: Number(linea.Importe)
+            }))
+        };
+    }
+
+    protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
+        try {
+            return (await this.dataSource.query(sentencia, parametros)) as T;
+        } catch (error) {
+            throw this.traducir(error);
+        }
+    }
+
+    /** Los `519xx` del módulo (§4.3 de la guía). */
+    protected traducir(error: unknown): unknown {
+        const { number: numero } = error as { number?: number };
+        const message = mensajeDelProcedimiento(error);
+
+        if (numero === 51901) {
+            return new NotFoundException(message ?? MENSAJE_CLIENTE_INEXISTENTE);
+        }
+
+        /* **409**: la venta existe; lo que no admite es una segunda factura (§ criterio 3 del #102). */
+        if (numero === 51902) {
+            return new ConflictException(message ?? MENSAJE_VENTA_YA_FACTURADA);
+        }
+
+        if (numero === 51903) {
+            return new BadRequestException(message ?? MENSAJE_SIN_DETALLE);
+        }
+
+        /* **500**: no es culpa de quien pide; es el catálogo sin sembrar. */
+        if (numero === 51904) {
+            return new InternalServerErrorException(message ?? MENSAJE_FALTA_ESTADO);
+        }
+
+        /*
+         * Criterio 3. **409**: el descuento está bien formado; lo que no admite la operación es que
+         * supere el límite **sin la clave**. Con `ventas/aplicar-descuento` la misma petición pasa.
+         */
+        if (numero === 51905) {
+            return new ConflictException(message ?? MENSAJE_DESCUENTO_SOBRE_LIMITE);
+        }
+
+        if (numero === 51906) {
+            return new NotFoundException(message ?? MENSAJE_FACTURA_INEXISTENTE);
+        }
+
+        /* **409**: el estado de la factura no admite que le cambien el detalle. */
+        if (numero === 51907) {
+            return new ConflictException(message ?? MENSAJE_SOLO_PENDIENTE);
+        }
+
+        if (numero === 51908) {
+            return new BadRequestException(message ?? MENSAJE_CANTIDAD_O_PRECIO);
+        }
+
+        if (numero === 51909) {
+            return new NotFoundException(message ?? MENSAJE_PRODUCTO_INEXISTENTE);
+        }
+
+        if (numero === 51910) {
+            return new NotFoundException(message ?? MENSAJE_SERVICIO_INEXISTENTE);
+        }
+
+        return error;
+    }
+}

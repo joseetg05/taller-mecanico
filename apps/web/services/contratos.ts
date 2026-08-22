@@ -109,7 +109,11 @@ import {
     DevolucionNueva,
     MotivoDeAnulacion,
     FiltrosDeVentas,
-    PaginaDeVentas
+    PaginaDeVentas,
+    Factura,
+    FacturaNueva,
+    EstadoDeFactura,
+    DatosDelTaller
 } from '@/types';
 
 
@@ -998,4 +1002,28 @@ export interface VentasService {
 
     /** El motivo de la anulación, desde la bitácora: no hay otra fuente. */
     obtenerMotivoAnulacion(ventaId: number): Promise<MotivoDeAnulacion | null>;
+}
+
+/**
+ * Facturación (#106, y base del #107 al #110).
+ *
+ * **`sp_Facturas_Insertar` es el escritor único de `Facturas`** y lo comparte con el #102.
+ */
+export interface FacturasService {
+    listar(): Promise<Factura[]>;
+    obtener(id: number): Promise<Factura | null>;
+    listarEstados(): Promise<EstadoDeFactura[]>;
+
+    /** Los datos del taller y el límite de descuento, **del servidor** (§11.5). */
+    obtenerDatosDelTaller(): Promise<DatosDelTaller>;
+
+    /**
+     * Emite la factura. Nace **`Pendiente de pago` y sin forma de pago**: la registra el #111.
+     *
+     * El descuento sobre el límite exige `ventas/aplicar-descuento`, que sale de la sesión.
+     */
+    crear(datos: FacturaNueva): Promise<Factura>;
+
+    agregarProducto(id: number, datos: { productoId: number; cantidad: number; precioUnitario: number }): Promise<Factura>;
+    agregarServicio(id: number, datos: { servicioId: number; cantidad: number; precioUnitario: number }): Promise<Factura>;
 }

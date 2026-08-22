@@ -26,6 +26,26 @@
    conversión no escribió su propio `INSERT`, reusó el del dueño.
 
    ------------------------------------------------------------
+   LO QUE EL CRITERIO 2 DEL #106 PIDE Y LA TABLA NO TIENE
+   ------------------------------------------------------------
+
+   De los trece datos del criterio 2, **dos no tienen columna**:
+
+   - **Forma de pago.** `Facturas` no la tiene; **`PagosFacturas` sí**
+     (`FormaPagoID NOT NULL`). Y la lectura correcta es ésa: la forma de
+     pago es **del pago**, no de la factura — que nace `Pendiente`, o
+     sea **sin pago todavía** (criterio 5). Así que se **muestra** desde
+     sus pagos, vacía mientras no haya ninguno, y quien la registra es
+     el #111. Si la factura viene de una venta, se muestra además la de
+     la venta, que sí la tiene (`Ventas.FormaPagoID`). Es una
+     incoherencia del esquema, no una decisión.
+
+   - **Mano de obra.** No hay columna ni forma de derivarla: los
+     servicios facturados tienen precio, pero «mano de obra» como
+     concepto separado del servicio **no está en ninguna parte**. Va
+     como petición de esquema; hoy la factura no la muestra.
+
+   ------------------------------------------------------------
    EL NOMBRE DE LA COLUMNA QUE ROMPE LOS `JOIN`
    ------------------------------------------------------------
 
@@ -253,6 +273,13 @@ CREATE PROCEDURE dbo.sp_Facturas_Insertar
     @Impuestos      DECIMAL(12, 2) = NULL,
     @Descuentos     DECIMAL(12, 2) = NULL,
     @Total          DECIMAL(12, 2) = NULL,
+    /**
+     * #106, criterio 3 — `1` **sólo** si la API comprobó `ventas/aplicar-descuento`.
+     *
+     * Nunca se copia de la petición sin comprobar: si el front manda la marca y la API la pasa tal
+     * cual, el control no existe.
+     */
+    @PermiteDescuento BIT = 0,
     @FacturaID      INT = NULL OUTPUT
 AS
 BEGIN
@@ -313,6 +340,27 @@ BEGIN
             THROW 51903, 'La factura debe tener al menos un producto o servicio.', 1;
         END
 
+        /*
+         * **Se valida antes de insertar.** Sin esto la `FK` lanza un `547` que el usuario ve como un
+         * **500 genérico**, sin saber qué línea estaba mal. Es la trampa de §11.6 vista del otro lado,
+         * y la misma validación que hacen `sp_Compras_Insertar` y `sp_Ventas_Insertar`.
+         */
+        IF EXISTS (SELECT 1 FROM @DetProductos d WHERE NOT EXISTS (SELECT 1 FROM dbo.Productos p WHERE p.ProductoID = d.ProductoID))
+        BEGIN
+            THROW 51909, 'El producto indicado no existe.', 1;
+        END
+
+        IF EXISTS (SELECT 1 FROM @DetServicios d WHERE NOT EXISTS (SELECT 1 FROM dbo.Servicios x WHERE x.ServicioID = d.ServicioID))
+        BEGIN
+            THROW 51910, 'El servicio indicado no existe.', 1;
+        END
+
+        IF EXISTS (SELECT 1 FROM @DetProductos WHERE ISNULL(Cantidad, 0) <= 0 OR ISNULL(PrecioUnitario, -1) < 0)
+           OR EXISTS (SELECT 1 FROM @DetServicios WHERE ISNULL(Cantidad, 0) <= 0 OR ISNULL(PrecioUnitario, -1) < 0)
+        BEGIN
+            THROW 51908, 'La cantidad debe ser mayor que cero y el precio no puede ser negativo.', 1;
+        END
+
         /* Los totales: los que mandó quien llama, o derivados del detalle si no los mandó. */
         DECLARE @SubtotalCalculado DECIMAL(12, 2) =
             ISNULL((SELECT SUM(Cantidad * PrecioUnitario) FROM @DetProductos), 0)
@@ -323,13 +371,35 @@ BEGIN
         SET @Impuestos  = ISNULL(@Impuestos, 0);
         SET @Total      = ISNULL(@Total, @Subtotal - @Descuentos + @Impuestos);
 
+        /*
+         * #106, criterio 3 — **el mismo límite y la misma clave que el #101.**
+         *
+         * `ConfiguracionesGenerales.LimiteDescuentos` y `ventas/aplicar-descuento`: no se crea un
+         * límite propio de facturación ni una clave nueva. Dos límites distintos para el mismo
+         * descuento serían imposibles de explicar.
+         *
+         * **Quién autoriza:** el mismo usuario que tiene la clave, no un tercero con sus credenciales.
+         * Es la misma lectura que el #93 hizo para la existencia negativa —autorización en el momento,
+         * no un flujo de aprobación— y ningún criterio describe una pantalla de credenciales ajenas.
+         */
+        DECLARE @Limite DECIMAL(9, 2) =
+            ISNULL((SELECT TOP 1 LimiteDescuentos FROM dbo.ConfiguracionesGenerales ORDER BY ConfiguracionID), 0);
+
+        IF @Limite > 0 AND @Subtotal > 0
+           AND ((@Descuentos * 100.0) / @Subtotal) > @Limite
+           AND ISNULL(@PermiteDescuento, 0) = 0
+        BEGIN
+            /* Literal, no variable: ver la nota del `THROW 51809` en `ventas.sql`. */
+            THROW 51905, 'El descuento supera el límite permitido y requiere autorización.', 1;
+        END
+
         DECLARE @Pendiente INT =
             (SELECT TOP 1 EstadoFactura FROM dbo.EstadosFactura
              WHERE LOWER(Nombre) = N'pendiente de pago' AND Estado = 1 ORDER BY EstadoFactura);
 
         IF @Pendiente IS NULL
         BEGIN
-            THROW 51904, 'Falta el estado ''Pendiente de pago'' en el catálogo. Aplique sql/procedimientos/facturacion.sql.', 1;
+            THROW 51904, 'Falta el estado ''Pendiente de pago'' en el catálogo. Aplique sql/procedimientos/facturas.sql.', 1;
         END
 
         DECLARE @Anio CHAR(4) = CAST(YEAR(@FechaHora) AS CHAR(4));
@@ -370,5 +440,239 @@ BEGIN
         /* El `;` de arriba no es decorativo: `THROW` sin argumentos exige la sentencia anterior terminada. */
         THROW;
     END CATCH
+END;
+GO
+
+/* ============================================================
+   #106 — Los dos procedimientos de detalle que el criterio 6 nombra
+   ============================================================
+
+   `sp_Facturas_Insertar` ya recibe las dos listas como JSON, que es lo
+   que evita el problema de §5.4 —N llamadas donde un fallo en la
+   tercera deja dos guardadas—. Estos dos existen para **agregar una
+   línea a una factura ya emitida y todavía pendiente**, que es lo único
+   que el criterio 6 no cubría.
+
+   Los dos **recalculan la cabecera con la misma fórmula**: si cada uno
+   sumara por su cuenta, una factura editada terminaría con un total
+   distinto del de sus líneas.
+
+   Se rechazan sobre una factura **pagada o anulada**: cambiar el
+   detalle de una factura cobrada es rehacer un documento que ya salió.
+   ============================================================ */
+IF OBJECT_ID('dbo.sp_Facturas_RecalcularTotales', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Facturas_RecalcularTotales;
+GO
+
+/**
+ * El recálculo, en un solo lugar.
+ *
+ * Los dos `_Insertar` de detalle lo llaman en vez de repetir la fórmula. El porcentaje de impuesto se
+ * deriva del que ya estaba guardado: la tabla no lo almacena.
+ */
+CREATE PROCEDURE dbo.sp_Facturas_RecalcularTotales
+    @FacturaID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @SubViejo  DECIMAL(12, 2) = (SELECT Subtotal FROM dbo.Facturas WHERE FacturaID = @FacturaID);
+    DECLARE @DescViejo DECIMAL(12, 2) = (SELECT Descuentos FROM dbo.Facturas WHERE FacturaID = @FacturaID);
+    DECLARE @ImpViejo  DECIMAL(12, 2) = (SELECT Impuestos FROM dbo.Facturas WHERE FacturaID = @FacturaID);
+    DECLARE @Pagado    DECIMAL(12, 2) =
+        ISNULL((SELECT SUM(Monto) FROM dbo.PagosFacturas WHERE FacturaID = @FacturaID), 0);
+
+    DECLARE @PctImp DECIMAL(9, 4) =
+        CASE WHEN ISNULL(@SubViejo, 0) - ISNULL(@DescViejo, 0) = 0 THEN 0
+             ELSE (@ImpViejo * 100.0) / (@SubViejo - @DescViejo) END;
+
+    DECLARE @Subtotal DECIMAL(12, 2) =
+        ISNULL((SELECT SUM(Cantidad * PrecioUnitario) FROM dbo.DetalleProductosXFacturas WHERE FacturaID = @FacturaID), 0)
+      + ISNULL((SELECT SUM(Cantidad * PrecioUnitario) FROM dbo.DetalleServiciosXFacturas WHERE FacturaID = @FacturaID), 0);
+
+    DECLARE @Imp   DECIMAL(12, 2) = ROUND((@Subtotal - ISNULL(@DescViejo, 0)) * (@PctImp / 100.0), 2);
+    DECLARE @Total DECIMAL(12, 2) = @Subtotal - ISNULL(@DescViejo, 0) + @Imp;
+
+    UPDATE dbo.Facturas
+    SET Subtotal  = @Subtotal,
+        Impuestos = @Imp,
+        Total     = @Total,
+        /* El saldo se recalcula contra **lo ya pagado**, o un abono previo se perdería. */
+        SaldoPendiente = CASE WHEN @Total - @Pagado < 0 THEN 0 ELSE @Total - @Pagado END
+    WHERE FacturaID = @FacturaID;
+END;
+GO
+
+/** Comprueba que la factura admita que le cambien el detalle. Lo usan los dos `_Insertar`. */
+IF OBJECT_ID('dbo.sp_Facturas_ValidarEditable', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Facturas_ValidarEditable;
+GO
+
+CREATE PROCEDURE dbo.sp_Facturas_ValidarEditable
+    @FacturaID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Facturas WHERE FacturaID = @FacturaID)
+    BEGIN
+        THROW 51906, 'La factura indicada no existe.', 1;
+    END
+
+    DECLARE @Estado VARCHAR(100) =
+        (SELECT LOWER(e.Nombre) FROM dbo.Facturas f
+         LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+         WHERE f.FacturaID = @FacturaID);
+
+    IF @Estado <> N'pendiente de pago'
+    BEGIN
+        THROW 51907, 'Solo se puede modificar el detalle de una factura pendiente de pago.', 1;
+    END
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_DetalleProductosXFacturas_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_DetalleProductosXFacturas_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_DetalleProductosXFacturas_Insertar
+    @FacturaID      INT,
+    @ProductoID     INT,
+    @Cantidad       DECIMAL(9, 2),
+    /** Criterio 4 — **el precio se copia**: la factura es un documento congelado. */
+    @PrecioUnitario DECIMAL(12, 2)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @Propia BIT = CASE WHEN @@TRANCOUNT = 0 THEN 1 ELSE 0 END;
+
+    BEGIN TRY
+        IF @Propia = 1
+        BEGIN
+            BEGIN TRANSACTION;
+        END
+
+        EXEC dbo.sp_Facturas_ValidarEditable @FacturaID = @FacturaID;
+
+        IF ISNULL(@Cantidad, 0) <= 0 OR ISNULL(@PrecioUnitario, -1) < 0
+        BEGIN
+            THROW 51908, 'La cantidad debe ser mayor que cero y el precio no puede ser negativo.', 1;
+        END
+
+        /* Antes de insertar: la `FK` daría un 547 que el usuario ve como 500 (§11.6). */
+        IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID)
+        BEGIN
+            THROW 51909, 'El producto indicado no existe.', 1;
+        END
+
+        INSERT INTO dbo.DetalleProductosXFacturas (FacturaID, ProductoID, Cantidad, PrecioUnitario)
+        VALUES (@FacturaID, @ProductoID, @Cantidad, @PrecioUnitario);
+
+        EXEC dbo.sp_Facturas_RecalcularTotales @FacturaID = @FacturaID;
+
+        IF @Propia = 1
+        BEGIN
+            COMMIT TRANSACTION;
+        END
+
+        EXEC dbo.sp_Facturas_Listar @FacturaID = @FacturaID;
+    END TRY
+    BEGIN CATCH
+        IF @Propia = 1 AND XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_DetalleServiciosXFacturas_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_DetalleServiciosXFacturas_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_DetalleServiciosXFacturas_Insertar
+    @FacturaID      INT,
+    @ServicioID     INT,
+    @Cantidad       DECIMAL(9, 2),
+    @PrecioUnitario DECIMAL(12, 2)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @Propia BIT = CASE WHEN @@TRANCOUNT = 0 THEN 1 ELSE 0 END;
+
+    BEGIN TRY
+        IF @Propia = 1
+        BEGIN
+            BEGIN TRANSACTION;
+        END
+
+        EXEC dbo.sp_Facturas_ValidarEditable @FacturaID = @FacturaID;
+
+        IF ISNULL(@Cantidad, 0) <= 0 OR ISNULL(@PrecioUnitario, -1) < 0
+        BEGIN
+            THROW 51908, 'La cantidad debe ser mayor que cero y el precio no puede ser negativo.', 1;
+        END
+
+        IF NOT EXISTS (SELECT 1 FROM dbo.Servicios WHERE ServicioID = @ServicioID)
+        BEGIN
+            THROW 51910, 'El servicio indicado no existe.', 1;
+        END
+
+        INSERT INTO dbo.DetalleServiciosXFacturas (FacturaID, ServicioID, Cantidad, PrecioUnitario)
+        VALUES (@FacturaID, @ServicioID, @Cantidad, @PrecioUnitario);
+
+        EXEC dbo.sp_Facturas_RecalcularTotales @FacturaID = @FacturaID;
+
+        IF @Propia = 1
+        BEGIN
+            COMMIT TRANSACTION;
+        END
+
+        EXEC dbo.sp_Facturas_Listar @FacturaID = @FacturaID;
+    END TRY
+    BEGIN CATCH
+        IF @Propia = 1 AND XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Facturas_ObtenerDatosTaller  (#106, criterio 2)
+
+   «Datos del taller» es uno de los trece datos, y sale de
+   `ConfiguracionesGenerales` — no de una constante del front, que es
+   justo lo que §11.5 pide no hacer con nada que venga del servidor.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Facturas_ObtenerDatosTaller', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Facturas_ObtenerDatosTaller;
+GO
+
+CREATE PROCEDURE dbo.sp_Facturas_ObtenerDatosTaller
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT TOP 1
+        NombreTaller,
+        IdentificacionJuridica,
+        Direccion,
+        Telefono,
+        Correo,
+        Moneda,
+        LimiteDescuentos          = ISNULL(LimiteDescuentos, 0),
+        PorcentajeImpuestoDefault = ISNULL(PorcentajeImpuestoDefault, 0)
+    FROM dbo.ConfiguracionesGenerales
+    ORDER BY ConfiguracionID;
 END;
 GO

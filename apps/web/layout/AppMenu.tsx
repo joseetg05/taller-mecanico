@@ -44,6 +44,7 @@ const MENU: EntradaDelMenu[] = [
             { label: 'Proveedores', icon: 'pi pi-fw pi-truck', to: '/proveedores', modulo: 'proveedores' },
             { label: 'Compras', icon: 'pi pi-fw pi-shopping-cart', to: '/compras', modulo: 'compras' },
             { label: 'Ventas', icon: 'pi pi-fw pi-dollar', to: '/ventas', modulo: 'ventas' },
+            { label: 'Facturas', icon: 'pi pi-fw pi-receipt', to: '/facturas', modulo: 'facturas' },
             { label: 'Bodegas', icon: 'pi pi-fw pi-building', to: '/inventario/bodegas', modulo: 'inventario' },
             { label: 'Movimientos', icon: 'pi pi-fw pi-arrow-right-arrow-left', to: '/inventario/movimientos', modulo: 'inventario' },
             { label: 'Órdenes de trabajo', icon: 'pi pi-fw pi-wrench', to: '/ordenes', modulo: 'ordenes' }

@@ -560,6 +560,69 @@ export interface MotivoDeAnulacion {
     motivo: string | null;
 }
 
+/** Una línea de la factura (#106). El precio **se copia** al emitir (criterio 4). */
+export interface LineaDeFactura {
+    id: number;
+    referenciaId: number;
+    nombre: string;
+    codigoInterno: string | null;
+    cantidad: number;
+    precioUnitario: number;
+    importe: number;
+}
+
+export interface Factura {
+    id: number;
+    codigo: string;
+    clienteId: number;
+    cliente: string;
+    ordenTrabajoId: number | null;
+    ordenTrabajo: string | null;
+    ventaId: number | null;
+    venta: string | null;
+    fechaHora: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estadoId: number;
+    estado: string | null;
+    usuarioEmiteId: number;
+    usuarioEmite: string | null;
+    productos: LineaDeFactura[];
+    servicios: LineaDeFactura[];
+}
+
+export interface FacturaNueva {
+    clienteId: number;
+    productos?: { productoId: number; cantidad: number; precioUnitario: number }[];
+    servicios?: { servicioId: number; cantidad: number; precioUnitario: number }[];
+    ordenTrabajoId?: number;
+    ventaId?: number;
+    fechaHora?: string;
+    /** **Montos**, no porcentajes. */
+    impuestos?: number;
+    descuentos?: number;
+}
+
+export interface EstadoDeFactura {
+    estadoFacturaId: number;
+    nombre: string;
+}
+
+/** Los datos del taller del criterio 2, desde `ConfiguracionesGenerales`. */
+export interface DatosDelTaller {
+    nombreTaller: string | null;
+    identificacionJuridica: string | null;
+    direccion: string | null;
+    telefono: string | null;
+    correo: string | null;
+    moneda: string | null;
+    limiteDescuentos: number;
+    porcentajeImpuestoDefault: number;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

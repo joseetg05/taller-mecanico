@@ -683,7 +683,7 @@ GO
 
    **Este procedimiento no inserta en `Facturas`.** Llama a
    `sp_Facturas_Insertar`, que vive en
-   `sql/procedimientos/facturacion.sql` y es **el único escritor** de
+   `sql/procedimientos/facturas.sql` y es **el único escritor** de
    esa tabla — lo comparte con el #106.
 
    Es la decisión del #63 con `sp_OrdenesTrabajo_Insertar`: la
@@ -691,7 +691,7 @@ GO
    caminos escribiendo la misma tabla es lo que costó tres tiquetes
    desenredar con `ExistenciasProductos`.
 
-   **Orden de aplicación: `facturacion.sql` antes que `ventas.sql`.**
+   **Orden de aplicación: `facturas.sql` antes que `ventas.sql`.**
 
    ------------------------------------------------------------
    EL CRITERIO 3 Y LA CARRERA

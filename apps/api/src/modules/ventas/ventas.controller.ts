@@ -161,7 +161,7 @@ export class VentasController {
     /**
      * Genera el comprobante de la venta (#102).
      *
-     * **Clave `facturas/registrar`**, creada y asignada en `sql/procedimientos/facturacion.sql`: emitir
+     * **Clave `facturas/registrar`**, creada y asignada en `sql/procedimientos/facturas.sql`: emitir
      * una factura no es lo mismo que registrar una venta, aunque hoy los dos permisos vayan juntos a
      * los mismos roles.
      *
