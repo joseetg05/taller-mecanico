@@ -485,7 +485,7 @@ IF OBJECT_ID('dbo.TiposIdentificaciones', 'U') IS NULL
    CREATE TABLE TiposIdentificaciones (
        TipoIdentificacionID INT IDENTITY(1,1) NOT NULL,
        Codigo VARCHAR(30) NOT NULL,
-       Nombre VARCHAR(30) NOT NULL,
+       Nombre VARCHAR(100) NOT NULL,
        Estado BIT NOT NULL DEFAULT 1,
 
        CONSTRAINT PK_TiposIdentificaciones
