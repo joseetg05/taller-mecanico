@@ -83,6 +83,16 @@ export const ACCION_RETIRO_MECANICO = 'Retiro de un mecánico de la orden';
 export const MENSAJE_EXISTENCIA_INSUFICIENTE = 'La cantidad supera la existencia disponible.';
 
 /**
+ * Criterio 2 del #70, literal exacto — **y distinto del de arriba a propósito**.
+ *
+ * Los dos tiquetes hablan de la misma situación con palabras distintas: el #68 avisa al **agregar** una
+ * línea por encima de la existencia, y el #70 al **consumirla**. Los dos literales están en sus
+ * criterios, así que se conservan los dos; el procedimiento recibe el que corresponde en
+ * `@MensajeNegativo` (§2.d del #88).
+ */
+export const MENSAJE_EXISTENCIA_INSUFICIENTE_CONSUMO = 'La existencia disponible es insuficiente.';
+
+/**
  * §2.d del #68: la clave que autoriza pasarse de la existencia.
  *
  * **No existía en el catálogo** —`inventario` tenía sólo `consultar` y `ajustar`— y se agrega en

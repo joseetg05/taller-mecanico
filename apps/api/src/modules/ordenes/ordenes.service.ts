@@ -28,6 +28,7 @@ import {
     MENSAJE_ESTADO_INEXISTENTE,
     MENSAJE_ESTADO_NO_APROBABLE,
     MENSAJE_EXISTENCIA_INSUFICIENTE,
+    MENSAJE_EXISTENCIA_INSUFICIENTE_CONSUMO,
     MENSAJE_FALTA_BODEGA,
     MENSAJE_FALTA_TIPO_MOVIMIENTO,
     MENSAJE_FECHAS_INVERTIDAS,
@@ -1066,7 +1067,7 @@ export class OrdenesService {
          * #70**, que es el que el usuario de esta pantalla tiene que leer.
          */
         if (numero === 51516) {
-            return new ConflictException(MENSAJE_EXISTENCIA_INSUFICIENTE);
+            return new ConflictException(message ?? MENSAJE_EXISTENCIA_INSUFICIENTE_CONSUMO);
         }
 
         if (numero === 51511 || numero === 51512 || numero === 51513 || numero === 51514 || numero === 51515) {
