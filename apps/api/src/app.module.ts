@@ -19,6 +19,8 @@ import { OrdenesModule } from './modules/ordenes/ordenes.module';
 import { EntregasModule } from './modules/entregas/entregas.module';
 import { EmpleadosModule } from './modules/empleados/empleados.module';
 import { ServiciosModule } from './modules/servicios/servicios.module';
+
+import { ProductosModule } from './modules/productos/productos.module';
 import { PermisosModule } from './modules/permisos/permisos.module';
 import { RecepcionesModule } from './modules/recepciones/recepciones.module';
 import { VehiculosModule } from './modules/vehiculos/vehiculos.module';
@@ -57,6 +59,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         BitacorasModule,
         HealthModule,
         EmpleadosModule,
+        ProductosModule,
         ServiciosModule,
         ClientesModule,
         VehiculosModule,

@@ -85,6 +85,10 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
     /* Las dos de servicios las estrena el #79: el catálogo **no tenía módulo `servicios`**. */
     { nombre: 'servicios/consultar', descripcion: 'Ver el catálogo de servicios y sus tarifas', modulo: 'servicios' },
     { nombre: 'servicios/modificar-precio', descripcion: 'Modificar el precio base de un servicio', modulo: 'servicios' },
+
+    /* Las dos de productos las estrena el #83: el catálogo **no tenía módulo `productos`**. */
+    { nombre: 'productos/consultar', descripcion: 'Ver el catálogo de productos y repuestos', modulo: 'productos' },
+    { nombre: 'productos/modificar', descripcion: 'Modificar productos y su compatibilidad con vehículos', modulo: 'productos' },
     { nombre: 'cotizaciones/consultar', descripcion: 'Ver cotizaciones', modulo: 'cotizaciones' },
     { nombre: 'cotizaciones/registrar', descripcion: 'Generar y modificar cotizaciones', modulo: 'cotizaciones' },
     { nombre: 'cotizaciones/resolver', descripcion: 'Aprobar o rechazar cotizaciones', modulo: 'cotizaciones' },

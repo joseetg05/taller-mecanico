@@ -62,6 +62,11 @@ export const MODULOS: Modulo[] = [
      * ninguna clave `servicios/*`, y `modificar-precio` es distinta de `modificar` a propósito.
      */
     { modulo: 'servicios', etiqueta: 'Servicios', ruta: '/servicios' }
+
+     * El módulo y sus dos claves los estrena el #83 (§2 de su documento): el catálogo no tenía ninguna
+     * clave `productos/*`. El #82 es su dueño y lo extiende.
+     */
+    { modulo: 'productos', etiqueta: 'Productos', ruta: '/productos' }
 ];
 
 /**
@@ -86,6 +91,8 @@ const ETIQUETAS_DE_MODULO: Record<string, string> = {
     empleados: 'Empleados',
 
     servicios: 'Servicios',
+
+    productos: 'Productos',
     inventario: 'Inventario',
     compras: 'Compras',
     ventas: 'Ventas',

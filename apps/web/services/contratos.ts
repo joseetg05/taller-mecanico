@@ -68,7 +68,10 @@ import {
     SugerenciasDeEmpleado,
     CambiosDeEmpleado,
     CambioDeEstadoLaboral,
-    Servicio
+    Servicio,
+    Producto,
+    CompatibilidadDeProducto,
+    CompatibilidadNueva
 } from '@/types';
 
 
@@ -163,6 +166,28 @@ export interface ServiciosService {
      * anterior.
      */
     actualizarPrecio(id: number, precioBase: number): Promise<Servicio>;
+}
+
+/**
+ * Productos y su compatibilidad con vehículos (#83).
+ *
+ * Sólo lo que la compatibilidad necesita. **El alta y la edición del producto son el #82.**
+ */
+export interface ProductosService {
+    /**
+     * `vehiculoId` **marca** cada producto como compatible o no; `soloCompatibles` además **filtra**.
+     *
+     * Están separados a propósito: hoy la tabla de compatibilidades está vacía, así que filtrar de una
+     * dejaría la búsqueda de repuestos de la orden sin resultados y parecería rota.
+     */
+    listar(vehiculoId?: number, soloCompatibles?: boolean): Promise<Producto[]>;
+    obtener(id: number): Promise<Producto | null>;
+
+    listarCompatibilidades(productoId: number): Promise<CompatibilidadDeProducto[]>;
+    agregarCompatibilidad(productoId: number, datos: CompatibilidadNueva): Promise<CompatibilidadDeProducto[]>;
+
+    /** **Las tres claves**, porque la tabla no tiene id propio (§2.a del #83). */
+    eliminarCompatibilidad(productoId: number, marcaVehiculoId: number, modeloVehiculoId: number): Promise<CompatibilidadDeProducto[]>;
 }
 
 export interface RolesService {
