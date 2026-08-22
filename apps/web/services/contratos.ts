@@ -98,7 +98,12 @@ import {
     EstadoDeCompra,
     FormaDePago,
     FiltrosDeCompras,
-    PaginaDeComprasLista
+    PaginaDeComprasLista,
+    Venta,
+    VentaNueva,
+    LineaDeVentaNueva,
+    EstadoDeVenta,
+    ConfiguracionDeVentas
 } from '@/types';
 
 
@@ -936,4 +941,30 @@ export interface ComprasService {
      * negativo sale del permiso de la sesión, no del cuerpo.
      */
     anular(id: number, motivo: string): Promise<Compra>;
+}
+
+/**
+ * Ventas (#101, y base del #102 al #105).
+ *
+ * **No escribe existencias**: el inventario lo mueve el procedimiento delegando en el único escritor.
+ */
+export interface VentasService {
+    listar(): Promise<Venta[]>;
+    obtener(id: number): Promise<Venta | null>;
+
+    /** Del servidor (§11.5). */
+    listarEstados(): Promise<EstadoDeVenta[]>;
+
+    /** El límite de descuento, el impuesto por omisión y el id del cliente genérico. */
+    obtenerConfiguracion(): Promise<ConfiguracionDeVentas>;
+
+    /**
+     * Registra la venta y descuenta el inventario, en una transacción.
+     *
+     * Las dos autorizaciones —existencia negativa y descuento sobre el límite— salen de los permisos
+     * de la sesión, no del cuerpo.
+     */
+    crear(datos: VentaNueva): Promise<Venta>;
+
+    agregarLinea(id: number, datos: LineaDeVentaNueva & { bodegaId?: number; motivoAutorizacion?: string }): Promise<Venta>;
 }

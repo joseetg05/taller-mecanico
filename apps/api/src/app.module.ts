@@ -23,6 +23,7 @@ import { ServiciosModule } from './modules/servicios/servicios.module';
 import { ProductosModule } from './modules/productos/productos.module';
 import { ProveedoresModule } from './modules/proveedores/proveedores.module';
 import { ComprasModule } from './modules/compras/compras.module';
+import { VentasModule } from './modules/ventas/ventas.module';
 
 import { InventarioModule } from './modules/inventario/inventario.module';
 import { PermisosModule } from './modules/permisos/permisos.module';
@@ -66,6 +67,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         InventarioModule,
         ProveedoresModule,
         ComprasModule,
+        VentasModule,
         ProductosModule,
         ServiciosModule,
         ClientesModule,

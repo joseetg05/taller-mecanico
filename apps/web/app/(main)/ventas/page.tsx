@@ -1,0 +1,669 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from 'primereact/button';
+import { Column } from 'primereact/column';
+import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
+import { Dialog } from 'primereact/dialog';
+import { Dropdown } from 'primereact/dropdown';
+import { FilterMatchMode } from 'primereact/api';
+import { InputNumber } from 'primereact/inputnumber';
+import { InputText } from 'primereact/inputtext';
+import { InputTextarea } from 'primereact/inputtextarea';
+import { Message } from 'primereact/message';
+import { Tag } from 'primereact/tag';
+import { Toast } from 'primereact/toast';
+import { Cliente, ConfiguracionDeVentas, Empleado, FormaDePago, LineaDeVentaNueva, Producto, Venta } from '@/types';
+import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
+import {
+    AVISO_CLIENTE_CONTADO,
+    AVISO_VENTA_SIN_EXISTENCIA,
+    CLAVE_APLICAR_DESCUENTO,
+    CLAVE_AUTORIZAR_NEGATIVO,
+    ETIQUETA_EXISTENCIA_DISPONIBLE,
+    ETIQUETA_EXISTENCIA_RESTANTE,
+    LARGO_MOTIVO,
+    MENSAJE_CARGA_FALLIDA,
+    MENSAJE_DESCUENTO_SUPERA_LINEA,
+    MENSAJE_GUARDADO_FALLIDO,
+    MENSAJE_MOTIVO_REQUERIDO,
+    MENSAJE_SIN_LINEAS,
+    MENSAJE_SIN_VENTAS,
+    MENSAJE_SIN_VENTAS_FILTRADAS,
+    MENSAJE_VENTA_REGISTRADA,
+    TITULO_AUTORIZAR_NEGATIVO,
+    TITULO_VENTAS,
+    esDescuentoSobreLimite,
+    esFaltaDeExistencia,
+    severidadDeEstadoVenta
+} from '../../../data/ventas';
+import { ErrorDeNegocio, ErrorHttp, clientesService, empleadosService, comprasService, movimientosService, productosService, ventasService } from '../../../services';
+import { usePermisos } from '../../../hooks/usePermisos';
+
+function detalleDelFallo(excepcion: unknown, respaldo: string): string {
+    if (excepcion instanceof ErrorHttp) {
+        return excepcion.estado < 500 ? excepcion.message : respaldo;
+    }
+
+    return excepcion instanceof ErrorDeNegocio ? excepcion.message : respaldo;
+}
+
+const enMoneda = (valor: number): string => valor.toLocaleString('es-CR', { style: 'currency', currency: 'CRC', minimumFractionDigits: 2 });
+const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleString('es-CR') : '—');
+
+interface LineaEnEdicion extends LineaDeVentaNueva {
+    nombre: string;
+}
+
+/**
+ * Registro de ventas (#101).
+ *
+ * Tres cosas que no se ven y conviene saber:
+ *
+ * 1. **Sin cliente elegido la venta va al cliente genérico de contado.** `Ventas.ClienteID` es
+ *    `NOT NULL`, así que «cliente cuando corresponda» se resuelve con una fila genérica y no con un
+ *    nulo que la columna no admite.
+ * 2. **El inventario lo mueve el procedimiento**, delegando en el único escritor. Acá no se descuenta
+ *    nada.
+ * 3. **Las dos autorizaciones salen de los permisos de la sesión**: vender sin existencia (#93) y
+ *    pasar el límite de descuento. El cuerpo no trae ninguna bandera que las conceda.
+ */
+const VentasPage = () => {
+    const toast = useRef<Toast>(null);
+    const permisos = usePermisos('ventas');
+    const puedeRegistrar = permisos.tiene('ventas/registrar');
+    const puedeAutorizarNegativo = permisos.tiene(CLAVE_AUTORIZAR_NEGATIVO);
+    const puedeAplicarDescuento = permisos.tiene(CLAVE_APLICAR_DESCUENTO);
+
+    const [ventas, setVentas] = useState<Venta[]>([]);
+    const [clientes, setClientes] = useState<Cliente[]>([]);
+    const [empleados, setEmpleados] = useState<Empleado[]>([]);
+    const [productos, setProductos] = useState<Producto[]>([]);
+    const [formasDePago, setFormasDePago] = useState<FormaDePago[]>([]);
+    const [configuracion, setConfiguracion] = useState<ConfiguracionDeVentas | null>(null);
+    const [cargando, setCargando] = useState(true);
+    const [busqueda, setBusqueda] = useState('');
+
+    const [dialogoVisible, setDialogoVisible] = useState(false);
+    const [clienteId, setClienteId] = useState<number | null>(null);
+    const [vendedorId, setVendedorId] = useState<number | null>(null);
+    const [cajeroId, setCajeroId] = useState<number | null>(null);
+    const [formaPagoId, setFormaPagoId] = useState<number | null>(null);
+    const [lineas, setLineas] = useState<LineaEnEdicion[]>([]);
+    const [productoElegido, setProductoElegido] = useState<number | null>(null);
+    const [cantidad, setCantidad] = useState<number | null>(null);
+    const [precioUnitario, setPrecioUnitario] = useState<number | null>(null);
+    const [descuentoLinea, setDescuentoLinea] = useState<number | null>(null);
+    /** Criterio 2: la existencia del producto elegido, para mostrar la restante **antes** de agregar. */
+    const [existencia, setExistencia] = useState<number | null>(null);
+    const [errores, setErrores] = useState<Record<string, string>>({});
+    const [guardando, setGuardando] = useState(false);
+
+    /*
+     * El diálogo de autorización de existencia negativa. **`Dialog` y no `confirmDialog`**: el motivo
+     * es un campo obligatorio y `confirmDialog` no puede hospedar uno (§11.4). Es el molde del #93.
+     */
+    const [autorizacionVisible, setAutorizacionVisible] = useState(false);
+    const [motivo, setMotivo] = useState('');
+    const [errorMotivo, setErrorMotivo] = useState<string | null>(null);
+
+    const filtros = useMemo<DataTableFilterMeta>(
+        () => ({ global: { value: busqueda, matchMode: FilterMatchMode.CONTAINS } }),
+        [busqueda]
+    );
+
+    const cargar = useCallback(async () => {
+        setCargando(true);
+
+        try {
+            setVentas(await ventasService.listar());
+        } catch {
+            toast.current?.show({ severity: 'error', summary: MENSAJE_CARGA_FALLIDA, life: 5000 });
+        } finally {
+            setCargando(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        void cargar();
+    }, [cargar]);
+
+    useEffect(() => {
+        void (async () => {
+            try {
+                const [listaClientes, listaEmpleados, listaProductos, listaFormas, config] = await Promise.all([
+                    clientesService.listar(),
+                    empleadosService.listar(),
+                    productosService.listar(),
+                    /* El catálogo lo estrenó el #97 y **se reusa**: dos grafías partirían los reportes. */
+                    comprasService.listarFormasDePago(),
+                    ventasService.obtenerConfiguracion()
+                ]);
+
+                setClientes(listaClientes);
+                setEmpleados(listaEmpleados);
+                setProductos(listaProductos);
+                setFormasDePago(listaFormas);
+                setConfiguracion(config);
+            } catch {
+                toast.current?.show({ severity: 'error', summary: MENSAJE_CARGA_FALLIDA, life: 5000 });
+            }
+        })();
+    }, []);
+
+    /**
+     * Criterio 2 — la existencia disponible del producto elegido.
+     *
+     * Se pide al elegir, para poder mostrar **la restante** antes de que la línea se agregue. La
+     * validación de verdad la hace el procedimiento; esto evita que el usuario arme la venta entera
+     * para que se la rechacen al final.
+     */
+    const consultarExistencia = useCallback(async (idProducto: number) => {
+        setExistencia(null);
+
+        try {
+            const filas = await movimientosService.listarExistencias(idProducto);
+
+            setExistencia(filas.reduce((suma, fila) => suma + fila.existenciaActual, 0));
+        } catch {
+            /* Sin el dato la línea se puede agregar igual: quien decide es el procedimiento. */
+        }
+    }, []);
+
+    /** Lo que quedaría si se agrega esta línea, contando lo ya puesto en el carrito. */
+    const existenciaRestante = useMemo(() => {
+        if (existencia === null || !productoElegido) {
+            return null;
+        }
+
+        const yaEnElCarrito = lineas.filter((linea) => linea.productoId === productoElegido).reduce((suma, linea) => suma + linea.cantidad, 0);
+
+        return existencia - yaEnElCarrito - (cantidad ?? 0);
+    }, [existencia, productoElegido, lineas, cantidad]);
+
+    const previsualizacion = useMemo(() => {
+        const subtotal = lineas.reduce((suma, linea) => suma + linea.cantidad * linea.precioUnitario, 0);
+        const descuentos = lineas.reduce((suma, linea) => suma + (linea.descuentos ?? 0), 0);
+        const porcentaje = configuracion?.porcentajeImpuestoDefault ?? 0;
+        /* El descuento **antes** del impuesto, con la misma fórmula del procedimiento. */
+        const impuestos = Math.round((subtotal - descuentos) * (porcentaje / 100) * 100) / 100;
+
+        return {
+            subtotal,
+            descuentos,
+            impuestos,
+            total: subtotal - descuentos + impuestos,
+            porcentajeDescuento: subtotal === 0 ? 0 : (descuentos * 100) / subtotal
+        };
+    }, [lineas, configuracion]);
+
+    /** §2.d: el límite viene del servidor. Con `0` no hay límite configurado y no se avisa nada. */
+    const superaLimite = useMemo(
+        () => Boolean(configuracion && configuracion.limiteDescuentos > 0 && previsualizacion.porcentajeDescuento > configuracion.limiteDescuentos),
+        [configuracion, previsualizacion]
+    );
+
+    const limpiar = () => {
+        setClienteId(configuracion?.clienteContadoId ?? null);
+        setVendedorId(null);
+        setCajeroId(null);
+        setFormaPagoId(null);
+        setLineas([]);
+        setProductoElegido(null);
+        setCantidad(null);
+        setPrecioUnitario(null);
+        setDescuentoLinea(null);
+        setExistencia(null);
+        setErrores({});
+        setMotivo('');
+    };
+
+    const agregarLinea = () => {
+        if (!productoElegido || !cantidad || precioUnitario === null) {
+            return;
+        }
+
+        if ((descuentoLinea ?? 0) > cantidad * precioUnitario) {
+            setErrores({ descuentoLinea: MENSAJE_DESCUENTO_SUPERA_LINEA });
+            return;
+        }
+
+        const producto = productos.find((candidato) => candidato.id === productoElegido);
+
+        setLineas((previas) => [
+            ...previas,
+            { productoId: productoElegido, cantidad, precioUnitario, descuentos: descuentoLinea ?? 0, nombre: producto?.nombre ?? '' }
+        ]);
+        setProductoElegido(null);
+        setCantidad(null);
+        setPrecioUnitario(null);
+        setDescuentoLinea(null);
+        setExistencia(null);
+        setErrores({});
+    };
+
+    const registrar = async (motivoAutorizacion?: string) => {
+        const nuevos: Record<string, string> = {};
+
+        if (lineas.length === 0) {
+            nuevos.lineas = MENSAJE_SIN_LINEAS;
+        }
+
+        if (!vendedorId) {
+            nuevos.vendedor = 'Elegí el vendedor.';
+        }
+
+        if (!formaPagoId) {
+            nuevos.formaPago = 'Elegí la forma de pago.';
+        }
+
+        if (Object.keys(nuevos).length > 0) {
+            setErrores(nuevos);
+            return;
+        }
+
+        setGuardando(true);
+
+        try {
+            const registrada = await ventasService.crear({
+                lineas: lineas.map(({ productoId, cantidad: unidades, precioUnitario: precio, descuentos }) => ({
+                    productoId,
+                    cantidad: unidades,
+                    precioUnitario: precio,
+                    descuentos
+                })),
+                empleadoVendedorId: vendedorId as number,
+                formaPagoId: formaPagoId as number,
+                /* Sin cliente elegido va el genérico: lo resuelve el procedimiento si llega nulo. */
+                clienteId: clienteId ?? undefined,
+                empleadoCajeroId: cajeroId ?? undefined,
+                motivoAutorizacion
+            });
+
+            /* Criterio 5, literal exacto, con el consecutivo que generó la base. */
+            toast.current?.show({ severity: 'success', summary: MENSAJE_VENTA_REGISTRADA, detail: registrada.codigo, life: 6000 });
+            setAutorizacionVisible(false);
+            setDialogoVisible(false);
+            limpiar();
+            await cargar();
+        } catch (excepcion) {
+            const detalle = detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO);
+
+            /*
+             * Criterio 3 — **los dos rechazos que la pantalla puede resolver.**
+             *
+             * Con `inventario/autorizar-negativo` el usuario nunca ve «existencia insuficiente»: recibe
+             * «falta el motivo», porque la API ya le pasó la autorización. Reconocer sólo el primer
+             * mensaje dejaría al supervisor sin el diálogo — es el defecto que apareció en el #93.
+             */
+            if (esFaltaDeExistencia(detalle) && puedeAutorizarNegativo) {
+                setErrorMotivo(null);
+                setAutorizacionVisible(true);
+            } else if (esDescuentoSobreLimite(detalle) && !puedeAplicarDescuento) {
+                toast.current?.show({
+                    severity: 'error',
+                    summary: detalle,
+                    detail: `Límite configurado: ${configuracion?.limiteDescuentos ?? 0}%. Pedí autorización a un supervisor.`,
+                    life: 10000
+                });
+            } else {
+                toast.current?.show({ severity: 'error', summary: MENSAJE_GUARDADO_FALLIDO, detail: detalle, life: 8000 });
+            }
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    const confirmarAutorizacion = async () => {
+        const texto = motivo.trim();
+
+        if (!texto) {
+            setErrorMotivo(MENSAJE_MOTIVO_REQUERIDO);
+            return;
+        }
+
+        await registrar(texto);
+    };
+
+    const cabecera = (
+        <div className="flex flex-wrap align-items-center justify-content-between gap-2">
+            <h5 className="m-0">{TITULO_VENTAS}</h5>
+            <div className="flex gap-2">
+                <span className="p-input-icon-left">
+                    <i className="pi pi-search" />
+                    <InputText value={busqueda} onChange={(evento) => setBusqueda(evento.target.value)} placeholder="Buscar venta" />
+                </span>
+                {puedeRegistrar && (
+                    <Button
+                        label="Nueva venta"
+                        icon="pi pi-plus"
+                        onClick={() => {
+                            limpiar();
+                            setDialogoVisible(true);
+                        }}
+                    />
+                )}
+            </div>
+        </div>
+    );
+
+    return (
+        <div className="grid">
+            <Toast ref={toast} />
+            <div className="col-12">
+                <div className="card">
+                    <DataTable
+                        value={ventas}
+                        loading={cargando}
+                        dataKey="id"
+                        header={cabecera}
+                        filters={filtros}
+                        globalFilterFields={['codigo', 'cliente', 'vendedor', 'estado']}
+                        emptyMessage={busqueda ? MENSAJE_SIN_VENTAS_FILTRADAS : MENSAJE_SIN_VENTAS}
+                        paginator
+                        rows={10}
+                        rowsPerPageOptions={[10, 25, 50]}
+                        responsiveLayout="scroll"
+                    >
+                        <Column field="codigo" header="Número" sortable style={{ minWidth: '10rem' }} />
+                        <Column field="cliente" header="Cliente" sortable style={{ minWidth: '13rem' }} />
+                        <Column field="vendedor" header="Vendedor" body={(fila: Venta) => fila.vendedor ?? '—'} style={{ minWidth: '11rem' }} />
+                        <Column header="Fecha" body={(fila: Venta) => enFechaHora(fila.fechaHora)} sortable sortField="fechaHora" style={{ minWidth: '12rem' }} />
+                        <Column header="Descuentos" body={(fila: Venta) => enMoneda(fila.descuentos)} style={{ minWidth: '9rem' }} />
+                        <Column header="Total" body={(fila: Venta) => <strong>{enMoneda(fila.total)}</strong>} style={{ minWidth: '10rem' }} />
+                        <Column field="formaPago" header="Forma de pago" body={(fila: Venta) => fila.formaPago ?? '—'} style={{ minWidth: '10rem' }} />
+                        <Column
+                            field="estado"
+                            header="Estado"
+                            sortable
+                            style={{ minWidth: '9rem' }}
+                            body={(fila: Venta) => <Tag severity={severidadDeEstadoVenta(fila.estado)} value={fila.estado ?? '—'} />}
+                        />
+                    </DataTable>
+                </div>
+            </div>
+
+            <Dialog
+                header="Nueva venta"
+                visible={dialogoVisible}
+                style={{ width: '60rem' }}
+                modal
+                onHide={() => setDialogoVisible(false)}
+                footer={
+                    <>
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setDialogoVisible(false)} disabled={guardando} />
+                        <Button label="Registrar" icon="pi pi-check" onClick={() => void registrar()} loading={guardando} />
+                    </>
+                }
+            >
+                <div className="formgrid grid">
+                    <div className="field col-12 md:col-4">
+                        <label htmlFor="cliente">Cliente</label>
+                        <Dropdown
+                            inputId="cliente"
+                            value={clienteId}
+                            options={clientes}
+                            optionLabel="nombre"
+                            optionValue="id"
+                            filter
+                            showClear
+                            placeholder="Cliente de contado"
+                            onChange={(evento) => setClienteId(evento.value ?? null)}
+                            className="w-full"
+                        />
+                    </div>
+
+                    <div className="field col-12 md:col-4">
+                        <label htmlFor="vendedor">
+                            Vendedor <span className="text-red-500">*</span>
+                        </label>
+                        <Dropdown
+                            inputId="vendedor"
+                            value={vendedorId}
+                            options={empleados}
+                            optionLabel="nombre"
+                            optionValue="id"
+                            filter
+                            placeholder="Elegí el vendedor"
+                            onChange={(evento) => setVendedorId(evento.value ?? null)}
+                            className={`w-full ${errores.vendedor ? 'p-invalid' : ''}`}
+                        />
+                        {errores.vendedor && <small className="p-error">{errores.vendedor}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-4">
+                        <label htmlFor="cajero">Cajero</label>
+                        <Dropdown
+                            inputId="cajero"
+                            value={cajeroId}
+                            options={empleados}
+                            optionLabel="nombre"
+                            optionValue="id"
+                            filter
+                            showClear
+                            placeholder="Opcional"
+                            onChange={(evento) => setCajeroId(evento.value ?? null)}
+                            className="w-full"
+                        />
+                    </div>
+
+                    <div className="col-12">
+                        <Message severity="info" className="w-full justify-content-start mb-2" text={AVISO_CLIENTE_CONTADO} />
+                    </div>
+
+                    {/* ---- Las líneas ---- */}
+                    <div className="col-12">
+                        <h6 className="mt-2 mb-2">Productos</h6>
+                    </div>
+
+                    <div className="field col-12 md:col-4">
+                        <label htmlFor="producto">Producto</label>
+                        <Dropdown
+                            inputId="producto"
+                            value={productoElegido}
+                            options={productos}
+                            optionLabel="nombre"
+                            optionValue="id"
+                            filter
+                            showClear
+                            placeholder="Elegí un producto"
+                            onChange={(evento) => {
+                                setProductoElegido(evento.value ?? null);
+
+                                const elegido = productos.find((candidato) => candidato.id === evento.value);
+
+                                /* El precio de venta del catálogo como punto de partida; se puede cambiar. */
+                                setPrecioUnitario(elegido?.precioVenta ?? null);
+
+                                if (evento.value) {
+                                    void consultarExistencia(evento.value);
+                                }
+                            }}
+                            className="w-full"
+                        />
+                    </div>
+
+                    <div className="field col-12 md:col-2">
+                        <label htmlFor="cantidad">Cantidad</label>
+                        {/* §11.2: `InputNumber` confirma al perder el foco; `onValueChange` es el evento. */}
+                        <InputNumber inputId="cantidad" value={cantidad} onValueChange={(evento) => setCantidad(evento.value ?? null)} min={0} className="w-full" />
+                    </div>
+
+                    <div className="field col-12 md:col-2">
+                        <label htmlFor="precio">Precio</label>
+                        <InputNumber
+                            inputId="precio"
+                            value={precioUnitario}
+                            onValueChange={(evento) => setPrecioUnitario(evento.value ?? null)}
+                            mode="currency"
+                            currency="CRC"
+                            locale="es-CR"
+                            min={0}
+                            className="w-full"
+                        />
+                    </div>
+
+                    <div className="field col-12 md:col-2">
+                        <label htmlFor="descuento">Descuento</label>
+                        <InputNumber
+                            inputId="descuento"
+                            value={descuentoLinea}
+                            onValueChange={(evento) => setDescuentoLinea(evento.value ?? null)}
+                            mode="currency"
+                            currency="CRC"
+                            locale="es-CR"
+                            min={0}
+                            className={`w-full ${errores.descuentoLinea ? 'p-invalid' : ''}`}
+                        />
+                    </div>
+
+                    <div className="field col-12 md:col-2 flex align-items-end">
+                        <Button label="Agregar" icon="pi pi-plus" outlined onClick={agregarLinea} disabled={!productoElegido || !cantidad || precioUnitario === null} className="w-full" />
+                    </div>
+
+                    {errores.descuentoLinea && (
+                        <div className="col-12">
+                            <small className="p-error">{errores.descuentoLinea}</small>
+                        </div>
+                    )}
+
+                    {/*
+                     * Criterio 2 — **la existencia disponible y la restante**, antes de agregar la
+                     * línea. Si quedara negativa se avisa acá, aunque quien decide es el procedimiento.
+                     */}
+                    {productoElegido !== null && existencia !== null && (
+                        <div className="col-12">
+                            <Message
+                                severity={existenciaRestante !== null && existenciaRestante < 0 ? 'warn' : 'info'}
+                                className="w-full justify-content-start mb-2"
+                                text={`${ETIQUETA_EXISTENCIA_DISPONIBLE}: ${existencia}${
+                                    existenciaRestante !== null ? ` · ${ETIQUETA_EXISTENCIA_RESTANTE} ${existenciaRestante}` : ''
+                                }`}
+                            />
+                        </div>
+                    )}
+
+                    <div className="col-12">
+                        <DataTable value={lineas} dataKey="productoId" emptyMessage={MENSAJE_SIN_LINEAS}>
+                            <Column field="nombre" header="Producto" />
+                            <Column field="cantidad" header="Cantidad" />
+                            <Column header="Precio" body={(fila: LineaEnEdicion) => enMoneda(fila.precioUnitario)} />
+                            <Column header="Descuento" body={(fila: LineaEnEdicion) => enMoneda(fila.descuentos ?? 0)} />
+                            <Column header="Importe" body={(fila: LineaEnEdicion) => enMoneda(fila.cantidad * fila.precioUnitario - (fila.descuentos ?? 0))} />
+                            <Column
+                                header=""
+                                body={(_fila: LineaEnEdicion, opciones) => (
+                                    <Button icon="pi pi-trash" rounded text severity="danger" onClick={() => setLineas((previas) => previas.filter((__, indice) => indice !== opciones.rowIndex))} />
+                                )}
+                            />
+                        </DataTable>
+                        {errores.lineas && <small className="p-error">{errores.lineas}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-4">
+                        <label htmlFor="formaPago">
+                            Forma de pago <span className="text-red-500">*</span>
+                        </label>
+                        {/* Los ids **vienen del servidor** (§11.5). */}
+                        <Dropdown
+                            inputId="formaPago"
+                            value={formaPagoId}
+                            options={formasDePago}
+                            optionLabel="nombre"
+                            optionValue="formaPagoId"
+                            placeholder="Elegí una forma"
+                            onChange={(evento) => setFormaPagoId(evento.value ?? null)}
+                            className={`w-full ${errores.formaPago ? 'p-invalid' : ''}`}
+                        />
+                        {errores.formaPago && <small className="p-error">{errores.formaPago}</small>}
+                    </div>
+
+                    <div className="col-12 md:col-8">
+                        <div className="surface-100 border-round p-3">
+                            <div className="flex justify-content-between">
+                                <span>Subtotal</span>
+                                <span>{enMoneda(previsualizacion.subtotal)}</span>
+                            </div>
+                            <div className="flex justify-content-between">
+                                <span>Descuentos</span>
+                                <span>-{enMoneda(previsualizacion.descuentos)}</span>
+                            </div>
+                            <div className="flex justify-content-between">
+                                <span>Impuestos ({configuracion?.porcentajeImpuestoDefault ?? 0}%)</span>
+                                <span>{enMoneda(previsualizacion.impuestos)}</span>
+                            </div>
+                            <div className="flex justify-content-between font-bold mt-2 pt-2 border-top-1 surface-border">
+                                <span>Total</span>
+                                <span>{enMoneda(previsualizacion.total)}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/*
+                     * §2.d — el aviso del límite, con el porcentaje **del servidor**. Se muestra al
+                     * armar la venta y no al recibir el rechazo: rehacer el carrito cuesta más que leer.
+                     */}
+                    {superaLimite && (
+                        <div className="col-12">
+                            <Message
+                                severity={puedeAplicarDescuento ? 'warn' : 'error'}
+                                className="w-full justify-content-start"
+                                text={
+                                    puedeAplicarDescuento
+                                        ? `El descuento es ${previsualizacion.porcentajeDescuento.toFixed(2)}% y el límite es ${configuracion?.limiteDescuentos}%. Tu usuario puede autorizarlo.`
+                                        : `El descuento es ${previsualizacion.porcentajeDescuento.toFixed(2)}% y supera el límite de ${configuracion?.limiteDescuentos}%. Requiere autorización de un supervisor.`
+                                }
+                            />
+                        </div>
+                    )}
+                </div>
+            </Dialog>
+
+            {/*
+              * #93 aplicado a la venta: el diálogo de autorización de existencia negativa.
+              *
+              * `Dialog` y no `confirmDialog`, porque el motivo es obligatorio (§11.4).
+              */}
+            <Dialog
+                header={TITULO_AUTORIZAR_NEGATIVO}
+                visible={autorizacionVisible}
+                style={{ width: '34rem' }}
+                modal
+                onHide={() => setAutorizacionVisible(false)}
+                footer={
+                    <>
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setAutorizacionVisible(false)} disabled={guardando} />
+                        <Button label="Autorizar y registrar" icon="pi pi-check" severity="warning" onClick={() => void confirmarAutorizacion()} loading={guardando} />
+                    </>
+                }
+            >
+                <div className="grid formgrid">
+                    <div className="field col-12">
+                        <label htmlFor="motivoVenta">
+                            Motivo <span className="text-red-500">*</span>
+                        </label>
+                        <InputTextarea
+                            id="motivoVenta"
+                            value={motivo}
+                            onChange={(evento) => {
+                                setMotivo(evento.target.value);
+                                setErrorMotivo(null);
+                            }}
+                            rows={3}
+                            maxLength={LARGO_MOTIVO}
+                            className={`w-full ${errorMotivo ? 'p-invalid' : ''}`}
+                            autoResize
+                        />
+                        {errorMotivo && <small className="p-error">{errorMotivo}</small>}
+                    </div>
+
+                    <div className="col-12">
+                        <Message severity="warn" className="w-full justify-content-start" text={AVISO_VENTA_SIN_EXISTENCIA} />
+                    </div>
+                </div>
+            </Dialog>
+        </div>
+    );
+};
+
+export default VentasPage;

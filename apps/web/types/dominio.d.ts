@@ -413,6 +413,78 @@ export interface FormaDePago {
     nombre: string;
 }
 
+/** Una línea de la venta (#101). El precio **se conserva** al registrar. */
+export interface LineaDeVenta {
+    id: number;
+    productoId: number;
+    producto: string;
+    codigoInterno: string;
+    cantidad: number;
+    precioUnitario: number;
+    /** Monto, no porcentaje. `DetallesVentas.Descuentos` existe por línea. */
+    descuentos: number;
+    importe: number;
+}
+
+export interface Venta {
+    id: number;
+    codigo: string;
+    clienteId: number;
+    cliente: string;
+    ordenTrabajoId: number | null;
+    ordenTrabajo: string | null;
+    empleadoVendedorId: number;
+    vendedor: string | null;
+    empleadoCajeroId: number | null;
+    cajero: string | null;
+    fechaHora: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    formaPagoId: number;
+    formaPago: string | null;
+    estadoId: number;
+    estado: string | null;
+    lineas: LineaDeVenta[];
+}
+
+export interface LineaDeVentaNueva {
+    productoId: number;
+    cantidad: number;
+    precioUnitario: number;
+    descuentos?: number;
+}
+
+export interface VentaNueva {
+    lineas: LineaDeVentaNueva[];
+    empleadoVendedorId: number;
+    formaPagoId: number;
+    /** Omitido, la venta va al cliente genérico de contado. */
+    clienteId?: number;
+    ordenTrabajoId?: number;
+    empleadoCajeroId?: number;
+    fechaHora?: string;
+    /** Porcentaje. Omitido, el de la configuración. */
+    impuestos?: number;
+    bodegaId?: number;
+    /** Obligatorio **sólo** si la venta deja una existencia bajo cero y hay autorización. */
+    motivoAutorizacion?: string;
+}
+
+export interface EstadoDeVenta {
+    estadoVentaId: number;
+    nombre: string;
+}
+
+/** Lo que la pantalla necesita del servidor: el límite, el impuesto y el cliente genérico. */
+export interface ConfiguracionDeVentas {
+    limiteDescuentos: number;
+    porcentajeImpuestoDefault: number;
+    moneda: string;
+    clienteContadoId: number | null;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

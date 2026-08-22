@@ -1,0 +1,633 @@
+/* ============================================================
+   Ventas — procedimientos del #101 (y base del #102 al #105)
+   ============================================================
+
+   **Rango de códigos: `518xx`**, el siguiente libre después de compras
+   (`517xx`). Confirmado contra `docs/GUIA-TECNICA.md` §4.3 y T3 de
+   `docs/DUDAS-66-90.md`.
+
+   ------------------------------------------------------------
+   «CLIENTE CUANDO CORRESPONDA» CHOCA CON LA COLUMNA
+   ------------------------------------------------------------
+
+   El criterio 1 dice «cliente **cuando corresponda**», o sea que una
+   venta de mostrador podría no tener cliente. Medido:
+   `Ventas.ClienteID` es **`NOT NULL`** y con `FK`.
+
+   Es el mismo problema que el #73 tuvo con `Usuarios.EmpleadoID`.
+
+   Lo que se hizo, que es la recomendación de §2.a: **un cliente
+   genérico**, «Cliente de contado», sembrado con `NOT EXISTS` y
+   preseleccionado en la pantalla. Se puede hacer hoy, no requiere
+   negociar esquema, y tiene una ventaja real: **el historial del
+   cliente (#43) sigue funcionando sin ramas para el caso nulo**.
+
+   Petición anotada: `Ventas.ClienteID` nullable, para cuando el
+   negocio lo decida.
+
+   ------------------------------------------------------------
+   ESTE MÓDULO **NO** ESCRIBE `ExistenciasProductos`
+   ------------------------------------------------------------
+
+   Es el **tercer** módulo que mueve inventario —después del consumo
+   del #70 y la compra del #98— y la regla del #90 no cambia: el único
+   escritor es `sp_MovimientosInventario_Insertar`. Acá se delega, con
+   el tipo `Venta` y `CodigoVenta` como documento de referencia.
+
+   La bodega: `DetallesVentas` **no tiene `BodegaID`**. Misma decisión
+   que el #98 — bodega por omisión del producto, con `@BodegaID`
+   opcional— y la misma petición anotada.
+
+   ------------------------------------------------------------
+   EL DESCUENTO TIENE LÍMITE, Y LA CLAVE YA EXISTE
+   ------------------------------------------------------------
+
+   Ningún criterio lo pide, pero **las dos piezas están en la base**
+   (§2.d): `ConfiguracionesGenerales.LimiteDescuentos` —hoy `10.00`— y
+   la clave **`ventas/aplicar-descuento`**, sembrada y asignada a tres
+   roles.
+
+   Implementarlo ahora es lo que **deja el camino abierto**: agregar el
+   límite después obligaría a rehacer la pantalla. Un descuento por
+   encima del límite exige la clave; por debajo, no.
+
+   `DetallesVentas.Descuentos` existe **por línea** —al contrario de
+   `ServiciosXOrdenTrabajo` y `RepuestosXOrdenTrabajo`, que fue la
+   petición 7 descartada en la ronda anterior—, así que el descuento se
+   guarda donde corresponde y no disuelto en el precio.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   Las tres semillas  (#101, §2.e)
+
+   `FormasPago` **la comparte con el #97**: mismos nombres y
+   `NOT EXISTS`. Dos grafías de «Transferencia» dejarían los reportes
+   de pagos partidos en dos.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Ventas_SembrarCatalogos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Ventas_SembrarCatalogos;
+GO
+
+CREATE PROCEDURE dbo.sp_Ventas_SembrarCatalogos
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    /* Los dos que usan el #104 y el #105. */
+    INSERT INTO dbo.EstadosVentas (Nombre, Estado)
+    SELECT e.Nombre, 1
+    FROM (VALUES ('Confirmada'), ('Anulada')) AS e(Nombre)
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosVentas x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
+
+    /* Compartida con el #97. **Los mismos cuatro nombres**, ni uno más. */
+    INSERT INTO dbo.FormasPago (Nombre, Estado)
+    SELECT f.Nombre, 1
+    FROM (VALUES ('Efectivo'), ('Transferencia'), ('Tarjeta'), ('Cheque')) AS f(Nombre)
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.FormasPago x WHERE LOWER(x.Nombre) = LOWER(f.Nombre));
+
+    /*
+     * §2.a — el cliente genérico para la venta de mostrador. `Identificacion` lo identifica de forma
+     * estable: el nombre podría editarse desde la pantalla de clientes y la venta seguiría funcionando.
+     *
+     * **`TipoCliente` va en `'Fisico'` y no en algo como `'Contado'`**: la tabla tiene un `CHECK`
+     * —`CK_Clientes_TipoCliente`— que sólo admite `'Fisico'` o `'Juridico'`. Medido al aplicarlo: el
+     * primer intento falló con un `547`. La base manda (§4.2).
+     */
+    INSERT INTO dbo.Clientes (TipoCliente, Identificacion, Nombre, Estado, FechaRegistro)
+    SELECT 'Fisico', 'CONTADO', 'Cliente de contado', 1, SYSUTCDATETIME()
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE Identificacion = 'CONTADO');
+
+    SELECT EstadoVentaID, Nombre, Estado FROM dbo.EstadosVentas ORDER BY EstadoVentaID;
+END;
+GO
+
+EXEC dbo.sp_Ventas_SembrarCatalogos;
+GO
+
+/* ------------------------------------------------------------
+   Los permisos del módulo  (#101)
+
+   Medido: **las cuatro claves ya existen y están asignadas** —
+   `ventas/consultar` (4 roles), `ventas/registrar` (2),
+   `ventas/anular` (2) y `ventas/aplicar-descuento` (3).
+
+   **No se crea ninguna.**
+   ------------------------------------------------------------ */
+
+/* ------------------------------------------------------------
+   sp_Ventas_ListarEstados  (§11.5 de la guía)
+
+   Los ids del catálogo **salen del servidor**: dos pantallas mandaron
+   ids de una constante del front y consultaron otro estado, y la lista
+   salía vacía sin ningún error.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Ventas_ListarEstados', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Ventas_ListarEstados;
+GO
+
+CREATE PROCEDURE dbo.sp_Ventas_ListarEstados
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT EstadoVentaID, Nombre, Estado
+    FROM dbo.EstadosVentas
+    WHERE Estado = 1
+    ORDER BY EstadoVentaID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Ventas_ObtenerConfiguracion  (#101, §2.d)
+
+   El límite de descuento y el impuesto por omisión, **del servidor**.
+   La pantalla los necesita para avisar antes de mandar, pero **quien
+   decide es el procedimiento**: un `curl` no pasa por la pantalla.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Ventas_ObtenerConfiguracion', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Ventas_ObtenerConfiguracion;
+GO
+
+CREATE PROCEDURE dbo.sp_Ventas_ObtenerConfiguracion
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT TOP 1
+        LimiteDescuentos          = ISNULL(LimiteDescuentos, 0),
+        PorcentajeImpuestoDefault = ISNULL(PorcentajeImpuestoDefault, 0),
+        Moneda                    = ISNULL(Moneda, 'CRC'),
+        /* El cliente genérico, para que la pantalla lo preseleccione sin adivinar su id. */
+        ClienteContadoID          = (SELECT TOP 1 ClienteID FROM dbo.Clientes WHERE Identificacion = 'CONTADO')
+    FROM dbo.ConfiguracionesGenerales
+    ORDER BY ConfiguracionID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Ventas_Listar  (#101, y base del #105)
+
+   `@VentaID` opcional para que el detalle **delegue**. Las líneas
+   viajan como JSON: el driver entrega sólo el primer recordset (§5.5).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Ventas_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Ventas_Listar;
+GO
+
+CREATE PROCEDURE dbo.sp_Ventas_Listar
+    @VentaID INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        v.VentaID,
+        v.CodigoVenta,
+        v.ClienteID,
+        Cliente = c.Nombre,
+        v.OrdenTrabajoID,
+        OrdenTrabajo = ot.CodigoOrdenTrabajo,
+        v.EmpleadoVendedorID,
+        Vendedor = ev.Nombre,
+        v.EmpleadoCajeroID,
+        Cajero = ec.Nombre,
+        v.FechaHora,
+        v.Subtotal,
+        v.Impuestos,
+        v.Descuentos,
+        v.Total,
+        v.FormaPagoID,
+        FormaPago = fp.Nombre,
+        v.EstadoVentaID,
+        Estado = ev2.Nombre,
+        Lineas = ISNULL((
+            SELECT
+                d.DetalleVentaID,
+                d.ProductoID,
+                Producto = p.Nombre,
+                CodigoInterno = p.CodigoInterno,
+                d.Cantidad,
+                d.PrecioUnitario,
+                d.Descuentos,
+                /* El importe **con el descuento de la línea ya aplicado**: es lo que se cobró. */
+                Importe = (d.Cantidad * d.PrecioUnitario) - d.Descuentos
+            FROM dbo.DetallesVentas d
+            INNER JOIN dbo.Productos p ON p.ProductoID = d.ProductoID
+            WHERE d.VentaID = v.VentaID
+            ORDER BY d.DetalleVentaID
+            FOR JSON PATH
+        ), '[]')
+    FROM dbo.Ventas v
+    INNER JOIN dbo.Clientes c ON c.ClienteID = v.ClienteID
+    /* `LEFT JOIN` en todo lo opcional y en los catálogos: una venta no puede desaparecer de la lista. */
+    LEFT  JOIN dbo.OrdenesTrabajo ot ON ot.OrdenTrabajoID = v.OrdenTrabajoID
+    LEFT  JOIN dbo.Empleados ev ON ev.EmpleadoID = v.EmpleadoVendedorID
+    LEFT  JOIN dbo.Empleados ec ON ec.EmpleadoID = v.EmpleadoCajeroID
+    LEFT  JOIN dbo.FormasPago fp ON fp.FormaPagoID = v.FormaPagoID
+    LEFT  JOIN dbo.EstadosVentas ev2 ON ev2.EstadoVentaID = v.EstadoVentaID
+    WHERE (@VentaID IS NULL OR v.VentaID = @VentaID)
+    ORDER BY v.FechaHora DESC, v.VentaID DESC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Ventas_Insertar  (#101, criterios 1 al 6)
+
+   **Una sola transacción** para cabecera, líneas y movimientos de
+   inventario. El `ROLLBACK` es uno: una venta con la mitad de sus
+   líneas descontadas es peor que ninguna venta.
+
+   ------------------------------------------------------------
+   LOS TOTALES
+   ------------------------------------------------------------
+
+       Subtotal   = suma de cantidad * precio
+       Descuentos = suma de los descuentos de línea (montos)
+       Impuestos  = (Subtotal - Descuentos) * (@Impuestos / 100)
+       Total      = Subtotal - Descuentos + Impuestos
+
+   El descuento se aplica **antes** del impuesto, igual que en la
+   compra del #97: al revés cobraría impuesto sobre plata que no se
+   cobró.
+
+   ------------------------------------------------------------
+   EL CONSECUTIVO
+   ------------------------------------------------------------
+
+   `VEN-<año>-<4 dígitos>`, generado **dentro** del procedimiento con
+   `WITH (UPDLOCK, HOLDLOCK)` — la lección del #65 y del #97. Sin
+   índice único en `CodigoVenta` (medido), el candado mitiga pero no
+   garantiza: petición anotada.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Ventas_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Ventas_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_Ventas_Insertar
+    @EmpleadoVendedorID INT,
+    @FormaPagoID        INT,
+    @UsuarioID          INT,
+    /** Las líneas como JSON, **no en N llamadas**: un fallo en la tercera dejaría dos guardadas (§5.4). */
+    @Lineas             NVARCHAR(MAX),
+    /** `NULL` = el cliente genérico de contado (§2.a). */
+    @ClienteID          INT = NULL,
+    @OrdenTrabajoID     INT = NULL,
+    @EmpleadoCajeroID   INT = NULL,
+    /** Ya normalizada a UTC por la API. `NULL` = ahora. */
+    @FechaHora          DATETIME2 = NULL,
+    /** **Porcentaje.** `NULL` = el de `ConfiguracionesGenerales`. */
+    @Impuestos          DECIMAL(9, 2) = NULL,
+    /** Bodega de salida. `NULL` = la de omisión de cada producto. */
+    @BodegaID           INT = NULL,
+    /**
+     * `1` **sólo** si la API comprobó `inventario/autorizar-negativo` (#93). Nunca se copia de la
+     * petición sin comprobar: si el front manda la marca y la API la pasa tal cual, el control no existe.
+     */
+    @PermiteNegativo    BIT = 0,
+    /** #93: el negativo autorizado exige motivo. */
+    @MotivoAutorizacion VARCHAR(300) = NULL,
+    /** `1` **sólo** si la API comprobó `ventas/aplicar-descuento` (§2.d). */
+    @PermiteDescuento   BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @Propia BIT = CASE WHEN @@TRANCOUNT = 0 THEN 1 ELSE 0 END;
+    DECLARE @ProductoID INT, @Cantidad DECIMAL(9, 2), @Bodega INT;
+
+
+    BEGIN TRY
+        IF @Propia = 1
+        BEGIN
+            BEGIN TRANSACTION;
+        END
+
+        SET @FechaHora = ISNULL(@FechaHora, SYSUTCDATETIME());
+
+        /* §2.a — sin cliente, el genérico. Que exista lo garantiza la semilla de este mismo archivo. */
+        IF @ClienteID IS NULL
+        BEGIN
+            SET @ClienteID = (SELECT TOP 1 ClienteID FROM dbo.Clientes WHERE Identificacion = 'CONTADO');
+        END
+
+        IF @ClienteID IS NULL OR NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE ClienteID = @ClienteID)
+        BEGIN
+            THROW 51801, 'El cliente indicado no existe.', 1;
+        END
+
+        IF @EmpleadoVendedorID IS NULL OR NOT EXISTS (SELECT 1 FROM dbo.Empleados WHERE EmpleadoID = @EmpleadoVendedorID)
+        BEGIN
+            THROW 51802, 'Debe indicar el vendedor de la venta.', 1;
+        END
+
+        IF @FormaPagoID IS NULL OR NOT EXISTS (SELECT 1 FROM dbo.FormasPago WHERE FormaPagoID = @FormaPagoID AND Estado = 1)
+        BEGIN
+            THROW 51803, 'Debe indicar una forma de pago válida.', 1;
+        END
+
+        DECLARE @Detalle TABLE (
+            ProductoID     INT,
+            Cantidad       DECIMAL(9, 2),
+            PrecioUnitario DECIMAL(12, 2),
+            Descuentos     DECIMAL(12, 2),
+            BodegaID       INT
+        );
+
+        IF @Lineas IS NOT NULL AND LTRIM(RTRIM(@Lineas)) <> ''
+        BEGIN
+            INSERT INTO @Detalle (ProductoID, Cantidad, PrecioUnitario, Descuentos, BodegaID)
+            SELECT j.ProductoID, j.Cantidad, j.PrecioUnitario, ISNULL(j.Descuentos, 0), ISNULL(@BodegaID, p.BodegaID)
+            FROM OPENJSON(@Lineas)
+            WITH (
+                ProductoID     INT            '$.productoId',
+                Cantidad       DECIMAL(9, 2)  '$.cantidad',
+                PrecioUnitario DECIMAL(12, 2) '$.precioUnitario',
+                Descuentos     DECIMAL(12, 2) '$.descuentos'
+            ) j
+            LEFT JOIN dbo.Productos p ON p.ProductoID = j.ProductoID;
+        END
+
+        IF NOT EXISTS (SELECT 1 FROM @Detalle)
+        BEGIN
+            THROW 51804, 'Debe agregar al menos un producto a la venta.', 1;
+        END
+
+        IF EXISTS (SELECT 1 FROM @Detalle WHERE ISNULL(Cantidad, 0) <= 0 OR ISNULL(PrecioUnitario, -1) < 0 OR ISNULL(Descuentos, -1) < 0)
+        BEGIN
+            THROW 51805, 'La cantidad debe ser mayor que cero y el precio y el descuento no pueden ser negativos.', 1;
+        END
+
+        /* Se valida antes de insertar: la `FK` daría un 547 que el usuario ve como 500 (§11.6). */
+        IF EXISTS (SELECT 1 FROM @Detalle d WHERE NOT EXISTS (SELECT 1 FROM dbo.Productos p WHERE p.ProductoID = d.ProductoID))
+        BEGIN
+            THROW 51806, 'Alguno de los productos indicados no existe.', 1;
+        END
+
+        IF EXISTS (SELECT 1 FROM @Detalle WHERE BodegaID IS NULL)
+        BEGIN
+            THROW 51807, 'Uno de los productos no tiene bodega asignada: indique la bodega de salida.', 1;
+        END
+
+        /* El descuento de una línea no puede superar lo que esa línea vale. */
+        IF EXISTS (SELECT 1 FROM @Detalle WHERE Descuentos > (Cantidad * PrecioUnitario))
+        BEGIN
+            THROW 51808, 'El descuento de una línea no puede superar su importe.', 1;
+        END
+
+        DECLARE @Subtotal   DECIMAL(12, 2) = (SELECT SUM(Cantidad * PrecioUnitario) FROM @Detalle);
+        DECLARE @Descuentos DECIMAL(12, 2) = (SELECT SUM(Descuentos) FROM @Detalle);
+
+        /*
+         * §2.d — **el límite de descuento.** Ningún criterio lo pide, pero
+         * `ConfiguracionesGenerales.LimiteDescuentos` y la clave `ventas/aplicar-descuento` **están en
+         * la base**, así que ignorarlo sería dejar dos piezas puestas sin usar y obligar a rehacer la
+         * pantalla el día que se conecten.
+         */
+        DECLARE @Limite DECIMAL(9, 2) =
+            ISNULL((SELECT TOP 1 LimiteDescuentos FROM dbo.ConfiguracionesGenerales ORDER BY ConfiguracionID), 0);
+
+        DECLARE @PorcentajeDescuento DECIMAL(9, 4) =
+            CASE WHEN @Subtotal = 0 THEN 0 ELSE (@Descuentos * 100.0) / @Subtotal END;
+
+        IF @Limite > 0 AND @PorcentajeDescuento > @Limite AND ISNULL(@PermiteDescuento, 0) = 0
+        BEGIN
+            /*
+             * **Literal, no una variable con el porcentaje adentro.**
+             *
+             * Medido, y costó un rato: cuando el mensaje de `THROW` es una **variable** y el `CATCH`
+             * de este procedimiento hace `ROLLBACK` antes de re-lanzar con `THROW;`, el mensaje llega
+             * al cliente **vacío** —`ERROR_MESSAGE()` devuelve cadena vacía— aunque el número de error
+             * sea el correcto. Con un literal llega entero, que es como lo escriben todos los demás
+             * procedimientos de este proyecto.
+             *
+             * El valor del límite no se pierde: la pantalla lo tiene por
+             * `sp_Ventas_ObtenerConfiguracion` y lo muestra junto al rechazo.
+             */
+            THROW 51809, 'El descuento supera el límite permitido y requiere autorización.', 1;
+        END
+
+        /* El impuesto por omisión sale de la configuración, no de una constante del código. */
+        IF @Impuestos IS NULL
+        BEGIN
+            SET @Impuestos = ISNULL((SELECT TOP 1 PorcentajeImpuestoDefault FROM dbo.ConfiguracionesGenerales ORDER BY ConfiguracionID), 0);
+        END
+
+        DECLARE @MontoImpuestos DECIMAL(12, 2) = ROUND((@Subtotal - @Descuentos) * (@Impuestos / 100.0), 2);
+        DECLARE @Total DECIMAL(12, 2) = @Subtotal - @Descuentos + @MontoImpuestos;
+
+        /* Criterio 5 — el estado. Una venta nace **confirmada**: no hay borrador en este flujo. */
+        DECLARE @Confirmada INT =
+            (SELECT TOP 1 EstadoVentaID FROM dbo.EstadosVentas
+             WHERE LOWER(Nombre) = N'confirmada' AND Estado = 1 ORDER BY EstadoVentaID);
+
+        IF @Confirmada IS NULL
+        BEGIN
+            THROW 51810, 'Falta el estado ''Confirmada'' en el catálogo. Aplique sql/procedimientos/ventas.sql.', 1;
+        END
+
+        /* El consecutivo, con candado. */
+        DECLARE @Anio CHAR(4) = CAST(YEAR(@FechaHora) AS CHAR(4));
+        DECLARE @Prefijo VARCHAR(12) = CONCAT('VEN-', @Anio, '-');
+
+        DECLARE @Siguiente INT =
+            ISNULL((SELECT MAX(CAST(RIGHT(v.CodigoVenta, 4) AS INT))
+                    FROM dbo.Ventas v WITH (UPDLOCK, HOLDLOCK)
+                    WHERE v.CodigoVenta LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
+
+        DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT('0000' + CAST(@Siguiente AS VARCHAR(10)), 4));
+
+        INSERT INTO dbo.Ventas
+            (CodigoVenta, ClienteID, OrdenTrabajoID, EmpleadoVendedorID, EmpleadoCajeroID, FechaHora,
+             Subtotal, Impuestos, Descuentos, Total, FormaPagoID, EstadoVentaID)
+        VALUES
+            (@Codigo, @ClienteID, @OrdenTrabajoID, @EmpleadoVendedorID, @EmpleadoCajeroID, @FechaHora,
+             @Subtotal, @MontoImpuestos, @Descuentos, @Total, @FormaPagoID, @Confirmada);
+
+        DECLARE @VentaID INT = SCOPE_IDENTITY();
+
+        /* Criterio 5 — **los precios se conservan** en la línea: copiar, no referenciar. */
+        INSERT INTO dbo.DetallesVentas (VentaID, ProductoID, Cantidad, PrecioUnitario, Descuentos)
+        SELECT @VentaID, d.ProductoID, d.Cantidad, d.PrecioUnitario, d.Descuentos
+        FROM @Detalle d;
+
+        /*
+         * Criterio 4 — **el inventario, delegando**, y agrupado por producto y bodega por la misma
+         * razón del #98: `_Insertar` toma un candado por par y dos líneas del mismo producto dejarían
+         * dos salidas donde el kardex espera leer una.
+         */
+        DECLARE lineas CURSOR LOCAL FAST_FORWARD FOR
+            SELECT ProductoID, SUM(Cantidad), BodegaID FROM @Detalle GROUP BY ProductoID, BodegaID ORDER BY ProductoID;
+
+        OPEN lineas;
+        FETCH NEXT FROM lineas INTO @ProductoID, @Cantidad, @Bodega;
+
+        WHILE @@FETCH_STATUS = 0
+        BEGIN
+            /*
+             * Acá **no hay ningún `UPDATE` a `ExistenciasProductos`**. El tipo `Venta` pone el signo
+             * (salida), así que la cantidad viaja **en positivo**.
+             *
+             * El literal del criterio 3 es **el mismo del #70** y viaja como `@MensajeNegativo`, que
+             * es para lo que ese parámetro existe (§2.d del #88).
+             */
+            EXEC dbo.sp_MovimientosInventario_Insertar
+                    @ProductoID          = @ProductoID,
+                    @BodegaID            = @Bodega,
+                    @TipoMovInventarioID = 2,
+                    @Cantidad            = @Cantidad,
+                    @UsuarioID           = @UsuarioID,
+                    @DocumentoReferencia = @Codigo,
+                    @Observaciones       = 'Salida por venta.',
+                    @PermiteNegativo     = @PermiteNegativo,
+                    @MotivoAutorizacion  = @MotivoAutorizacion,
+                    @MensajeNegativo     = 'La existencia disponible es insuficiente.';
+
+            FETCH NEXT FROM lineas INTO @ProductoID, @Cantidad, @Bodega;
+        END
+
+        CLOSE lineas;
+        DEALLOCATE lineas;
+
+        IF @Propia = 1
+        BEGIN
+            COMMIT TRANSACTION;
+        END
+
+        EXEC dbo.sp_Ventas_Listar @VentaID = @VentaID;
+    END TRY
+    BEGIN CATCH
+        IF @Propia = 1 AND XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        /* El `;` de arriba no es decorativo: `THROW` sin argumentos exige la sentencia anterior terminada. */
+        THROW;
+    END CATCH
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_DetallesVentas_Insertar  (#101, criterio 6)
+
+   El criterio 6 lo nombra. **Agrega una línea a una venta ya
+   confirmada**, descuenta su inventario y recalcula la cabecera con la
+   misma fórmula.
+
+   Se rechaza sobre una venta anulada: agregarle líneas a algo que ya
+   se revirtió dejaría el inventario en un estado que nadie puede
+   explicar.
+
+   El tipo de movimiento y el recálculo **no se duplican**: el
+   movimiento delega en `_Insertar` y el total se rearma leyendo las
+   líneas, no sumando sobre el total anterior.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_DetallesVentas_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_DetallesVentas_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_DetallesVentas_Insertar
+    @VentaID         INT,
+    @ProductoID      INT,
+    @Cantidad        DECIMAL(9, 2),
+    @PrecioUnitario  DECIMAL(12, 2),
+    @UsuarioID       INT,
+    @Descuentos      DECIMAL(12, 2) = 0,
+    @BodegaID        INT = NULL,
+    @PermiteNegativo BIT = 0,
+    @MotivoAutorizacion VARCHAR(300) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @Propia BIT = CASE WHEN @@TRANCOUNT = 0 THEN 1 ELSE 0 END;
+
+    BEGIN TRY
+        IF @Propia = 1
+        BEGIN
+            BEGIN TRANSACTION;
+        END
+
+        DECLARE @Codigo VARCHAR(20) = (SELECT CodigoVenta FROM dbo.Ventas WHERE VentaID = @VentaID);
+
+        IF @Codigo IS NULL
+        BEGIN
+            THROW 51811, 'La venta indicada no existe.', 1;
+        END
+
+        DECLARE @Estado VARCHAR(100) =
+            (SELECT LOWER(e.Nombre) FROM dbo.Ventas v
+             LEFT JOIN dbo.EstadosVentas e ON e.EstadoVentaID = v.EstadoVentaID
+             WHERE v.VentaID = @VentaID);
+
+        IF @Estado = N'anulada'
+        BEGIN
+            THROW 51812, 'No se pueden agregar líneas a una venta anulada.', 1;
+        END
+
+        IF ISNULL(@Cantidad, 0) <= 0 OR ISNULL(@PrecioUnitario, -1) < 0 OR ISNULL(@Descuentos, -1) < 0
+        BEGIN
+            THROW 51805, 'La cantidad debe ser mayor que cero y el precio y el descuento no pueden ser negativos.', 1;
+        END
+
+        DECLARE @Bodega INT = ISNULL(@BodegaID, (SELECT BodegaID FROM dbo.Productos WHERE ProductoID = @ProductoID));
+
+        IF @Bodega IS NULL
+        BEGIN
+            THROW 51807, 'Uno de los productos no tiene bodega asignada: indique la bodega de salida.', 1;
+        END
+
+        INSERT INTO dbo.DetallesVentas (VentaID, ProductoID, Cantidad, PrecioUnitario, Descuentos)
+        VALUES (@VentaID, @ProductoID, @Cantidad, @PrecioUnitario, ISNULL(@Descuentos, 0));
+
+        EXEC dbo.sp_MovimientosInventario_Insertar
+                @ProductoID          = @ProductoID,
+                @BodegaID            = @Bodega,
+                @TipoMovInventarioID = 2,
+                @Cantidad            = @Cantidad,
+                @UsuarioID           = @UsuarioID,
+                @DocumentoReferencia = @Codigo,
+                @Observaciones       = 'Salida por línea agregada a la venta.',
+                @PermiteNegativo     = @PermiteNegativo,
+                @MotivoAutorizacion  = @MotivoAutorizacion,
+                @MensajeNegativo     = 'La existencia disponible es insuficiente.';
+
+        /* Se recalcula **desde las líneas**, con el porcentaje de impuesto derivado del que ya estaba. */
+        DECLARE @SubViejo DECIMAL(12, 2) = (SELECT Subtotal FROM dbo.Ventas WHERE VentaID = @VentaID);
+        DECLARE @DescViejo DECIMAL(12, 2) = (SELECT Descuentos FROM dbo.Ventas WHERE VentaID = @VentaID);
+        DECLARE @ImpViejo DECIMAL(12, 2) = (SELECT Impuestos FROM dbo.Ventas WHERE VentaID = @VentaID);
+
+        DECLARE @PctImp DECIMAL(9, 4) =
+            CASE WHEN ISNULL(@SubViejo, 0) - ISNULL(@DescViejo, 0) = 0 THEN 0
+                 ELSE (@ImpViejo * 100.0) / (@SubViejo - @DescViejo) END;
+
+        DECLARE @Subtotal DECIMAL(12, 2) = (SELECT SUM(Cantidad * PrecioUnitario) FROM dbo.DetallesVentas WHERE VentaID = @VentaID);
+        DECLARE @Desc DECIMAL(12, 2) = (SELECT SUM(Descuentos) FROM dbo.DetallesVentas WHERE VentaID = @VentaID);
+        DECLARE @Imp DECIMAL(12, 2) = ROUND((@Subtotal - @Desc) * (@PctImp / 100.0), 2);
+
+        UPDATE dbo.Ventas
+        SET Subtotal   = @Subtotal,
+            Descuentos = @Desc,
+            Impuestos  = @Imp,
+            Total      = @Subtotal - @Desc + @Imp
+        WHERE VentaID = @VentaID;
+
+        IF @Propia = 1
+        BEGIN
+            COMMIT TRANSACTION;
+        END
+
+        EXEC dbo.sp_Ventas_Listar @VentaID = @VentaID;
+    END TRY
+    BEGIN CATCH
+        IF @Propia = 1 AND XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+END;
+GO
