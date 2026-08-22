@@ -84,8 +84,32 @@ export interface CompraRespuesta {
     /** **Derivada del saldo**, no almacenada (§2.b). */
     modalidad: 'contado' | 'credito' | 'parcial';
     totalPagado: number;
+    /**
+     * Criterio 4 del #100 — **lo calcula la base**, y una compra **anulada** con saldo no se marca:
+     * nadie va a pagarla. No confundir con «vencida», que es el criterio 4 del #96 y no es computable.
+     */
+    tieneSaldo: boolean;
     lineas: LineaDeCompra[];
     pagos: PagoDeCompra[];
+}
+
+export interface FiltrosDeCompras {
+    proveedorId?: number;
+    estadoCompraId?: number;
+    /** Días del taller: el borde a UTC lo traduce el procedimiento. */
+    desde?: string;
+    hasta?: string;
+    soloConSaldo?: boolean;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+/** La página de compras (#100, criterio 2). El total viaja **en la fila**, no en un envoltorio. */
+export interface PaginaDeCompras {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    compras: CompraRespuesta[];
 }
 
 export interface EstadoDeCompra {
@@ -116,6 +140,8 @@ interface FilaCompra {
     Usuario: string | null;
     Modalidad: 'contado' | 'credito' | 'parcial';
     TotalPagado: number | string;
+    TieneSaldo?: boolean;
+    TotalRegistros?: number;
     Lineas: string;
     Pagos: string;
 }
@@ -154,14 +180,39 @@ export class ComprasService {
         return filas.map((fila) => ({ formaPagoId: fila.FormaPagoID, nombre: fila.Nombre }));
     }
 
-    async listar(): Promise<CompraRespuesta[]> {
-        const filas: FilaCompra[] = await this.ejecutar('EXEC sp_Compras_Listar @0', [null]);
+    /**
+     * La lista con sus filtros, paginada en SQL (#100, criterios 1, 2 y 4).
+     *
+     * El procedimiento devuelve **filas**, no un envoltorio, y el total viaja como columna
+     * (`TotalRegistros`, con `COUNT(*) OVER()`): así `_Insertar`, `_Confirmar` y `_Anular` pueden seguir
+     * usando el mismo `_Listar` para devolver la compra que acaban de escribir.
+     *
+     * Con la página vacía no hay ninguna fila de la que sacar el total, y por eso vale `0`: una consulta
+     * cuyo filtro no encuentra nada tiene, efectivamente, cero resultados.
+     */
+    async listar(filtros: FiltrosDeCompras = {}): Promise<PaginaDeCompras> {
+        const filas: FilaCompra[] = await this.ejecutar('EXEC sp_Compras_Listar @0, @1, @2, @3, @4, @5, @6, @7', [
+            null,
+            filtros.proveedorId ?? null,
+            filtros.estadoCompraId ?? null,
+            filtros.desde ?? null,
+            filtros.hasta ?? null,
+            filtros.soloConSaldo ? 1 : 0,
+            filtros.pagina ?? 1,
+            filtros.tamanioPagina ?? 25
+        ]);
 
-        return filas.map((fila) => this.deFila(fila));
+        return {
+            total: Number(filas[0]?.TotalRegistros ?? 0),
+            pagina: filtros.pagina ?? 1,
+            tamanioPagina: filtros.tamanioPagina ?? 25,
+            compras: filas.map((fila) => this.deFila(fila))
+        };
     }
 
+    /** Criterio 3 — **delega en `_Listar`**: dos consultas con las mismas columnas se desincronizan. */
     async obtener(id: number): Promise<CompraRespuesta> {
-        const filas: FilaCompra[] = await this.ejecutar('EXEC sp_Compras_Listar @0', [id]);
+        const filas: FilaCompra[] = await this.ejecutar('EXEC sp_Compras_Obtener @0', [id]);
 
         if (filas.length === 0) {
             throw new NotFoundException(MENSAJE_COMPRA_INEXISTENTE);
@@ -378,6 +429,7 @@ export class ComprasService {
             usuario: fila.Usuario ?? null,
             modalidad: fila.Modalidad,
             totalPagado: Number(fila.TotalPagado),
+            tieneSaldo: Boolean(fila.TieneSaldo),
             lineas: lineas.map((linea) => ({
                 id: linea.DetalleCompraID,
                 productoId: linea.ProductoID,

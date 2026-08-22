@@ -39,10 +39,31 @@ export class ComprasController {
         return this.comprasService.listarFormasDePago();
     }
 
+    /**
+     * La lista con los filtros del criterio 2 del #100.
+     *
+     * `desde` y `hasta` son **días del taller**, no instantes: el procedimiento traduce el borde a UTC.
+     */
     @RequierePermiso('compras/consultar')
     @Get()
-    listar() {
-        return this.comprasService.listar();
+    listar(
+        @Query('proveedorId') proveedorId?: string,
+        @Query('estadoCompraId') estadoCompraId?: string,
+        @Query('desde') desde?: string,
+        @Query('hasta') hasta?: string,
+        @Query('soloConSaldo') soloConSaldo?: string,
+        @Query('pagina') pagina?: string,
+        @Query('tamanioPagina') tamanioPagina?: string
+    ) {
+        return this.comprasService.listar({
+            proveedorId: proveedorId ? Number(proveedorId) : undefined,
+            estadoCompraId: estadoCompraId ? Number(estadoCompraId) : undefined,
+            desde: desde || undefined,
+            hasta: hasta || undefined,
+            soloConSaldo: soloConSaldo === 'true',
+            pagina: pagina ? Number(pagina) : undefined,
+            tamanioPagina: tamanioPagina ? Number(tamanioPagina) : undefined
+        });
     }
 
     @RequierePermiso('compras/consultar')

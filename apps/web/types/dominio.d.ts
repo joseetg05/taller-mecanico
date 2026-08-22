@@ -357,6 +357,8 @@ export interface Compra {
     /** **Derivada del saldo**, no almacenada. */
     modalidad: ModalidadDeCompra;
     totalPagado: number;
+    /** Criterio 4 del #100. **Lo calcula la base**, y una anulada con saldo no se marca. */
+    tieneSaldo: boolean;
     lineas: LineaDeCompra[];
     pagos: PagoDeCompra[];
 }
@@ -380,6 +382,24 @@ export interface CompraNueva {
     montoAbonado?: number;
     formaPagoId?: number;
     numeroReferencia?: string;
+}
+
+export interface FiltrosDeCompras {
+    proveedorId?: number;
+    estadoCompraId?: number;
+    /** Días del taller (`2026-08-20`). */
+    desde?: string;
+    hasta?: string;
+    soloConSaldo?: boolean;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDeComprasLista {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    compras: Compra[];
 }
 
 export interface EstadoDeCompra {

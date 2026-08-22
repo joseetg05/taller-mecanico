@@ -1,4 +1,4 @@
-import { Compra, EstadoDeCompra, FormaDePago } from '@/types';
+import { Compra, EstadoDeCompra, FormaDePago, PaginaDeComprasLista } from '@/types';
 import { ComprasService, ErrorDeNegocio } from '../contratos';
 import { demora } from './almacen';
 import { MENSAJE_ABONO_SUPERA_TOTAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_MOTIVO_ANULACION_REQUERIDO } from '../../data/compras';
@@ -12,7 +12,7 @@ import { MENSAJE_ABONO_SUPERA_TOTAL, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_MOTIVO
  */
 export const comprasLocal: ComprasService = {
     async listar() {
-        return demora([] as Compra[]);
+        return demora({ total: 0, pagina: 1, tamanioPagina: 25, compras: [] } as PaginaDeComprasLista);
     },
 
     async obtener() {

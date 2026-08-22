@@ -110,3 +110,26 @@ export const AVISO_REVIERTE_INVENTARIO =
     'Esta compra está confirmada: al anularla se registra un movimiento de devolución al proveedor y las existencias bajan. El movimiento original no se borra.';
 
 export const LARGO_MOTIVO_ANULACION = 300;
+
+/* ------------------------------------------------------------------
+   #100 — Consultar compras
+   ------------------------------------------------------------------ */
+
+/** Criterio 5, literal exacto. La pantalla ofrece **Reintentar** al lado. */
+export const MENSAJE_COMPRAS_FALLIDAS = 'No se pudieron cargar las compras, intente nuevamente.';
+
+export const TITULO_DETALLE = 'Detalle de la compra';
+export const TITULO_LINEAS = 'Productos';
+export const TITULO_PAGOS = 'Pagos registrados';
+export const MENSAJE_SIN_PAGOS = 'Esta compra no tiene pagos registrados.';
+
+export const ETIQUETA_CON_SALDO = 'Con saldo';
+
+/**
+ * §2.b del #100 — **`tieneSaldo` no es «vencida».**
+ *
+ * Acá es sólo `SaldoPendiente > 0` sobre una compra no anulada, y **lo calcula la base** para que la
+ * lista y los filtros usen la misma definición. «Vencida» es el criterio 4 del #96, y ése necesita una
+ * columna de vencimiento que el esquema no tiene.
+ */
+export const AVISO_SALDO_NO_ES_VENCIMIENTO = 'La marca indica que queda saldo por pagar, no que la compra esté vencida.';

@@ -1,9 +1,20 @@
-import { Compra, EstadoDeCompra, FormaDePago } from '@/types';
+import { Compra, EstadoDeCompra, FormaDePago, PaginaDeComprasLista } from '@/types';
 import { ComprasService } from '../contratos';
 import { pedir } from './cliente';
 
 export const comprasApi: ComprasService = {
-    listar: () => pedir<Compra[]>('/compras'),
+    listar: (filtros = {}) =>
+        pedir<PaginaDeComprasLista>(
+            `/compras${consulta({
+                proveedorId: filtros.proveedorId,
+                estadoCompraId: filtros.estadoCompraId,
+                desde: filtros.desde,
+                hasta: filtros.hasta,
+                soloConSaldo: filtros.soloConSaldo ? 'true' : undefined,
+                pagina: filtros.pagina,
+                tamanioPagina: filtros.tamanioPagina
+            })}`
+        ),
 
     obtener: (id) => pedir<Compra>(`/compras/${id}`),
 
@@ -22,3 +33,12 @@ export const comprasApi: ComprasService = {
     /* #99. Sin bandera de autorización: la concede el permiso de la sesión. */
     anular: (id, motivo) => pedir<Compra>(`/compras/${id}/anular`, { method: 'PATCH', body: JSON.stringify({ motivo }) })
 };
+
+/** Descarta los vacíos para no mandar `?desde=` sin valor. */
+function consulta(filtros: Record<string, string | number | undefined>): string {
+    const partes = Object.entries(filtros)
+        .filter(([, valor]) => valor !== undefined && valor !== null && valor !== '')
+        .map(([clave, valor]) => `${clave}=${encodeURIComponent(String(valor))}`);
+
+    return partes.length > 0 ? `?${partes.join('&')}` : '';
+}

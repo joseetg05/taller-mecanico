@@ -182,10 +182,44 @@ IF OBJECT_ID('dbo.sp_Compras_Listar', 'P') IS NOT NULL
 GO
 
 CREATE PROCEDURE dbo.sp_Compras_Listar
-    @CompraID INT = NULL
+    @CompraID       INT = NULL,
+    /* #100 — los filtros del criterio 2. Todos opcionales: con `NULL` no filtran. */
+    @ProveedorID    INT = NULL,
+    @EstadoCompraID INT = NULL,
+    /** Días **del taller**, no instantes: el borde se traduce acá (§11.3). */
+    @Desde          DATETIME2 = NULL,
+    @Hasta          DATETIME2 = NULL,
+    @SoloConSaldo   BIT = 0,
+    @Pagina         INT = 1,
+    @TamanioPagina  INT = 25
 AS
 BEGIN
     SET NOCOUNT ON;
+
+    /*
+     * #100. **Devuelve filas, no un envoltorio**, a propósito: `_Insertar`, `_Confirmar` y `_Anular`
+     * lo llaman con `@CompraID` para devolver la compra que acaban de escribir, y un envoltorio los
+     * obligaría a desenvolverla. El total de la paginación viaja como **columna** —`TotalRegistros`,
+     * con `COUNT(*) OVER()`— que es lo mismo sin cambiar la forma.
+     */
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+                                       ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    /* `Hasta` inclusivo, con la convención del #64, #72, #87, #92 y #96. */
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+                                       ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    DECLARE @Pag INT = CASE WHEN ISNULL(@Pagina, 1) < 1 THEN 1 ELSE @Pagina END;
+    DECLARE @Tam INT = CASE WHEN ISNULL(@TamanioPagina, 25) < 1 THEN 25 ELSE @TamanioPagina END;
+
+    /* El id de `Anulada`, para la marca del criterio 4: una anulada con saldo no se destaca. */
+    DECLARE @Anulada INT =
+        (SELECT TOP 1 EstadoCompraID FROM dbo.EstadosCompras
+         WHERE LOWER(Nombre) = N'anulada' ORDER BY EstadoCompraID);
 
     SELECT
         c.CompraID,
@@ -212,7 +246,25 @@ BEGIN
             WHEN ISNULL(c.SaldoPendiente, 0) >= c.Total THEN 'credito'
             ELSE 'parcial'
         END,
+        /*
+         * #100 §2.a — el total pagado **lo suma el procedimiento**, aunque `Total - SaldoPendiente` dé
+         * lo mismo. Tenerlos al lado permite ver **si cuadran**, y si no cuadran hay un problema que
+         * alguien va a querer ver. Es el mismo espíritu del criterio 3 del #92.
+         */
         TotalPagado = ISNULL((SELECT SUM(pg.Monto) FROM dbo.PagosCompras pg WHERE pg.CompraID = c.CompraID), 0),
+        /*
+         * #100, criterio 4 — **la bandera la calcula la base**, para que la lista y cualquier filtro
+         * futuro usen la misma definición.
+         *
+         * Una compra **anulada** con saldo **no se destaca**: nadie va a pagarla. Es el mismo criterio
+         * con el que el #72 excluye los estados cerrados del cálculo de «atrasada».
+         *
+         * Y ojo: esto **no es «vencida»** —ése es el criterio 4 del #96 y necesita una columna que no
+         * existe—. Acá es sólo `SaldoPendiente > 0`.
+         */
+        TieneSaldo = CASE WHEN ISNULL(c.SaldoPendiente, 0) > 0 AND (@Anulada IS NULL OR c.EstadoCompraID <> @Anulada)
+                          THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END,
+        TotalRegistros = COUNT(*) OVER(),
         Lineas = ISNULL((
             SELECT
                 d.DetalleCompraID,
@@ -249,8 +301,21 @@ BEGIN
     LEFT  JOIN dbo.EstadosCompras e ON e.EstadoCompraID = c.EstadoCompraID
     LEFT  JOIN dbo.Usuarios u ON u.UsuarioID = c.UsuarioID
     LEFT  JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
-    WHERE (@CompraID IS NULL OR c.CompraID = @CompraID)
-    ORDER BY c.Fecha DESC, c.CompraID DESC;
+    WHERE (@CompraID       IS NULL OR c.CompraID       = @CompraID)
+      AND (@ProveedorID    IS NULL OR c.ProveedorID    = @ProveedorID)
+      AND (@EstadoCompraID IS NULL OR c.EstadoCompraID = @EstadoCompraID)
+      AND (@DesdeUtc       IS NULL OR c.Fecha >= @DesdeUtc)
+      AND (@HastaUtc       IS NULL OR c.Fecha <  @HastaUtc)
+      /*
+       * **La misma definición que `TieneSaldo`**, anuladas excluidas. Si el filtro dijera sólo
+       * `SaldoPendiente > 0`, «ver sólo con saldo» traería compras que la lista **no marca** como
+       * pendientes, y la pantalla se contradiría a sí misma.
+       */
+      AND (ISNULL(@SoloConSaldo, 0) = 0
+           OR (ISNULL(c.SaldoPendiente, 0) > 0 AND (@Anulada IS NULL OR c.EstadoCompraID <> @Anulada)))
+    /* La más reciente primero: al revés del #96, porque acá se busca «la última compra», no la deuda vieja. */
+    ORDER BY c.Fecha DESC, c.CompraID DESC
+    OFFSET ((@Pag - 1) * @Tam) ROWS FETCH NEXT @Tam ROWS ONLY;
 END;
 GO
 
@@ -1049,6 +1114,31 @@ BEGIN
 
         THROW;
     END CATCH
+
+    EXEC dbo.sp_Compras_Listar @CompraID = @CompraID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Compras_Obtener  (#100, criterios 3 y 6)
+
+   **Delega en `_Listar`**, como el `_Obtener` del #72: una segunda
+   consulta con las mismas columnas se desincroniza de la primera en
+   cuanto alguien agregue un campo a una sola de las dos.
+
+   El detalle son tres cosas en una llamada —cabecera, líneas y
+   pagos—: las dos listas viajan como `FOR JSON PATH` porque el driver
+   entrega sólo el primer recordset (§5.5).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Compras_Obtener', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Compras_Obtener;
+GO
+
+CREATE PROCEDURE dbo.sp_Compras_Obtener
+    @CompraID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
 
     EXEC dbo.sp_Compras_Listar @CompraID = @CompraID;
 END;

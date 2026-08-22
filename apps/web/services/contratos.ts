@@ -96,7 +96,9 @@ import {
     CompraNueva,
     LineaDeCompraNueva,
     EstadoDeCompra,
-    FormaDePago
+    FormaDePago,
+    FiltrosDeCompras,
+    PaginaDeComprasLista
 } from '@/types';
 
 
@@ -898,7 +900,10 @@ export interface ProveedoresService {
  * **No mueve inventario**: la compra nace pendiente de confirmación y las existencias son el #98.
  */
 export interface ComprasService {
-    listar(): Promise<Compra[]>;
+    /** #100 — paginada **en el servidor**, con los filtros del criterio 2. */
+    listar(filtros?: FiltrosDeCompras): Promise<PaginaDeComprasLista>;
+
+    /** #100, criterio 3 — la cabecera con sus líneas **y sus pagos**. */
     obtener(id: number): Promise<Compra | null>;
 
     /** Del servidor, nunca de una constante del front (§11.5). */
