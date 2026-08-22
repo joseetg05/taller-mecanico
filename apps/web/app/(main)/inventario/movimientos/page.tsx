@@ -19,6 +19,12 @@ import { Bodega, ExistenciaDeProducto, MovimientoDeInventario, TipoDeMovimiento 
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_ERROR_INESPERADO } from '../../../../data/errores';
 import {
     AVISO_AJUSTE_AUDITADO,
+    CONFIRMAR_TRASLADO,
+    DETALLE_TRASLADO,
+    MENSAJE_MISMA_BODEGA,
+    MENSAJE_TRASLADO_FALLIDO,
+    MENSAJE_TRASLADO_REGISTRADO,
+    esMovimientoDeTraslado,
     AVISO_AUTORIZACION_NEGATIVO,
     CONFIRMAR_AJUSTE,
     CONFIRMAR_DANIO,
@@ -28,6 +34,7 @@ import {
     MENSAJE_AJUSTE_REGISTRADO,
     MENSAJE_DANIO_REGISTRADO,
     MENSAJE_MOTIVO_REQUERIDO,
+    MENSAJE_ORIGEN_SIN_EXISTENCIA,
     esMovimientoDeRevision,
     AVISO_CANTIDAD_POSITIVA,
     MENSAJE_CANTIDAD_INVALIDA,
@@ -120,6 +127,11 @@ const MovimientosPage = () => {
     const [modoDanio, setModoDanio] = useState(false);
     const [motivo, setMotivo] = useState('');
     const [erroresAjuste, setErroresAjuste] = useState<{ productoId?: string; bodegaId?: string; cantidad?: string; motivo?: string }>({});
+
+    /* #89: el traslado. Diálogo propio porque tiene **dos** bodegas, no una. */
+    const [trasladoVisible, setTrasladoVisible] = useState(false);
+    const [bodegaDestinoId, setBodegaDestinoId] = useState<number | null>(null);
+    const [erroresTraslado, setErroresTraslado] = useState<{ productoId?: string; bodegaOrigenId?: string; bodegaDestinoId?: string; cantidad?: string }>({});
 
     const cargar = useCallback(async () => {
         setCargando(true);
@@ -393,6 +405,105 @@ const MovimientosPage = () => {
         });
     };
 
+    const abrirTraslado = () => {
+        setProductoId(null);
+        setBodegaId(null);
+        setBodegaDestinoId(null);
+        setCantidad(null);
+        setMotivo('');
+        setErroresTraslado({});
+        setTrasladoVisible(true);
+    };
+
+    /**
+     * §2.e del #89: **el destino no ofrece la bodega de origen**, y sólo ofrece bodegas activas.
+     *
+     * El literal del criterio 2 queda como red de seguridad —la API lo valida igual— pero el error se
+     * evita antes de que ocurra, que es mejor que explicarlo después.
+     */
+    const bodegasDestino = useMemo(() => bodegas.filter((bodega) => bodega.id !== bodegaId), [bodegas, bodegaId]);
+
+    /** Criterios 1 a 5 del #89. */
+    const guardarTraslado = () => {
+        const nuevos: typeof erroresTraslado = {};
+
+        if (!productoId) {
+            nuevos.productoId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!bodegaId) {
+            nuevos.bodegaOrigenId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!bodegaDestinoId) {
+            nuevos.bodegaDestinoId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        /* Criterio 2: red de seguridad. El desplegable ya lo evita, pero un estado viejo podría colarse. */
+        if (bodegaId && bodegaDestinoId && bodegaId === bodegaDestinoId) {
+            nuevos.bodegaDestinoId = MENSAJE_MISMA_BODEGA;
+        }
+
+        if (!cantidad || cantidad <= 0) {
+            nuevos.cantidad = MENSAJE_CANTIDAD_INVALIDA;
+        }
+
+        /* Criterio 3, con el dato que ya tenemos: se avisa antes del 409. */
+        if (cantidad && existenciaActual && cantidad > existenciaActual.existenciaActual) {
+            nuevos.cantidad = MENSAJE_ORIGEN_SIN_EXISTENCIA;
+        }
+
+        setErroresTraslado(nuevos);
+
+        if (Object.keys(nuevos).length > 0 || !productoId || !bodegaId || !bodegaDestinoId || !cantidad) {
+            return;
+        }
+
+        confirmDialog({
+            message: (
+                <div className="flex flex-column gap-2">
+                    <span>{CONFIRMAR_TRASLADO}</span>
+                    {/* Criterio 4, dicho antes: es la diferencia entre un traslado y un ajuste. */}
+                    <small className="text-500">{DETALLE_TRASLADO}</small>
+                </div>
+            ),
+            header: 'Traslado entre bodegas',
+            icon: 'pi pi-arrow-right-arrow-left',
+            acceptLabel: 'Trasladar',
+            rejectLabel: 'Cancelar',
+            /* §11.1: `confirmDialog` no tiene tope de ancho propio. */
+            style: { maxWidth: '32rem' },
+            accept: async () => {
+                setGuardando(true);
+
+                try {
+                    const par = await movimientosService.registrarTraslado({
+                        productoId,
+                        bodegaOrigenId: bodegaId,
+                        bodegaDestinoId,
+                        cantidad,
+                        observaciones: motivo.trim() || undefined
+                    });
+
+                    /* La respuesta trae **las dos filas**: se muestran las dos, o parecería que faltó una. */
+                    toast.current?.show({
+                        severity: 'success',
+                        summary: MENSAJE_TRASLADO_REGISTRADO,
+                        detail: par.map((movimiento) => `${movimiento.bodega}: ${movimiento.existenciaAnterior} → ${movimiento.existenciaPosterior}`).join(' · '),
+                        life: 8000
+                    });
+
+                    setTrasladoVisible(false);
+                    await cargar();
+                } catch (excepcion) {
+                    toast.current?.show({ severity: 'error', summary: MENSAJE_TRASLADO_FALLIDO, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+                } finally {
+                    setGuardando(false);
+                }
+            }
+        });
+    };
+
     const encabezado = (
         <div className="flex flex-column gap-3">
             <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
@@ -446,6 +557,11 @@ const MovimientosPage = () => {
                             {/* #88, criterio 2: las dos acciones **con la misma clave**, ocultas sin ella. */}
                             <Button label="Ajuste" icon="pi pi-sliders-h" outlined onClick={() => abrirAjuste(false)} />
                             <Button label="Producto dañado" icon="pi pi-exclamation-triangle" outlined severity="warning" onClick={() => abrirAjuste(true)} />
+                            {/*
+                              * #89. Acción propia y no un tipo del alta general: el traslado toca **dos**
+                              * bodegas, y el movimiento general lo rechaza justamente por eso.
+                              */}
+                            <Button label="Traslado" icon="pi pi-arrow-right-arrow-left" outlined onClick={abrirTraslado} disabled={bodegas.length < 2} />
                         </>
                     )}
                 </div>
@@ -506,6 +622,11 @@ const MovimientosPage = () => {
                                           * cuadre, y filtrar por tipo obliga a saber ya qué se busca.
                                           */}
                                         {esMovimientoDeRevision(fila.tipoMovimiento) && <Tag value="Revisar" severity="warning" icon="pi pi-flag" />}
+                                        {/*
+                                          * §2.c del #89: las **dos filas del par** se reconocen por su
+                                          * documento. Sin esto son dos filas idénticas salvo la bodega.
+                                          */}
+                                        {esMovimientoDeTraslado(fila.documentoReferencia) && <Tag value={fila.documentoReferencia ?? ''} icon="pi pi-link" />}
                                     </div>
                                 </div>
                             )}
@@ -752,6 +873,117 @@ const MovimientosPage = () => {
 
                     <div className="col-12">
                         <Message severity="info" className="w-full" text={AVISO_AJUSTE_AUDITADO} />
+                    </div>
+                </div>
+            </Dialog>
+
+            {/* --- Traslado entre bodegas (#89, criterios 1 a 5) --- */}
+            <Dialog
+                header="Traslado entre bodegas"
+                visible={trasladoVisible}
+                style={{ width: '36rem' }}
+                breakpoints={{ '960px': '95vw' }}
+                modal
+                onHide={() => setTrasladoVisible(false)}
+                footer={
+                    <div className="flex justify-content-end gap-2">
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setTrasladoVisible(false)} disabled={guardando} />
+                        <Button label="Continuar" icon="pi pi-check" onClick={guardarTraslado} loading={guardando} />
+                    </div>
+                }
+            >
+                <div className="formgrid grid">
+                    <div className="field col-12">
+                        <label htmlFor="productoTraslado">Producto *</label>
+                        <Dropdown
+                            inputId="productoTraslado"
+                            value={productoId}
+                            options={productos}
+                            optionLabel="producto"
+                            optionValue="productoId"
+                            onChange={(evento) => setProductoId(evento.value ?? null)}
+                            placeholder="Producto"
+                            className="w-full"
+                            filter
+                        />
+                        {erroresTraslado.productoId && <small className="p-error block mt-1">{erroresTraslado.productoId}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="origen">Bodega de origen *</label>
+                        <Dropdown
+                            inputId="origen"
+                            value={bodegaId}
+                            options={bodegas}
+                            optionLabel="nombre"
+                            optionValue="id"
+                            onChange={(evento) => {
+                                setBodegaId(evento.value ?? null);
+
+                                /* Al cambiar el origen se limpia el destino: si no, puede quedar igual. */
+                                if (evento.value === bodegaDestinoId) {
+                                    setBodegaDestinoId(null);
+                                }
+                            }}
+                            placeholder="Origen"
+                            className="w-full"
+                        />
+                        {erroresTraslado.bodegaOrigenId && <small className="p-error block mt-1">{erroresTraslado.bodegaOrigenId}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="destino">Bodega de destino *</label>
+                        {/* §2.e: **el destino no ofrece el origen.** El literal del criterio 2 es la red. */}
+                        <Dropdown
+                            inputId="destino"
+                            value={bodegaDestinoId}
+                            options={bodegasDestino}
+                            optionLabel="nombre"
+                            optionValue="id"
+                            onChange={(evento) => setBodegaDestinoId(evento.value ?? null)}
+                            placeholder={bodegaId ? 'Destino' : 'Elija el origen primero'}
+                            disabled={!bodegaId}
+                            className="w-full"
+                        />
+                        {erroresTraslado.bodegaDestinoId && <small className="p-error block mt-1">{erroresTraslado.bodegaDestinoId}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="cantidadTraslado">Cantidad *</label>
+                        {/* §11.1: `onValueChange`, porque `InputNumber` confirma al perder el foco. */}
+                        <InputNumber
+                            inputId="cantidadTraslado"
+                            value={cantidad}
+                            onValueChange={(evento) => setCantidad(evento.value ?? null)}
+                            min={0.01}
+                            max={existenciaActual?.existenciaActual}
+                            maxFractionDigits={2}
+                            className="w-full"
+                        />
+                        {erroresTraslado.cantidad && <small className="p-error block mt-1">{erroresTraslado.cantidad}</small>}
+                    </div>
+
+                    {/*
+                      * Criterio 3: **la existencia del origen a la vista**. Es lo que evita el error antes
+                      * de que ocurra, y acá no hay permiso que lo levante.
+                      */}
+                    {existenciaActual && (
+                        <div className="field col-12 md:col-6">
+                            <label>Existencia en el origen</label>
+                            <div className="pt-2">
+                                <strong>{existenciaActual.existenciaActual}</strong> en {existenciaActual.bodega}
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="field col-12">
+                        <label htmlFor="obsTraslado">Observaciones</label>
+                        {/* El procedimiento le agrega adelante «Traslado a …» / «Traslado desde …». */}
+                        <InputTextarea id="obsTraslado" value={motivo} onChange={(evento) => setMotivo(evento.target.value)} rows={2} maxLength={200} className="w-full" autoResize />
+                    </div>
+
+                    <div className="col-12">
+                        <Message severity="info" className="w-full" text={DETALLE_TRASLADO} />
                     </div>
                 </div>
             </Dialog>

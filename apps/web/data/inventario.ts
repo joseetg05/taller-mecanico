@@ -128,3 +128,39 @@ export const LARGO_MOTIVO_AJUSTE = 300;
 export const TIPOS_DE_REVISION = ['Ajuste positivo', 'Ajuste negativo', 'Producto dañado'];
 
 export const esMovimientoDeRevision = (tipo: string): boolean => TIPOS_DE_REVISION.includes(tipo);
+
+/* --- Traslados entre bodegas (#89) --- */
+
+/** Criterio 2 del #89, literal exacto. */
+export const MENSAJE_MISMA_BODEGA = 'La bodega de origen y destino no pueden ser la misma.';
+
+/**
+ * Criterio 3 del #89, literal exacto.
+ *
+ * §2.b: **por bodega, no total.** Y acá **no hay permiso que lo levante**, a diferencia del #87 y del
+ * #88: si el material no estaba en el origen, no se movió. No es una decisión de negocio, es aritmética.
+ */
+export const MENSAJE_ORIGEN_SIN_EXISTENCIA = 'La bodega de origen no tiene existencia suficiente.';
+
+/** Criterio 5 del #89, literal exacto. */
+export const MENSAJE_TRASLADO_REGISTRADO = 'Traslado registrado correctamente.';
+export const MENSAJE_TRASLADO_FALLIDO = 'No se pudo registrar el traslado, intente nuevamente.';
+
+export const CONFIRMAR_TRASLADO = '¿Desea registrar el traslado entre bodegas?';
+
+/**
+ * Criterio 4 del #89, dicho antes de confirmar: **la existencia total no cambia.**
+ *
+ * Es la diferencia entre un traslado y un ajuste, y conviene que quien lo registra la tenga clara.
+ */
+export const DETALLE_TRASLADO = 'El material cambia de bodega: la existencia total del producto no cambia.';
+
+/**
+ * §2.c del #89 — **el traslado son dos filas con el mismo tipo.**
+ *
+ * Lo único que las liga es el `DocumentoReferencia` (`TRA-<año>-<4 dígitos>`), así que la lista lo
+ * muestra: sin él, dos filas idénticas salvo la bodega y nadie puede reconstruir el par.
+ */
+export const PREFIJO_TRASLADO = 'TRA-';
+
+export const esMovimientoDeTraslado = (documentoReferencia: string | null): boolean => Boolean(documentoReferencia?.startsWith(PREFIJO_TRASLADO));

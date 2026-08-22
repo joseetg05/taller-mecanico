@@ -81,7 +81,8 @@ import {
     MovimientoNuevo,
     FiltrosDeMovimientos,
     AjusteDeInventario,
-    BajaPorDanio
+    BajaPorDanio,
+    TrasladoEntreBodegas
 } from '@/types';
 
 
@@ -249,6 +250,14 @@ export interface MovimientosService {
 
     /** #88, criterio 3. Siempre una salida de tipo `Producto dañado`, con su motivo. */
     registrarDanio(datos: BajaPorDanio): Promise<MovimientoDeInventario>;
+
+    /**
+     * #89. **Devuelve las dos filas del par** —la salida y la entrada, ligadas por su documento—: mostrar
+     * sólo una haría creer que el material desapareció.
+     *
+     * La existencia **total del producto no cambia**: es la diferencia entre un traslado y un ajuste.
+     */
+    registrarTraslado(datos: TrasladoEntreBodegas): Promise<MovimientoDeInventario[]>;
 }
 
 export interface RolesService {
