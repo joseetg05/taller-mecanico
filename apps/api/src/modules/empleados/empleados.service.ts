@@ -1,10 +1,13 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { CrearEmpleadoDto } from './dto/crear-empleado.dto';
+import { ActualizarEmpleadoDto, CambiarEstadoLaboralDto } from './dto/actualizar-empleado.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
+    ACCION_ACTUALIZACION,
     ACCION_ALTA,
+    ACCION_CAMBIO_ESTADO_LABORAL,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_EMPLEADO_INEXISTENTE,
     MENSAJE_IDENTIFICACION_REPETIDA,
@@ -30,6 +33,19 @@ export interface EmpleadoRespuesta {
     puesto: string | null;
     especialidad: string | null;
     activo: boolean;
+    usuarioId: number | null;
+    nombreUsuario: string | null;
+}
+
+/**
+ * El resultado del cambio de estado laboral (#74, criterios 2 y 4).
+ *
+ * `tieneUsuarioActivo` es **la señal del criterio 4**: la pantalla pregunta si además hay que desactivar
+ * el acceso, y si el usuario acepta llama al endpoint del #33. Este módulo **no toca `Usuarios`**.
+ */
+export interface CambioDeEstadoLaboral {
+    empleado: EmpleadoRespuesta;
+    tieneUsuarioActivo: boolean;
     usuarioId: number | null;
     nombreUsuario: string | null;
 }
@@ -168,6 +184,103 @@ export class EmpleadosService {
         return creado;
     }
 
+    /**
+     * Edición (#74, criterios 1, 5 y 6).
+     *
+     * **Parcial**: lo que no viaja no se toca. Y como en el procedimiento `NULL` ya significa «no vino»,
+     * **borrar un opcional viaja como un interruptor aparte** —el patrón del #45 con el año y el
+     * kilometraje del vehículo—. La pantalla manda cadena vacía y un cliente de API manda `null`; los
+     * dos significan lo mismo y se traducen acá.
+     */
+    async actualizar(id: number, cambios: ActualizarEmpleadoDto, usuarioId: number, direccionIp: string | null): Promise<EmpleadoRespuesta> {
+        const anterior = await this.obtener(id);
+
+        /** `null` o `''` = borrar. `undefined` = no vino. */
+        const limpia = (valor: string | null | undefined): boolean => valor === null || valor === '';
+        const valor = (texto: string | null | undefined): string | null => (typeof texto === 'string' && texto.trim() !== '' ? texto.trim() : null);
+
+        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Actualizar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11, @12, @13', [
+            id,
+            valor(cambios.identificacion),
+            valor(cambios.nombre),
+            valor(cambios.puesto),
+            valor(cambios.telefono),
+            valor(cambios.correo),
+            valor(cambios.direccion),
+            cambios.fechaContratacion ?? null,
+            valor(cambios.especialidad),
+            limpia(cambios.telefono) ? 1 : 0,
+            limpia(cambios.correo) ? 1 : 0,
+            limpia(cambios.direccion) ? 1 : 0,
+            limpia(cambios.fechaContratacion) ? 1 : 0,
+            limpia(cambios.especialidad) ? 1 : 0
+        ]);
+
+        const actualizado = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_ACTUALIZACION,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Empleados',
+            registroAfectadoId: id,
+            valoresAnteriores: JSON.stringify({ identificacion: anterior.identificacion, nombre: anterior.nombre, puesto: anterior.puesto, especialidad: anterior.especialidad }),
+            valoresNuevos: JSON.stringify({
+                identificacion: actualizado.identificacion,
+                nombre: actualizado.nombre,
+                puesto: actualizado.puesto,
+                especialidad: actualizado.especialidad
+            }),
+            descripcion: `Empleado ${actualizado.nombre} modificado.`
+        });
+
+        return actualizado;
+    }
+
+    /**
+     * Estado laboral (#74, criterios 2, 4 y 6).
+     *
+     * **Endpoint aparte del `PATCH` general**, como en usuarios, roles, clientes y vehículos: el estado
+     * tiene un solo camino. El DTO general no declara el campo, así que mandarlo por ahí da 400.
+     *
+     * Devuelve la señal del criterio 4 y **no toca `Usuarios`**: desactivar el acceso es una segunda
+     * llamada al endpoint del #33, que ya tiene la regla de que nadie puede desactivarse a sí mismo.
+     * Copiarla acá la dejaría desincronizada.
+     *
+     * §2.a: dos estados, no tres. La columna es `bit` y el sistema **no promete** «Suspendido».
+     */
+    async cambiarEstadoLaboral(id: number, datos: CambiarEstadoLaboralDto, usuarioId: number, direccionIp: string | null): Promise<CambioDeEstadoLaboral> {
+        const anterior = await this.obtener(id);
+
+        const filas: { EmpleadoID: number; EstadoLaboral: boolean; UsuarioID: number | null; NombreUsuario: string | null; TieneUsuarioActivo: boolean }[] =
+            await this.ejecutar('EXEC sp_Empleados_CambiarEstadoLaboral @0, @1', [id, datos.activo ? 1 : 0]);
+
+        const fila = filas[0];
+        const empleado = await this.obtener(id);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_CAMBIO_ESTADO_LABORAL,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Empleados',
+            registroAfectadoId: id,
+            valoresAnteriores: JSON.stringify({ activo: anterior.activo }),
+            valoresNuevos: JSON.stringify({ activo: empleado.activo }),
+            descripcion: `Empleado ${empleado.nombre}: estado laboral ${empleado.activo ? 'Activo' : 'Inactivo'}.`
+        });
+
+        return {
+            empleado,
+            tieneUsuarioActivo: Boolean(fila?.TieneUsuarioActivo),
+            usuarioId: fila?.UsuarioID ?? null,
+            nombreUsuario: fila?.NombreUsuario ?? null
+        };
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -196,6 +309,10 @@ export class EmpleadosService {
 
         if (numero === 51103) {
             return new NotFoundException(message ?? MENSAJE_USUARIO_INEXISTENTE);
+        }
+
+        if (numero === 51105) {
+            return new NotFoundException(message ?? MENSAJE_EMPLEADO_INEXISTENTE);
         }
 
         if (numero === 51104) {

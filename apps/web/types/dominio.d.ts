@@ -95,6 +95,36 @@ export interface EmpleadoNuevo {
     usuarioId?: number;
 }
 
+/**
+ * Cambios de un empleado (#74). **Parcial**: lo que no viaja no se toca.
+ *
+ * `null` o cadena vacía en un opcional significa **borrarlo**. Los obligatorios no se pueden vaciar.
+ */
+export interface CambiosDeEmpleado {
+    identificacion?: string;
+    nombre?: string;
+    puesto?: string;
+    telefono?: string | null;
+    correo?: string | null;
+    direccion?: string | null;
+    fechaContratacion?: string | null;
+    especialidad?: string | null;
+}
+
+/**
+ * El resultado del cambio de estado laboral (#74, criterios 2 y 4).
+ *
+ * `tieneUsuarioActivo` es **la señal del criterio 4**: la pantalla pregunta si además hay que desactivar
+ * el acceso, y si el usuario acepta llama al endpoint de usuarios del #33. El módulo de empleados **no
+ * toca `Usuarios`**.
+ */
+export interface CambioDeEstadoLaboral {
+    empleado: Empleado;
+    tieneUsuarioActivo: boolean;
+    usuarioId: number | null;
+    nombreUsuario: string | null;
+}
+
 /** Los valores ya usados de puesto y especialidad, como sugerencia (§2.d del #73). */
 export interface SugerenciasDeEmpleado {
     puestos: string[];

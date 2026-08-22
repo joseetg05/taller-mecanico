@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Column } from 'primereact/column';
+import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
@@ -17,6 +18,14 @@ import { Empleado, SugerenciasDeEmpleado } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_PUESTO_TEXTO_LIBRE,
+    AVISO_SUSPENDIDO_PENDIENTE,
+    AVISO_USUARIO_ACTIVO,
+    CONFIRMAR_CAMBIO_ESTADO_LABORAL,
+    DETALLE_CAMBIO_ESTADO_LABORAL,
+    MENSAJE_ACCESO_DESACTIVADO,
+    MENSAJE_ACCESO_NO_DESACTIVADO,
+    MENSAJE_ACTUALIZACION_EXITOSA,
+    MENSAJE_ACTUALIZACION_FALLIDA,
     AVISO_VINCULO_NO_DISPONIBLE,
     ESTADO_LABORAL,
     LARGOS_DE_EMPLEADO,
@@ -28,7 +37,7 @@ import {
     MENSAJE_SIN_COINCIDENCIAS,
     MENSAJE_SIN_EMPLEADOS
 } from '../../../data/empleados';
-import { ErrorDeNegocio, ErrorHttp, empleadosService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, empleadosService, usuariosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
 function detalleDelFallo(excepcion: unknown, respaldo: string): string {
@@ -63,6 +72,10 @@ const EmpleadosPage = () => {
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
     const [sugerencias, setSugerencias] = useState<SugerenciasDeEmpleado>({ puestos: [], especialidades: [] });
 
+    /* #74: `null` = alta; con empleado = edición precargada. Un solo diálogo, dos modos. */
+    const [editando, setEditando] = useState<Empleado | null>(null);
+    const [cambiandoEstado, setCambiandoEstado] = useState(false);
+
     const [dialogoVisible, setDialogoVisible] = useState(false);
     const [identificacion, setIdentificacion] = useState('');
     const [nombre, setNombre] = useState('');
@@ -78,6 +91,8 @@ const EmpleadosPage = () => {
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('empleados');
     const puedeRegistrar = permisos.tiene('empleados/registrar');
+    const puedeModificar = permisos.tiene('empleados/modificar');
+    const puedeCambiarEstado = permisos.tiene('empleados/desactivar');
 
     const cargar = useCallback(async () => {
         setCargando(true);
@@ -140,8 +155,30 @@ const EmpleadosPage = () => {
 
     const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_EMPLEADOS;
 
+    /**
+     * Criterio 1 del #74: **precargar**.
+     *
+     * El mismo diálogo sirve para alta y edición porque los campos son los mismos; lo que cambia es el
+     * `PATCH` parcial —sólo se manda lo que el usuario tocó— y que el estado laboral **no está acá**:
+     * tiene su propio botón, como en usuarios y clientes.
+     */
+    const abrirEdicion = (empleado: Empleado) => {
+        setEditando(empleado);
+        setIdentificacion(empleado.identificacion);
+        setNombre(empleado.nombre);
+        setPuesto(empleado.puesto ?? null);
+        setEspecialidad(empleado.especialidad ?? null);
+        setTelefono(empleado.telefono ?? '');
+        setCorreo(empleado.correo ?? '');
+        setDireccion(empleado.direccion ?? '');
+        setFechaContratacion(empleado.fechaContratacion ? new Date(empleado.fechaContratacion) : null);
+        setErrores({});
+        setDialogoVisible(true);
+    };
+
     const cerrarDialogo = () => {
         setDialogoVisible(false);
+        setEditando(null);
         setIdentificacion('');
         setNombre('');
         setPuesto(null);
@@ -178,6 +215,37 @@ const EmpleadosPage = () => {
 
         setGuardando(true);
 
+        /*
+         * En edición se manda **todo el formulario**, no un diff calculado: el usuario ve los campos
+         * llenos y espera que lo que ve sea lo que queda. Los opcionales vacíos viajan como `''`, que la
+         * API traduce a «borrar» —por eso el `PATCH` es parcial pero el formulario no lo es—.
+         */
+        if (editando) {
+            try {
+                const actualizado = await empleadosService.actualizar(editando.id, {
+                    identificacion: identificacion.trim(),
+                    nombre: nombre.trim(),
+                    puesto: (puesto ?? '').trim(),
+                    especialidad: especialidad?.trim() ?? '',
+                    telefono: telefono.trim(),
+                    correo: correo.trim(),
+                    direccion: direccion.trim(),
+                    fechaContratacion: fechaContratacion ? fechaContratacion.toISOString().slice(0, 10) : null
+                });
+
+                toast.current?.show({ severity: 'success', summary: MENSAJE_ACTUALIZACION_EXITOSA, detail: actualizado.nombre, life: 4000 });
+                cerrarDialogo();
+                await cargar();
+            } catch (excepcion) {
+                /* Criterio 5: el literal, y **los valores originales intactos** —no se cierra el diálogo—. */
+                toast.current?.show({ severity: 'error', summary: MENSAJE_ACTUALIZACION_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+            } finally {
+                setGuardando(false);
+            }
+
+            return;
+        }
+
         try {
             const creado = await empleadosService.crear({
                 identificacion: identificacion.trim(),
@@ -200,6 +268,75 @@ const EmpleadosPage = () => {
         } finally {
             setGuardando(false);
         }
+    };
+
+    /**
+     * Criterios 2, 3 y 4 del #74.
+     *
+     * La confirmación lleva **el literal exacto** del criterio 2 y explica qué implica: un inactivo deja
+     * de ofrecerse para trabajo nuevo pero **conserva sus asignaciones anteriores**.
+     *
+     * Y si la API avisa que el empleado tiene usuario activo, se pregunta lo del criterio 4 **en un
+     * segundo diálogo** y se llama al endpoint de usuarios del #33. No se duplica esa lógica: ahí vive
+     * la regla de que nadie puede desactivarse a sí mismo, y si eso falla se muestra su mensaje.
+     */
+    const confirmarCambioDeEstado = (empleado: Empleado) => {
+        confirmDialog({
+            message: (
+                <div className="flex flex-column gap-2">
+                    <span>{CONFIRMAR_CAMBIO_ESTADO_LABORAL}</span>
+                    <small className="text-500">{DETALLE_CAMBIO_ESTADO_LABORAL}</small>
+                </div>
+            ),
+            header: empleado.activo ? 'Desactivar empleado' : 'Activar empleado',
+            icon: 'pi pi-question-circle',
+            acceptLabel: empleado.activo ? 'Desactivar' : 'Activar',
+            rejectLabel: 'Cancelar',
+            /* §11.1: `confirmDialog` no tiene tope de ancho propio. */
+            style: { maxWidth: '32rem' },
+            accept: async () => {
+                setCambiandoEstado(true);
+
+                try {
+                    const resultado = await empleadosService.cambiarEstadoLaboral(empleado.id, !empleado.activo);
+                    setEmpleados((previos) => previos.map((item) => (item.id === resultado.empleado.id ? resultado.empleado : item)));
+
+                    /* Criterio 4: sólo cuando queda **inactivo** y tiene usuario activo. */
+                    if (!resultado.empleado.activo && resultado.tieneUsuarioActivo && resultado.usuarioId) {
+                        confirmDialog({
+                            message: AVISO_USUARIO_ACTIVO,
+                            header: 'Acceso al sistema',
+                            icon: 'pi pi-exclamation-triangle',
+                            acceptLabel: 'Desactivar acceso',
+                            rejectLabel: 'Conservar acceso',
+                            style: { maxWidth: '32rem' },
+                            accept: async () => {
+                                try {
+                                    await usuariosService.cambiarEstado(resultado.usuarioId!, false);
+                                    toast.current?.show({ severity: 'success', summary: MENSAJE_ACCESO_DESACTIVADO, detail: resultado.nombreUsuario ?? '', life: 4000 });
+                                    await cargar();
+                                } catch (excepcion) {
+                                    /*
+                                     * Acá cae, entre otros, el «no puede desactivarse a sí mismo» del
+                                     * #33. Se muestra su mensaje en vez de dejar el diálogo colgado.
+                                     */
+                                    toast.current?.show({
+                                        severity: 'error',
+                                        summary: MENSAJE_ACCESO_NO_DESACTIVADO,
+                                        detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                                        life: 8000
+                                    });
+                                }
+                            }
+                        });
+                    }
+                } catch (excepcion) {
+                    toast.current?.show({ severity: 'error', summary: MENSAJE_ACTUALIZACION_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+                } finally {
+                    setCambiandoEstado(false);
+                }
+            }
+        });
     };
 
     const encabezado = (
@@ -225,6 +362,7 @@ const EmpleadosPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
+                    <ConfirmDialog />
 
                     {errorDeCarga && (
                         <Message
@@ -267,13 +405,34 @@ const EmpleadosPage = () => {
                             header="Estado laboral"
                             body={(fila: Empleado) => <Tag value={fila.activo ? ESTADO_LABORAL.activo : ESTADO_LABORAL.inactivo} severity={fila.activo ? 'success' : 'danger'} />}
                         />
+                        {/* #74: editar y estado laboral, cada uno con su permiso y su camino. */}
+                        <Column
+                            header="Acciones"
+                            headerStyle={{ width: '12rem' }}
+                            body={(fila: Empleado) => (
+                                <div className="flex gap-1">
+                                    {puedeModificar && <Button icon="pi pi-pencil" text size="small" onClick={() => abrirEdicion(fila)} tooltip="Editar" />}
+                                    {puedeCambiarEstado && (
+                                        <Button
+                                            icon={fila.activo ? 'pi pi-user-minus' : 'pi pi-user-plus'}
+                                            text
+                                            size="small"
+                                            severity={fila.activo ? 'danger' : 'success'}
+                                            loading={cambiandoEstado}
+                                            onClick={() => confirmarCambioDeEstado(fila)}
+                                            tooltip={fila.activo ? 'Desactivar' : 'Activar'}
+                                        />
+                                    )}
+                                </div>
+                            )}
+                        />
                     </DataTable>
                 </div>
             </div>
 
             {/* --- El alta (criterios 1 a 5) --- */}
             <Dialog
-                header="Nuevo empleado"
+                header={editando ? `Editar ${editando.nombre}` : 'Nuevo empleado'}
                 visible={dialogoVisible}
                 style={{ width: '45rem' }}
                 breakpoints={{ '960px': '95vw' }}
@@ -282,7 +441,7 @@ const EmpleadosPage = () => {
                 footer={
                     <div className="flex justify-content-end gap-2">
                         <Button label="Cancelar" icon="pi pi-times" text onClick={cerrarDialogo} disabled={guardando} />
-                        <Button label="Crear empleado" icon="pi pi-check" onClick={guardar} loading={guardando} />
+                        <Button label={editando ? 'Guardar cambios' : 'Crear empleado'} icon="pi pi-check" onClick={guardar} loading={guardando} />
                     </div>
                 }
             >
@@ -378,6 +537,15 @@ const EmpleadosPage = () => {
                             className="w-full"
                             autoResize
                         />
+                    </div>
+
+                    <div className="col-12">
+                        {/*
+                          * §2.a del #74: **el estado laboral no está en este formulario** —tiene su
+                          * propio botón— y sólo tiene dos valores. Se dice que «Suspendido» falta en la
+                          * base en vez de ofrecerlo y guardarlo como «Inactivo».
+                          */}
+                        <Message severity="info" className="w-full" text={AVISO_SUSPENDIDO_PENDIENTE} />
                     </div>
 
                     <div className="col-12">

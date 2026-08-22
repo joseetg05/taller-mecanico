@@ -1,7 +1,8 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Req } from '@nestjs/common';
 import { Request } from 'express';
 import { EmpleadosService } from './empleados.service';
 import { CrearEmpleadoDto } from './dto/crear-empleado.dto';
+import { ActualizarEmpleadoDto, CambiarEstadoLaboralDto } from './dto/actualizar-empleado.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
@@ -64,5 +65,45 @@ export class EmpleadosController {
     @Post()
     crear(@Body() datos: CrearEmpleadoDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.empleadosService.crear(datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Edición (#74). **Parcial**: lo que no viaja no se toca.
+     *
+     * `estadoLaboral` **no está en el DTO** a propósito: el estado tiene su propio endpoint, y con
+     * `forbidNonWhitelisted` mandarlo acá responde 400 en vez de colarse por una segunda puerta.
+     */
+    @RequierePermiso('empleados/modificar')
+    @Patch(':id')
+    actualizar(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() cambios: ActualizarEmpleadoDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.empleadosService.actualizar(id, cambios, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Estado laboral (#74, criterios 2 y 4).
+     *
+     * Pide `empleados/desactivar` —la clave del cambio de estado, como en usuarios y clientes—, y la
+     * respuesta trae **la señal del criterio 4**: si el empleado tiene un usuario activo.
+     *
+     * **Este endpoint no toca `Usuarios`.** Desactivar el acceso es una segunda llamada a
+     * `PATCH /usuarios/:id/estado` (#33), que ya tiene la regla de que nadie puede desactivarse a sí
+     * mismo; reimplementarla acá la dejaría desincronizada.
+     *
+     * §2.a: **dos estados, no tres.** `EstadoLaboral` es `bit` y el sistema no promete «Suspendido».
+     */
+    @RequierePermiso('empleados/desactivar')
+    @Patch(':id/estado-laboral')
+    cambiarEstadoLaboral(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: CambiarEstadoLaboralDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.empleadosService.cambiarEstadoLaboral(id, datos, actual.usuarioId, direccionIpDe(peticion));
     }
 }

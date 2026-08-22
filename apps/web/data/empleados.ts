@@ -60,3 +60,37 @@ export const MENSAJE_NO_SE_PUDO_LEER = 'No se pudo leer la lista de empleados.';
 
 /** `EstadoLaboral` es `bit`: dos valores. «Suspendido» es del #74 y necesita otra columna. */
 export const ESTADO_LABORAL = { activo: 'Activo', inactivo: 'Inactivo' };
+
+/* --- Edición y estado laboral (#74) --- */
+
+/** Criterio 5 del #74, literal exacto. */
+export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar el empleado, intente nuevamente.';
+export const MENSAJE_ACTUALIZACION_EXITOSA = 'Empleado actualizado correctamente.';
+
+/** Criterio 2 del #74, literal exacto. */
+export const CONFIRMAR_CAMBIO_ESTADO_LABORAL = '¿Desea cambiar el estado laboral de este empleado?';
+
+/** Criterio 4 del #74, literal exacto —los signos de interrogación son parte del texto—. */
+export const AVISO_USUARIO_ACTIVO = 'Este empleado tiene un usuario activo. ¿Desea desactivar también su acceso al sistema?';
+
+export const MENSAJE_ACCESO_DESACTIVADO = 'Acceso al sistema desactivado.';
+export const MENSAJE_ACCESO_NO_DESACTIVADO = 'No se pudo desactivar el acceso del usuario.';
+
+/**
+ * §2.a del #74 — **el criterio 2 pide tres estados y `EstadoLaboral` es un `bit`.**
+ *
+ * Se ofrecen **dos** y se dice. Lo que no se hizo es mapear «Suspendido» a `0` y mostrarlo como si el
+ * sistema lo distinguiera: la asignación a citas y a órdenes rechaza igual a los dos, pero la pantalla
+ * estaría mintiendo sobre el dato y un reporte por estado laboral no podría separarlos.
+ *
+ * **Petición de esquema**: `TINYINT` con catálogo (`1 Activo · 2 Inactivo · 3 Suspendido`).
+ */
+export const ESTADOS_LABORALES = [
+    { etiqueta: 'Activo', valor: true },
+    { etiqueta: 'Inactivo', valor: false }
+];
+
+export const AVISO_SUSPENDIDO_PENDIENTE = 'El estado «Suspendido» todavía no existe en la base: la columna sólo admite Activo e Inactivo.';
+
+/** Criterio 3 del #74: lo que la desactivación implica, dicho antes de confirmar. */
+export const DETALLE_CAMBIO_ESTADO_LABORAL = 'Un empleado inactivo deja de ofrecerse para citas y órdenes nuevas; sus asignaciones anteriores se conservan.';
