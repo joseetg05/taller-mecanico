@@ -42,3 +42,21 @@ export const LARGO_CONDICIONES_PAGO = 100;
 /** `ContactosProveedor` — medido contra la base, **no** contra el documento de arranque. */
 export const LARGO_CONTACTO_NOMBRE = 100;
 export const LARGO_CONTACTO_CARGO = 50;
+
+/* --- #95: productos suministrados y contactos --- */
+
+/** Criterio 3 del #95, literal exacto. La `PK` lo impide; esto lo traduce a un mensaje humano. */
+export const MENSAJE_PRODUCTO_YA_ASOCIADO = 'El producto ya está asociado a este proveedor.';
+
+export const MENSAJE_ASOCIACION_INEXISTENTE = 'El producto no está asociado a este proveedor.';
+export const MENSAJE_PRODUCTO_INEXISTENTE = 'El producto indicado no existe.';
+export const MENSAJE_PRECIO_NEGATIVO = 'El costo de referencia no puede ser negativo.';
+export const MENSAJE_CONTACTO_SIN_NOMBRE = 'Debe indicar el nombre del contacto.';
+export const MENSAJE_CONTACTO_INEXISTENTE = 'El contacto indicado no existe.';
+
+export const ACCION_PRODUCTO_ASOCIADO = 'Producto asociado a proveedor';
+export const ACCION_PRECIO_ACTUALIZADO = 'Costo de referencia actualizado';
+export const ACCION_PRODUCTO_DESASOCIADO = 'Producto desasociado de proveedor';
+export const ACCION_CONTACTO_ALTA = 'Alta de contacto de proveedor';
+export const ACCION_CONTACTO_MODIFICACION = 'Modificación de contacto de proveedor';
+export const ACCION_CONTACTO_BAJA = 'Baja de contacto de proveedor';

@@ -236,6 +236,41 @@ export interface ProveedorNuevo {
     contactoCorreo?: string;
 }
 
+/** Un producto suministrado por un proveedor (#95, criterio 1). */
+export interface ProductoDelProveedor {
+    productoId: number;
+    proveedorId: number;
+    /** Costo de referencia. Se corrige con su propio endpoint, sin borrar la asociación (§2.b). */
+    precioCompra: number;
+    producto: string;
+    codigoInterno: string;
+    precioVenta: number;
+    activo: boolean;
+}
+
+/**
+ * Un contacto del proveedor (#95, criterio 2).
+ *
+ * `esPrincipal` es **derivado**: `ContactosProveedor` no tiene la columna, así que el principal es el
+ * de menor id — el primero que se cargó.
+ */
+export interface ContactoDelProveedor {
+    id: number;
+    proveedorId: number;
+    nombre: string;
+    cargo: string | null;
+    telefono: string | null;
+    correo: string | null;
+    esPrincipal: boolean;
+}
+
+export interface ContactoNuevo {
+    nombre: string;
+    cargo?: string;
+    telefono?: string;
+    correo?: string;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

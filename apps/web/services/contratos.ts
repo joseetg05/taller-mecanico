@@ -85,7 +85,10 @@ import {
     TrasladoEntreBodegas,
     AlertaDeInventario,
     Proveedor,
-    ProveedorNuevo
+    ProveedorNuevo,
+    ProductoDelProveedor,
+    ContactoDelProveedor,
+    ContactoNuevo
 } from '@/types';
 
 
@@ -849,4 +852,26 @@ export interface ProveedoresService {
 
     /** Criterio 4: desactivar **conserva el historial**. */
     cambiarEstado(id: number, activo: boolean): Promise<Proveedor>;
+
+    /* --- #95: productos suministrados --- */
+
+    listarProductos(proveedorId: number): Promise<ProductoDelProveedor[]>;
+
+    /** **Rechaza** el duplicado con el literal del criterio 3; corregir el precio es otra operación. */
+    asignarProducto(proveedorId: number, productoId: number, precioCompra: number): Promise<ProductoDelProveedor[]>;
+
+    /** §2.b: el costo de referencia cambia y se corrige sin borrar la asociación. */
+    actualizarPrecioCompra(proveedorId: number, productoId: number, precioCompra: number): Promise<ProductoDelProveedor[]>;
+
+    /** **Las dos claves**: la tabla no tiene id propio. */
+    eliminarProducto(proveedorId: number, productoId: number): Promise<ProductoDelProveedor[]>;
+
+    /* --- #95: contactos --- */
+
+    listarContactos(proveedorId: number): Promise<ContactoDelProveedor[]>;
+    agregarContacto(proveedorId: number, datos: ContactoNuevo): Promise<ContactoDelProveedor[]>;
+    actualizarContacto(proveedorId: number, contactoId: number, datos: ContactoNuevo): Promise<ContactoDelProveedor[]>;
+
+    /** **Borra de verdad**: la tabla no tiene `Estado`. Por eso la pantalla confirma (criterio 5). */
+    eliminarContacto(proveedorId: number, contactoId: number): Promise<ContactoDelProveedor[]>;
 }

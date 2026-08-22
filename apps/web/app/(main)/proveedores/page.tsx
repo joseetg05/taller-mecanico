@@ -41,6 +41,7 @@ import {
     TIPOS_DE_IDENTIFICACION,
     TITULO_PROVEEDORES
 } from '../../../data/proveedores';
+import { useRouter } from 'next/navigation';
 import { ErrorDeNegocio, ErrorHttp, proveedoresService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
@@ -77,6 +78,7 @@ const FORMULARIO_VACIO: ProveedorNuevo = {
  */
 const ProveedoresPage = () => {
     const toast = useRef<Toast>(null);
+    const router = useRouter();
     const permisos = usePermisos('proveedores');
 
     const [proveedores, setProveedores] = useState<Proveedor[]>([]);
@@ -296,6 +298,8 @@ const ProveedoresPage = () => {
                             style={{ minWidth: '10rem' }}
                             body={(fila: Proveedor) => (
                                 <div className="flex gap-2">
+                                    {/* #95: productos suministrados y contactos. */}
+                                    <Button icon="pi pi-list" rounded outlined severity="secondary" onClick={() => router.push(`/proveedores/${fila.id}`)} tooltip="Detalle" />
                                     {puedeModificar && <Button icon="pi pi-pencil" rounded outlined onClick={() => abrir(fila)} tooltip="Editar" />}
                                     {puedeDesactivar && (
                                         <Button

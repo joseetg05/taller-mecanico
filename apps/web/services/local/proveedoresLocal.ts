@@ -1,7 +1,15 @@
-import { Proveedor, ProveedorNuevo } from '@/types';
+import { ContactoDelProveedor, ContactoNuevo, ProductoDelProveedor, Proveedor, ProveedorNuevo } from '@/types';
 import { ErrorDeNegocio, ProveedoresService } from '../contratos';
-import { demora, escribirProveedores, leerProveedores } from './almacen';
-import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_IDENTIFICACION_REPETIDA } from '../../data/proveedores';
+import {
+    demora,
+    escribirContactosDeProveedor,
+    escribirProductosDeProveedor,
+    escribirProveedores,
+    leerContactosDeProveedor,
+    leerProductosDeProveedor,
+    leerProveedores
+} from './almacen';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CONTACTO_SIN_NOMBRE, MENSAJE_IDENTIFICACION_REPETIDA, MENSAJE_PRODUCTO_YA_ASOCIADO } from '../../data/proveedores';
 
 /**
  * Mock de proveedores (#94).
@@ -11,6 +19,13 @@ import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_IDENTIFICACION_REPETIDA } from '..
  * `false`, igual que contra la base real hasta el #97.
  */
 const listaGuardada = (): Proveedor[] => leerProveedores();
+
+/** El principal es el de **menor id**: la tabla no tiene `EsPrincipal`, igual que contra la base. */
+const conPrincipal = (todos: ContactoDelProveedor[], proveedorId: number): ContactoDelProveedor[] => {
+    const propios = todos.filter((c) => c.proveedorId === proveedorId).sort((a, b) => a.id - b.id);
+
+    return propios.map((c, indice) => ({ ...c, esPrincipal: indice === 0 }));
+};
 
 const conContacto = (base: Proveedor, datos: ProveedorNuevo): Proveedor => ({
     ...base,
@@ -105,6 +120,112 @@ export const proveedoresLocal: ProveedoresService = {
         escribirProveedores(lista.map((p) => (p.id === id ? actualizado : p)));
 
         return demora(actualizado);
+    },
+
+    /*
+     * #95. El mock guarda las asociaciones y los contactos en memoria del navegador y **reproduce las
+     * validaciones que rechazan** —duplicado y contacto sin nombre—: más pobre que la API, nunca más
+     * permisivo. Lo que no hace es filtrar el catálogo de productos, que es del módulo de productos.
+     */
+    async listarProductos(proveedorId) {
+        return demora(leerProductosDeProveedor().filter((p) => p.proveedorId === proveedorId));
+    },
+
+    async asignarProducto(proveedorId, productoId, precioCompra) {
+        const lista = leerProductosDeProveedor();
+
+        if (lista.some((p) => p.proveedorId === proveedorId && p.productoId === productoId)) {
+            throw new ErrorDeNegocio(MENSAJE_PRODUCTO_YA_ASOCIADO);
+        }
+
+        const nuevo: ProductoDelProveedor = {
+            productoId,
+            proveedorId,
+            precioCompra,
+            producto: `Producto ${productoId}`,
+            codigoInterno: '',
+            precioVenta: 0,
+            activo: true
+        };
+
+        escribirProductosDeProveedor([...lista, nuevo]);
+
+        return demora(lista.concat(nuevo).filter((p) => p.proveedorId === proveedorId));
+    },
+
+    async actualizarPrecioCompra(proveedorId, productoId, precioCompra) {
+        const lista = leerProductosDeProveedor().map((p) =>
+            p.proveedorId === proveedorId && p.productoId === productoId ? { ...p, precioCompra } : p
+        );
+
+        escribirProductosDeProveedor(lista);
+
+        return demora(lista.filter((p) => p.proveedorId === proveedorId));
+    },
+
+    async eliminarProducto(proveedorId, productoId) {
+        const lista = leerProductosDeProveedor().filter((p) => !(p.proveedorId === proveedorId && p.productoId === productoId));
+
+        escribirProductosDeProveedor(lista);
+
+        return demora(lista.filter((p) => p.proveedorId === proveedorId));
+    },
+
+    /** El principal es el de menor id, igual que contra la base: la columna no existe. */
+    async listarContactos(proveedorId) {
+        return demora(conPrincipal(leerContactosDeProveedor(), proveedorId));
+    },
+
+    async agregarContacto(proveedorId, datos) {
+        const lista = leerContactosDeProveedor();
+
+        if (!datos.nombre?.trim()) {
+            throw new ErrorDeNegocio(MENSAJE_CONTACTO_SIN_NOMBRE);
+        }
+
+        const nuevo: ContactoDelProveedor = {
+            id: Math.max(0, ...lista.map((c) => c.id)) + 1,
+            proveedorId,
+            nombre: datos.nombre.trim(),
+            cargo: datos.cargo?.trim() || null,
+            telefono: datos.telefono?.trim() || null,
+            correo: datos.correo?.trim() || null,
+            esPrincipal: false
+        };
+
+        escribirContactosDeProveedor([...lista, nuevo]);
+
+        return demora(conPrincipal([...lista, nuevo], proveedorId));
+    },
+
+    async actualizarContacto(proveedorId, contactoId, datos) {
+        if (!datos.nombre?.trim()) {
+            throw new ErrorDeNegocio(MENSAJE_CONTACTO_SIN_NOMBRE);
+        }
+
+        const lista = leerContactosDeProveedor().map((c) =>
+            c.id === contactoId
+                ? {
+                      ...c,
+                      nombre: datos.nombre.trim(),
+                      cargo: datos.cargo?.trim() || null,
+                      telefono: datos.telefono?.trim() || null,
+                      correo: datos.correo?.trim() || null
+                  }
+                : c
+        );
+
+        escribirContactosDeProveedor(lista);
+
+        return demora(conPrincipal(lista, proveedorId));
+    },
+
+    async eliminarContacto(proveedorId, contactoId) {
+        const lista = leerContactosDeProveedor().filter((c) => c.id !== contactoId);
+
+        escribirContactosDeProveedor(lista);
+
+        return demora(conPrincipal(lista, proveedorId));
     },
 
     async cambiarEstado(id, activo) {

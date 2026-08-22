@@ -121,7 +121,16 @@ CREATE PROCEDURE dbo.sp_Productos_Listar
     /** Para marcar y, si se pide, filtrar por compatibilidad. `NULL` = no se evalúa. */
     @VehiculoID INT = NULL,
     /** `1` = **sólo** los compatibles. Apagado por omisión, y a propósito (arriba). */
-    @SoloCompatibles BIT = 0
+    @SoloCompatibles BIT = 0,
+    /**
+     * #95, criterio 4 — **filtra por el proveedor que los suministra.** Lo consume la compra del #97.
+     *
+     * `NULL` = no filtra, y es la misma advertencia del filtro de compatibilidad de arriba:
+     * `ProductosXProveedores` está **vacía** hasta que se carguen asociaciones, así que filtrar
+     * siempre dejaría la compra sin productos que elegir y parecería rota. Y **un producto sin
+     * proveedor asociado no es un producto que no se pueda comprar**.
+     */
+    @ProveedorID INT = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -148,6 +157,15 @@ BEGIN
         Existencia = ISNULL((SELECT SUM(ex.ExistenciaActual) FROM dbo.ExistenciasProductos ex WHERE ex.ProductoID = p.ProductoID), 0),
         Compatibilidades = (SELECT COUNT(*) FROM dbo.ProductosXVehiculosCompatibles pc WHERE pc.ProductoID = p.ProductoID),
         /*
+         * #95. El costo de referencia **del proveedor consultado**, para que la compra del #97 no
+         * tenga que pedirlo aparte. `NULL` cuando no se preguntó por proveedor.
+         */
+        PrecioCompraProveedor = CASE
+            WHEN @ProveedorID IS NULL THEN NULL
+            ELSE (SELECT pv.PrecioCompra FROM dbo.ProductosXProveedores pv
+                  WHERE pv.ProductoID = p.ProductoID AND pv.ProveedorID = @ProveedorID)
+        END,
+        /*
          * `NULL` cuando no se pasó vehículo: **es distinto de `0`**. `0` significa «este producto no
          * sirve para ese vehículo»; `NULL`, «no se preguntó».
          */
@@ -171,6 +189,10 @@ BEGIN
      */
     LEFT JOIN dbo.CategoriasProductos cp ON cp.CatProductoID = p.CategoriaProductoID
     WHERE (@ProductoID IS NULL OR p.ProductoID = @ProductoID)
+      /* #95, criterio 4. Opcional: con `NULL` no filtra nada. */
+      AND (@ProveedorID IS NULL
+           OR EXISTS (SELECT 1 FROM dbo.ProductosXProveedores pv
+                      WHERE pv.ProductoID = p.ProductoID AND pv.ProveedorID = @ProveedorID))
       AND (ISNULL(@SoloCompatibles, 0) = 0 OR @VehiculoID IS NULL
            OR EXISTS (SELECT 1 FROM dbo.ProductosXVehiculosCompatibles pc
                       WHERE pc.ProductoID = p.ProductoID

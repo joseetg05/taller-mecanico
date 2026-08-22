@@ -1,4 +1,4 @@
-import { Cliente, Empleado, Permiso, Proveedor, Rol, Usuario, Vehiculo } from '@/types';
+import { Cliente, ContactoDelProveedor, Empleado, Permiso, ProductoDelProveedor, Proveedor, Rol, Usuario, Vehiculo } from '@/types';
 import { CATALOGO_PERMISOS } from '../../data/catalogo-permisos';
 import { ROLES_DE_SEMILLA } from '../../data/roles-semilla';
 import { ordenarClaves } from '../../data/permisos';
@@ -16,6 +16,8 @@ export const CLAVE_PERMISOS = 'taller.permisos';
 export const CLAVE_CLIENTES = 'taller.clientes';
 export const CLAVE_VEHICULOS = 'taller.vehiculos';
 export const CLAVE_PROVEEDORES = 'taller.proveedores';
+export const CLAVE_PRODUCTOS_PROVEEDOR = 'taller.proveedores.productos';
+export const CLAVE_CONTACTOS_PROVEEDOR = 'taller.proveedores.contactos';
 
 /**
  * Lo que se guarda de un usuario. `nombre` queda afuera a propósito: igual que en la
@@ -337,6 +339,12 @@ export const escribirRoles = (roles: Rol[]) => escribir(CLAVE_ROLES, roles);
  */
 export const leerProveedores = () => leer<Proveedor>(CLAVE_PROVEEDORES, []);
 export const escribirProveedores = (proveedores: Proveedor[]) => escribir(CLAVE_PROVEEDORES, proveedores);
+
+/* #95. Sin semilla, por la misma razón que los proveedores: las tablas reales arrancan vacías. */
+export const leerProductosDeProveedor = () => leer<ProductoDelProveedor>(CLAVE_PRODUCTOS_PROVEEDOR, []);
+export const escribirProductosDeProveedor = (filas: ProductoDelProveedor[]) => escribir(CLAVE_PRODUCTOS_PROVEEDOR, filas);
+export const leerContactosDeProveedor = () => leer<ContactoDelProveedor>(CLAVE_CONTACTOS_PROVEEDOR, []);
+export const escribirContactosDeProveedor = (filas: ContactoDelProveedor[]) => escribir(CLAVE_CONTACTOS_PROVEEDOR, filas);
 
 /** Siguiente id autoincremental, como haría la base. */
 export function siguienteId(registros: { id: number }[]): number {

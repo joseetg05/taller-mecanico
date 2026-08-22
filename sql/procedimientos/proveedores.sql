@@ -556,3 +556,339 @@ BEGIN
     EXEC dbo.sp_Proveedores_Listar @ProveedorID = @ProveedorID;
 END;
 GO
+
+/* ============================================================
+   #95 — Productos suministrados y contactos del proveedor
+   ============================================================
+
+   Las dos pestañas del detalle del proveedor.
+
+   **Las dos se pudieron construir.** El documento del #95 §2.a da la
+   mitad de contactos por bloqueada porque «la tabla no existe»;
+   `ContactosProveedor` **sí existe** —ver el encabezado de este
+   archivo—, con el nombre singular que el propio criterio 2 usa.
+
+   `ProductosXProveedores(ProductoID, ProveedorID, PrecioCompra)` con
+   `PK (ProductoID, ProveedorID)`: el criterio 3 lo garantiza la base y
+   lo que falta es **traducir el error** para que salga como el literal
+   del criterio y no como un 500 de violación de clave. Es lo mismo que
+   el #83 resolvió con `ProductosXVehiculosCompatibles`.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_ProductosXProveedores_ListarPorProveedor  (#95, criterio 1)
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_ProductosXProveedores_ListarPorProveedor', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ProductosXProveedores_ListarPorProveedor;
+GO
+
+CREATE PROCEDURE dbo.sp_ProductosXProveedores_ListarPorProveedor
+    @ProveedorID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        pv.ProductoID,
+        pv.ProveedorID,
+        pv.PrecioCompra,
+        Producto      = p.Nombre,
+        CodigoInterno = p.CodigoInterno,
+        PrecioVenta   = p.PrecioVenta,
+        Activo        = p.Estado
+    FROM dbo.ProductosXProveedores pv
+    INNER JOIN dbo.Productos p ON p.ProductoID = pv.ProductoID
+    WHERE pv.ProveedorID = @ProveedorID
+    ORDER BY p.Nombre ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_ProductosXProveedores_Asignar  (#95, criterios 1, 3 y 6)
+
+   **Rechaza el duplicado, no lo corrige.** El criterio 3 pide
+   rechazar, así que este procedimiento no hace `MERGE`: si el
+   producto ya está asociado, lanza el literal.
+
+   Corregir el precio es **otra operación**
+   —`_ActualizarPrecio`—, y son dos a propósito (§2.b): el precio de
+   compra cambia todo el tiempo y obligar a borrar y volver a crear
+   para corregirlo perdería la asociación por el camino. Es un
+   procedimiento más de los que el criterio 6 nombra.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_ProductosXProveedores_Asignar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ProductosXProveedores_Asignar;
+GO
+
+CREATE PROCEDURE dbo.sp_ProductosXProveedores_Asignar
+    @ProveedorID  INT,
+    @ProductoID   INT,
+    @PrecioCompra DECIMAL(12, 2)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Proveedores WHERE ProveedorID = @ProveedorID)
+    BEGIN
+        THROW 51603, 'El proveedor indicado no existe.', 1;
+    END
+
+    /*
+     * Se valida **antes** de insertar: sin esto la `FK` daría un 547 que el usuario ve como un 500.
+     * Es la trampa de §11.6 —el id inexistente que desaparece sin error— vista del otro lado.
+     */
+    IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID)
+    BEGIN
+        THROW 51613, 'El producto indicado no existe.', 1;
+    END
+
+    IF ISNULL(@PrecioCompra, -1) < 0
+    BEGIN
+        THROW 51614, 'El costo de referencia no puede ser negativo.', 1;
+    END
+
+    /* Criterio 3. **409**: el dato está bien; lo que pasa es que ya existe (§4.3). */
+    IF EXISTS (SELECT 1 FROM dbo.ProductosXProveedores WHERE ProveedorID = @ProveedorID AND ProductoID = @ProductoID)
+    BEGIN
+        THROW 51611, 'El producto ya está asociado a este proveedor.', 1;
+    END
+
+    INSERT INTO dbo.ProductosXProveedores (ProductoID, ProveedorID, PrecioCompra)
+    VALUES (@ProductoID, @ProveedorID, @PrecioCompra);
+
+    EXEC dbo.sp_ProductosXProveedores_ListarPorProveedor @ProveedorID = @ProveedorID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_ProductosXProveedores_ActualizarPrecio  (#95, §2.b)
+
+   El procedimiento que el criterio 6 **no nombra** y que hace falta:
+   el costo de referencia cambia, y sin esto la única forma de
+   corregirlo sería borrar la asociación y volver a crearla.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_ProductosXProveedores_ActualizarPrecio', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ProductosXProveedores_ActualizarPrecio;
+GO
+
+CREATE PROCEDURE dbo.sp_ProductosXProveedores_ActualizarPrecio
+    @ProveedorID  INT,
+    @ProductoID   INT,
+    @PrecioCompra DECIMAL(12, 2)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF ISNULL(@PrecioCompra, -1) < 0
+    BEGIN
+        THROW 51614, 'El costo de referencia no puede ser negativo.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.ProductosXProveedores WHERE ProveedorID = @ProveedorID AND ProductoID = @ProductoID)
+    BEGIN
+        THROW 51612, 'El producto no está asociado a este proveedor.', 1;
+    END
+
+    UPDATE dbo.ProductosXProveedores
+    SET PrecioCompra = @PrecioCompra
+    WHERE ProveedorID = @ProveedorID AND ProductoID = @ProductoID;
+
+    EXEC dbo.sp_ProductosXProveedores_ListarPorProveedor @ProveedorID = @ProveedorID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_ProductosXProveedores_Eliminar  (#95, criterio 5)
+
+   **Las dos claves**, porque la tabla no tiene id propio — igual
+   que el `_Eliminar` del #83.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_ProductosXProveedores_Eliminar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ProductosXProveedores_Eliminar;
+GO
+
+CREATE PROCEDURE dbo.sp_ProductosXProveedores_Eliminar
+    @ProveedorID INT,
+    @ProductoID  INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.ProductosXProveedores WHERE ProveedorID = @ProveedorID AND ProductoID = @ProductoID)
+    BEGIN
+        THROW 51612, 'El producto no está asociado a este proveedor.', 1;
+    END
+
+    DELETE FROM dbo.ProductosXProveedores
+    WHERE ProveedorID = @ProveedorID AND ProductoID = @ProductoID;
+
+    EXEC dbo.sp_ProductosXProveedores_ListarPorProveedor @ProveedorID = @ProveedorID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_ContactosProveedor_ListarPorProveedor  (#95, criterio 2)
+
+   **El primero es el principal** (§ el comentario de
+   `sp_ContactosProveedor_GuardarPrincipal`): la tabla no tiene
+   `EsPrincipal`, así que el orden por id **es** la jerarquía y no un
+   detalle de presentación. Por eso el `ORDER BY` no se cambia sin
+   pensarlo.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_ContactosProveedor_ListarPorProveedor', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ContactosProveedor_ListarPorProveedor;
+GO
+
+CREATE PROCEDURE dbo.sp_ContactosProveedor_ListarPorProveedor
+    @ProveedorID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        c.ContactoProveedorID,
+        c.ProveedorID,
+        c.Nombre,
+        c.Cargo,
+        c.Telefono,
+        c.Correo,
+        /* Derivado, no almacenado: el de menor id. Con `EsPrincipal` esto sería la columna. */
+        EsPrincipal = CASE WHEN c.ContactoProveedorID = (
+                               SELECT MIN(x.ContactoProveedorID) FROM dbo.ContactosProveedor x
+                               WHERE x.ProveedorID = @ProveedorID)
+                           THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END
+    FROM dbo.ContactosProveedor c
+    WHERE c.ProveedorID = @ProveedorID
+    ORDER BY c.ContactoProveedorID ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_ContactosProveedor_Insertar  (#95, criterios 2 y 6)
+
+   Se suma a `sp_ContactosProveedor_GuardarPrincipal` del #94: los
+   dos viven en este archivo y **son los únicos que escriben
+   `ContactosProveedor`**.
+
+   La diferencia entre los dos no es caprichosa: el del #94 mantiene
+   **el principal** —actualiza el que ya está, para que el formulario
+   del proveedor no cree uno nuevo en cada guardado— y éste **agrega**
+   contactos adicionales desde la pestaña del #95.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_ContactosProveedor_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ContactosProveedor_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_ContactosProveedor_Insertar
+    @ProveedorID INT,
+    @Nombre      VARCHAR(100),
+    @Cargo       VARCHAR(50)  = NULL,
+    @Telefono    VARCHAR(20)  = NULL,
+    @Correo      VARCHAR(100) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Proveedores WHERE ProveedorID = @ProveedorID)
+    BEGIN
+        THROW 51603, 'El proveedor indicado no existe.', 1;
+    END
+
+    SET @Nombre   = NULLIF(LTRIM(RTRIM(ISNULL(@Nombre, ''))), '');
+    SET @Cargo    = NULLIF(LTRIM(RTRIM(ISNULL(@Cargo, ''))), '');
+    SET @Telefono = NULLIF(LTRIM(RTRIM(ISNULL(@Telefono, ''))), '');
+    SET @Correo   = NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), '');
+
+    /* `Nombre` es `NOT NULL`: sin esto el usuario vería un 515 en vez de un mensaje. */
+    IF @Nombre IS NULL
+    BEGIN
+        THROW 51621, 'Debe indicar el nombre del contacto.', 1;
+    END
+
+    INSERT INTO dbo.ContactosProveedor (ProveedorID, Nombre, Cargo, Telefono, Correo)
+    VALUES (@ProveedorID, @Nombre, @Cargo, @Telefono, @Correo);
+
+    EXEC dbo.sp_ContactosProveedor_ListarPorProveedor @ProveedorID = @ProveedorID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_ContactosProveedor_Actualizar  (#95, criterio 2)
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_ContactosProveedor_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ContactosProveedor_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_ContactosProveedor_Actualizar
+    @ContactoProveedorID INT,
+    @Nombre              VARCHAR(100),
+    @Cargo               VARCHAR(50)  = NULL,
+    @Telefono            VARCHAR(20)  = NULL,
+    @Correo              VARCHAR(100) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @ProveedorID INT =
+        (SELECT ProveedorID FROM dbo.ContactosProveedor WHERE ContactoProveedorID = @ContactoProveedorID);
+
+    IF @ProveedorID IS NULL
+    BEGIN
+        THROW 51622, 'El contacto indicado no existe.', 1;
+    END
+
+    SET @Nombre   = NULLIF(LTRIM(RTRIM(ISNULL(@Nombre, ''))), '');
+    SET @Cargo    = NULLIF(LTRIM(RTRIM(ISNULL(@Cargo, ''))), '');
+    SET @Telefono = NULLIF(LTRIM(RTRIM(ISNULL(@Telefono, ''))), '');
+    SET @Correo   = NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), '');
+
+    IF @Nombre IS NULL
+    BEGIN
+        THROW 51621, 'Debe indicar el nombre del contacto.', 1;
+    END
+
+    UPDATE dbo.ContactosProveedor
+    SET Nombre = @Nombre, Cargo = @Cargo, Telefono = @Telefono, Correo = @Correo
+    WHERE ContactoProveedorID = @ContactoProveedorID;
+
+    EXEC dbo.sp_ContactosProveedor_ListarPorProveedor @ProveedorID = @ProveedorID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_ContactosProveedor_Eliminar  (#95, criterio 5)
+
+   **Borra de verdad**, y no queda otra: la tabla **no tiene columna
+   `Estado`**, así que no se puede desactivar un contacto. Está
+   anotado como petición de esquema. Por eso la pantalla pide
+   confirmación (criterio 5) — acá sí se pierde información.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_ContactosProveedor_Eliminar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ContactosProveedor_Eliminar;
+GO
+
+CREATE PROCEDURE dbo.sp_ContactosProveedor_Eliminar
+    @ContactoProveedorID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @ProveedorID INT =
+        (SELECT ProveedorID FROM dbo.ContactosProveedor WHERE ContactoProveedorID = @ContactoProveedorID);
+
+    IF @ProveedorID IS NULL
+    BEGIN
+        THROW 51622, 'El contacto indicado no existe.', 1;
+    END
+
+    DELETE FROM dbo.ContactosProveedor WHERE ContactoProveedorID = @ContactoProveedorID;
+
+    EXEC dbo.sp_ContactosProveedor_ListarPorProveedor @ProveedorID = @ProveedorID;
+END;
+GO

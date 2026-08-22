@@ -1,9 +1,22 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ActualizarProveedorDto, CambiarEstadoProveedorDto, CrearProveedorDto } from './dto/proveedor.dto';
+import { ActualizarPrecioCompraDto, AsignarProductoDto, ContactoProveedorDto } from './dto/asociacion.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import {
     ACCION_ALTA,
+    ACCION_CONTACTO_ALTA,
+    ACCION_CONTACTO_BAJA,
+    ACCION_CONTACTO_MODIFICACION,
+    ACCION_PRECIO_ACTUALIZADO,
+    ACCION_PRODUCTO_ASOCIADO,
+    ACCION_PRODUCTO_DESASOCIADO,
+    MENSAJE_ASOCIACION_INEXISTENTE,
+    MENSAJE_CONTACTO_INEXISTENTE,
+    MENSAJE_CONTACTO_SIN_NOMBRE,
+    MENSAJE_PRECIO_NEGATIVO,
+    MENSAJE_PRODUCTO_INEXISTENTE,
+    MENSAJE_PRODUCTO_YA_ASOCIADO,
     ACCION_CAMBIO_ESTADO,
     ACCION_MODIFICACION,
     MENSAJE_CAMPOS_OBLIGATORIOS,
@@ -38,6 +51,53 @@ export interface ProveedorRespuesta {
     contactoPrincipalTelefono: string | null;
     contactoPrincipalCorreo: string | null;
     contactos: number;
+}
+
+/** Un producto suministrado por el proveedor (#95, criterio 1). */
+export interface ProductoDelProveedor {
+    productoId: number;
+    proveedorId: number;
+    precioCompra: number;
+    producto: string;
+    codigoInterno: string;
+    precioVenta: number;
+    activo: boolean;
+}
+
+/**
+ * Un contacto del proveedor (#95, criterio 2).
+ *
+ * `esPrincipal` es **derivado, no almacenado**: la tabla no tiene la columna, así que el principal es
+ * el de menor id — el primero que se cargó.
+ */
+export interface ContactoDelProveedor {
+    id: number;
+    proveedorId: number;
+    nombre: string;
+    cargo: string | null;
+    telefono: string | null;
+    correo: string | null;
+    esPrincipal: boolean;
+}
+
+interface FilaProductoProveedor {
+    ProductoID: number;
+    ProveedorID: number;
+    PrecioCompra: number | string;
+    Producto: string;
+    CodigoInterno: string;
+    PrecioVenta: number | string;
+    Activo: boolean;
+}
+
+interface FilaContacto {
+    ContactoProveedorID: number;
+    ProveedorID: number;
+    Nombre: string;
+    Cargo: string | null;
+    Telefono: string | null;
+    Correo: string | null;
+    EsPrincipal: boolean;
 }
 
 interface FilaProveedor {
@@ -212,6 +272,158 @@ export class ProveedoresService {
         return proveedor;
     }
 
+    /* ----------------------------------------------------------------
+       #95 — Productos suministrados
+       ---------------------------------------------------------------- */
+
+    async listarProductos(proveedorId: number): Promise<ProductoDelProveedor[]> {
+        const filas: FilaProductoProveedor[] = await this.ejecutar('EXEC sp_ProductosXProveedores_ListarPorProveedor @0', [proveedorId]);
+
+        return filas.map((fila) => this.deFilaProducto(fila));
+    }
+
+    /** Criterio 1. **Rechaza el duplicado** (criterio 3); corregir el precio es `actualizarPrecio`. */
+    async asignarProducto(proveedorId: number, datos: AsignarProductoDto, usuarioId: number, direccionIp: string | null): Promise<ProductoDelProveedor[]> {
+        const filas: FilaProductoProveedor[] = await this.ejecutar('EXEC sp_ProductosXProveedores_Asignar @0, @1, @2', [
+            proveedorId,
+            datos.productoId,
+            datos.precioCompra
+        ]);
+
+        await this.auditar(usuarioId, direccionIp, ACCION_PRODUCTO_ASOCIADO, 'ProductosXProveedores', proveedorId, {
+            productoId: datos.productoId,
+            precioCompra: datos.precioCompra
+        });
+
+        return filas.map((fila) => this.deFilaProducto(fila));
+    }
+
+    async actualizarPrecio(
+        proveedorId: number,
+        productoId: number,
+        datos: ActualizarPrecioCompraDto,
+        usuarioId: number,
+        direccionIp: string | null
+    ): Promise<ProductoDelProveedor[]> {
+        const filas: FilaProductoProveedor[] = await this.ejecutar('EXEC sp_ProductosXProveedores_ActualizarPrecio @0, @1, @2', [
+            proveedorId,
+            productoId,
+            datos.precioCompra
+        ]);
+
+        await this.auditar(usuarioId, direccionIp, ACCION_PRECIO_ACTUALIZADO, 'ProductosXProveedores', proveedorId, {
+            productoId,
+            precioCompra: datos.precioCompra
+        });
+
+        return filas.map((fila) => this.deFilaProducto(fila));
+    }
+
+    /** Criterio 5. **Las dos claves**: la tabla no tiene id propio (como el `_Eliminar` del #83). */
+    async eliminarProducto(proveedorId: number, productoId: number, usuarioId: number, direccionIp: string | null): Promise<ProductoDelProveedor[]> {
+        const filas: FilaProductoProveedor[] = await this.ejecutar('EXEC sp_ProductosXProveedores_Eliminar @0, @1', [proveedorId, productoId]);
+
+        await this.auditar(usuarioId, direccionIp, ACCION_PRODUCTO_DESASOCIADO, 'ProductosXProveedores', proveedorId, { productoId });
+
+        return filas.map((fila) => this.deFilaProducto(fila));
+    }
+
+    /* ----------------------------------------------------------------
+       #95 — Contactos
+       ---------------------------------------------------------------- */
+
+    async listarContactos(proveedorId: number): Promise<ContactoDelProveedor[]> {
+        const filas: FilaContacto[] = await this.ejecutar('EXEC sp_ContactosProveedor_ListarPorProveedor @0', [proveedorId]);
+
+        return filas.map((fila) => this.deFilaContacto(fila));
+    }
+
+    async agregarContacto(proveedorId: number, datos: ContactoProveedorDto, usuarioId: number, direccionIp: string | null): Promise<ContactoDelProveedor[]> {
+        const filas: FilaContacto[] = await this.ejecutar('EXEC sp_ContactosProveedor_Insertar @0, @1, @2, @3, @4', [
+            proveedorId,
+            datos.nombre.trim(),
+            datos.cargo?.trim() || null,
+            datos.telefono?.trim() || null,
+            datos.correo?.trim() || null
+        ]);
+
+        await this.auditar(usuarioId, direccionIp, ACCION_CONTACTO_ALTA, 'ContactosProveedor', proveedorId, { nombre: datos.nombre.trim() });
+
+        return filas.map((fila) => this.deFilaContacto(fila));
+    }
+
+    async actualizarContacto(contactoId: number, datos: ContactoProveedorDto, usuarioId: number, direccionIp: string | null): Promise<ContactoDelProveedor[]> {
+        const filas: FilaContacto[] = await this.ejecutar('EXEC sp_ContactosProveedor_Actualizar @0, @1, @2, @3, @4', [
+            contactoId,
+            datos.nombre.trim(),
+            datos.cargo?.trim() || null,
+            datos.telefono?.trim() || null,
+            datos.correo?.trim() || null
+        ]);
+
+        await this.auditar(usuarioId, direccionIp, ACCION_CONTACTO_MODIFICACION, 'ContactosProveedor', contactoId, { nombre: datos.nombre.trim() });
+
+        return filas.map((fila) => this.deFilaContacto(fila));
+    }
+
+    /**
+     * Criterio 5 — **borra de verdad**, y no queda otra: `ContactosProveedor` no tiene columna
+     * `Estado`, así que no se puede desactivar. Por eso la pantalla confirma antes.
+     */
+    async eliminarContacto(contactoId: number, usuarioId: number, direccionIp: string | null): Promise<ContactoDelProveedor[]> {
+        const filas: FilaContacto[] = await this.ejecutar('EXEC sp_ContactosProveedor_Eliminar @0', [contactoId]);
+
+        await this.auditar(usuarioId, direccionIp, ACCION_CONTACTO_BAJA, 'ContactosProveedor', contactoId, {});
+
+        return filas.map((fila) => this.deFilaContacto(fila));
+    }
+
+    /** Best-effort (T4): las dos tablas guardan el hecho; la bitácora sólo lo acompaña. */
+    private async auditar(
+        usuarioId: number,
+        direccionIp: string | null,
+        accion: string,
+        tabla: string,
+        registroId: number,
+        detalle: Record<string, unknown>
+    ): Promise<void> {
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: tabla,
+            registroAfectadoId: registroId,
+            valoresNuevos: JSON.stringify(detalle),
+            descripcion: `${accion}: ${JSON.stringify(detalle)}`.slice(0, 300)
+        });
+    }
+
+    private deFilaProducto(fila: FilaProductoProveedor): ProductoDelProveedor {
+        return {
+            productoId: fila.ProductoID,
+            proveedorId: fila.ProveedorID,
+            precioCompra: Number(fila.PrecioCompra),
+            producto: fila.Producto,
+            codigoInterno: fila.CodigoInterno,
+            precioVenta: Number(fila.PrecioVenta),
+            activo: Boolean(fila.Activo)
+        };
+    }
+
+    private deFilaContacto(fila: FilaContacto): ContactoDelProveedor {
+        return {
+            id: fila.ContactoProveedorID,
+            proveedorId: fila.ProveedorID,
+            nombre: fila.Nombre,
+            cargo: fila.Cargo ?? null,
+            telefono: fila.Telefono ?? null,
+            correo: fila.Correo ?? null,
+            esPrincipal: Boolean(fila.EsPrincipal)
+        };
+    }
+
     private deFila(fila: FilaProveedor): ProveedorRespuesta {
         return {
             id: fila.ProveedorID,
@@ -260,6 +472,32 @@ export class ProveedoresService {
 
         if (numero === 51603) {
             return new NotFoundException(message ?? MENSAJE_PROVEEDOR_INEXISTENTE);
+        }
+
+        /* #95. **409**: el producto está bien; lo que pasa es que ya está asociado (§4.3). */
+        if (numero === 51611) {
+            return new ConflictException(message ?? MENSAJE_PRODUCTO_YA_ASOCIADO);
+        }
+
+        if (numero === 51612) {
+            return new NotFoundException(message ?? MENSAJE_ASOCIACION_INEXISTENTE);
+        }
+
+        if (numero === 51613) {
+            return new NotFoundException(message ?? MENSAJE_PRODUCTO_INEXISTENTE);
+        }
+
+        /* **400**: el dato está mal y hay que corregirlo. */
+        if (numero === 51614) {
+            return new BadRequestException(message ?? MENSAJE_PRECIO_NEGATIVO);
+        }
+
+        if (numero === 51621) {
+            return new BadRequestException(message ?? MENSAJE_CONTACTO_SIN_NOMBRE);
+        }
+
+        if (numero === 51622) {
+            return new NotFoundException(message ?? MENSAJE_CONTACTO_INEXISTENTE);
         }
 
         return error;

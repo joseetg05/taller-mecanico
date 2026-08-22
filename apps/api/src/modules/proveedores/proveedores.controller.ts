@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { ProveedoresService } from './proveedores.service';
 import { ActualizarProveedorDto, CambiarEstadoProveedorDto, CrearProveedorDto } from './dto/proveedor.dto';
+import { ActualizarPrecioCompraDto, AsignarProductoDto, ContactoProveedorDto } from './dto/asociacion.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -59,6 +60,101 @@ export class ProveedoresController {
         @Req() peticion: Request
     ) {
         return this.proveedoresService.actualizar(id, datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /* ----------------------------------------------------------------
+       #95 — Productos suministrados del proveedor
+       ---------------------------------------------------------------- */
+
+    @RequierePermiso('proveedores/consultar')
+    @Get(':id/productos')
+    listarProductos(@Param('id', ParseIntPipe) id: number) {
+        return this.proveedoresService.listarProductos(id);
+    }
+
+    /**
+     * Criterio 1. **Rechaza el duplicado** con el literal del criterio 3 en vez de corregir el precio:
+     * para eso está el `PATCH` de abajo (§2.b).
+     *
+     * Usa `proveedores/modificar`: asociar productos es editar el proveedor, no un permiso aparte —el
+     * criterio no pide uno y crear claves de más las deja sin asignar en la mitad de los roles—.
+     */
+    @RequierePermiso('proveedores/modificar')
+    @Post(':id/productos')
+    asignarProducto(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: AsignarProductoDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.proveedoresService.asignarProducto(id, datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /** §2.b — el costo de referencia cambia; sin esto habría que borrar y volver a crear. */
+    @RequierePermiso('proveedores/modificar')
+    @Patch(':id/productos/:productoId')
+    actualizarPrecio(
+        @Param('id', ParseIntPipe) id: number,
+        @Param('productoId', ParseIntPipe) productoId: number,
+        @Body() datos: ActualizarPrecioCompraDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.proveedoresService.actualizarPrecio(id, productoId, datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /** Criterio 5. **Las dos claves en la ruta**: la tabla no tiene id propio. */
+    @RequierePermiso('proveedores/modificar')
+    @Delete(':id/productos/:productoId')
+    eliminarProducto(
+        @Param('id', ParseIntPipe) id: number,
+        @Param('productoId', ParseIntPipe) productoId: number,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.proveedoresService.eliminarProducto(id, productoId, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /* ----------------------------------------------------------------
+       #95 — Contactos del proveedor
+       ---------------------------------------------------------------- */
+
+    @RequierePermiso('proveedores/consultar')
+    @Get(':id/contactos')
+    listarContactos(@Param('id', ParseIntPipe) id: number) {
+        return this.proveedoresService.listarContactos(id);
+    }
+
+    @RequierePermiso('proveedores/modificar')
+    @Post(':id/contactos')
+    agregarContacto(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: ContactoProveedorDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.proveedoresService.agregarContacto(id, datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    @RequierePermiso('proveedores/modificar')
+    @Patch(':id/contactos/:contactoId')
+    actualizarContacto(
+        @Param('contactoId', ParseIntPipe) contactoId: number,
+        @Body() datos: ContactoProveedorDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.proveedoresService.actualizarContacto(contactoId, datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    @RequierePermiso('proveedores/modificar')
+    @Delete(':id/contactos/:contactoId')
+    eliminarContacto(
+        @Param('contactoId', ParseIntPipe) contactoId: number,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.proveedoresService.eliminarContacto(contactoId, actual.usuarioId, direccionIpDe(peticion));
     }
 
     /**

@@ -72,3 +72,41 @@ export const TIPOS_DE_IDENTIFICACION = [
     { label: 'NITE', value: 'NITE' },
     { label: 'Pasaporte', value: 'Pasaporte' }
 ];
+
+/* ------------------------------------------------------------------
+   #95 — Productos suministrados y contactos
+   ------------------------------------------------------------------ */
+
+/** Criterio 3, literal exacto. La `PK` lo impide; la API lo traduce a esto. */
+export const MENSAJE_PRODUCTO_YA_ASOCIADO = 'El producto ya está asociado a este proveedor.';
+
+export const MENSAJE_CONTACTO_SIN_NOMBRE = 'Debe indicar el nombre del contacto.';
+
+export const TITULO_PRODUCTOS_SUMINISTRADOS = 'Productos suministrados';
+export const TITULO_CONTACTOS = 'Contactos';
+
+export const MENSAJE_SIN_PRODUCTOS_ASOCIADOS = 'Este proveedor no tiene productos asociados.';
+export const MENSAJE_SIN_CONTACTOS = 'Este proveedor no tiene contactos registrados.';
+
+export const MENSAJE_PRODUCTO_ASOCIADO = 'Producto asociado.';
+export const MENSAJE_PRECIO_ACTUALIZADO = 'Costo de referencia actualizado.';
+export const MENSAJE_PRODUCTO_DESASOCIADO = 'Producto desasociado.';
+export const MENSAJE_CONTACTO_GUARDADO = 'Contacto guardado.';
+export const MENSAJE_CONTACTO_ELIMINADO = 'Contacto eliminado.';
+
+export const MENSAJE_DETALLE_FALLIDO = 'No se pudo cargar el detalle del proveedor, intente nuevamente.';
+export const MENSAJE_ASOCIACION_FALLIDA = 'No se pudo guardar la asociación, intente nuevamente.';
+export const MENSAJE_CONTACTO_FALLIDO = 'No se pudo guardar el contacto, intente nuevamente.';
+
+/** Criterio 5: se confirma antes de borrar. */
+export const CONFIRMAR_DESASOCIAR = '¿Quitar este producto del proveedor? La asociación se elimina y el costo de referencia se pierde.';
+
+/**
+ * En contactos **se pierde información de verdad**: `ContactosProveedor` no tiene columna `Estado`,
+ * así que no hay «desactivar» y el borrado es definitivo. La confirmación lo dice.
+ */
+export const CONFIRMAR_ELIMINAR_CONTACTO = '¿Eliminar este contacto? No se puede desactivar: el borrado es definitivo.';
+
+/** El de menor id. Ver `sp_ContactosProveedor_ListarPorProveedor`. */
+export const ETIQUETA_PRINCIPAL = 'Principal';
+export const AVISO_PRINCIPAL_DERIVADO = 'El contacto principal es el primero de la lista: la tabla no tiene una marca para elegirlo.';
