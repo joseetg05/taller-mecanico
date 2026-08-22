@@ -6,6 +6,11 @@ import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
+    ACCION_ANULACION_VENTA,
+    MENSAJE_FACTURA_YA_PAGADA,
+    MENSAJE_MOTIVO_ANULACION_VENTA,
+    MENSAJE_VENTA_CON_DEVOLUCIONES,
+    MENSAJE_VENTA_YA_ANULADA,
     ACCION_DEVOLUCION,
     MENSAJE_CANTIDAD_DEVUELTA_INVALIDA,
     MENSAJE_CANTIDAD_SUPERA_VENDIDA,
@@ -148,6 +153,16 @@ interface FilaDevolucion {
     Fecha: Date | string | null;
     UsuarioID: number;
     Usuario: string | null;
+}
+
+/** El motivo de la anulación, **leído de la bitácora**: `Ventas` no tiene la columna (#104 §2.b). */
+export interface MotivoDeAnulacion {
+    bitacoraId: number;
+    usuarioId: number;
+    usuario: string | null;
+    fechaHora: string | null;
+    descripcion: string | null;
+    motivo: string | null;
 }
 
 export interface EstadoDeVenta {
@@ -441,6 +456,88 @@ export class VentasService {
         }));
     }
 
+    /**
+     * Anula la venta (#104).
+     *
+     * **La bitácora es obligatoria y transaccional** (T4): `Ventas` no tiene `MotivoAnulacion`, así que
+     * el *por qué* **no vive en ninguna otra parte**. Si esa fila se pierde, queda una venta anulada sin
+     * explicación — y el criterio 4 del #105 se queda sin fuente.
+     *
+     * El motivo se guarda **también en `ValoresNuevos` como JSON**, no sólo dentro del texto de la
+     * descripción: así `sp_Ventas_ObtenerMotivoAnulacion` lo extrae con `JSON_VALUE` en vez de tener
+     * que parsear una frase.
+     */
+    async anular(id: number, motivo: string, usuarioId: number, direccionIp: string | null): Promise<VentaRespuesta> {
+        const texto = motivo?.trim();
+
+        if (!texto) {
+            throw new BadRequestException(MENSAJE_MOTIVO_ANULACION_VENTA);
+        }
+
+        return this.dataSource.transaction(async (manager) => {
+            let filas: FilaVenta[];
+
+            try {
+                filas = (await manager.query('EXEC sp_Ventas_Anular @0, @1, @2', [id, usuarioId, texto])) as FilaVenta[];
+            } catch (error) {
+                /* `traducir` y no `ejecutar`: la sentencia va por el `manager` de la transacción. */
+                throw this.traducir(error);
+            }
+
+            const venta = this.deFila(filas[0]);
+
+            await this.bitacoras.registrarObligatorio(
+                {
+                    usuarioId,
+                    direccionIp,
+                    modulo: MODULO_BITACORA,
+                    accion: ACCION_ANULACION_VENTA,
+                    tipoOperacion: 'UPDATE',
+                    tablaAfectada: 'Ventas',
+                    registroAfectadoId: venta.id,
+                    valoresAnteriores: JSON.stringify({ estado: 'Confirmada' }),
+                    /* El motivo, en su propia clave: el #105 lo lee con `JSON_VALUE`. */
+                    valoresNuevos: JSON.stringify({ estado: venta.estado, motivo: texto }),
+                    /*
+                     * `varchar(300)` y CP1252: se recorta y se escribe `->`, **nunca** la flecha, que se
+                     * guarda como `?` (pasó en seis tiquetes).
+                     */
+                    descripcion: `${ACCION_ANULACION_VENTA} ${venta.codigo}: ${venta.cliente}. Motivo: ${texto}`.slice(0, 300)
+                },
+                manager
+            );
+
+            return venta;
+        });
+    }
+
+    /** El motivo de la anulación. Lo consume el criterio 4 del #105, que no tiene otra fuente. */
+    async obtenerMotivoAnulacion(id: number): Promise<MotivoDeAnulacion | null> {
+        const filas: {
+            BitacoraID: number;
+            UsuarioID: number;
+            Usuario: string | null;
+            FechaHora: Date | string | null;
+            Descripcion: string | null;
+            Motivo: string | null;
+        }[] = await this.ejecutar('EXEC sp_Ventas_ObtenerMotivoAnulacion @0', [id]);
+
+        if (filas.length === 0) {
+            return null;
+        }
+
+        const fila = filas[0];
+
+        return {
+            bitacoraId: fila.BitacoraID,
+            usuarioId: fila.UsuarioID,
+            usuario: fila.Usuario ?? null,
+            fechaHora: enIsoUtc(fila.FechaHora),
+            descripcion: fila.Descripcion ?? null,
+            motivo: fila.Motivo ?? null
+        };
+    }
+
     private deFilaFactura(fila: FilaFactura): FacturaDeVenta {
         const productos: {
             DetalleProductoFacturaID: number;
@@ -618,6 +715,25 @@ export class VentasService {
 
         if (numero === 51811) {
             return new NotFoundException(message ?? MENSAJE_VENTA_INEXISTENTE);
+        }
+
+        /* #104 — los rechazos de la anulación. */
+        if (numero === 51841) {
+            return new BadRequestException(message ?? MENSAJE_MOTIVO_ANULACION_VENTA);
+        }
+
+        /* §2.c. **409**: la venta existe; su historia no admite anularla sin duplicar existencias. */
+        if (numero === 51842) {
+            return new ConflictException(message ?? MENSAJE_VENTA_CON_DEVOLUCIONES);
+        }
+
+        /* Criterio 4. **409**: hay que anular la factura, no la venta. */
+        if (numero === 51843) {
+            return new ConflictException(message ?? MENSAJE_FACTURA_YA_PAGADA);
+        }
+
+        if (numero === 51844) {
+            return new ConflictException(message ?? MENSAJE_VENTA_YA_ANULADA);
         }
 
         /* #103 — los rechazos de la devolución. */

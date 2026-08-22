@@ -1013,3 +1013,236 @@ BEGIN
     ORDER BY dv.DevolucionVentaID;
 END;
 GO
+
+/* ============================================================
+   #104 — Anular venta con autorización
+   ============================================================
+
+   Es el hermano del #99 y comparte casi todo su molde. Lo que cambia
+   es el sentido del movimiento y dos reglas propias.
+
+   ------------------------------------------------------------
+   EL MOTIVO VIVE **SÓLO** EN LA BITÁCORA
+   ------------------------------------------------------------
+
+   Medido: `Ventas` **no tiene `MotivoAnulacion`, ni `FechaAnulacion`,
+   ni `UsuarioAnulaID`**.
+
+   El criterio 5 pide que el motivo quede en la bitácora, así que el
+   requisito **se cumple** — pero con dos consecuencias:
+
+   1. **La bitácora acá es obligatoria y transaccional**, no
+      best-effort: si el dato no vive en ningún otro lado, la bitácora
+      falla junto con la operación (la regla del #79 y del #77). La
+      escribe el servicio dentro de `dataSource.transaction`.
+   2. **El criterio 4 del #105** —«mostrar la venta anulada con su
+      motivo»— **tiene que leerlo de `Bitacoras`**, porque no hay otra
+      fuente. Está resuelto en `sp_Ventas_ObtenerMotivoAnulacion`.
+
+   Petición anotada: las tres columnas en `Ventas`. Es la misma que el
+   #99 hizo para `Compras`: si se concede una, se conceden las dos.
+
+   ------------------------------------------------------------
+   UNA VENTA CON DEVOLUCIONES NO SE ANULA
+   ------------------------------------------------------------
+
+   §2.c pide elegir una salida y escribirla. **Se eligió rechazar.**
+
+   Si la venta ya tuvo devoluciones (#103), esas líneas **ya volvieron
+   al inventario**. Anular y devolver todo otra vez **duplicaría la
+   existencia** — el defecto más probable de este tiquete.
+
+   Descontar lo ya devuelto sería la otra salida, pero deja una
+   anulación parcial que ningún criterio describe y que nadie puede
+   auditar después. Rechazar es explicable: «esta venta ya tiene
+   devoluciones, tramitala por ahí».
+   ============================================================ */
+IF OBJECT_ID('dbo.sp_Ventas_Anular', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Ventas_Anular;
+GO
+
+CREATE PROCEDURE dbo.sp_Ventas_Anular
+    @VentaID   INT,
+    @UsuarioID INT,
+    /** Criterio 2: **obligatorio**. Va a la bitácora — `Ventas` no tiene columna de motivo. */
+    @Motivo    VARCHAR(300)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    IF @Motivo IS NULL
+    BEGIN
+        THROW 51841, 'Debe indicar el motivo de la anulación.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Ventas WHERE VentaID = @VentaID)
+    BEGIN
+        THROW 51811, 'La venta indicada no existe.', 1;
+    END
+
+    DECLARE @Anulada INT =
+        (SELECT TOP 1 EstadoVentaID FROM dbo.EstadosVentas
+         WHERE LOWER(Nombre) = N'anulada' AND Estado = 1 ORDER BY EstadoVentaID);
+
+    IF @Anulada IS NULL
+    BEGIN
+        THROW 51810, 'Falta el estado ''Anulada'' en el catálogo. Aplique sql/procedimientos/ventas.sql.', 1;
+    END
+
+    DECLARE @Codigo VARCHAR(20) = (SELECT CodigoVenta FROM dbo.Ventas WHERE VentaID = @VentaID);
+
+    /* §2.c — con devoluciones registradas, la mercadería ya volvió: anular la duplicaría. */
+    IF EXISTS (SELECT 1 FROM dbo.DevolucionesVentas dv
+               INNER JOIN dbo.DetallesVentas d ON d.DetalleVentaID = dv.DetalleVentaID
+               WHERE d.VentaID = @VentaID)
+    BEGIN
+        THROW 51842, 'Esta venta tiene devoluciones registradas: no se puede anular sin duplicar la existencia.', 1;
+    END
+
+    /*
+     * Criterio 4 — **la factura pagada bloquea.** Se mira el saldo **y** el estado: el saldo es el dato
+     * duro y el estado es lo que la pantalla muestra; si difieren, cualquiera de los dos alcanza para
+     * frenar. Anular una venta ya cobrada es una devolución de dinero, no una anulación.
+     */
+    IF EXISTS (SELECT 1 FROM dbo.Facturas f
+               LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+               WHERE f.VentaID = @VentaID
+                 AND (ISNULL(f.SaldoPendiente, 0) <= 0 OR LOWER(e.Nombre) = N'pagada'))
+    BEGIN
+        THROW 51843, 'La factura de esta venta ya está pagada: debe anularse la factura.', 1;
+    END
+
+    DECLARE @TipoDevolucion INT =
+        (SELECT TOP 1 TipoMovInventarioID FROM dbo.TiposMovimientosInventario
+         WHERE LOWER(Nombre) = N'devolución de cliente' AND Estado = 1 ORDER BY TipoMovInventarioID);
+
+    IF @TipoDevolucion IS NULL
+    BEGIN
+        THROW 51837, 'Falta el tipo de movimiento ''Devolución de cliente'' en el catálogo.', 1;
+    END
+
+    /* Las líneas a reponer, con **la bodega por la que salieron**, leída del propio movimiento. */
+    DECLARE @Lineas TABLE (ProductoID INT, Cantidad DECIMAL(9, 2), BodegaID INT);
+
+    INSERT INTO @Lineas (ProductoID, Cantidad, BodegaID)
+    SELECT mi.ProductoID, SUM(mi.Cantidad), mi.BodegaID
+    FROM dbo.MovimientosInventario mi
+    INNER JOIN dbo.TiposMovimientosInventario t ON t.TipoMovInventarioID = mi.TipoMovInventarioID
+    WHERE mi.DocumentoReferencia = @Codigo
+      AND LOWER(t.Nombre) = N'venta'
+    GROUP BY mi.ProductoID, mi.BodegaID;
+
+    DECLARE @ProductoID INT, @Cantidad DECIMAL(9, 2), @Bodega INT;
+
+    BEGIN TRANSACTION;
+
+    BEGIN TRY
+        /* Candado optimista: dos anulaciones simultáneas, una gana, y el inventario sube una sola vez. */
+        UPDATE dbo.Ventas
+        SET EstadoVentaID = @Anulada
+        WHERE VentaID = @VentaID AND EstadoVentaID <> @Anulada;
+
+        IF @@ROWCOUNT = 0
+        BEGIN
+            THROW 51844, 'La venta ya fue anulada.', 1;
+        END
+
+        DECLARE reversas CURSOR LOCAL FAST_FORWARD FOR
+            SELECT ProductoID, Cantidad, BodegaID FROM @Lineas ORDER BY ProductoID;
+
+        OPEN reversas;
+        FETCH NEXT FROM reversas INTO @ProductoID, @Cantidad, @Bodega;
+
+        WHILE @@FETCH_STATUS = 0
+        BEGIN
+            /*
+             * Criterio 3 — **movimiento contrario, no borrado.** El original queda: el kardex del #92
+             * tiene que poder mostrar que salió y que volvió.
+             */
+            EXEC dbo.sp_MovimientosInventario_Insertar
+                    @ProductoID          = @ProductoID,
+                    @BodegaID            = @Bodega,
+                    @TipoMovInventarioID = @TipoDevolucion,
+                    @Cantidad            = @Cantidad,
+                    @UsuarioID           = @UsuarioID,
+                    @DocumentoReferencia = @Codigo,
+                    @Observaciones       = 'Entrada por anulación de venta.';
+
+            FETCH NEXT FROM reversas INTO @ProductoID, @Cantidad, @Bodega;
+        END
+
+        CLOSE reversas;
+        DEALLOCATE reversas;
+
+        /*
+         * Si la venta tenía factura **no pagada**, se anula con ella: dejar viva una factura de una
+         * venta anulada es dejar una deuda que nadie va a cobrar.
+         */
+        DECLARE @AnuladaFactura INT =
+            (SELECT TOP 1 EstadoFactura FROM dbo.EstadosFactura
+             WHERE LOWER(Nombre) = N'anulada' AND Estado = 1 ORDER BY EstadoFactura);
+
+        IF @AnuladaFactura IS NOT NULL
+        BEGIN
+            UPDATE dbo.Facturas
+            SET EstadoFacturaID = @AnuladaFactura,
+                SaldoPendiente  = 0
+            WHERE VentaID = @VentaID;
+        END
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+
+    EXEC dbo.sp_Ventas_Listar @VentaID = @VentaID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Ventas_ObtenerMotivoAnulacion  (#104 §2.b, y el criterio 4 del #105)
+
+   **La bitácora es la única fuente del motivo**, porque `Ventas` no
+   tiene la columna. El #105 necesita mostrarlo, así que la lectura vive
+   acá y no se reescribe allá.
+
+   Se busca por `TablaAfectada` + `RegistroAfectadoID` + la acción, que
+   es lo que identifica el evento sin depender del texto libre.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Ventas_ObtenerMotivoAnulacion', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Ventas_ObtenerMotivoAnulacion;
+GO
+
+CREATE PROCEDURE dbo.sp_Ventas_ObtenerMotivoAnulacion
+    @VentaID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT TOP 1
+        b.BitacoraID,
+        b.UsuarioID,
+        Usuario = ISNULL(em.Nombre, u.NombreUsuario),
+        b.FechaHora,
+        b.Descripcion,
+        /* El motivo tal cual lo escribió el usuario, guardado aparte del texto de la descripción. */
+        Motivo = JSON_VALUE(b.ValoresNuevos, '$.motivo')
+    FROM dbo.Bitacoras b
+    LEFT JOIN dbo.Usuarios u ON u.UsuarioID = b.UsuarioID
+    LEFT JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
+    WHERE b.Modulo = 'ventas'
+      AND b.TablaAfectada = 'Ventas'
+      AND b.RegistroAfectadoID = @VentaID
+      AND b.Accion = 'Anulación de venta'
+    ORDER BY b.BitacoraID DESC;
+END;
+GO

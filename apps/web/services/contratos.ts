@@ -106,7 +106,8 @@ import {
     ConfiguracionDeVentas,
     FacturaDeVenta,
     DevolucionDeVenta,
-    DevolucionNueva
+    DevolucionNueva,
+    MotivoDeAnulacion
 } from '@/types';
 
 
@@ -985,4 +986,12 @@ export interface VentasService {
     registrarDevolucion(ventaId: number, datos: DevolucionNueva): Promise<Venta>;
 
     listarDevoluciones(ventaId: number): Promise<DevolucionDeVenta[]>;
+
+    /* --- #104: anulación --- */
+
+    /** El motivo es obligatorio y **queda sólo en la bitácora**. */
+    anular(ventaId: number, motivo: string): Promise<Venta>;
+
+    /** El motivo de la anulación, desde la bitácora: no hay otra fuente. */
+    obtenerMotivoAnulacion(ventaId: number): Promise<MotivoDeAnulacion | null>;
 }

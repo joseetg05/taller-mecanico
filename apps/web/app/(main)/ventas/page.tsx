@@ -16,7 +16,16 @@ import { Toast } from 'primereact/toast';
 import { Cliente, ConfiguracionDeVentas, DevolucionDeVenta, Empleado, FacturaDeVenta, FormaDePago, LineaDeVenta, LineaDeVentaNueva, Producto, Venta } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
+    AVISO_ANULACION_REPONE,
     AVISO_CLIENTE_CONTADO,
+    AVISO_MOTIVO_SOLO_BITACORA,
+    CLAVE_ANULAR_VENTA,
+    CONFIRMAR_ANULACION_VENTA,
+    LARGO_MOTIVO_ANULACION_VENTA,
+    MENSAJE_ANULACION_VENTA_FALLIDA,
+    MENSAJE_MOTIVO_ANULACION_VENTA,
+    MENSAJE_VENTA_ANULADA_OK,
+    TITULO_ANULAR_VENTA,
     AVISO_DEVOLUCION_TOTAL,
     AVISO_SALDO_FACTURA,
     MENSAJE_DEVOLUCION_FALLIDA,
@@ -90,6 +99,8 @@ const VentasPage = () => {
     const puedeAplicarDescuento = permisos.tiene(CLAVE_APLICAR_DESCUENTO);
     /* #102: clave propia. Emitir una factura no es lo mismo que registrar la venta. */
     const puedeFacturar = permisos.tiene(CLAVE_FACTURAR);
+    /* #104: clave propia, ya sembrada y asignada a Administrador y Supervisor. */
+    const puedeAnularVenta = permisos.tiene(CLAVE_ANULAR_VENTA);
 
     const [ventas, setVentas] = useState<Venta[]>([]);
     const [clientes, setClientes] = useState<Cliente[]>([]);
@@ -114,6 +125,13 @@ const VentasPage = () => {
     const [existencia, setExistencia] = useState<number | null>(null);
     const [errores, setErrores] = useState<Record<string, string>>({});
     const [guardando, setGuardando] = useState(false);
+
+    /* #104 — la anulación. */
+    const [anulacionVentaVisible, setAnulacionVentaVisible] = useState(false);
+    const [ventaAAnular, setVentaAAnular] = useState<Venta | null>(null);
+    const [motivoAnulacion, setMotivoAnulacion] = useState('');
+    const [errorAnulacion, setErrorAnulacion] = useState<string | null>(null);
+    const [anulandoVenta, setAnulandoVenta] = useState(false);
 
     /* #103 — la devolución. */
     const [devolucionVisible, setDevolucionVisible] = useState(false);
@@ -452,6 +470,44 @@ const VentasPage = () => {
         [ventaDevolucion, devolucionesPrevias]
     );
 
+    /**
+     * #104 — anula la venta.
+     *
+     * `Dialog` y no `confirmDialog`: el criterio 2 pide confirmación **y** motivo, y `confirmDialog`
+     * no valida campos (§11.4).
+     */
+    const anularVenta = async () => {
+        const texto = motivoAnulacion.trim();
+
+        if (!texto) {
+            setErrorAnulacion(MENSAJE_MOTIVO_ANULACION_VENTA);
+            return;
+        }
+
+        if (!ventaAAnular) {
+            return;
+        }
+
+        setAnulandoVenta(true);
+
+        try {
+            await ventasService.anular(ventaAAnular.id, texto);
+            toast.current?.show({ severity: 'success', summary: MENSAJE_VENTA_ANULADA_OK, detail: ventaAAnular.codigo, life: 6000 });
+            setAnulacionVentaVisible(false);
+            await cargar();
+        } catch (excepcion) {
+            /* El diálogo **no se cierra**: los dos rechazos propios explican qué hacer en su lugar. */
+            toast.current?.show({
+                severity: 'error',
+                summary: MENSAJE_ANULACION_VENTA_FALLIDA,
+                detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                life: 10000
+            });
+        } finally {
+            setAnulandoVenta(false);
+        }
+    };
+
     const cabecera = (
         <div className="flex flex-wrap align-items-center justify-content-between gap-2">
             <h5 className="m-0">{TITULO_VENTAS}</h5>
@@ -518,6 +574,26 @@ const VentasPage = () => {
                                     {/* Criterio 4 del #103: no sobre una venta anulada. */}
                                     {puedeRegistrar && fila.estado === 'Confirmada' && (
                                         <Button icon="pi pi-replay" size="small" rounded outlined severity="secondary" onClick={() => void abrirDevolucion(fila)} tooltip="Devolución" />
+                                    )}
+                                    {/*
+                                     * Criterio 1 del #104: **el botón sólo con el permiso**. La API
+                                     * rechaza igual con 403; esconderlo es comodidad, no seguridad.
+                                     */}
+                                    {puedeAnularVenta && fila.estado === 'Confirmada' && (
+                                        <Button
+                                            icon="pi pi-ban"
+                                            size="small"
+                                            rounded
+                                            outlined
+                                            severity="danger"
+                                            onClick={() => {
+                                                setVentaAAnular(fila);
+                                                setMotivoAnulacion('');
+                                                setErrorAnulacion(null);
+                                                setAnulacionVentaVisible(true);
+                                            }}
+                                            tooltip="Anular"
+                                        />
                                     )}
                                 </div>
                             }
@@ -759,6 +835,52 @@ const VentasPage = () => {
                             />
                         </div>
                     )}
+                </div>
+            </Dialog>
+
+            {/* #104 — la anulación. `Dialog`, porque el motivo es obligatorio (§11.4). */}
+            <Dialog
+                header={TITULO_ANULAR_VENTA}
+                visible={anulacionVentaVisible}
+                style={{ width: '34rem' }}
+                modal
+                onHide={() => setAnulacionVentaVisible(false)}
+                footer={
+                    <>
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setAnulacionVentaVisible(false)} disabled={anulandoVenta} />
+                        <Button label="Anular" icon="pi pi-ban" severity="danger" onClick={() => void anularVenta()} loading={anulandoVenta} />
+                    </>
+                }
+            >
+                <div className="grid formgrid">
+                    <div className="col-12">
+                        <p className="mt-0 font-medium">{CONFIRMAR_ANULACION_VENTA}</p>
+                        <div className="text-500 mb-2">{ventaAAnular?.codigo ?? ''}</div>
+                    </div>
+
+                    <div className="field col-12">
+                        <label htmlFor="motivoAnulacionVenta">
+                            Motivo <span className="text-red-500">*</span>
+                        </label>
+                        <InputTextarea
+                            id="motivoAnulacionVenta"
+                            value={motivoAnulacion}
+                            onChange={(evento) => {
+                                setMotivoAnulacion(evento.target.value);
+                                setErrorAnulacion(null);
+                            }}
+                            rows={3}
+                            maxLength={LARGO_MOTIVO_ANULACION_VENTA}
+                            className={`w-full ${errorAnulacion ? 'p-invalid' : ''}`}
+                            autoResize
+                        />
+                        {errorAnulacion && <small className="p-error">{errorAnulacion}</small>}
+                    </div>
+
+                    <div className="col-12">
+                        <Message severity="warn" className="w-full justify-content-start mb-2" text={AVISO_ANULACION_REPONE} />
+                        <Message severity="info" className="w-full justify-content-start" text={AVISO_MOTIVO_SOLO_BITACORA} />
+                    </div>
                 </div>
             </Dialog>
 

@@ -93,3 +93,27 @@ export const MENSAJE_FACTURA_PAGADA = 'La factura de esta venta ya está pagada:
 
 export const MENSAJE_DEVOLUCION_REGISTRADA = 'Devolución registrada correctamente.';
 export const ACCION_DEVOLUCION = 'Devolución de venta';
+
+/* --- #104: anular venta --- */
+
+/** Criterio 2 del #104, literal exacto de la confirmación. */
+export const CONFIRMAR_ANULACION_VENTA = '¿Desea anular esta venta?';
+
+export const MENSAJE_VENTA_ANULADA_OK = 'Venta anulada correctamente.';
+export const MENSAJE_MOTIVO_ANULACION_VENTA = 'Debe indicar el motivo de la anulación.';
+
+/** §2.c: la mercadería ya volvió con la devolución; anular la duplicaría. */
+export const MENSAJE_VENTA_CON_DEVOLUCIONES = 'Esta venta tiene devoluciones registradas: no se puede anular sin duplicar la existencia.';
+
+/** Criterio 4 del #104. */
+export const MENSAJE_FACTURA_YA_PAGADA = 'La factura de esta venta ya está pagada: debe anularse la factura.';
+
+export const MENSAJE_VENTA_YA_ANULADA = 'La venta ya fue anulada.';
+
+/**
+ * Criterio 5 — la acción con la que la anulación queda **encontrable** en la bitácora.
+ *
+ * Es también **la única fuente del motivo**, porque `Ventas` no tiene la columna: el criterio 4 del
+ * #105 la lee por acá. **No se cambia este literal sin cambiar `sp_Ventas_ObtenerMotivoAnulacion`.**
+ */
+export const ACCION_ANULACION_VENTA = 'Anulación de venta';

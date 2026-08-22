@@ -113,3 +113,28 @@ export const AVISO_DEVOLUCION_TOTAL = 'La devolución es de la línea completa: 
 
 /** §2.c — el saldo baja, el total no. */
 export const AVISO_SALDO_FACTURA = 'Si la venta tiene factura, su saldo pendiente baja; el total de la factura no se modifica.';
+
+/* ------------------------------------------------------------------
+   #104 — Anular venta con autorización
+   ------------------------------------------------------------------ */
+
+/** Criterio 2, literal exacto. */
+export const CONFIRMAR_ANULACION_VENTA = '¿Desea anular esta venta?';
+
+export const MENSAJE_VENTA_ANULADA_OK = 'Venta anulada correctamente.';
+export const MENSAJE_ANULACION_VENTA_FALLIDA = 'No se pudo anular la venta, intente nuevamente.';
+export const MENSAJE_MOTIVO_ANULACION_VENTA = 'Indicá el motivo de la anulación.';
+export const CLAVE_ANULAR_VENTA = 'ventas/anular';
+export const TITULO_ANULAR_VENTA = 'Anular venta';
+export const LARGO_MOTIVO_ANULACION_VENTA = 300;
+
+/**
+ * §2.b — **el motivo vive sólo en la bitácora.**
+ *
+ * `Ventas` no tiene `MotivoAnulacion`, ni `FechaAnulacion`, ni `UsuarioAnulaID`. Las tres están
+ * pedidas; mientras tanto el motivo se lee de `Bitacoras`, que es lo que hace el criterio 4 del #105.
+ */
+export const AVISO_MOTIVO_SOLO_BITACORA = 'El motivo queda registrado en la bitácora con tu usuario y la fecha: la venta no tiene un campo propio para guardarlo.';
+
+/** §2.c — se rechaza en vez de descontar lo ya devuelto. */
+export const AVISO_ANULACION_REPONE = 'Al anular, los productos vuelven al inventario con un movimiento contrario. El movimiento original no se borra.';

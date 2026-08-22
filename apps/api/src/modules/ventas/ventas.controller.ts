@@ -1,9 +1,10 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Req } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { VentasService } from './ventas.service';
 import { AgregarLineaVentaDto, CrearVentaDto } from './dto/venta.dto';
 import { RegistrarDevolucionDto } from './dto/devolucion.dto';
+import { AnularVentaDto } from './dto/anular-venta.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -60,6 +61,39 @@ export class VentasController {
     })
     crear(@Body() datos: CrearVentaDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.ventasService.crear(datos, actual, direccionIpDe(peticion));
+    }
+
+    /**
+     * Anula la venta (#104).
+     *
+     * **Clave propia `ventas/anular`**, que ya existía y está asignada a Administrador y Supervisor
+     * —verificado, no supuesto: una clave sin fila en `PermisosXRoles` da 403 hasta al administrador—.
+     */
+    @RequierePermiso('ventas/anular')
+    @Patch(':id/anular')
+    @ApiOperation({
+        summary: 'Anula la venta, repone el inventario con movimientos contrarios y registra el motivo.',
+        description:
+            'El movimiento original **no se borra**. **Rechaza** si la venta tiene devoluciones registradas —la mercadería ya volvió— o si su factura está pagada. El motivo es obligatorio y **queda sólo en la bitácora**: `Ventas` no tiene columna para él.'
+    })
+    anular(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: AnularVentaDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.ventasService.anular(id, datos.motivo, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * El motivo de la anulación (#104 §2.b).
+     *
+     * Sale de la **bitácora**, que es la única fuente. Lo consume el criterio 4 del #105.
+     */
+    @RequierePermiso('ventas/consultar')
+    @Get(':id/motivo-anulacion')
+    obtenerMotivoAnulacion(@Param('id', ParseIntPipe) id: number) {
+        return this.ventasService.obtenerMotivoAnulacion(id);
     }
 
     /**

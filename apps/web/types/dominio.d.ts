@@ -530,6 +530,16 @@ export interface DevolucionNueva {
     bodegaId?: number;
 }
 
+/** El motivo de la anulación de una venta (#104). **Leído de la bitácora**: no hay columna propia. */
+export interface MotivoDeAnulacion {
+    bitacoraId: number;
+    usuarioId: number;
+    usuario: string | null;
+    fechaHora: string | null;
+    descripcion: string | null;
+    motivo: string | null;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

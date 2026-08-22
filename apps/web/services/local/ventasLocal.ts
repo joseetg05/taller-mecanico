@@ -1,7 +1,7 @@
 import { ConfiguracionDeVentas, DevolucionDeVenta, EstadoDeVenta, Venta } from '@/types';
 import { ErrorDeNegocio, VentasService } from '../contratos';
 import { demora } from './almacen';
-import { MENSAJE_MOTIVO_DEVOLUCION_REQUERIDO, MENSAJE_SIN_LINEAS } from '../../data/ventas';
+import { MENSAJE_MOTIVO_ANULACION_VENTA, MENSAJE_MOTIVO_DEVOLUCION_REQUERIDO, MENSAJE_SIN_LINEAS } from '../../data/ventas';
 
 /**
  * Mock de ventas (#101).
@@ -66,5 +66,19 @@ export const ventasLocal: VentasService = {
 
     async listarDevoluciones() {
         return demora([] as DevolucionDeVenta[]);
+    },
+
+    /** #104. Reproduce el rechazo por motivo vacío y después rechaza. */
+    async anular(_ventaId: number, motivo: string) {
+        if (!motivo?.trim()) {
+            throw new ErrorDeNegocio(MENSAJE_MOTIVO_ANULACION_VENTA);
+        }
+
+        await demora(null);
+        throw new ErrorDeNegocio('La anulación de ventas no está disponible sin conexión.');
+    },
+
+    async obtenerMotivoAnulacion() {
+        return demora(null);
     }
 };

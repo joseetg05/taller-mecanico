@@ -1,4 +1,4 @@
-import { ConfiguracionDeVentas, DevolucionDeVenta, EstadoDeVenta, FacturaDeVenta, Venta } from '@/types';
+import { ConfiguracionDeVentas, DevolucionDeVenta, EstadoDeVenta, FacturaDeVenta, MotivoDeAnulacion, Venta } from '@/types';
 import { VentasService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -24,5 +24,10 @@ export const ventasApi: VentasService = {
     /* #103. La línea completa: la tabla no tiene cantidad. */
     registrarDevolucion: (ventaId, datos) => pedir<Venta>(`/ventas/${ventaId}/devoluciones`, { method: 'POST', body: JSON.stringify(datos) }),
 
-    listarDevoluciones: (ventaId) => pedir<DevolucionDeVenta[]>(`/ventas/${ventaId}/devoluciones`)
+    listarDevoluciones: (ventaId) => pedir<DevolucionDeVenta[]>(`/ventas/${ventaId}/devoluciones`),
+
+    /* #104. Sin bandera de autorización: la concede el permiso de la sesión. */
+    anular: (ventaId, motivo) => pedir<Venta>(`/ventas/${ventaId}/anular`, { method: 'PATCH', body: JSON.stringify({ motivo }) }),
+
+    obtenerMotivoAnulacion: (ventaId) => pedir<MotivoDeAnulacion | null>(`/ventas/${ventaId}/motivo-anulacion`)
 };
