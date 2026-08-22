@@ -46,6 +46,13 @@ export class NotificacionesController {
         return this.notificacionesService.marcarLeida(id, actual.usuarioId);
     }
 
+    /** #119, criterio 5 — con confirmación en la pantalla; acá sólo se ejecuta. */
+    @RequierePermiso('inicio/consultar')
+    @Patch('leidas')
+    marcarTodasLeidas(@UsuarioActual() actual: UsuarioDeLaPeticion) {
+        return this.notificacionesService.marcarTodasLeidas(actual.usuarioId);
+    }
+
     /**
      * #118 — el barrido de eventos.
      *

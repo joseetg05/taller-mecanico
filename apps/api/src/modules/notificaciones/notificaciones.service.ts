@@ -87,7 +87,7 @@ export class NotificacionesService {
         const tamanioPagina = filtros.tamanioPagina && filtros.tamanioPagina > 0 ? filtros.tamanioPagina : 25;
 
         const filas: FilaNotificacion[] = await this.ejecutar(
-            'EXEC sp_Notificaciones_Listar @UsuarioID = @0, @SoloNoLeidas = @1, @TipoNotificacionID = @2, @Pagina = @3, @TamanioPagina = @4',
+            'EXEC sp_Notificaciones_ListarPorUsuario @UsuarioID = @0, @SoloNoLeidas = @1, @TipoNotificacionID = @2, @Pagina = @3, @TamanioPagina = @4',
             [usuarioId, filtros.soloNoLeidas ? 1 : 0, filtros.tipoNotificacionId ?? null, pagina, tamanioPagina]
         );
 
@@ -117,6 +117,16 @@ export class NotificacionesService {
         await this.ejecutar('EXEC sp_Notificaciones_MarcarLeida @0, @1', [notificacionId, usuarioId]);
 
         return { noLeidas: await this.contarNoLeidas(usuarioId) };
+    }
+
+    /** #119, criterio 5 — todas las del usuario. **Sólo las suyas**: el filtro está en el procedimiento. */
+    async marcarTodasLeidas(usuarioId: number): Promise<{ marcadas: number; noLeidas: number }> {
+        const filas: { Marcadas: number }[] = await this.ejecutar(
+            'DECLARE @n INT; EXEC sp_Notificaciones_MarcarTodasLeidas @UsuarioID = @0, @Marcadas = @n OUTPUT;',
+            [usuarioId]
+        );
+
+        return { marcadas: Number(filas[0]?.Marcadas ?? 0), noLeidas: await this.contarNoLeidas(usuarioId) };
     }
 
     /**

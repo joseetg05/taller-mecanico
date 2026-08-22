@@ -128,6 +128,8 @@ import {
     ContextoDeOrdenDeGarantia,
     ResolucionDeReclamoNueva,
     ResolucionDeReclamo,
+    PaginaDeNotificaciones,
+    ResultadoDelBarrido,
     FiltrosDeGarantias,
     PaginaDeGarantias,
     FiltrosDePagos,
@@ -1090,6 +1092,19 @@ export interface GarantiasService {
 
     /** El resultado **es** el estado: `Procede` o `No procede`. */
     resolverReclamo(reclamoId: number, datos: ResolucionDeReclamoNueva): Promise<ResolucionDeReclamo>;
+}
+
+/** Notificaciones (#118 al #120). El usuario **sale de la sesión**, nunca de un parámetro. */
+export interface NotificacionesService {
+    listar(filtros?: { soloNoLeidas?: boolean; tipoNotificacionId?: number; pagina?: number; tamanioPagina?: number }): Promise<PaginaDeNotificaciones>;
+    listarTipos(): Promise<{ id: number; nombre: string }[]>;
+    marcarLeida(id: number): Promise<{ noLeidas: number }>;
+
+    /** Criterio 5 del #119: la confirmación la pide la pantalla. */
+    marcarTodasLeidas(): Promise<{ marcadas: number; noLeidas: number }>;
+
+    /** #118 — el barrido. Requiere una clave de operación, no de consulta. */
+    generarPendientes(): Promise<ResultadoDelBarrido>;
 }
 
 export interface FacturasService {

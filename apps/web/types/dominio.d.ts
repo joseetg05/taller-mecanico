@@ -2444,3 +2444,36 @@ export interface ResolucionDeReclamo {
     /** Se resolvió, pero la orden no salió. Se muestra, no se esconde. */
     avisoDeOrden: string | null;
 }
+
+/* ------------------------------------------------------------------
+   Notificaciones (#118 al #120)
+   ------------------------------------------------------------------ */
+
+export interface Notificacion {
+    id: number;
+    tipoId: number;
+    tipo: string | null;
+    mensaje: string;
+    usuarioDestinoId: number;
+    /** Con `registroReferenciaId`, arma el destino del criterio 3 del #119. */
+    tablaReferencia: string | null;
+    registroReferenciaId: number | null;
+    fechaGeneracion: string | null;
+    leida: boolean;
+    enviadaPorCorreo: boolean;
+}
+
+export interface PaginaDeNotificaciones {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    /** El contador de la campana: **todas** las no leídas, no las de esta página. */
+    noLeidas: number;
+    notificaciones: Notificacion[];
+}
+
+export interface ResultadoDelBarrido {
+    generadas: number;
+    /** Claves de permiso que el mapa de eventos usa y que no existen o no están asignadas. */
+    clavesFaltantes: string[];
+}

@@ -6,6 +6,7 @@ import { MenuItem } from 'primereact/menuitem';
 import { classNames } from 'primereact/utils';
 import React, { forwardRef, useContext, useImperativeHandle, useRef, useState } from 'react';
 import { AppTopbarRef, Rol } from '@/types';
+import CampanaDeNotificaciones from './CampanaDeNotificaciones';
 import CambiarContraseniaDialog from './CambiarContraseniaDialog';
 import { LayoutContext } from './context/layoutcontext';
 import { useSesion } from './context/sesioncontext';
@@ -61,6 +62,8 @@ const AppTopbar = forwardRef<AppTopbarRef>((props, ref) => {
             </button>
 
             <div ref={topbarmenuRef} className={classNames('layout-topbar-menu', { 'layout-topbar-menu-mobile-active': layoutState.profileSidebarVisible })}>
+                {/* #119 — la campana. Sólo con sesión: sin usuario no hay a quién notificar. */}
+                {usuario && <CampanaDeNotificaciones />}
                 {usuario && (
                     <>
                         <Menu ref={menuDelUsuario} model={opcionesDelUsuario} popup id="menu-del-usuario" />

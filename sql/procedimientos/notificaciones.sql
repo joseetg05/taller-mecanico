@@ -560,3 +560,85 @@ BEGIN
     WHERE NotificacionID = @NotificacionID AND UsuarioDestinoID = @UsuarioID;
 END;
 GO
+
+/* ============================================================
+   #119 — la bandeja del usuario
+   ============================================================ */
+
+IF OBJECT_ID('dbo.sp_Notificaciones_ListarPorUsuario', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_ListarPorUsuario;
+GO
+/**
+ * El nombre que pide el criterio 6 del #119.
+ *
+ * **Delega en `sp_Notificaciones_Listar`**, que el #118 creó con la misma consulta: dos procedimientos
+ * que listan lo mismo se desincronizan a la primera columna nueva. Es la misma decisión que el #112 tomó
+ * con `sp_Facturas_CalcularSaldo`.
+ */
+CREATE PROCEDURE dbo.sp_Notificaciones_ListarPorUsuario
+    @UsuarioID          INT,
+    @SoloNoLeidas       BIT = 0,
+    @TipoNotificacionID INT = NULL,
+    @Pagina             INT = 1,
+    @TamanioPagina      INT = 25
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    EXEC dbo.sp_Notificaciones_Listar
+        @UsuarioID = @UsuarioID,
+        @SoloNoLeidas = @SoloNoLeidas,
+        @TipoNotificacionID = @TipoNotificacionID,
+        @Pagina = @Pagina,
+        @TamanioPagina = @TamanioPagina;
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_Notificaciones_MarcarTodasLeidas', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Notificaciones_MarcarTodasLeidas;
+GO
+/**
+ * Marca todas las del usuario como leídas (#119, criterio 5).
+ *
+ * **Sólo las suyas.** El `WHERE UsuarioDestinoID` no es opcional: sin él, un usuario le vacía la campana
+ * a todo el taller.
+ */
+CREATE PROCEDURE dbo.sp_Notificaciones_MarcarTodasLeidas
+    @UsuarioID INT,
+    @Marcadas  INT = NULL OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @Propia BIT = CASE WHEN @@TRANCOUNT = 0 THEN 1 ELSE 0 END;
+
+    BEGIN TRY
+        IF @Propia = 1
+        BEGIN
+            BEGIN TRANSACTION;
+        END
+
+        UPDATE dbo.Notificaciones
+        SET NotificacionLeida = 1
+        WHERE UsuarioDestinoID = @UsuarioID AND NotificacionLeida = 0;
+
+        SET @Marcadas = @@ROWCOUNT;
+
+        IF @Propia = 1
+        BEGIN
+            COMMIT TRANSACTION;
+        END
+
+        SELECT Marcadas = @Marcadas;
+    END TRY
+    BEGIN CATCH
+        IF @Propia = 1 AND XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+END;
+GO

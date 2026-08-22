@@ -21,7 +21,8 @@ import {
     VentasService,
     FacturasService,
     PagosService,
-    GarantiasService
+    GarantiasService,
+    NotificacionesService
 } from './contratos';
 
 import { cotizacionesApi } from './api/cotizacionesApi';
@@ -40,6 +41,7 @@ import { ventasApi } from './api/ventasApi';
 import { facturasApi } from './api/facturasApi';
 import { pagosApi } from './api/pagosApi';
 import { garantiasApi } from './api/garantiasApi';
+import { notificacionesApi } from './api/notificacionesApi';
 import { catalogosVehiculosApi } from './api/catalogosVehiculosApi';
 import { citasApi } from './api/citasApi';
 import { diagnosticosApi } from './api/diagnosticosApi';
@@ -66,6 +68,7 @@ import { ventasLocal } from './local/ventasLocal';
 import { facturasLocal } from './local/facturasLocal';
 import { pagosLocal } from './local/pagosLocal';
 import { garantiasLocal } from './local/garantiasLocal';
+import { notificacionesLocal } from './local/notificacionesLocal';
 import { catalogosVehiculosLocal } from './local/catalogosVehiculosLocal';
 import { citasLocal } from './local/citasLocal';
 import { diagnosticosLocal } from './local/diagnosticosLocal';
@@ -128,6 +131,7 @@ export const facturasService: FacturasService = usaApi ? facturasApi : facturasL
 /* #111 — el cobro tiene su propia clave (`pagos/registrar`) y su propio servicio. */
 export const pagosService: PagosService = usaApi ? pagosApi : pagosLocal;
 export const garantiasService: GarantiasService = usaApi ? garantiasApi : garantiasLocal;
+export const notificacionesService: NotificacionesService = usaApi ? notificacionesApi : notificacionesLocal;
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';
