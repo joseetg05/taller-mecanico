@@ -3,6 +3,7 @@ import { ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { GarantiasService } from './garantias.service';
 import { CrearGarantiaDto } from './dto/garantia.dto';
+import { CrearReclamoDto } from './dto/reclamo.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -61,6 +62,34 @@ export class GarantiasController {
     })
     notificarProximasAVencer() {
         return this.garantiasService.notificarProximasAVencer();
+    }
+
+    @RequierePermiso('garantias/consultar')
+    @Get('reclamos/estados')
+    listarEstadosDeReclamo() {
+        return this.garantiasService.listarEstadosDeReclamo();
+    }
+
+    @RequierePermiso('garantias/consultar')
+    @Get(':id/reclamos')
+    listarReclamos(@Param('id', ParseIntPipe) id: number) {
+        return this.garantiasService.listarReclamos(id);
+    }
+
+    /**
+     * #116 — registra un reclamo. Nace **pendiente**.
+     *
+     * Con la garantía vencida y sin `confirmadoVencida`, responde **409 con el literal del criterio 2**:
+     * la advertencia vive en el servidor, no sólo en la pantalla.
+     */
+    @RequierePermiso('garantias/registrar')
+    @Post('reclamos')
+    @ApiOperation({
+        summary: 'Registra un reclamo de garantía',
+        description: 'Notifica a los usuarios con garantias/resolver. La notificación es best-effort: su fallo no revierte el reclamo.'
+    })
+    crearReclamo(@Body() datos: CrearReclamoDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.garantiasService.crearReclamo(datos, actual.usuarioId, direccionIpDe(peticion));
     }
 
     @RequierePermiso('garantias/consultar')

@@ -1,4 +1,4 @@
-import { CatalogosDeGarantias, Garantia, PaginaDeGarantias } from '@/types';
+import { CatalogosDeGarantias, Garantia, PaginaDeGarantias, ReclamoDeGarantia } from '@/types';
 import { GarantiasService } from '../contratos';
 import { demora } from './almacen';
 
@@ -53,5 +53,25 @@ export const garantiasLocal: GarantiasService = {
         }
 
         return demora<Garantia>(null as unknown as Garantia);
+    },
+
+    async listarEstadosDeReclamo() {
+        return demora([
+            { id: 1, nombre: 'Pendiente' },
+            { id: 2, nombre: 'Procede' },
+            { id: 3, nombre: 'No procede' }
+        ]);
+    },
+
+    async listarReclamos() {
+        return demora<ReclamoDeGarantia[]>([]);
+    },
+
+    async crearReclamo(datos) {
+        if (!datos.descripcionProblema.trim()) {
+            throw new Error('Debe describir el problema reportado.');
+        }
+
+        return demora<ReclamoDeGarantia>(null as unknown as ReclamoDeGarantia);
     }
 };

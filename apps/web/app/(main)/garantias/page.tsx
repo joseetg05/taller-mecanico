@@ -13,7 +13,7 @@ import { Message } from 'primereact/message';
 import { MultiSelect } from 'primereact/multiselect';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { CatalogosDeGarantias, Cliente, FiltrosDeGarantias, Garantia, GarantiaListada, OrdenDeTrabajo, Venta } from '@/types';
+import { CatalogosDeGarantias, Cliente, FiltrosDeGarantias, Garantia, GarantiaListada, OrdenDeTrabajo, ReclamoDeGarantia, Venta } from '@/types';
 import {
     AVISO_COBERTURA_POR_TIPO,
     AVISO_DOCUMENTO_OBLIGATORIO,
@@ -39,7 +39,18 @@ import {
     MENSAJE_SIN_GARANTIAS,
     MENSAJE_SIN_GARANTIAS_FILTRADAS,
     avisoDeGenerados,
-    severidadDeVigencia
+    severidadDeVigencia,
+    AVISO_NOTIFICA_A_RESOLUTORES,
+    ETIQUETA_RECLAMAR,
+    LARGO_DESCRIPCION_PROBLEMA,
+    MENSAJE_GARANTIA_VENCIDA,
+    MENSAJE_RECLAMO_FALLIDO,
+    MENSAJE_RECLAMO_REGISTRADO,
+    MENSAJE_SIN_DESCRIPCION,
+    MENSAJE_SIN_RECLAMOS,
+    TITULO_NUEVO_RECLAMO,
+    TITULO_RECLAMOS,
+    severidadDeEstadoReclamo
 } from '../../../data/garantias';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import { ErrorDeNegocio, ErrorHttp, clientesService, garantiasService, ordenesService, ventasService } from '../../../services';
@@ -108,6 +119,17 @@ const GarantiasPage = () => {
     const [soloPorVencer, setSoloPorVencer] = useState(false);
     const [primeraFila, setPrimeraFila] = useState(0);
     const [tamanioPagina, setTamanioPagina] = useState(25);
+
+    /* #116 — el reclamo. */
+    const [reclamoVisible, setReclamoVisible] = useState(false);
+    const [garantiaDelReclamo, setGarantiaDelReclamo] = useState<GarantiaListada | null>(null);
+    const [descripcionProblema, setDescripcionProblema] = useState('');
+    const [confirmarVencida, setConfirmarVencida] = useState(false);
+    const [errorReclamo, setErrorReclamo] = useState<string | null>(null);
+    const [reclamando, setReclamando] = useState(false);
+    const [reclamos, setReclamos] = useState<ReclamoDeGarantia[]>([]);
+    const [reclamosVisibles, setReclamosVisibles] = useState(false);
+    const [garantiaDeLosReclamos, setGarantiaDeLosReclamos] = useState<GarantiaListada | null>(null);
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
     const [documento, setDocumento] = useState<'orden' | 'venta'>('orden');
@@ -299,6 +321,64 @@ const GarantiasPage = () => {
         }
     };
 
+    const abrirReclamo = (garantia: GarantiaListada) => {
+        setGarantiaDelReclamo(garantia);
+        setDescripcionProblema('');
+        /* La confirmación arranca apagada aunque la garantía esté vencida: el usuario tiene que marcarla. */
+        setConfirmarVencida(false);
+        setErrorReclamo(null);
+        setReclamoVisible(true);
+    };
+
+    const verReclamos = async (garantia: GarantiaListada) => {
+        setGarantiaDeLosReclamos(garantia);
+        setReclamos([]);
+        setReclamosVisibles(true);
+        setReclamos(await garantiasService.listarReclamos(garantia.id).catch(() => []));
+    };
+
+    /**
+     * #116 — registra el reclamo.
+     *
+     * **Criterio 5: si falla, el diálogo no se cierra y el texto sigue ahí.** Limpiar en el `finally` le
+     * borraría al usuario un párrafo que acaba de escribir.
+     */
+    const registrarReclamo = async () => {
+        if (!garantiaDelReclamo) {
+            return;
+        }
+
+        if (!descripcionProblema.trim()) {
+            setErrorReclamo(MENSAJE_SIN_DESCRIPCION);
+            return;
+        }
+
+        setReclamando(true);
+
+        try {
+            await garantiasService.crearReclamo({
+                garantiaId: garantiaDelReclamo.id,
+                descripcionProblema: descripcionProblema.trim(),
+                confirmadoVencida: confirmarVencida || undefined
+            });
+
+            toast.current?.show({ severity: 'success', summary: MENSAJE_RECLAMO_REGISTRADO, life: 6000 });
+            setReclamoVisible(false);
+            setDescripcionProblema('');
+        } catch (excepcion) {
+            const detalle = detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO);
+
+            /*
+             * Criterio 2 — el servidor devuelve **el mismo literal**. La pantalla lo muestra junto a la
+             * casilla de confirmación en vez de tratarlo como un error más.
+             */
+            setErrorReclamo(detalle === MENSAJE_GARANTIA_VENCIDA ? MENSAJE_GARANTIA_VENCIDA : detalle);
+            toast.current?.show({ severity: 'error', summary: MENSAJE_RECLAMO_FALLIDO, detail: detalle, life: 8000 });
+        } finally {
+            setReclamando(false);
+        }
+    };
+
     const cabecera = (
         <div className="flex flex-column gap-3">
             <div className="flex flex-wrap align-items-center justify-content-between gap-2">
@@ -461,6 +541,19 @@ const GarantiasPage = () => {
                                 </div>
                             )}
                         />
+                        <Column
+                            header="Acciones"
+                            style={{ minWidth: '10rem' }}
+                            body={(fila: GarantiaListada) => (
+                                <div className="flex gap-2">
+                                    <Button icon="pi pi-list" rounded outlined severity="secondary" onClick={() => void verReclamos(fila)} tooltip={TITULO_RECLAMOS} />
+                                    {/* #116 — reclamar. **También sobre una garantía vencida**: se advierte, no se bloquea. */}
+                                    {puedeRegistrar && (
+                                        <Button icon="pi pi-exclamation-circle" rounded outlined onClick={() => abrirReclamo(fila)} tooltip={ETIQUETA_RECLAMAR} />
+                                    )}
+                                </div>
+                            )}
+                        />
                     </DataTable>
 
                     <Message severity="info" className="w-full mt-3 justify-content-start" text={AVISO_COBERTURA_POR_TIPO} />
@@ -611,6 +704,105 @@ const GarantiasPage = () => {
                     </div>
                 </div>
             </Dialogo>
+            {/* ---- #116: el reclamo ---- */}
+            <Dialog
+                header={TITULO_NUEVO_RECLAMO}
+                visible={reclamoVisible}
+                style={{ width: '40rem' }}
+                modal
+                /* `confirmDialog` no puede hospedar un campo obligatorio (§11.4): va un `Dialog` propio. */
+                onHide={() => setReclamoVisible(false)}
+                footer={
+                    <>
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setReclamoVisible(false)} disabled={reclamando} />
+                        <Button label="Registrar reclamo" icon="pi pi-check" onClick={() => void registrarReclamo()} loading={reclamando} />
+                    </>
+                }
+            >
+                {garantiaDelReclamo && (
+                    <div className="grid formgrid">
+                        <div className="col-12">
+                            <div className="surface-100 border-round p-3 flex flex-wrap justify-content-between gap-2">
+                                <span className="font-bold">{garantiaDelReclamo.documento ?? '—'}</span>
+                                <span>{garantiaDelReclamo.cliente ?? '—'}</span>
+                                <Tag severity={severidadDeVigencia(garantiaDelReclamo.vigencia)} value={garantiaDelReclamo.vigencia} />
+                            </div>
+                        </div>
+
+                        {/* Criterio 2 — la advertencia, con la confirmación al lado. No bloquea. */}
+                        {garantiaDelReclamo.vigencia === 'Vencida' && (
+                            <div className="col-12">
+                                <Message
+                                    severity="warn"
+                                    className="w-full justify-content-start"
+                                    content={
+                                        <div className="flex flex-column gap-2">
+                                            <span>{MENSAJE_GARANTIA_VENCIDA}</span>
+                                            <div className="flex align-items-center gap-2">
+                                                <Checkbox
+                                                    inputId="confirmarVencida"
+                                                    checked={confirmarVencida}
+                                                    onChange={(evento) => {
+                                                        setConfirmarVencida(Boolean(evento.checked));
+                                                        setErrorReclamo(null);
+                                                    }}
+                                                />
+                                                <label htmlFor="confirmarVencida" className="mb-0">
+                                                    Registrarlo de todos modos
+                                                </label>
+                                            </div>
+                                        </div>
+                                    }
+                                />
+                            </div>
+                        )}
+
+                        <div className="field col-12">
+                            <label htmlFor="descripcionProblema">
+                                Problema reportado <span className="text-red-500">*</span>
+                            </label>
+                            <InputTextarea
+                                id="descripcionProblema"
+                                value={descripcionProblema}
+                                onChange={(evento) => {
+                                    setDescripcionProblema(evento.target.value);
+                                    setErrorReclamo(null);
+                                }}
+                                rows={4}
+                                /* El largo real de la columna: el aviso llega mientras se escribe, no al enviar. */
+                                maxLength={LARGO_DESCRIPCION_PROBLEMA}
+                                className={`w-full ${errorReclamo ? 'p-invalid' : ''}`}
+                                autoResize
+                            />
+                            <small className="text-500">
+                                {descripcionProblema.length}/{LARGO_DESCRIPCION_PROBLEMA}
+                            </small>
+                            {errorReclamo && <div className="p-error mt-1">{errorReclamo}</div>}
+                        </div>
+
+                        <div className="col-12">
+                            <Message severity="info" className="w-full justify-content-start" text={AVISO_NOTIFICA_A_RESOLUTORES} />
+                        </div>
+                    </div>
+                )}
+            </Dialog>
+
+            {/* ---- Los reclamos de una garantía ---- */}
+            <Dialog
+                header={`${TITULO_RECLAMOS} · ${garantiaDeLosReclamos?.documento ?? ''}`}
+                visible={reclamosVisibles}
+                style={{ width: '52rem' }}
+                modal
+                onHide={() => setReclamosVisibles(false)}
+            >
+                <DataTable value={reclamos} dataKey="id" emptyMessage={MENSAJE_SIN_RECLAMOS} responsiveLayout="scroll">
+                    {/* `datetime2`: **sí** es un instante, al revés que las fechas de la garantía. */}
+                    <Column header="Fecha" body={(fila: ReclamoDeGarantia) => (fila.fechaReclamo ? new Date(fila.fechaReclamo).toLocaleString('es-CR') : '—')} />
+                    <Column header="Problema" body={(fila: ReclamoDeGarantia) => fila.descripcionProblema ?? '—'} />
+                    <Column header="Registró" body={(fila: ReclamoDeGarantia) => fila.registro ?? '—'} />
+                    <Column header="Estado" body={(fila: ReclamoDeGarantia) => <Tag severity={severidadDeEstadoReclamo(fila.estado)} value={fila.estado ?? '—'} />} />
+                </DataTable>
+            </Dialog>
         </div>
     );
 };

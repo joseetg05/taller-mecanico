@@ -123,6 +123,8 @@ import {
     CatalogosDeGarantias,
     Garantia,
     GarantiaNueva,
+    ReclamoDeGarantia,
+    ReclamoNuevo,
     FiltrosDeGarantias,
     PaginaDeGarantias,
     FiltrosDePagos,
@@ -1066,6 +1068,17 @@ export interface GarantiasService {
 
     /** Sin `fechaVencimiento`, la calcula el procedimiento con el plazo configurado. */
     crear(datos: GarantiaNueva): Promise<Garantia>;
+
+    /* --- #116 --- */
+
+    listarEstadosDeReclamo(): Promise<{ id: number; nombre: string }[]>;
+    listarReclamos(garantiaId: number): Promise<ReclamoDeGarantia[]>;
+
+    /**
+     * Con la garantía vencida y sin `confirmadoVencida`, la API responde **409 con el literal del
+     * criterio 2**: la advertencia vive en el servidor, no sólo en la pantalla.
+     */
+    crearReclamo(datos: ReclamoNuevo): Promise<ReclamoDeGarantia>;
 }
 
 export interface FacturasService {

@@ -2393,3 +2393,26 @@ export interface PaginaDeGarantias {
     diasUmbral: number;
     garantias: GarantiaListada[];
 }
+
+/** Un reclamo de garantía (#116 y #117). */
+export interface ReclamoDeGarantia {
+    id: number;
+    garantiaId: number;
+    /** `datetime2`: **sí** es un instante, al revés que las fechas de la garantía. */
+    fechaReclamo: string | null;
+    descripcionProblema: string | null;
+    resolucion: string | null;
+    fechaResolucion: string | null;
+    usuarioRegistroId: number;
+    registro: string | null;
+    estadoId: number;
+    estado: string | null;
+}
+
+export interface ReclamoNuevo {
+    garantiaId: number;
+    descripcionProblema: string;
+    /** Criterio 2 del #116: la confirmación de que la garantía venció y se registra igual. */
+    confirmadoVencida?: boolean;
+    fechaReclamo?: string;
+}

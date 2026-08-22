@@ -1,4 +1,4 @@
-import { CatalogosDeGarantias, Garantia, PaginaDeGarantias } from '@/types';
+import { CatalogosDeGarantias, Garantia, PaginaDeGarantias, ReclamoDeGarantia } from '@/types';
 import { GarantiasService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -22,7 +22,14 @@ export const garantiasApi: GarantiasService = {
 
     obtener: (id) => pedir<Garantia>(`/garantias/${id}`),
 
-    crear: (datos) => pedir<Garantia>('/garantias', { method: 'POST', body: JSON.stringify(datos) })
+    crear: (datos) => pedir<Garantia>('/garantias', { method: 'POST', body: JSON.stringify(datos) }),
+
+    /* #116. */
+    listarEstadosDeReclamo: () => pedir<{ id: number; nombre: string }[]>('/garantias/reclamos/estados'),
+
+    listarReclamos: (garantiaId) => pedir<ReclamoDeGarantia[]>(`/garantias/${garantiaId}/reclamos`),
+
+    crearReclamo: (datos) => pedir<ReclamoDeGarantia>('/garantias/reclamos', { method: 'POST', body: JSON.stringify(datos) })
 };
 
 /** Descarta los vacíos para no mandar `?desde=` sin valor. */

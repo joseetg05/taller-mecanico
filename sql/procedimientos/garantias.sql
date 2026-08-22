@@ -651,3 +651,208 @@ BEGIN
     END CATCH
 END;
 GO
+
+/* ============================================================
+   #116 — el reclamo de garantía
+   ============================================================
+
+   `EstadosReclamosGarantias` estaba vacía. Los tres nombres —`Pendiente`,
+   `Procede`, `No procede`— **son el contrato del #117**, que cierra el
+   reclamo con los dos últimos.
+
+   Y otra trampa de nombres: `EstadoReclamoGarantiaID` **sí** lleva
+   `ID`, a diferencia de `TipoCuberturaGarantia` del #114. En el mismo
+   archivo hay de las dos formas.
+   ============================================================ */
+INSERT INTO dbo.EstadosReclamosGarantias (Nombre, Estado)
+SELECT v.Nombre, 1
+FROM (VALUES ('Pendiente'), ('Procede'), ('No procede')) AS v(Nombre)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosReclamosGarantias e WHERE e.Nombre = v.Nombre);
+GO
+
+IF OBJECT_ID('dbo.sp_ReclamosGarantias_ListarEstados', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ReclamosGarantias_ListarEstados;
+GO
+CREATE PROCEDURE dbo.sp_ReclamosGarantias_ListarEstados
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT EstadoReclamoGarantiaID, Nombre
+    FROM dbo.EstadosReclamosGarantias
+    WHERE Estado = 1
+    ORDER BY EstadoReclamoGarantiaID;
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_ReclamosGarantias_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ReclamosGarantias_Insertar;
+GO
+/**
+ * Registra un reclamo de garantía (#116).
+ *
+ * **El criterio 2 vive acá, no sólo en el front.** Si la garantía está vencida y no viene
+ * `@ConfirmadoVencida = 1`, el procedimiento rechaza con el literal del criterio: una advertencia que
+ * sólo existe en la pantalla la saltea cualquier `curl`. Con la confirmación, **guarda**: el criterio
+ * pide advertir, no bloquear.
+ *
+ * La vigencia se **calcula por fecha** contra el día del taller, no se le cree al estado guardado, que
+ * nadie actualiza al vencer (#115 §2.c). Consultarlo daría una advertencia que no aparece nunca.
+ *
+ * `DescripcionProblema` es `varchar(300)` y **nullable en la base**: la obligatoriedad del criterio 3 la
+ * ponen el DTO y este `THROW`. Que la tabla lo permita no significa que el sistema deba.
+ *
+ * Criterio 4 — la notificación es **best-effort**: va dentro de la transacción pero con su propio
+ * `TRY/CATCH`, así que un problema con las notificaciones **no** hace perder el reclamo. El criterio 6 de
+ * este tiquete, a diferencia del resto del rango, no pide transacción; se abre igual porque no cuesta
+ * nada, y el reclamo es el dato que importa: vive en su tabla, no en la campana.
+ */
+CREATE PROCEDURE dbo.sp_ReclamosGarantias_Insertar
+    @GarantiaID          INT,
+    @DescripcionProblema VARCHAR(300),
+    @UsuarioRegistroID   INT,
+    @FechaReclamo        DATETIME2(3) = NULL,
+    @ConfirmadoVencida   BIT = 0,
+    @ReclamoGarantiaID   INT = NULL OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @Propia BIT = CASE WHEN @@TRANCOUNT = 0 THEN 1 ELSE 0 END;
+
+    BEGIN TRY
+        IF @Propia = 1
+        BEGIN
+            BEGIN TRANSACTION;
+        END
+
+        /* Criterio 3, literal exacto. */
+        IF @DescripcionProblema IS NULL OR LTRIM(RTRIM(@DescripcionProblema)) = ''
+        BEGIN
+            THROW 52111, 'Debe describir el problema reportado.', 1;
+        END
+
+        IF NOT EXISTS (SELECT 1 FROM dbo.Garantias WHERE GarantiaID = @GarantiaID)
+        BEGIN
+            THROW 52106, 'La garantía indicada no existe.', 1;
+        END
+
+        IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios WHERE UsuarioID = @UsuarioRegistroID)
+        BEGIN
+            THROW 52112, 'El usuario que registra el reclamo no existe.', 1;
+        END
+
+        DECLARE @Hoy DATE = CAST(SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Central America Standard Time' AS DATE);
+        DECLARE @Vence DATE = (SELECT FechaVencimiento FROM dbo.Garantias WHERE GarantiaID = @GarantiaID);
+
+        /* Criterio 2, literal exacto. Advertencia, **no bloqueo**: con la confirmación sigue de largo. */
+        IF @Vence < @Hoy AND ISNULL(@ConfirmadoVencida, 0) = 0
+        BEGIN
+            THROW 52113, 'La garantía está vencida. ¿Desea registrar el reclamo de todos modos?', 1;
+        END
+
+        DECLARE @EstadoPendiente INT =
+            (SELECT TOP 1 EstadoReclamoGarantiaID FROM dbo.EstadosReclamosGarantias
+             WHERE Nombre = 'Pendiente' AND Estado = 1 ORDER BY EstadoReclamoGarantiaID);
+
+        IF @EstadoPendiente IS NULL
+        BEGIN
+            THROW 52114, 'Falta sembrar los estados de reclamo de garantía.', 1;
+        END
+
+        /* Criterio 4 — nace **pendiente**, siempre. El estado inicial no lo elige quien reclama. */
+        INSERT INTO dbo.ReclamosGarantias
+            (GarantiaID, FechaReclamo, DescripcionProblema, Resolucion, FechaResolucion, UsuarioRegistroID, EstadoReclamoGarantiaID)
+        VALUES (@GarantiaID, ISNULL(@FechaReclamo, SYSUTCDATETIME()), LTRIM(RTRIM(@DescripcionProblema)),
+                NULL, NULL, @UsuarioRegistroID, @EstadoPendiente);
+
+        SET @ReclamoGarantiaID = SCOPE_IDENTITY();
+
+        BEGIN TRY
+            /*
+             * Criterio 4 — «los usuarios con permiso para resolverlo» son los de la clave
+             * `garantias/resolver`, que creó el #114. Si **nadie** la tiene, no es un error: cero
+             * notificaciones y el reclamo queda igual.
+             */
+            INSERT INTO dbo.TiposNotificaciones (Nombre, Estado)
+            SELECT N'Reclamo de garantía', 1
+            WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposNotificaciones WHERE LOWER(Nombre) = N'reclamo de garantía');
+
+            DECLARE @Tipo INT = (SELECT TOP 1 TipoNotificacionID FROM dbo.TiposNotificaciones
+                                 WHERE LOWER(Nombre) = N'reclamo de garantía' AND Estado = 1
+                                 ORDER BY TipoNotificacionID);
+
+            DECLARE @Documento VARCHAR(50) =
+                (SELECT COALESCE(ot.CodigoOrdenTrabajo, v.CodigoVenta, CONCAT('Garantía ', g.GarantiaID))
+                 FROM dbo.Garantias g
+                 LEFT JOIN dbo.OrdenesTrabajo ot ON ot.OrdenTrabajoID = g.OrdenTrabajoID
+                 LEFT JOIN dbo.Ventas v ON v.VentaID = g.VentaID
+                 WHERE g.GarantiaID = @GarantiaID);
+
+            DECLARE @MensajeReclamo VARCHAR(400) =
+                CONCAT('Nuevo reclamo de garantía (', @Documento, '): ',
+                       LEFT(LTRIM(RTRIM(@DescripcionProblema)), 200));
+
+            /* **No se escribe `Notificaciones` directo**: el escritor único vive en `notificaciones.sql`. */
+            EXEC dbo.sp_Notificaciones_Insertar
+                @TipoNotificacionID = @Tipo,
+                @Mensaje = @MensajeReclamo,
+                @TablaReferencia = 'ReclamosGarantias',
+                @RegistroReferenciaID = @ReclamoGarantiaID,
+                @ClavePermiso = 'garantias/resolver';
+        END TRY
+        BEGIN CATCH
+            /*
+             * Se traga el error a propósito: la notificación es un aviso, no el dato. **Nada de `THROW`
+             * acá.** Es la misma decisión que la alerta de existencia mínima del #90.
+             */
+            DECLARE @Ignorado VARCHAR(200) = ERROR_MESSAGE();
+        END CATCH
+
+        IF @Propia = 1
+        BEGIN
+            COMMIT TRANSACTION;
+        END
+    END TRY
+    BEGIN CATCH
+        IF @Propia = 1 AND XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_ReclamosGarantias_ListarPorGarantia', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ReclamosGarantias_ListarPorGarantia;
+GO
+/** Los reclamos de una garantía, para el detalle. Sólo lectura. */
+CREATE PROCEDURE dbo.sp_ReclamosGarantias_ListarPorGarantia
+    @GarantiaID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        ReclamoGarantiaID   = r.ReclamoGarantiaID,
+        GarantiaID          = r.GarantiaID,
+        /* `datetime2`: **sí** es un instante y sale con `enIsoUtc`, al revés que las fechas `date`. */
+        FechaReclamo        = r.FechaReclamo,
+        DescripcionProblema = r.DescripcionProblema,
+        Resolucion          = r.Resolucion,
+        FechaResolucion     = r.FechaResolucion,
+        UsuarioRegistroID   = r.UsuarioRegistroID,
+        Registro            = ISNULL(emp.Nombre, u.NombreUsuario),
+        EstadoReclamoGarantiaID = r.EstadoReclamoGarantiaID,
+        Estado              = e.Nombre
+    FROM dbo.ReclamosGarantias r
+    LEFT JOIN dbo.EstadosReclamosGarantias e ON e.EstadoReclamoGarantiaID = r.EstadoReclamoGarantiaID
+    LEFT JOIN dbo.Usuarios u  ON u.UsuarioID = r.UsuarioRegistroID
+    LEFT JOIN dbo.Empleados emp ON emp.EmpleadoID = u.EmpleadoID
+    WHERE r.GarantiaID = @GarantiaID
+    ORDER BY r.FechaReclamo DESC, r.ReclamoGarantiaID DESC;
+END;
+GO

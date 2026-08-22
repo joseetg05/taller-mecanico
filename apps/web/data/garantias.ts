@@ -90,3 +90,40 @@ export const severidadDeVigencia = (vigencia: string): 'success' | 'warning' | '
     /* `Tag` no acepta `secondary`: la anulada va en `info`, que es la neutra del design system. */
     return vigencia === 'Anulada' ? 'info' : 'success';
 };
+
+/* ------------------------------------------------------------------
+   #116 — el reclamo de garantía
+   ------------------------------------------------------------------ */
+
+export const TITULO_NUEVO_RECLAMO = 'Registrar reclamo';
+export const TITULO_RECLAMOS = 'Reclamos';
+export const ETIQUETA_RECLAMAR = 'Reclamar';
+
+/** Criterio 2, literal exacto. El servidor devuelve **el mismo texto**. */
+export const MENSAJE_GARANTIA_VENCIDA = 'La garantía está vencida. ¿Desea registrar el reclamo de todos modos?';
+/** Criterio 3, literal exacto. */
+export const MENSAJE_SIN_DESCRIPCION = 'Debe describir el problema reportado.';
+/** Criterio 5, literal exacto. */
+export const MENSAJE_RECLAMO_FALLIDO = 'No se pudo registrar el reclamo, intente nuevamente.';
+
+export const MENSAJE_RECLAMO_REGISTRADO = 'Reclamo registrado correctamente.';
+export const MENSAJE_SIN_RECLAMOS = 'Esta garantía no tiene reclamos.';
+
+/** El largo real de `ReclamosGarantias.DescripcionProblema`, medido en `sys.columns`. */
+export const LARGO_DESCRIPCION_PROBLEMA = 300;
+
+/** Criterio 4 — quién recibe el aviso. */
+export const AVISO_NOTIFICA_A_RESOLUTORES =
+    'Al registrarlo, se avisa a los usuarios que pueden resolver reclamos. Si nadie tiene ese permiso, el reclamo se guarda igual.';
+
+export const severidadDeEstadoReclamo = (estado: string | null): 'success' | 'warning' | 'danger' | 'info' => {
+    if (estado === 'Procede') {
+        return 'success';
+    }
+
+    if (estado === 'No procede') {
+        return 'danger';
+    }
+
+    return estado === 'Pendiente' ? 'warning' : 'info';
+};

@@ -2,6 +2,8 @@ import { BadRequestException, ConflictException, Injectable, InternalServerError
 import { DataSource } from 'typeorm';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { CrearGarantiaDto } from './dto/garantia.dto';
+import { CrearReclamoDto } from './dto/reclamo.dto';
+import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
     MENSAJE_COBERTURA_INEXISTENTE,
@@ -13,7 +15,12 @@ import {
     MENSAJE_SIN_PLAZO,
     MENSAJE_VENCIMIENTO_ANTERIOR,
     MENSAJE_VENTA_INEXISTENTE,
-    MODULO_BITACORA
+    MODULO_BITACORA,
+    ACCION_RECLAMO,
+    MENSAJE_FALTA_ESTADO_RECLAMO,
+    MENSAJE_GARANTIA_VENCIDA,
+    MENSAJE_SIN_DESCRIPCION,
+    MENSAJE_USUARIO_INEXISTENTE
 } from './mensajes';
 
 function mensajeDelProcedimiento(error: unknown): string | undefined {
@@ -112,6 +119,21 @@ export interface PaginaDeGarantias {
     garantias: GarantiaListada[];
 }
 
+/** Un reclamo de garantía (#116 y #117). */
+export interface ReclamoDeGarantia {
+    id: number;
+    garantiaId: number;
+    /** `datetime2`: **sí** es un instante, al revés que las fechas de la garantía. */
+    fechaReclamo: string | null;
+    descripcionProblema: string | null;
+    resolucion: string | null;
+    fechaResolucion: string | null;
+    usuarioRegistroId: number;
+    registro: string | null;
+    estadoId: number;
+    estado: string | null;
+}
+
 export interface CatalogosDeGarantias {
     coberturas: CoberturaDeGarantia[];
     estados: { id: number; nombre: string }[];
@@ -142,6 +164,19 @@ interface FilaListado {
     Observaciones: string | null;
     DiasUmbral: number;
     TotalRegistros: number;
+}
+
+interface FilaReclamo {
+    ReclamoGarantiaID: number;
+    GarantiaID: number;
+    FechaReclamo: Date | string | null;
+    DescripcionProblema: string | null;
+    Resolucion: string | null;
+    FechaResolucion: Date | string | null;
+    UsuarioRegistroID: number;
+    Registro: string | null;
+    EstadoReclamoGarantiaID: number;
+    Estado: string | null;
 }
 
 interface FilaGarantia {
@@ -315,6 +350,75 @@ export class GarantiasService {
         return garantia;
     }
 
+    async listarEstadosDeReclamo(): Promise<{ id: number; nombre: string }[]> {
+        const filas: { EstadoReclamoGarantiaID: number; Nombre: string }[] = await this.ejecutar(
+            'EXEC sp_ReclamosGarantias_ListarEstados',
+            []
+        );
+
+        return filas.map((fila) => ({ id: fila.EstadoReclamoGarantiaID, nombre: fila.Nombre }));
+    }
+
+    async listarReclamos(garantiaId: number): Promise<ReclamoDeGarantia[]> {
+        const filas: FilaReclamo[] = await this.ejecutar('EXEC sp_ReclamosGarantias_ListarPorGarantia @GarantiaID = @0', [garantiaId]);
+
+        return filas.map((fila) => this.deFilaReclamo(fila));
+    }
+
+    /**
+     * #116 — registra el reclamo. Nace **pendiente** y notifica a quienes pueden resolverlo.
+     *
+     * La notificación es **best-effort dentro del procedimiento**: un problema con la campana no hace
+     * perder el reclamo, que es el dato que importa.
+     */
+    async crearReclamo(datos: CrearReclamoDto, usuarioId: number, direccionIp: string | null): Promise<ReclamoDeGarantia> {
+        const filas: { ReclamoGarantiaID: number }[] = await this.ejecutar(
+            'DECLARE @id INT; EXEC sp_ReclamosGarantias_Insertar @GarantiaID = @0, @DescripcionProblema = @1, @UsuarioRegistroID = @2, @FechaReclamo = @3, @ConfirmadoVencida = @4, @ReclamoGarantiaID = @id OUTPUT; SELECT ReclamoGarantiaID = @id;',
+            [
+                datos.garantiaId,
+                datos.descripcionProblema,
+                usuarioId,
+                /* `datetime2`: acá **sí** se normaliza a UTC (§11.3). */
+                datos.fechaReclamo ? new Date(datos.fechaReclamo).toISOString() : null,
+                datos.confirmadoVencida ? 1 : 0
+            ]
+        );
+
+        const reclamos = await this.listarReclamos(datos.garantiaId);
+        const reclamo = reclamos.find((candidato) => candidato.id === filas[0].ReclamoGarantiaID) ?? reclamos[0];
+
+        /* **Best-effort** (§7.4): el reclamo deja su propia fila con descripción, fecha y usuario. */
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_RECLAMO,
+            tipoOperacion: 'INSERT',
+            tablaAfectada: 'ReclamosGarantias',
+            registroAfectadoId: reclamo?.id ?? null,
+            valoresNuevos: JSON.stringify({ garantiaId: datos.garantiaId, confirmadoVencida: Boolean(datos.confirmadoVencida) }),
+            /* `varchar(300)` y CP1252: se recorta contando el prefijo y se escribe `->`, nunca la flecha (§11.7). */
+            descripcion: `${ACCION_RECLAMO} ${reclamo?.id ?? '-'}: garantía ${datos.garantiaId} -> Pendiente.`.slice(0, 300)
+        });
+
+        return reclamo;
+    }
+
+    protected deFilaReclamo(fila: FilaReclamo): ReclamoDeGarantia {
+        return {
+            id: fila.ReclamoGarantiaID,
+            garantiaId: fila.GarantiaID,
+            fechaReclamo: enIsoUtc(fila.FechaReclamo),
+            descripcionProblema: fila.DescripcionProblema ?? null,
+            resolucion: fila.Resolucion ?? null,
+            fechaResolucion: enIsoUtc(fila.FechaResolucion),
+            usuarioRegistroId: fila.UsuarioRegistroID,
+            registro: fila.Registro ?? null,
+            estadoId: fila.EstadoReclamoGarantiaID,
+            estado: fila.Estado ?? null
+        };
+    }
+
     protected deFila(fila: FilaGarantia): GarantiaRespuesta {
         return {
             id: fila.GarantiaID,
@@ -387,6 +491,26 @@ export class GarantiasService {
         /* Criterio 3. **400**: hay que corregir la fecha. */
         if (numero === 52108) {
             return new BadRequestException(message ?? MENSAJE_VENCIMIENTO_ANTERIOR);
+        }
+
+        if (numero === 52111) {
+            return new BadRequestException(message ?? MENSAJE_SIN_DESCRIPCION);
+        }
+
+        if (numero === 52112) {
+            return new NotFoundException(message ?? MENSAJE_USUARIO_INEXISTENTE);
+        }
+
+        /*
+         * Criterio 2 del #116. **409 y no 400**: el dato está bien, lo que pasa es que la garantía
+         * venció. La misma petición con `confirmadoVencida: true` pasa.
+         */
+        if (numero === 52113) {
+            return new ConflictException(message ?? MENSAJE_GARANTIA_VENCIDA);
+        }
+
+        if (numero === 52114) {
+            return new InternalServerErrorException(message ?? MENSAJE_FALTA_ESTADO_RECLAMO);
         }
 
         /* **500**: no es culpa de quien pide; es el catálogo sin sembrar. */

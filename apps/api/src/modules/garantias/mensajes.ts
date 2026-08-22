@@ -18,3 +18,15 @@ export const MENSAJE_COBERTURA_INEXISTENTE = 'El tipo de cobertura indicado no e
 export const MENSAJE_GARANTIA_INEXISTENTE = 'La garantía indicada no existe.';
 export const MENSAJE_SIN_PLAZO = 'No hay un plazo de garantía configurado: indique la fecha de vencimiento.';
 export const MENSAJE_FALTA_ESTADO = 'Falta sembrar los estados de garantía.';
+
+/* --- #116 --- */
+
+export const ACCION_RECLAMO = 'Reclamo de garantía registrado';
+
+/** Criterio 3 del #116, literal exacto. */
+export const MENSAJE_SIN_DESCRIPCION = 'Debe describir el problema reportado.';
+/** Criterio 2 del #116, literal exacto. **Es una advertencia, no un rechazo definitivo.** */
+export const MENSAJE_GARANTIA_VENCIDA = 'La garantía está vencida. ¿Desea registrar el reclamo de todos modos?';
+
+export const MENSAJE_USUARIO_INEXISTENTE = 'El usuario que registra el reclamo no existe.';
+export const MENSAJE_FALTA_ESTADO_RECLAMO = 'Falta sembrar los estados de reclamo de garantía.';
