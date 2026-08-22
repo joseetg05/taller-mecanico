@@ -14,10 +14,21 @@ import { Message } from 'primereact/message';
 import { TabPanel, TabView } from 'primereact/tabview';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { ContactoDelProveedor, ContactoNuevo, Producto, ProductoDelProveedor, Proveedor } from '@/types';
+import { Calendar } from 'primereact/calendar';
+import { CompraDelProveedor, ContactoDelProveedor, ContactoNuevo, PaginaDeCompras, Producto, ProductoDelProveedor, Proveedor, SaldosDelProveedor } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../../data/errores';
+import { DataTablePageEvent } from 'primereact/datatable';
 import {
     ANCHO_CONFIRMACION,
+    AVISO_SIN_VENCIMIENTO,
+    DIAS_PARA_DESTACAR,
+    ETIQUETA_TOTAL_ADEUDADO,
+    MENSAJE_INFO_PROVEEDOR_FALLIDA,
+    MENSAJE_SIN_COMPRAS,
+    MENSAJE_SIN_COMPRAS_FILTRADAS,
+    MENSAJE_SIN_SALDO,
+    TITULO_COMPRAS,
+    TITULO_SALDOS,
     AVISO_PRINCIPAL_DERIVADO,
     CONFIRMAR_DESASOCIAR,
     CONFIRMAR_ELIMINAR_CONTACTO,
@@ -53,6 +64,20 @@ function detalleDelFallo(excepcion: unknown, respaldo: string): string {
 
 const enMoneda = (valor: number): string => valor.toLocaleString('es-CR', { style: 'currency', currency: 'CRC', minimumFractionDigits: 2 });
 
+const soloFecha = (valor: Date | null): string | undefined => {
+    if (!valor) {
+        return undefined;
+    }
+
+    const mes = String(valor.getMonth() + 1).padStart(2, '0');
+    const dia = String(valor.getDate()).padStart(2, '0');
+
+    /* El día del taller tal cual: el borde a UTC lo traduce el procedimiento. */
+    return `${valor.getFullYear()}-${mes}-${dia}`;
+};
+
+const enFecha = (iso: string | null): string => (iso ? new Date(iso).toLocaleDateString('es-CR') : '—');
+
 const CONTACTO_VACIO: ContactoNuevo = { nombre: '', cargo: '', telefono: '', correo: '' };
 
 /**
@@ -79,6 +104,17 @@ const DetalleProveedorPage = () => {
     const [productoElegido, setProductoElegido] = useState<number | null>(null);
     const [precioCompra, setPrecioCompra] = useState<number | null>(null);
     const [asignando, setAsignando] = useState(false);
+
+    /* #96 — sólo lectura. Se cargan aparte del detalle para que un fallo acá no tumbe las otras pestañas. */
+    const [compras, setCompras] = useState<PaginaDeCompras | null>(null);
+    const [saldos, setSaldos] = useState<SaldosDelProveedor | null>(null);
+    const [primeraCompra, setPrimeraCompra] = useState(0);
+    const [desde, setDesde] = useState<Date | null>(null);
+    const [hasta, setHasta] = useState<Date | null>(null);
+    const [soloConSaldo, setSoloConSaldo] = useState(false);
+    const [cargandoCompras, setCargandoCompras] = useState(false);
+    /* Se guarda para poder ofrecer **Reintentar** (criterio 5), no sólo para pintar el mensaje. */
+    const [falloCompras, setFalloCompras] = useState(false);
 
     const [contactoVisible, setContactoVisible] = useState(false);
     const [contactoEditando, setContactoEditando] = useState<ContactoDelProveedor | null>(null);
@@ -115,6 +151,53 @@ const DetalleProveedorPage = () => {
     useEffect(() => {
         void cargar();
     }, [cargar]);
+
+    const TAMANIO_COMPRAS = 10;
+
+    /**
+     * #96, criterios 1, 2 y 3.
+     *
+     * Las dos lecturas van juntas: el total adeudado sale del servidor y **no se recalcula sumando la
+     * página**, que es el defecto que el §2.c señala y que este proyecto ya pagó tres veces.
+     */
+    const cargarCompras = useCallback(
+        async (primera: number) => {
+            if (!Number.isFinite(proveedorId)) {
+                return;
+            }
+
+            setCargandoCompras(true);
+            setFalloCompras(false);
+
+            try {
+                const [pagina, resumen] = await Promise.all([
+                    proveedoresService.listarCompras(proveedorId, {
+                        desde: soloFecha(desde),
+                        hasta: soloFecha(hasta),
+                        soloConSaldo,
+                        pagina: Math.floor(primera / TAMANIO_COMPRAS) + 1,
+                        tamanioPagina: TAMANIO_COMPRAS
+                    }),
+                    proveedoresService.obtenerSaldos(proveedorId)
+                ]);
+
+                setCompras(pagina);
+                setSaldos(resumen);
+            } catch {
+                setCompras(null);
+                setSaldos(null);
+                setFalloCompras(true);
+            } finally {
+                setCargandoCompras(false);
+            }
+        },
+        [proveedorId, desde, hasta, soloConSaldo]
+    );
+
+    useEffect(() => {
+        setPrimeraCompra(0);
+        void cargarCompras(0);
+    }, [cargarCompras]);
 
     /*
      * **El desplegable no ofrece los ya asociados**, como el #67 con los mecánicos: ofrecerlos sólo
@@ -403,6 +486,127 @@ const DetalleProveedorPage = () => {
 
                             {/* El «principal» es derivado, no elegido: conviene que se sepa. */}
                             <Message severity="info" className="w-full mt-3 justify-content-start" text={AVISO_PRINCIPAL_DERIVADO} />
+                        </TabPanel>
+
+                        <TabPanel header={TITULO_COMPRAS}>
+                            {/*
+                              * Criterio 5: el literal exacto **y** el botón de reintentar. Un mensaje
+                              * sin salida deja al usuario recargando la página a mano.
+                              */}
+                            {falloCompras && (
+                                <div className="flex align-items-center gap-3 mb-3">
+                                    <Message severity="error" text={MENSAJE_INFO_PROVEEDOR_FALLIDA} />
+                                    <Button label="Reintentar" icon="pi pi-refresh" outlined onClick={() => void cargarCompras(primeraCompra)} loading={cargandoCompras} />
+                                </div>
+                            )}
+
+                            <div className="formgrid grid align-items-end mb-3">
+                                <div className="field col-12 md:col-3">
+                                    <label htmlFor="desde">Desde</label>
+                                    <Calendar inputId="desde" value={desde} onChange={(evento) => setDesde((evento.value as Date) ?? null)} dateFormat="yy-mm-dd" showIcon showButtonBar className="w-full" />
+                                </div>
+                                <div className="field col-12 md:col-3">
+                                    <label htmlFor="hasta">Hasta</label>
+                                    <Calendar inputId="hasta" value={hasta} onChange={(evento) => setHasta((evento.value as Date) ?? null)} dateFormat="yy-mm-dd" showIcon showButtonBar className="w-full" />
+                                </div>
+                                <div className="field col-12 md:col-3">
+                                    <Button
+                                        label={soloConSaldo ? 'Viendo sólo con saldo' : 'Ver sólo con saldo'}
+                                        icon={soloConSaldo ? 'pi pi-filter-fill' : 'pi pi-filter'}
+                                        outlined={!soloConSaldo}
+                                        onClick={() => setSoloConSaldo((previo) => !previo)}
+                                        className="w-full"
+                                    />
+                                </div>
+                            </div>
+
+                            <DataTable
+                                value={compras?.compras ?? []}
+                                loading={cargandoCompras}
+                                dataKey="id"
+                                emptyMessage={desde || hasta || soloConSaldo ? MENSAJE_SIN_COMPRAS_FILTRADAS : MENSAJE_SIN_COMPRAS}
+                                /* Paginación **del servidor**: `Compras` es de las tablas que más crecen. */
+                                lazy
+                                paginator
+                                first={primeraCompra}
+                                rows={TAMANIO_COMPRAS}
+                                totalRecords={compras?.total ?? 0}
+                                onPage={(evento: DataTablePageEvent) => {
+                                    setPrimeraCompra(evento.first);
+                                    void cargarCompras(evento.first);
+                                }}
+                                responsiveLayout="scroll"
+                            >
+                                <Column field="codigo" header="Número" style={{ minWidth: '9rem' }} />
+                                <Column field="numeroFacturaProveedor" header="Factura" body={(fila: CompraDelProveedor) => fila.numeroFacturaProveedor ?? '—'} style={{ minWidth: '9rem' }} />
+                                <Column header="Fecha" body={(fila: CompraDelProveedor) => enFecha(fila.fecha)} style={{ minWidth: '9rem' }} />
+                                <Column header="Total" body={(fila: CompraDelProveedor) => enMoneda(fila.total)} style={{ minWidth: '9rem' }} />
+                                <Column
+                                    header="Saldo"
+                                    style={{ minWidth: '9rem' }}
+                                    body={(fila: CompraDelProveedor) =>
+                                        fila.saldoPendiente > 0 ? <strong className="text-orange-600">{enMoneda(fila.saldoPendiente)}</strong> : enMoneda(0)
+                                    }
+                                />
+                                {/* `LEFT JOIN` en el procedimiento: sin estado sale un guion, no desaparece la fila. */}
+                                <Column field="estado" header="Estado" body={(fila: CompraDelProveedor) => fila.estado ?? '—'} style={{ minWidth: '9rem' }} />
+                                <Column
+                                    header="Antigüedad"
+                                    style={{ minWidth: '9rem' }}
+                                    /* Días, **sin decir «vencida»**: no hay con qué saberlo (§2.a). */
+                                    body={(fila: CompraDelProveedor) => (
+                                        <Tag
+                                            severity={fila.saldoPendiente > 0 && fila.diasDesdeLaCompra >= DIAS_PARA_DESTACAR ? 'warning' : 'info'}
+                                            value={`${fila.diasDesdeLaCompra} d`}
+                                        />
+                                    )}
+                                />
+                            </DataTable>
+
+                            <Message severity="info" className="w-full mt-3 justify-content-start" text={AVISO_SIN_VENCIMIENTO} />
+                        </TabPanel>
+
+                        <TabPanel header={TITULO_SALDOS}>
+                            {falloCompras && (
+                                <div className="flex align-items-center gap-3 mb-3">
+                                    <Message severity="error" text={MENSAJE_INFO_PROVEEDOR_FALLIDA} />
+                                    <Button label="Reintentar" icon="pi pi-refresh" outlined onClick={() => void cargarCompras(primeraCompra)} loading={cargandoCompras} />
+                                </div>
+                            )}
+
+                            <div className="flex flex-wrap gap-4 align-items-center mb-3">
+                                <div>
+                                    <span className="block text-500 text-sm">{ETIQUETA_TOTAL_ADEUDADO}</span>
+                                    {/* **Lo suma la base.** Un `reduce` acá sumaría la página, no la deuda. */}
+                                    <span className="text-2xl font-bold">{enMoneda(saldos?.totalAdeudado ?? 0)}</span>
+                                </div>
+                                <div>
+                                    <span className="block text-500 text-sm">Compras con saldo</span>
+                                    <span className="text-2xl font-bold">{saldos?.comprasConSaldo ?? 0}</span>
+                                </div>
+                                <div>
+                                    <span className="block text-500 text-sm">Condiciones de pago</span>
+                                    {/* Texto libre tal cual: lo lee la persona, no el sistema. */}
+                                    <span className="text-xl">{saldos?.condicionesPago ?? '—'}</span>
+                                </div>
+                            </div>
+
+                            <DataTable value={saldos?.detalle ?? []} loading={cargandoCompras} dataKey="id" emptyMessage={MENSAJE_SIN_SALDO} responsiveLayout="scroll">
+                                <Column field="codigo" header="Número" style={{ minWidth: '9rem' }} />
+                                <Column header="Fecha" body={(fila: CompraDelProveedor) => enFecha(fila.fecha)} style={{ minWidth: '9rem' }} />
+                                <Column header="Total" body={(fila: CompraDelProveedor) => enMoneda(fila.total)} style={{ minWidth: '9rem' }} />
+                                <Column header="Saldo" body={(fila: CompraDelProveedor) => <strong className="text-orange-600">{enMoneda(fila.saldoPendiente)}</strong>} style={{ minWidth: '9rem' }} />
+                                <Column field="estado" header="Estado" body={(fila: CompraDelProveedor) => fila.estado ?? '—'} style={{ minWidth: '9rem' }} />
+                                <Column
+                                    header="Antigüedad"
+                                    style={{ minWidth: '9rem' }}
+                                    body={(fila: CompraDelProveedor) => (
+                                        <Tag severity={fila.diasDesdeLaCompra >= DIAS_PARA_DESTACAR ? 'warning' : 'info'} value={`${fila.diasDesdeLaCompra} d`} />
+                                    )}
+                                />
+                            </DataTable>
+
+                            <Message severity="info" className="w-full mt-3 justify-content-start" text={AVISO_SIN_VENCIMIENTO} />
                         </TabPanel>
                     </TabView>
                 </div>

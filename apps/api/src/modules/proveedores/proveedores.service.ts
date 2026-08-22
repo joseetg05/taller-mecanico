@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { ActualizarProveedorDto, CambiarEstadoProveedorDto, CrearProveedorDto } from './dto/proveedor.dto';
 import { ActualizarPrecioCompraDto, AsignarProductoDto, ContactoProveedorDto } from './dto/asociacion.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
+import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
     ACCION_CONTACTO_ALTA,
@@ -98,6 +99,66 @@ interface FilaContacto {
     Telefono: string | null;
     Correo: string | null;
     EsPrincipal: boolean;
+}
+
+/** Una compra del proveedor (#96, criterio 1). */
+export interface CompraDelProveedor {
+    id: number;
+    codigo: string;
+    numeroFacturaProveedor: string | null;
+    fecha: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estadoId: number | null;
+    estado: string | null;
+    /**
+     * **Contexto, no veredicto.** No hay con qué decir si la compra venció —ver el encabezado del #96
+     * en `proveedores.sql`—, así que se entrega la antigüedad y la pantalla no afirma nada.
+     */
+    diasDesdeLaCompra: number;
+}
+
+export interface PaginaDeCompras {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    compras: CompraDelProveedor[];
+}
+
+/** El saldo del proveedor (#96, criterio 2). **El total lo suma la base**, no el front. */
+export interface SaldosDelProveedor {
+    totalAdeudado: number;
+    comprasConSaldo: number;
+    /** Texto libre, **sin interpretar**: se muestra para que decida quien mira, no para calcular. */
+    condicionesPago: string | null;
+    detalle: CompraDelProveedor[];
+}
+
+export interface FiltrosDeCompras {
+    estadoCompraId?: number;
+    desde?: string;
+    hasta?: string;
+    soloConSaldo?: boolean;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+interface FilaCompra {
+    CompraID: number;
+    CodigoCompra: string;
+    NumFacturaProveedor: string | null;
+    Fecha: string | null;
+    Subtotal?: number | string;
+    Impuestos?: number | string;
+    Descuentos?: number | string;
+    Total: number | string;
+    SaldoPendiente: number | string;
+    EstadoCompraID?: number | null;
+    Estado: string | null;
+    DiasDesdeLaCompra: number;
 }
 
 interface FilaProveedor {
@@ -376,6 +437,82 @@ export class ProveedoresService {
         await this.auditar(usuarioId, direccionIp, ACCION_CONTACTO_BAJA, 'ContactosProveedor', contactoId, {});
 
         return filas.map((fila) => this.deFilaContacto(fila));
+    }
+
+    /* ----------------------------------------------------------------
+       #96 — Compras y saldos
+       ---------------------------------------------------------------- */
+
+    /**
+     * Las compras del proveedor, paginadas en SQL (#96, criterios 1 y 3).
+     *
+     * Vienen **de la más vieja a la más nueva**: es lo que se paga antes. El criterio 4 —destacar la
+     * vencida— **no se puede cumplir** con el esquema de hoy; ver el encabezado del #96 en
+     * `sql/procedimientos/proveedores.sql`.
+     */
+    async listarCompras(proveedorId: number, filtros: FiltrosDeCompras = {}): Promise<PaginaDeCompras> {
+        const filas: { Total: number; Pagina: number; TamanioPagina: number; Compras: string }[] = await this.ejecutar(
+            'EXEC sp_Proveedores_ListarCompras @0, @1, @2, @3, @4, @5, @6',
+            [
+                proveedorId,
+                filtros.estadoCompraId ?? null,
+                /* Días del taller tal cual: el `AT TIME ZONE` del borde lo hace el procedimiento. */
+                filtros.desde ?? null,
+                filtros.hasta ?? null,
+                filtros.soloConSaldo ? 1 : 0,
+                filtros.pagina ?? 1,
+                filtros.tamanioPagina ?? 25
+            ]
+        );
+
+        const fila = filas[0];
+
+        return {
+            total: Number(fila.Total),
+            pagina: Number(fila.Pagina),
+            tamanioPagina: Number(fila.TamanioPagina),
+            compras: (JSON.parse(fila.Compras) as FilaCompra[]).map((compra) => this.deFilaCompra(compra))
+        };
+    }
+
+    async obtenerSaldos(proveedorId: number): Promise<SaldosDelProveedor> {
+        const filas: {
+            TotalAdeudado: number | string;
+            ComprasConSaldo: number;
+            CondicionesPago: string | null;
+            Detalle: string;
+        }[] = await this.ejecutar('EXEC sp_Proveedores_ObtenerSaldos @0', [proveedorId]);
+
+        const fila = filas[0];
+
+        return {
+            totalAdeudado: Number(fila.TotalAdeudado),
+            comprasConSaldo: Number(fila.ComprasConSaldo),
+            condicionesPago: fila.CondicionesPago ?? null,
+            detalle: (JSON.parse(fila.Detalle) as FilaCompra[]).map((compra) => this.deFilaCompra(compra))
+        };
+    }
+
+    private deFilaCompra(fila: FilaCompra): CompraDelProveedor {
+        return {
+            id: fila.CompraID,
+            codigo: fila.CodigoCompra,
+            /* §11.2: dentro de `FOR JSON PATH` las claves nulas no aparecen. */
+            numeroFacturaProveedor: fila.NumFacturaProveedor ?? null,
+            /*
+             * §11.3: dentro de `FOR JSON PATH` la fecha viaja **sin zona** y `new Date` la leería como
+             * hora local, corriéndola seis horas. `enIsoUtc` le pone la `Z`.
+             */
+            fecha: enIsoUtc(fila.Fecha),
+            subtotal: Number(fila.Subtotal ?? 0),
+            impuestos: Number(fila.Impuestos ?? 0),
+            descuentos: Number(fila.Descuentos ?? 0),
+            total: Number(fila.Total),
+            saldoPendiente: Number(fila.SaldoPendiente),
+            estadoId: fila.EstadoCompraID ?? null,
+            estado: fila.Estado ?? null,
+            diasDesdeLaCompra: Number(fila.DiasDesdeLaCompra)
+        };
     }
 
     /** Best-effort (T4): las dos tablas guardan el hecho; la bitácora sólo lo acompaña. */

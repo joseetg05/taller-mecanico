@@ -1,4 +1,4 @@
-import { ContactoDelProveedor, ContactoNuevo, ProductoDelProveedor, Proveedor, ProveedorNuevo } from '@/types';
+import { ContactoDelProveedor, ContactoNuevo, FiltrosDeComprasDeProveedor, PaginaDeCompras, ProductoDelProveedor, Proveedor, ProveedorNuevo, SaldosDelProveedor } from '@/types';
 import { ProveedoresService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -39,5 +39,29 @@ export const proveedoresApi: ProveedoresService = {
     actualizarContacto: (proveedorId, contactoId, datos) =>
         pedir<ContactoDelProveedor[]>(`/proveedores/${proveedorId}/contactos/${contactoId}`, { method: 'PATCH', body: JSON.stringify(datos) }),
 
-    eliminarContacto: (proveedorId, contactoId) => pedir<ContactoDelProveedor[]>(`/proveedores/${proveedorId}/contactos/${contactoId}`, { method: 'DELETE' })
+    eliminarContacto: (proveedorId, contactoId) => pedir<ContactoDelProveedor[]>(`/proveedores/${proveedorId}/contactos/${contactoId}`, { method: 'DELETE' }),
+
+    /* #96 — sólo lectura. */
+    listarCompras: (proveedorId, filtros = {}) =>
+        pedir<PaginaDeCompras>(
+            `/proveedores/${proveedorId}/compras${consulta({
+                estadoCompraId: filtros.estadoCompraId,
+                desde: filtros.desde,
+                hasta: filtros.hasta,
+                soloConSaldo: filtros.soloConSaldo ? 'true' : undefined,
+                pagina: filtros.pagina,
+                tamanioPagina: filtros.tamanioPagina
+            })}`
+        ),
+
+    obtenerSaldos: (proveedorId) => pedir<SaldosDelProveedor>(`/proveedores/${proveedorId}/saldos`)
 };
+
+/** Igual que el de movimientos: descarta los vacíos para no mandar `?desde=` sin valor. */
+function consulta(filtros: Record<string, string | number | undefined>): string {
+    const partes = Object.entries(filtros)
+        .filter(([, valor]) => valor !== undefined && valor !== null && valor !== '')
+        .map(([clave, valor]) => `${clave}=${encodeURIComponent(String(valor))}`);
+
+    return partes.length > 0 ? `?${partes.join('&')}` : '';
+}

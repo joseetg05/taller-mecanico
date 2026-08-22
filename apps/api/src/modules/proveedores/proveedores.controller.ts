@@ -63,6 +63,43 @@ export class ProveedoresController {
     }
 
     /* ----------------------------------------------------------------
+       #96 — Compras y saldos del proveedor
+       ---------------------------------------------------------------- */
+
+    /**
+     * Las compras del proveedor (#96, criterios 1 y 3).
+     *
+     * `desde` y `hasta` son **días del taller**, no instantes: el procedimiento traduce el borde a UTC.
+     */
+    @RequierePermiso('proveedores/consultar')
+    @Get(':id/compras')
+    listarCompras(
+        @Param('id', ParseIntPipe) id: number,
+        @Query('estadoCompraId') estadoCompraId?: string,
+        @Query('desde') desde?: string,
+        @Query('hasta') hasta?: string,
+        @Query('soloConSaldo') soloConSaldo?: string,
+        @Query('pagina') pagina?: string,
+        @Query('tamanioPagina') tamanioPagina?: string
+    ) {
+        return this.proveedoresService.listarCompras(id, {
+            estadoCompraId: estadoCompraId ? Number(estadoCompraId) : undefined,
+            desde: desde || undefined,
+            hasta: hasta || undefined,
+            soloConSaldo: soloConSaldo === 'true',
+            pagina: pagina ? Number(pagina) : undefined,
+            tamanioPagina: tamanioPagina ? Number(tamanioPagina) : undefined
+        });
+    }
+
+    /** El total adeudado y el detalle, **en la misma llamada** (§2.c): sumarlo dos veces da distinto. */
+    @RequierePermiso('proveedores/consultar')
+    @Get(':id/saldos')
+    obtenerSaldos(@Param('id', ParseIntPipe) id: number) {
+        return this.proveedoresService.obtenerSaldos(id);
+    }
+
+    /* ----------------------------------------------------------------
        #95 — Productos suministrados del proveedor
        ---------------------------------------------------------------- */
 

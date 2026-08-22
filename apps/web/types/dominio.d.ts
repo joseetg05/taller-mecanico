@@ -271,6 +271,49 @@ export interface ContactoNuevo {
     correo?: string;
 }
 
+/** Una compra del proveedor (#96, criterio 1). */
+export interface CompraDelProveedor {
+    id: number;
+    codigo: string;
+    numeroFacturaProveedor: string | null;
+    fecha: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estadoId: number | null;
+    estado: string | null;
+    /** Antigüedad en días. **Contexto, no veredicto**: el sistema no dice si venció. */
+    diasDesdeLaCompra: number;
+}
+
+export interface PaginaDeCompras {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    compras: CompraDelProveedor[];
+}
+
+/** Los saldos del proveedor (#96, criterio 2). **El total lo suma la base**, no el front. */
+export interface SaldosDelProveedor {
+    totalAdeudado: number;
+    comprasConSaldo: number;
+    /** Texto libre, sin interpretar. */
+    condicionesPago: string | null;
+    detalle: CompraDelProveedor[];
+}
+
+export interface FiltrosDeComprasDeProveedor {
+    estadoCompraId?: number;
+    /** Días del taller (`2026-08-20`). */
+    desde?: string;
+    hasta?: string;
+    soloConSaldo?: boolean;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

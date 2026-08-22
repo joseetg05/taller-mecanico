@@ -1,4 +1,4 @@
-import { ContactoDelProveedor, ContactoNuevo, ProductoDelProveedor, Proveedor, ProveedorNuevo } from '@/types';
+import { ContactoDelProveedor, ContactoNuevo, PaginaDeCompras, ProductoDelProveedor, Proveedor, ProveedorNuevo, SaldosDelProveedor } from '@/types';
 import { ErrorDeNegocio, ProveedoresService } from '../contratos';
 import {
     demora,
@@ -226,6 +226,18 @@ export const proveedoresLocal: ProveedoresService = {
         escribirContactosDeProveedor(lista);
 
         return demora(conPrincipal(lista, proveedorId));
+    },
+
+    /**
+     * #96. El mock devuelve **vacío**: las compras son el #97 y no hay nada que simular sin ellas.
+     * Más pobre que la API, nunca más permisivo — inventar saldos acá mostraría deuda que no existe.
+     */
+    async listarCompras() {
+        return demora({ total: 0, pagina: 1, tamanioPagina: 25, compras: [] } as PaginaDeCompras);
+    },
+
+    async obtenerSaldos() {
+        return demora({ totalAdeudado: 0, comprasConSaldo: 0, condicionesPago: null, detalle: [] } as SaldosDelProveedor);
     },
 
     async cambiarEstado(id, activo) {

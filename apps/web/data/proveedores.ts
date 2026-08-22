@@ -110,3 +110,36 @@ export const CONFIRMAR_ELIMINAR_CONTACTO = '¿Eliminar este contacto? No se pued
 /** El de menor id. Ver `sp_ContactosProveedor_ListarPorProveedor`. */
 export const ETIQUETA_PRINCIPAL = 'Principal';
 export const AVISO_PRINCIPAL_DERIVADO = 'El contacto principal es el primero de la lista: la tabla no tiene una marca para elegirlo.';
+
+/* ------------------------------------------------------------------
+   #96 — Compras y saldos del proveedor
+   ------------------------------------------------------------------ */
+
+export const TITULO_COMPRAS = 'Compras';
+export const TITULO_SALDOS = 'Saldos';
+
+/** Criterio 5, literal exacto. La pantalla ofrece **Reintentar** al lado. */
+export const MENSAJE_INFO_PROVEEDOR_FALLIDA = 'No se pudo cargar la información del proveedor, intente nuevamente.';
+
+export const MENSAJE_SIN_COMPRAS = 'Este proveedor no tiene compras registradas.';
+export const MENSAJE_SIN_COMPRAS_FILTRADAS = 'Ninguna compra coincide con los filtros.';
+export const MENSAJE_SIN_SALDO = 'Este proveedor no tiene compras con saldo pendiente.';
+
+export const ETIQUETA_TOTAL_ADEUDADO = 'Total adeudado';
+
+/**
+ * §2.a del #96 — **el criterio 4 no se pudo cumplir y la pantalla lo dice.**
+ *
+ * `Compras` no tiene fecha de vencimiento y `Proveedores.CondicionesPago` es texto libre
+ * (`varchar(100)`): «Crédito 30 días», «30 días», «Contado», «15/30»… Sacar un plazo de ahí es
+ * adivinar, y adivinar significaría **marcar como vencida una compra que no lo está, delante de un
+ * proveedor**.
+ *
+ * En vez de una marca que puede estar mal, la lista va de la más vieja a la más nueva —que es lo que
+ * se paga antes— y se muestran los días transcurridos junto a las condiciones, sin afirmar nada.
+ */
+export const AVISO_SIN_VENCIMIENTO =
+    'El sistema no calcula el vencimiento: las condiciones de pago son texto libre y la compra no guarda una fecha de vencimiento. Las más antiguas se muestran primero.';
+
+/** Las compras con saldo se ordenan por antigüedad; a partir de acá se resaltan como contexto. */
+export const DIAS_PARA_DESTACAR = 30;

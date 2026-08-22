@@ -892,3 +892,205 @@ BEGIN
     EXEC dbo.sp_ContactosProveedor_ListarPorProveedor @ProveedorID = @ProveedorID;
 END;
 GO
+
+/* ============================================================
+   #96 — Compras y saldos del proveedor
+   ============================================================
+
+   El espejo del #43: allá el historial de un cliente, acá el de un
+   proveedor. Dos lecturas, ninguna escritura.
+
+   ------------------------------------------------------------
+   EL CRITERIO 4 NO SE PUEDE CUMPLIR CON EL ESQUEMA DE HOY
+   ------------------------------------------------------------
+
+   *«Cuando una compra está vencida según sus condiciones de pago,
+   el sistema debe destacarla visualmente.»*
+
+   Medido: **`Compras` no tiene fecha de vencimiento** y
+   `Proveedores.CondicionesPago` es **`varchar(100)` libre**. Adentro
+   va a haber «Crédito 30 días», «30 días», «Contado», «15/30» y lo
+   que a cada quien se le ocurra.
+
+   Sacar un plazo de ese texto es adivinar, y adivinar acá significa
+   **marcar como vencida una compra que no lo está, delante de un
+   proveedor**. Así que no se marca.
+
+   Lo que sí se hace, que es la recomendación de §2.a: las compras con
+   saldo salen **ordenadas por fecha ascendente** —lo más viejo
+   primero, que es lo que en la práctica se paga antes— y se devuelve
+   `DiasDesdeLaCompra` para que la pantalla dé contexto **sin afirmar**
+   que algo venció.
+
+   Petición de esquema: `Compras.FechaVencimiento date NULL`. El plazo
+   se fija **al comprar**; una compra no debería depender de que nadie
+   edite después el texto del proveedor. Con la columna, el criterio 4
+   es `FechaVencimiento < hoy AND SaldoPendiente > 0`.
+
+   `FechaVencimiento` sería **`date`**, así que cuando llegue **no se
+   convierte de zona**: convertirla corre la fecha un día (§11.3).
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Proveedores_ListarCompras  (#96, criterios 1, 3 y 6)
+
+   `LEFT JOIN` contra `EstadosCompras`, con un matiz que el documento
+   del #96 §2.b no tiene: **el caso que teme no puede ocurrir.**
+
+   El documento supone que, con `EstadosCompras` vacía, las compras
+   quedarían apuntando a nada y un `INNER JOIN` las escondería. Medido:
+   `Compras.EstadoCompraID` es `NOT NULL` y tiene `FK_Compras_Estado`
+   contra `EstadosCompras`, así que **no existe compra sin estado
+   válido** — no se puede insertar una.
+
+   El `LEFT JOIN` se deja igual, y no por costumbre: si algún día se
+   quita la `FK` o se siembra en otro orden, el `INNER JOIN` haría
+   desaparecer filas **sin error** en una pantalla de saldos, que es el
+   defecto más silencioso posible — falta plata y nadie ve por qué
+   (§11.6). El costo de la defensa es cero; el de equivocarse, no.
+
+   Paginación en SQL, no en el navegador: `Compras` es de las tablas
+   que más van a crecer.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Proveedores_ListarCompras', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Proveedores_ListarCompras;
+GO
+
+CREATE PROCEDURE dbo.sp_Proveedores_ListarCompras
+    @ProveedorID    INT,
+    @EstadoCompraID INT = NULL,
+    /** Días **del taller**, no instantes: el borde se traduce acá (§11.3). */
+    @Desde          DATETIME2 = NULL,
+    @Hasta          DATETIME2 = NULL,
+    @SoloConSaldo   BIT = 0,
+    @Pagina         INT = 1,
+    @TamanioPagina  INT = 25
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Proveedores WHERE ProveedorID = @ProveedorID)
+    BEGIN
+        THROW 51603, 'El proveedor indicado no existe.', 1;
+    END
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+                                       ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    /* `Hasta` inclusivo, con la convención del #64, #72, #87 y #92. */
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+                                       ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    DECLARE @Pag INT = CASE WHEN ISNULL(@Pagina, 1) < 1 THEN 1 ELSE @Pagina END;
+    DECLARE @Tam INT = CASE WHEN ISNULL(@TamanioPagina, 25) < 1 THEN 25 ELSE @TamanioPagina END;
+
+    DECLARE @Filtradas TABLE (CompraID INT PRIMARY KEY);
+
+    INSERT INTO @Filtradas (CompraID)
+    SELECT c.CompraID
+    FROM dbo.Compras c
+    WHERE c.ProveedorID = @ProveedorID
+      AND (@EstadoCompraID IS NULL OR c.EstadoCompraID = @EstadoCompraID)
+      AND (@DesdeUtc IS NULL OR c.Fecha >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR c.Fecha <  @HastaUtc)
+      AND (ISNULL(@SoloConSaldo, 0) = 0 OR ISNULL(c.SaldoPendiente, 0) > 0);
+
+    DECLARE @Total INT = (SELECT COUNT(*) FROM @Filtradas);
+
+    /*
+     * Una sola fila con el detalle en JSON, por lo mismo que el kardex del #92: el driver entrega sólo
+     * el primer recordset (§5.5), y el total de la paginación tiene que viajar con la página aunque la
+     * página venga vacía.
+     */
+    SELECT
+        Total   = @Total,
+        Pagina  = @Pag,
+        TamanioPagina = @Tam,
+        Compras = ISNULL((
+            SELECT
+                c.CompraID,
+                c.CodigoCompra,
+                c.NumFacturaProveedor,
+                c.Fecha,
+                c.Subtotal,
+                c.Impuestos,
+                c.Descuentos,
+                c.Total,
+                c.SaldoPendiente,
+                c.EstadoCompraID,
+                /* `LEFT JOIN`: sin estado sembrado sale `NULL` y la pantalla muestra un guion. */
+                Estado = e.Nombre,
+                /*
+                 * **Contexto, no veredicto.** No dice «vencida» —no hay con qué saberlo— pero deja que
+                 * la pantalla muestre la antigüedad de la deuda, que es lo que se mira al priorizar.
+                 */
+                DiasDesdeLaCompra = DATEDIFF(DAY, c.Fecha, SYSUTCDATETIME())
+            FROM dbo.Compras c
+            INNER JOIN @Filtradas f ON f.CompraID = c.CompraID
+            LEFT  JOIN dbo.EstadosCompras e ON e.EstadoCompraID = c.EstadoCompraID
+            /* Lo más viejo primero: es lo que se paga antes (§2.a). */
+            ORDER BY c.Fecha ASC, c.CompraID ASC
+            OFFSET ((@Pag - 1) * @Tam) ROWS FETCH NEXT @Tam ROWS ONLY
+            FOR JSON PATH
+        ), '[]');
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Proveedores_ObtenerSaldos  (#96, criterios 2 y 6)
+
+   **El total y el detalle en la misma llamada** (§2.c). Ya pasó tres
+   veces en este proyecto que el mismo número se sume en dos lugares y
+   dé distinto (#43, #47, #72).
+
+   Y el total **no se puede calcular en el front**: con paginación,
+   sumaría la página y no la deuda.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Proveedores_ObtenerSaldos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Proveedores_ObtenerSaldos;
+GO
+
+CREATE PROCEDURE dbo.sp_Proveedores_ObtenerSaldos
+    @ProveedorID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Proveedores WHERE ProveedorID = @ProveedorID)
+    BEGIN
+        THROW 51603, 'El proveedor indicado no existe.', 1;
+    END
+
+    SELECT
+        TotalAdeudado = ISNULL((SELECT SUM(c.SaldoPendiente) FROM dbo.Compras c
+                                WHERE c.ProveedorID = @ProveedorID AND ISNULL(c.SaldoPendiente, 0) > 0), 0),
+        ComprasConSaldo = (SELECT COUNT(*) FROM dbo.Compras c
+                           WHERE c.ProveedorID = @ProveedorID AND ISNULL(c.SaldoPendiente, 0) > 0),
+        /*
+         * `CondicionesPago` viaja **como texto tal cual**, sin interpretar. La pantalla lo muestra
+         * para que quien mire el saldo tenga el plazo a la vista y decida; el sistema no lo lee.
+         */
+        CondicionesPago = (SELECT p.CondicionesPago FROM dbo.Proveedores p WHERE p.ProveedorID = @ProveedorID),
+        Detalle = ISNULL((
+            SELECT
+                c.CompraID,
+                c.CodigoCompra,
+                c.NumFacturaProveedor,
+                c.Fecha,
+                c.Total,
+                c.SaldoPendiente,
+                Estado = e.Nombre,
+                DiasDesdeLaCompra = DATEDIFF(DAY, c.Fecha, SYSUTCDATETIME())
+            FROM dbo.Compras c
+            LEFT JOIN dbo.EstadosCompras e ON e.EstadoCompraID = c.EstadoCompraID
+            WHERE c.ProveedorID = @ProveedorID
+              AND ISNULL(c.SaldoPendiente, 0) > 0
+            ORDER BY c.Fecha ASC, c.CompraID ASC
+            FOR JSON PATH
+        ), '[]');
+END;
+GO

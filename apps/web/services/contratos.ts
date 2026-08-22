@@ -88,7 +88,10 @@ import {
     ProveedorNuevo,
     ProductoDelProveedor,
     ContactoDelProveedor,
-    ContactoNuevo
+    ContactoNuevo,
+    PaginaDeCompras,
+    SaldosDelProveedor,
+    FiltrosDeComprasDeProveedor
 } from '@/types';
 
 
@@ -874,4 +877,12 @@ export interface ProveedoresService {
 
     /** **Borra de verdad**: la tabla no tiene `Estado`. Por eso la pantalla confirma (criterio 5). */
     eliminarContacto(proveedorId: number, contactoId: number): Promise<ContactoDelProveedor[]>;
+
+    /* --- #96: compras y saldos (sólo lectura) --- */
+
+    /** Paginado **en el servidor**, de la compra más vieja a la más nueva. */
+    listarCompras(proveedorId: number, filtros?: FiltrosDeComprasDeProveedor): Promise<PaginaDeCompras>;
+
+    /** El total y el detalle **en la misma llamada**: sumarlo en dos lados da distinto. */
+    obtenerSaldos(proveedorId: number): Promise<SaldosDelProveedor>;
 }
