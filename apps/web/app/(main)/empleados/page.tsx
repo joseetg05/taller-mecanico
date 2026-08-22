@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Column } from 'primereact/column';
@@ -18,21 +18,25 @@ import { Empleado, SugerenciasDeEmpleado } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_PUESTO_TEXTO_LIBRE,
+    AVISO_SOLO_MECANICOS,
     AVISO_SUSPENDIDO_PENDIENTE,
     AVISO_USUARIO_ACTIVO,
     CONFIRMAR_CAMBIO_ESTADO_LABORAL,
     DETALLE_CAMBIO_ESTADO_LABORAL,
+    esMecanico,
+    ETIQUETA_SOLO_LECTURA,
+    ETIQUETA_SOLO_MECANICOS,
     MENSAJE_ACCESO_DESACTIVADO,
     MENSAJE_ACCESO_NO_DESACTIVADO,
     MENSAJE_ACTUALIZACION_EXITOSA,
     MENSAJE_ACTUALIZACION_FALLIDA,
+    MENSAJE_CARGA_EMPLEADOS_FALLIDA,
     AVISO_VINCULO_NO_DISPONIBLE,
     ESTADO_LABORAL,
     LARGOS_DE_EMPLEADO,
     MENSAJE_ALTA_EXITOSA,
     MENSAJE_ALTA_FALLIDA,
     MENSAJE_CAMPOS_OBLIGATORIOS,
-    MENSAJE_CARGA_FALLIDA,
     MENSAJE_NO_SE_PUDO_LEER,
     MENSAJE_SIN_COINCIDENCIAS,
     MENSAJE_SIN_EMPLEADOS
@@ -76,6 +80,10 @@ const EmpleadosPage = () => {
     const [editando, setEditando] = useState<Empleado | null>(null);
     const [cambiandoEstado, setCambiandoEstado] = useState(false);
 
+    /* #75: los dos filtros del criterio 3. El de especialidad se arma con **los valores reales**. */
+    const [especialidadFiltrada, setEspecialidadFiltrada] = useState<string | null>(null);
+    const [soloMecanicos, setSoloMecanicos] = useState(false);
+
     const [dialogoVisible, setDialogoVisible] = useState(false);
     const [identificacion, setIdentificacion] = useState('');
     const [nombre, setNombre] = useState('');
@@ -90,6 +98,10 @@ const EmpleadosPage = () => {
 
     const toast = useRef<Toast>(null);
     const permisos = usePermisos('empleados');
+    /*
+     * Criterio 4 del #75: «administrar» son las claves de escritura. Con ninguna, la pantalla queda de
+     * lectura y lo dice; la de estado (`empleados/desactivar`) es la que usa el #74.
+     */
     const puedeRegistrar = permisos.tiene('empleados/registrar');
     const puedeModificar = permisos.tiene('empleados/modificar');
     const puedeCambiarEstado = permisos.tiene('empleados/desactivar');
@@ -102,7 +114,7 @@ const EmpleadosPage = () => {
             setErrorDeCarga(null);
         } catch (excepcion) {
             setEmpleados([]);
-            setErrorDeCarga(detalleDelFallo(excepcion, MENSAJE_CARGA_FALLIDA));
+            setErrorDeCarga(detalleDelFallo(excepcion, MENSAJE_CARGA_EMPLEADOS_FALLIDA));
         } finally {
             setCargando(false);
         }
@@ -119,10 +131,6 @@ const EmpleadosPage = () => {
      * empleado, así que pedirlas una sola vez al inicio las dejaría viejas.
      */
     useEffect(() => {
-        if (!dialogoVisible) {
-            return;
-        }
-
         let vivo = true;
 
         const traer = async () => {
@@ -145,6 +153,11 @@ const EmpleadosPage = () => {
         return () => {
             vivo = false;
         };
+        /*
+         * Se recargan **también** al cerrar el diálogo: un empleado nuevo puede traer una especialidad
+         * que antes no existía, y el filtro del criterio 3 tiene que poder encontrarla. Si se pidieran
+         * una sola vez al montar, la lista quedaría vieja.
+         */
     }, [dialogoVisible]);
 
     /*
@@ -153,7 +166,28 @@ const EmpleadosPage = () => {
      */
     const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
 
-    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_EMPLEADOS;
+    /**
+     * Criterio 3 del #75: los dos filtros, **antes** de la grilla.
+     *
+     * Van en el cliente igual que el buscador: la lista de empleados es chica y filtrar en el servidor
+     * obligaría a recargar por cada clic. El buscador del criterio 2 lo hace `FilterService.contains`
+     * de PrimeReact, que aplica `removeAccents` de los dos lados —así `jose` encuentra `José` gratis—;
+     * en SQL Server eso dependería del *collation*, que no controlamos.
+     */
+    const visibles = useMemo(
+        () =>
+            empleados
+                .filter((empleado) => !especialidadFiltrada || empleado.especialidad === especialidadFiltrada)
+                .filter((empleado) => !soloMecanicos || esMecanico(empleado)),
+        [empleados, especialidadFiltrada, soloMecanicos]
+    );
+
+    /*
+     * Los **tres estados de grilla** distinguidos: la carga que falló no dice lo mismo que «no hay
+     * empleados», y ninguna de las dos dice lo mismo que «tu filtro no encontró nada».
+     */
+    const hayFiltroActivo = Boolean(filtro.trim() || especialidadFiltrada || soloMecanicos);
+    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : hayFiltroActivo ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_EMPLEADOS;
 
     /**
      * Criterio 1 del #74: **precargar**.
@@ -342,17 +376,43 @@ const EmpleadosPage = () => {
     const encabezado = (
         <div className="flex flex-column gap-3">
             <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
-                <h5 className="m-0">Empleados</h5>
+                <div className="flex align-items-center gap-2">
+                    <h5 className="m-0">Empleados</h5>
+                    {/*
+                      * Criterio 4 del #75, con el molde del #37 y el #52: **se dice** que la pantalla
+                      * está en modo lectura, en vez de dejar al usuario buscando botones que no están.
+                      */}
+                    {!puedeRegistrar && !puedeModificar && <Tag value={ETIQUETA_SOLO_LECTURA} severity="info" />}
+                </div>
                 <div className="flex flex-wrap gap-2">
                     <span className="p-input-icon-left">
                         <i className="pi pi-search" />
                         <InputText value={filtro} onChange={(evento) => setFiltro(evento.target.value)} placeholder="Buscar" />
                     </span>
+                    {/* Criterio 3: el desplegable se arma con **los valores que ya existen**, no con una lista escrita a mano. */}
+                    <Dropdown
+                        value={especialidadFiltrada}
+                        options={sugerencias.especialidades}
+                        onChange={(evento) => setEspecialidadFiltrada(evento.value ?? null)}
+                        placeholder="Toda especialidad"
+                        showClear
+                        filter
+                    />
+                    {/* El atajo que el criterio 3 realmente busca: «ver los mecánicos disponibles». */}
+                    <Button
+                        label={ETIQUETA_SOLO_MECANICOS}
+                        icon="pi pi-wrench"
+                        outlined={!soloMecanicos}
+                        onClick={() => setSoloMecanicos((previo) => !previo)}
+                        tooltip={AVISO_SOLO_MECANICOS}
+                        tooltipOptions={{ position: 'bottom', style: { maxWidth: '20rem' } }}
+                    />
                     {puedeRegistrar && <Button label="Nuevo empleado" icon="pi pi-plus" onClick={() => setDialogoVisible(true)} />}
                 </div>
             </div>
             <span className="text-500 text-sm">
-                {empleados.length} {empleados.length === 1 ? 'empleado' : 'empleados'}
+                {visibles.length} {visibles.length === 1 ? 'empleado' : 'empleados'}
+                {visibles.length !== empleados.length ? ` de ${empleados.length}` : ''}
             </span>
         </div>
     );
@@ -378,7 +438,7 @@ const EmpleadosPage = () => {
                     )}
 
                     <DataTable
-                        value={empleados}
+                        value={visibles}
                         loading={cargando || permisos.cargando}
                         dataKey="id"
                         header={encabezado}
