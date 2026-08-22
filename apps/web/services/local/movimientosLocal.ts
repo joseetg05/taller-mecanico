@@ -1,4 +1,4 @@
-import { AjusteDeInventario, AlertaDeInventario, ProductoBajoMinimo, KardexDeProducto, BajaPorDanio, TrasladoEntreBodegas, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
+import { AjusteDeInventario, AlertaDeInventario, ProductoBajoMinimo, KardexDeProducto, AutorizacionDeNegativo, BajaPorDanio, TrasladoEntreBodegas, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
 import { ErrorDeNegocio, MovimientosService } from '../contratos';
 import { demora } from './almacen';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
@@ -308,6 +308,17 @@ export const movimientosLocal: MovimientosService = {
      */
     async consultarKardex() {
         return demora({ total: 0, pagina: 1, tamanioPagina: 25, cuadre: [], movimientos: [] } as KardexDeProducto);
+    },
+
+    /**
+     * #93. El mock **rechaza siempre**: más pobre que la API, nunca más permisivo.
+     *
+     * Dejar pasar la autorización acá sería justo lo contrario de la regla — el mock concedería una
+     * excepción de seguridad que la API concede sólo con permiso y con motivo registrado.
+     */
+    async autorizarNegativo(_datos: AutorizacionDeNegativo) {
+        await demora(null);
+        throw new ErrorDeNegocio('La autorización de existencia negativa no está disponible sin conexión.');
     },
 
     async listarAlertas() {

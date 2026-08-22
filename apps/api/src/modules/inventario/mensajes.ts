@@ -149,3 +149,27 @@ export const MENSAJE_PRODUCTO_INEXISTENTE = 'El producto indicado no existe.';
 
 /** Criterio 5 del #92. Literal exacto, y la pantalla ofrece reintentar. */
 export const MENSAJE_KARDEX_FALLIDO = 'No se pudo cargar el kardex, intente nuevamente.';
+
+/* --- Autorización de existencia negativa (#93) --- */
+
+/**
+ * Criterio 2, literal exacto. Es lo que ve **quien no tiene el permiso**.
+ *
+ * Va junto con el literal del bloqueo, no en su lugar: el bloqueo dice **qué pasó** («La existencia
+ * disponible es insuficiente.») y éste dice **qué hacer**. Los dos son verdad y hoy sólo se mostraba
+ * el primero, así que el operador no se enteraba de que la autorización existía.
+ */
+export const MENSAJE_REQUIERE_AUTORIZACION = 'Requiere autorización de un supervisor para continuar.';
+
+/** Criterio 3: la excepción sin explicación es justo lo que este tiquete vino a cerrar. */
+export const MENSAJE_MOTIVO_AUTORIZACION_REQUERIDO = 'Debe indicar el motivo de la autorización de existencia negativa.';
+
+/**
+ * Criterio 4 — la acción con la que la excepción queda **encontrable** en la bitácora.
+ *
+ * Medido: `Bitacoras` tiene un `CHECK` que sólo admite `INSERT`, `UPDATE`, `DELETE` o `NULL` en
+ * `TipoOperacion`, así que **el documento del #93 pide distinguirla por ahí y la base no lo permite**.
+ * Se distingue por `Accion`, que es `varchar(100)` libre: la consulta «todas las veces que se autorizó
+ * negativo» es `WHERE Accion = 'Autorización de existencia negativa'`.
+ */
+export const ACCION_AUTORIZACION_NEGATIVO = 'Autorización de existencia negativa';

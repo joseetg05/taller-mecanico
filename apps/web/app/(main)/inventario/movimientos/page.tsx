@@ -31,6 +31,17 @@ import {
     MENSAJE_TRASLADO_REGISTRADO,
     esMovimientoDeTraslado,
     AVISO_AUTORIZACION_NEGATIVO,
+    AVISO_AUTORIZACION_QUEDA_REGISTRADA,
+    CLAVE_AUTORIZAR_NEGATIVO,
+    LARGO_MOTIVO_AUTORIZACION,
+    MENSAJE_AUTORIZACION_DISPONIBLE,
+    MENSAJE_AUTORIZACION_FALLIDA,
+    MENSAJE_AUTORIZACION_REGISTRADA,
+    MENSAJE_MOTIVO_AUTORIZACION_REQUERIDO,
+    MENSAJE_REQUIERE_AUTORIZACION,
+    TITULO_AUTORIZAR_NEGATIVO,
+    esBloqueoPorExistencia,
+    esFaltaDeMotivoAutorizacion,
     CONFIRMAR_AJUSTE,
     CONFIRMAR_DANIO,
     LARGO_MOTIVO_AJUSTE,
@@ -119,6 +130,15 @@ const MovimientosPage = () => {
     const [documentoReferencia, setDocumentoReferencia] = useState('');
     const [observaciones, setObservaciones] = useState('');
     const [existenciaActual, setExistenciaActual] = useState<ExistenciaDeProducto | null>(null);
+
+    /*
+     * #93 — el diálogo de autorización. **Un `Dialog` y no `confirmDialog`**: el motivo es un campo
+     * obligatorio y `confirmDialog` no puede hospedar uno (§11.4 de la guía).
+     */
+    const [autorizacionVisible, setAutorizacionVisible] = useState(false);
+    const [motivoAutorizacion, setMotivoAutorizacion] = useState('');
+    const [errorMotivo, setErrorMotivo] = useState<string | null>(null);
+    const [autorizando, setAutorizando] = useState(false);
     const [errores, setErrores] = useState<{ productoId?: string; bodegaId?: string; tipoMovimientoId?: string; cantidad?: string }>({});
     const [guardando, setGuardando] = useState(false);
 
@@ -126,6 +146,14 @@ const MovimientosPage = () => {
     const permisos = usePermisos('inventario');
     /* #88, criterio 2: **la misma clave** para el movimiento general, el ajuste y la baja. */
     const puedeRegistrar = permisos.tiene('inventario/ajustar');
+    /*
+     * #93, criterio 2. Decide **cuál de los dos caminos** se le ofrece a quien acaba de chocar con el
+     * bloqueo: el diálogo de autorización, o el literal que le dice que busque un supervisor.
+     *
+     * Esconder el botón es comodidad, no seguridad —la API valida el permiso igual (§6.4)—, pero
+     * ofrecer una autorización que va a dar 403 es peor que no ofrecerla.
+     */
+    const puedeAutorizarNegativo = permisos.tiene(CLAVE_AUTORIZAR_NEGATIVO);
 
     /* #88: el diálogo de ajuste y de baja. Uno solo, con dos modos: el motivo y las reglas son iguales. */
     const [ajusteVisible, setAjusteVisible] = useState(false);
@@ -351,9 +379,76 @@ const MovimientosPage = () => {
              * El 409 del criterio 4 llega con su literal. El diálogo **no se cierra**: el usuario puede
              * corregir la cantidad sin volver a llenar todo.
              */
-            toast.current?.show({ severity: 'error', summary: MENSAJE_MOVIMIENTO_FALLIDO, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+            const detalle = detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO);
+
+            /*
+             * #93, criterio 2. **Los dos mensajes son verdad y hay que mostrar los dos**: el bloqueo
+             * dice qué pasó, y la salida dice qué hacer. Hasta el #93 sólo se veía el primero y el
+             * operador no se enteraba de que la autorización existía.
+             *
+             * Con el permiso, la salida es el diálogo; sin él, el literal del criterio 2.
+             */
+            if (esBloqueoPorExistencia(detalle) || esFaltaDeMotivoAutorizacion(detalle)) {
+                if (puedeAutorizarNegativo) {
+                    toast.current?.show({ severity: 'warn', summary: detalle, detail: MENSAJE_AUTORIZACION_DISPONIBLE, life: 8000 });
+                    setMotivoAutorizacion('');
+                    setErrorMotivo(null);
+                    setAutorizacionVisible(true);
+                } else {
+                    toast.current?.show({ severity: 'error', summary: detalle, detail: MENSAJE_REQUIERE_AUTORIZACION, life: 10000 });
+                }
+            } else {
+                toast.current?.show({ severity: 'error', summary: MENSAJE_MOVIMIENTO_FALLIDO, detail: detalle, life: 8000 });
+            }
         } finally {
             setGuardando(false);
+        }
+    };
+
+    /**
+     * #93, criterios 3, 4 y 5 — confirma la autorización con su motivo.
+     *
+     * Reusa lo que ya está cargado en el formulario del movimiento: el usuario no vuelve a elegir
+     * producto, bodega, tipo ni cantidad, que es justo lo que tiene que **ver** antes de firmar.
+     */
+    const confirmarAutorizacion = async () => {
+        const motivo = motivoAutorizacion.trim();
+
+        if (!motivo) {
+            setErrorMotivo(MENSAJE_MOTIVO_AUTORIZACION_REQUERIDO);
+            return;
+        }
+
+        if (!productoId || !bodegaId || !tipoMovimientoId || !cantidad) {
+            return;
+        }
+
+        setAutorizando(true);
+
+        try {
+            const registrado = await movimientosService.autorizarNegativo({
+                productoId,
+                bodegaId,
+                tipoMovimientoId,
+                cantidad,
+                motivo,
+                documentoReferencia: documentoReferencia.trim() || undefined
+            });
+
+            toast.current?.show({
+                severity: 'success',
+                summary: MENSAJE_AUTORIZACION_REGISTRADA,
+                detail: `${registrado.producto}: ${registrado.existenciaAnterior} -> ${registrado.existenciaPosterior}`,
+                life: 6000
+            });
+
+            setAutorizacionVisible(false);
+            cerrar();
+            await cargar();
+        } catch (excepcion) {
+            toast.current?.show({ severity: 'error', summary: MENSAJE_AUTORIZACION_FALLIDA, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+        } finally {
+            setAutorizando(false);
         }
     };
 
@@ -433,7 +528,14 @@ const MovimientosPage = () => {
                     await cargar();
                 } catch (excepcion) {
                     /* El 409 del criterio 5 llega con **su** literal, distinto del del movimiento general. */
-                    toast.current?.show({ severity: 'error', summary: MENSAJE_AJUSTE_FALLIDO, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+                    const detalle = detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO);
+
+                    /* #93, criterio 2: también acá el bloqueo viene con su salida. */
+                    if ((esBloqueoPorExistencia(detalle) || esFaltaDeMotivoAutorizacion(detalle)) && !puedeAutorizarNegativo) {
+                        toast.current?.show({ severity: 'error', summary: detalle, detail: MENSAJE_REQUIERE_AUTORIZACION, life: 10000 });
+                    } else {
+                        toast.current?.show({ severity: 'error', summary: MENSAJE_AJUSTE_FALLIDO, detail: detalle, life: 8000 });
+                    }
                 } finally {
                     setGuardando(false);
                 }
@@ -1058,6 +1160,69 @@ const MovimientosPage = () => {
 
                     <div className="col-12">
                         <Message severity="info" className="w-full" text={DETALLE_TRASLADO} />
+                    </div>
+                </div>
+            </Dialog>
+
+            {/*
+              * #93 — el diálogo de autorización de existencia negativa.
+              *
+              * **Un `Dialog` y no `confirmDialog`**: el motivo es un campo obligatorio y `confirmDialog`
+              * no puede hospedar uno (§11.4). Y se le muestra a quien firma **qué** está firmando
+              * —producto, existencia actual y cantidad pedida—, como en el #77.
+              */}
+            <Dialog
+                header={TITULO_AUTORIZAR_NEGATIVO}
+                visible={autorizacionVisible}
+                style={{ width: '32rem' }}
+                modal
+                onHide={() => setAutorizacionVisible(false)}
+                footer={
+                    <>
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setAutorizacionVisible(false)} disabled={autorizando} />
+                        <Button label="Autorizar" icon="pi pi-check" severity="warning" onClick={() => void confirmarAutorizacion()} loading={autorizando} />
+                    </>
+                }
+            >
+                <div className="grid formgrid">
+                    <div className="col-12">
+                        <ul className="list-none p-0 m-0 mb-3">
+                            <li className="mb-1">
+                                Producto: <strong>{existenciaActual?.producto ?? '—'}</strong>
+                            </li>
+                            <li className="mb-1">
+                                Existencia actual: <strong>{existenciaActual?.existenciaActual ?? '—'}</strong>
+                            </li>
+                            <li className="mb-1">
+                                Cantidad pedida: <strong>{cantidad ?? '—'}</strong>
+                            </li>
+                            <li>
+                                Quedaría en: <strong className="text-red-500">{existenciaResultante ?? '—'}</strong>
+                            </li>
+                        </ul>
+                    </div>
+
+                    <div className="field col-12">
+                        <label htmlFor="motivoAutorizacion">
+                            Motivo <span className="text-red-500">*</span>
+                        </label>
+                        <InputTextarea
+                            id="motivoAutorizacion"
+                            value={motivoAutorizacion}
+                            onChange={(evento) => {
+                                setMotivoAutorizacion(evento.target.value);
+                                setErrorMotivo(null);
+                            }}
+                            rows={3}
+                            maxLength={LARGO_MOTIVO_AUTORIZACION}
+                            className={`w-full ${errorMotivo ? 'p-invalid' : ''}`}
+                            autoResize
+                        />
+                        {errorMotivo && <small className="p-error">{errorMotivo}</small>}
+                    </div>
+
+                    <div className="col-12">
+                        <Message severity="warn" className="w-full" text={AVISO_AUTORIZACION_QUEDA_REGISTRADA} />
                     </div>
                 </div>
             </Dialog>

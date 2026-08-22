@@ -251,6 +251,22 @@ export interface FiltrosDeKardex {
     sinPaginar?: boolean;
 }
 
+/**
+ * El cuerpo de la autorización de existencia negativa (#93).
+ *
+ * **Sin bandera de autorización**: la concede el permiso de la sesión, no el cuerpo.
+ */
+export interface AutorizacionDeNegativo {
+    productoId: number;
+    bodegaId: number;
+    tipoMovimientoId: number;
+    /** Siempre positiva: el signo lo pone el tipo. */
+    cantidad: number;
+    /** Obligatorio. Queda en el movimiento y en la bitácora. */
+    motivo: string;
+    documentoReferencia?: string;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

@@ -843,7 +843,7 @@ export class OrdenesService {
     ): Promise<OrdenRespuesta> {
         const antes = await this.obtener(id);
 
-        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_ConsumirRepuestos @0, @1, @2, @3', [
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_ConsumirRepuestos @0, @1, @2, @3, @4', [
             id,
             actual.usuarioId,
             /*
@@ -852,7 +852,14 @@ export class OrdenesService {
              * primera en negativo teniendo material en la otra.
              */
             datos.bodegaId ?? null,
-            actual.permisos.includes(PERMISO_AUTORIZAR_NEGATIVO) ? 1 : 0
+            actual.permisos.includes(PERMISO_AUTORIZAR_NEGATIVO) ? 1 : 0,
+            /*
+             * #93. El motivo de la excepción. Antes de este tiquete el consumo autorizaba **en
+             * silencio**: quien tenía el permiso descontaba repuestos inexistentes y la bitácora
+             * mostraba un consumo normal. Ahora el procedimiento lo exige si alguna línea llega a
+             * quedar bajo cero.
+             */
+            datos.motivoAutorizacion?.trim() || null
         ]);
 
         const orden = this.deFila(filas[0]);

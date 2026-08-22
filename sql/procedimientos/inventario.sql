@@ -501,6 +501,14 @@ CREATE PROCEDURE dbo.sp_MovimientosInventario_Insertar
      */
     @MensajeNegativo     VARCHAR(200) = NULL,
     /**
+     * #93 — **el motivo de la excepción.** Obligatorio cuando `@PermiteNegativo = 1` **y** la operación
+     * deja realmente la existencia por debajo de cero; en cualquier otro caso se ignora.
+     *
+     * Va en `_Insertar` y no en cada llamador porque éste es el único que escribe existencias: acá
+     * cierra los cuatro caminos de una vez y ninguno puede olvidarse de pedirlo.
+     */
+    @MotivoAutorizacion  VARCHAR(300) = NULL,
+    /**
      * §2.c del #89 — **el único caso en que el signo no lo pone el tipo.**
      *
      * El traslado usa **un solo tipo** para sus **dos** filas —una salida del origen y una entrada al
@@ -592,6 +600,44 @@ BEGIN
             DECLARE @Literal VARCHAR(200) = ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@MensajeNegativo, ''))), ''), 'La operación dejaría la existencia en negativo.');
 
             THROW 51516, @Literal, 1;
+        END
+
+        /*
+         * ------------------------------------------------------------
+         * #93 — LA AUTORIZACIÓN NO PASA MÁS EN SILENCIO
+         * ------------------------------------------------------------
+         *
+         * Hasta el #93, `@PermiteNegativo = 1` alcanzaba por sí solo: quien tenía el permiso dejaba la
+         * existencia en negativo **sin explicar por qué**, y en la bitácora se veía un consumo normal.
+         *
+         * La validación va **acá y no en cada llamador** a propósito. `_Insertar` es el único que
+         * escribe existencias, así que exigir el motivo en este punto cierra **todos** los caminos de
+         * una vez —el consumo del #70, el ajuste y la baja del #88, y el endpoint nuevo del #93—. Puesta
+         * en los llamadores habría que acordarse en cada uno que se agregue, y el que se olvide vuelve a
+         * autorizar en silencio.
+         *
+         * Se exige **sólo cuando la existencia queda realmente negativa**: pedir motivo a una operación
+         * autorizada que no llegó a usar la autorización sería pedirlo casi siempre y sin razón.
+         */
+        IF @ExistenciaPosterior < 0 AND ISNULL(@PermiteNegativo, 0) = 1
+        BEGIN
+            SET @MotivoAutorizacion = NULLIF(LTRIM(RTRIM(ISNULL(@MotivoAutorizacion, ''))), '');
+
+            IF @MotivoAutorizacion IS NULL
+            BEGIN
+                THROW 51517, 'Debe indicar el motivo de la autorización de existencia negativa.', 1;
+            END
+
+            /*
+             * El motivo queda **en el movimiento**, no sólo en la bitácora: `MovimientosInventario` es
+             * lo que mira quien audita el inventario, y la observación propia del llamador —«Consumo de
+             * repuestos de la orden»— no dice nada de la excepción. Se antepone para que se lea primero
+             * y se recorta a la columna, que es `varchar(300)` (§11.7).
+             */
+            SET @Observaciones = LEFT(
+                CONCAT('Existencia negativa autorizada. Motivo: ', @MotivoAutorizacion,
+                       CASE WHEN @Observaciones IS NULL THEN '' ELSE CONCAT(' | ', @Observaciones) END),
+                300);
         END
 
         /*
@@ -1048,6 +1094,12 @@ BEGIN
             @DocumentoReferencia = NULL,
             @Observaciones       = @Motivo,
             @PermiteNegativo     = @PermiteNegativo,
+            /*
+             * #93. El motivo del ajuste/la baja **es** el motivo de la excepción: ya es obligatorio
+             * desde el #88, así que este camino nunca autorizó del todo en silencio. Pasándolo,
+             * `_Insertar` lo deja escrito en la observación cuando la existencia queda negativa.
+             */
+            @MotivoAutorizacion  = @Motivo,
             @MensajeNegativo     = 'El ajuste supera la existencia disponible.';
 END;
 GO
@@ -1106,6 +1158,12 @@ BEGIN
             @DocumentoReferencia = NULL,
             @Observaciones       = @Motivo,
             @PermiteNegativo     = @PermiteNegativo,
+            /*
+             * #93. El motivo del ajuste/la baja **es** el motivo de la excepción: ya es obligatorio
+             * desde el #88, así que este camino nunca autorizó del todo en silencio. Pasándolo,
+             * `_Insertar` lo deja escrito en la observación cuando la existencia queda negativa.
+             */
+            @MotivoAutorizacion  = @Motivo,
             /* La baja también usa el literal del criterio 5: es el mismo caso desde el punto de vista del usuario. */
             @MensajeNegativo     = 'El ajuste supera la existencia disponible.';
 END;
@@ -1874,5 +1932,81 @@ BEGIN
             FETCH NEXT (CASE WHEN ISNULL(@SinPaginar, 0) = 1 THEN @Total + 1 ELSE @Tam END) ROWS ONLY
             FOR JSON PATH
         ), '[]');
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_MovimientosInventario_AutorizarNegativo  (#93, criterios 3, 5 y 6)
+
+   **Envoltorio delgado**, como el `sp_ExistenciasProductos_Actualizar`
+   del #90 y por la misma razón: el que sabe mover existencias es
+   `sp_MovimientosInventario_Insertar`, con su candado, su `MERGE` y su
+   alerta de mínimo. Duplicar ese núcleo acá sería el segundo escritor
+   de `ExistenciasProductos` — justo lo que el módulo evita desde el #86.
+
+   Lo que este procedimiento agrega es **el motivo obligatorio** y el
+   `@PermiteNegativo = 1` explícito. La bitácora de excepción la escribe
+   el servicio dentro de la misma transacción (§7.4 de la guía), que es
+   el patrón del #77 y del #88.
+
+   ------------------------------------------------------------
+   POR QUÉ EL MOTIVO SE EXIGE DOS VECES
+   ------------------------------------------------------------
+
+   Acá se exige **siempre**, aunque `_Insertar` lo exija también.
+
+   No es redundancia: `_Insertar` sólo puede pedirlo **cuando la
+   existencia queda realmente negativa**, y este endpoint existe
+   precisamente para autorizar una excepción. Pedirlo desde el vamos
+   deja el error en el borde —«te falta el motivo»— en vez de dejar que
+   la petición avance y falle adentro por una razón que el usuario no
+   escribió.
+
+   Transacción: la abre `_Insertar` si nadie la abrió antes; cuando
+   llama el servicio, la abrió el servicio y el `ROLLBACK` es uno solo.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_MovimientosInventario_AutorizarNegativo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_MovimientosInventario_AutorizarNegativo;
+GO
+
+CREATE PROCEDURE dbo.sp_MovimientosInventario_AutorizarNegativo
+    @ProductoID          INT,
+    @BodegaID            INT,
+    @TipoMovInventarioID INT,
+    /** Siempre **positiva**: el signo lo pone el tipo (§2.e del #87). */
+    @Cantidad            DECIMAL(9, 2),
+    @UsuarioID           INT,
+    /** Criterio 3: **obligatorio**, y con algo más que espacios. */
+    @Motivo              VARCHAR(300),
+    @DocumentoReferencia VARCHAR(50) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    IF @Motivo IS NULL
+    BEGIN
+        THROW 51517, 'Debe indicar el motivo de la autorización de existencia negativa.', 1;
+    END
+
+    /*
+     * **`@PermiteNegativo = 1` fijo, no un parámetro.** Es lo que este procedimiento significa: si
+     * viniera de afuera, el endpoint de autorizar podría llamarse sin autorizar y el nombre mentiría.
+     *
+     * La comprobación del permiso la hace la API con la sesión (`@RequierePermiso`), no el cuerpo de la
+     * petición: una bandera enviada por el cliente no autoriza nada.
+     */
+    EXEC dbo.sp_MovimientosInventario_Insertar
+            @ProductoID          = @ProductoID,
+            @BodegaID            = @BodegaID,
+            @TipoMovInventarioID = @TipoMovInventarioID,
+            @Cantidad            = @Cantidad,
+            @UsuarioID           = @UsuarioID,
+            @DocumentoReferencia = @DocumentoReferencia,
+            @Observaciones       = NULL,
+            @PermiteNegativo     = 1,
+            @MotivoAutorizacion  = @Motivo;
 END;
 GO

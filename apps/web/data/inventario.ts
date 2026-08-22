@@ -258,3 +258,52 @@ export const MENSAJE_EXPORTACION_VACIA = 'No hay movimientos para exportar.';
  */
 export const SEPARADOR_CSV = ';';
 export const BOM_UTF8 = '﻿';
+
+/* ------------------------------------------------------------------
+   #93 — Autorizar existencia negativa
+   ------------------------------------------------------------------ */
+
+/**
+ * Criterio 2, literal exacto — **lo que ve quien NO tiene el permiso**.
+ *
+ * Va *junto* con el literal del bloqueo, no en su lugar: el bloqueo dice **qué pasó** («La existencia
+ * disponible es insuficiente.») y éste dice **qué hacer**. Hasta el #93 sólo se mostraba el primero y
+ * el operador no se enteraba de que la autorización existía.
+ */
+export const MENSAJE_REQUIERE_AUTORIZACION = 'Requiere autorización de un supervisor para continuar.';
+
+export const CLAVE_AUTORIZAR_NEGATIVO = 'inventario/autorizar-negativo';
+
+export const TITULO_AUTORIZAR_NEGATIVO = 'Autorizar existencia negativa';
+export const MENSAJE_MOTIVO_AUTORIZACION_REQUERIDO = 'Indicá el motivo de la autorización.';
+export const MENSAJE_AUTORIZACION_REGISTRADA = 'Autorización registrada.';
+export const MENSAJE_AUTORIZACION_FALLIDA = 'No se pudo registrar la autorización, intente nuevamente.';
+
+/** Quien firma tiene que ver **qué** firma, como en el #77. */
+export const AVISO_AUTORIZACION_QUEDA_REGISTRADA = 'La excepción queda registrada en la bitácora con tu usuario, la fecha y el motivo.';
+
+/** Largo de la columna `MovimientosInventario.Observaciones` y de `Bitacoras.Descripcion`. */
+export const LARGO_MOTIVO_AUTORIZACION = 300;
+
+/**
+ * Reconoce el bloqueo por existencia negativa para poder ofrecer la salida del criterio 2.
+ *
+ * Se mira **el texto** porque los tres literales del bloqueo —el del #87, el del #70 y el del #88—
+ * son distintos a propósito y todos llegan con el mismo 409. Frágil si alguien reescribe los
+ * literales, y por eso están todos acá y no dispersos por las pantallas.
+ */
+export const esBloqueoPorExistencia = (mensaje: string): boolean =>
+    /existencia\s+(disponible\s+es\s+insuficiente|en\s+negativo)|supera\s+la\s+existencia\s+disponible/i.test(mensaje);
+
+/** Lo que se le dice a quien **sí** puede autorizar: el bloqueo ocurrió, y hay una salida acá mismo. */
+export const MENSAJE_AUTORIZACION_DISPONIBLE = 'Podés autorizar la excepción indicando el motivo.';
+
+/**
+ * Reconoce el rechazo por **falta de motivo** de la autorización (#93).
+ *
+ * Hace falta porque quien **sí** tiene el permiso nunca ve el bloqueo del criterio 4: la API le pasa
+ * `@PermiteNegativo = 1` y el procedimiento le responde «falta el motivo», no «existencia
+ * insuficiente». Sin reconocer este segundo mensaje, el supervisor recibía un error genérico y **no
+ * se le ofrecía el diálogo** que el criterio 2 le promete.
+ */
+export const esFaltaDeMotivoAutorizacion = (mensaje: string): boolean => /motivo de la autorizaci[óo]n/i.test(mensaje);

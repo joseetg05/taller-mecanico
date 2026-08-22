@@ -86,7 +86,8 @@ import {
     AlertaDeInventario,
     ProductoBajoMinimo,
     KardexDeProducto,
-    FiltrosDeKardex
+    FiltrosDeKardex,
+    AutorizacionDeNegativo
 } from '@/types';
 
 
@@ -249,6 +250,14 @@ export interface MovimientosService {
      * saldo que avanza, y trae el cuadre de integridad del criterio 3.
      */
     consultarKardex(filtros: FiltrosDeKardex): Promise<KardexDeProducto>;
+
+    /**
+     * #93. Autoriza una salida que deja la existencia en negativo, **con motivo obligatorio**.
+     *
+     * No lleva bandera de autorización: la concede el permiso de la sesión
+     * (`inventario/autorizar-negativo`), y la excepción queda en la bitácora.
+     */
+    autorizarNegativo(datos: AutorizacionDeNegativo): Promise<MovimientoDeInventario>;
 
     listar(filtros?: FiltrosDeMovimientos): Promise<MovimientoDeInventario[]>;
 

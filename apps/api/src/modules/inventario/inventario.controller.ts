@@ -4,6 +4,7 @@ import { InventarioService } from './inventario.service';
 import { ActualizarBodegaDto, CambiarEstadoBodegaDto, CrearBodegaDto } from './dto/bodega.dto';
 import { RegistrarMovimientoDto } from './dto/movimiento.dto';
 import { RegistrarAjusteDto, RegistrarDanioDto } from './dto/ajuste.dto';
+import { AutorizarNegativoDto } from './dto/autorizar-negativo.dto';
 import { RegistrarTrasladoDto } from './dto/traslado.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
@@ -133,6 +134,24 @@ export class InventarioController {
     @Post('traslados')
     registrarTraslado(@Body() datos: RegistrarTrasladoDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.inventarioService.registrarTraslado(datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /**
+     * Autoriza una salida que deja la existencia en negativo (#93).
+     *
+     * **Se implementó como autorización en el momento, no como solicitud diferida** (§2.a del
+     * documento): el criterio 1 dice «ofrecer solicitar autorización» y un flujo de aprobación real
+     * necesitaría tabla de solicitudes, estado, destinatario y pantalla de pendientes — nada de eso
+     * está descrito en ningún criterio. En un taller el supervisor está en el mismo local.
+     *
+     * La clave es `inventario/autorizar-negativo`, la que creó el #68 y que el #93 confirma como
+     * definitiva (T5 de `docs/DUDAS-66-90.md`). **El guard es la autorización**: el cuerpo no trae
+     * ninguna bandera que la conceda.
+     */
+    @RequierePermiso('inventario/autorizar-negativo')
+    @Post('autorizar-negativo')
+    autorizarNegativo(@Body() datos: AutorizarNegativoDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
+        return this.inventarioService.autorizarNegativo(datos, actual.usuarioId, direccionIpDe(peticion));
     }
 
     /**

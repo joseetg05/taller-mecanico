@@ -1,4 +1,4 @@
-import { AlertaDeInventario, ProductoBajoMinimo, KardexDeProducto, FiltrosDeKardex, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, TipoDeMovimiento } from '@/types';
+import { AlertaDeInventario, ProductoBajoMinimo, KardexDeProducto, FiltrosDeKardex, AutorizacionDeNegativo, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, TipoDeMovimiento } from '@/types';
 import { MovimientosService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -36,6 +36,9 @@ export const movimientosApi: MovimientosService = {
     listarExistencias: (productoId, bodegaId) => pedir<ExistenciaDeProducto[]>(`/inventario/existencias${consulta({ productoId, bodegaId })}`),
 
     registrar: (datos) => pedir<MovimientoDeInventario>('/inventario/movimientos', { method: 'POST', body: JSON.stringify(datos) }),
+
+    /* #93. El motivo es obligatorio y la autorización sale del permiso de la sesión, no del cuerpo. */
+    autorizarNegativo: (datos) => pedir<MovimientoDeInventario>('/inventario/autorizar-negativo', { method: 'POST', body: JSON.stringify(datos) }),
 
     /* #88. Endpoints aparte del movimiento general: **son dos hechos distintos del negocio**. */
     registrarAjuste: (datos) => pedir<MovimientoDeInventario>('/inventario/ajustes', { method: 'POST', body: JSON.stringify(datos) }),

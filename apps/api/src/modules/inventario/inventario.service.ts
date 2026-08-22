@@ -3,11 +3,13 @@ import { DataSource } from 'typeorm';
 import { ActualizarBodegaDto, CambiarEstadoBodegaDto, CrearBodegaDto } from './dto/bodega.dto';
 import { RegistrarMovimientoDto } from './dto/movimiento.dto';
 import { RegistrarAjusteDto, RegistrarDanioDto } from './dto/ajuste.dto';
+import { AutorizarNegativoDto } from './dto/autorizar-negativo.dto';
 import { RegistrarTrasladoDto } from './dto/traslado.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_AJUSTE,
+    ACCION_AUTORIZACION_NEGATIVO,
     ACCION_TRASLADO,
     ACCION_BODEGA_ALTA,
     ACCION_DANIO,
@@ -28,6 +30,7 @@ import {
     MENSAJE_BODEGA_INACTIVA,
     MENSAJE_CANTIDAD_TRASLADO_INVALIDA,
     MENSAJE_MISMA_BODEGA,
+    MENSAJE_MOTIVO_AUTORIZACION_REQUERIDO,
     MENSAJE_MOTIVO_REQUERIDO,
     MENSAJE_NOTIFICACION_INEXISTENTE,
     MENSAJE_ORIGEN_SIN_EXISTENCIA,
@@ -540,6 +543,87 @@ export class InventarioService {
      * acción; duplicar el manejo de la transacción sería la forma más fácil de que una de las dos
      * terminara siendo best-effort sin que nadie lo notara.
      */
+    /**
+     * Autoriza una salida que deja la existencia en negativo (#93, criterios 3, 4 y 5).
+     *
+     * **Tres cosas que no son obvias:**
+     *
+     * 1. **La bitácora es obligatoria y transaccional** (§7.4). A diferencia del consumo del #70 —donde
+     *    es best-effort porque `MovimientosInventario` ya guarda quién, cuándo y cuánto—, acá el dato
+     *    que no vive en ninguna otra parte es **que esto fue una excepción y por qué se concedió**. Si
+     *    la bitácora falla, la existencia no se mueve: es el criterio 5.
+     * 2. **Se distingue por `Accion`, no por `TipoOperacion`.** El documento pide un `TipoOperacion` que
+     *    la distinga, pero `Bitacoras` tiene un `CHECK` que sólo admite `INSERT`/`UPDATE`/`DELETE`/`NULL`
+     *    — la base manda (§4.2).
+     * 3. **El procedimiento delega**: no escribe existencias por su cuenta, llama a `_Insertar`, que
+     *    sigue siendo el único escritor de `ExistenciasProductos`.
+     */
+    async autorizarNegativo(datos: AutorizarNegativoDto, usuarioId: number, direccionIp: string | null): Promise<MovimientoRespuesta> {
+        const motivo = datos.motivo.trim();
+
+        if (!motivo) {
+            throw new BadRequestException(MENSAJE_MOTIVO_AUTORIZACION_REQUERIDO);
+        }
+
+        return this.dataSource.transaction(async (manager) => {
+            try {
+                await manager.query('EXEC sp_MovimientosInventario_AutorizarNegativo @0, @1, @2, @3, @4, @5, @6', [
+                    datos.productoId,
+                    datos.bodegaId,
+                    datos.tipoMovimientoId,
+                    datos.cantidad,
+                    usuarioId,
+                    motivo,
+                    datos.documentoReferencia?.trim() || null
+                ]);
+            } catch (error) {
+                /* `traducir` y no `ejecutar`: la sentencia va por el `manager` de la transacción. */
+                throw this.traducir(error);
+            }
+
+            const filas = (await manager.query('EXEC sp_MovimientosInventario_Listar @0, @1, @2, @3, @4, @5', [
+                null,
+                datos.productoId,
+                datos.bodegaId,
+                null,
+                null,
+                null
+            ])) as FilaMovimiento[];
+
+            const movimiento = this.deFilaMovimiento(filas[0]);
+
+            await this.bitacoras.registrarObligatorio(
+                {
+                    usuarioId,
+                    direccionIp,
+                    modulo: MODULO_BITACORA,
+                    accion: ACCION_AUTORIZACION_NEGATIVO,
+                    /* El `CHECK` de la tabla no admite otra cosa; lo que distingue la excepción es `accion`. */
+                    tipoOperacion: 'INSERT',
+                    tablaAfectada: 'MovimientosInventario',
+                    registroAfectadoId: movimiento.id,
+                    valoresAnteriores: JSON.stringify({ existencia: movimiento.existenciaAnterior }),
+                    valoresNuevos: JSON.stringify({
+                        existencia: movimiento.existenciaPosterior,
+                        producto: movimiento.producto,
+                        bodega: movimiento.bodega,
+                        tipo: movimiento.tipoMovimiento,
+                        cantidad: movimiento.cantidad,
+                        motivo
+                    }),
+                    /*
+                     * `Descripcion` es `varchar(300)` y CP1252: se recorta y se escribe `->`, **nunca**
+                     * `→`, que se guarda como `?` (pasó en seis tiquetes).
+                     */
+                    descripcion: `${ACCION_AUTORIZACION_NEGATIVO}: ${movimiento.producto} en ${movimiento.bodega}, ${movimiento.existenciaAnterior} -> ${movimiento.existenciaPosterior}. Motivo: ${motivo}`.slice(0, 300)
+                },
+                manager
+            );
+
+            return movimiento;
+        });
+    }
+
     private async registrarConAuditoria(
         sentencia: string,
         parametros: unknown[],
@@ -916,6 +1000,14 @@ export class InventarioService {
          */
         if (numero === 51536) {
             return new ConflictException(message ?? MENSAJE_ORIGEN_SIN_EXISTENCIA);
+        }
+
+        /*
+         * #93. **400 y no 409**: falta un dato del cuerpo y hay que escribirlo (§4.3). No es que el
+         * sistema no admita la operación ahora — la admite en cuanto venga el motivo.
+         */
+        if (numero === 51517) {
+            return new BadRequestException(message ?? MENSAJE_MOTIVO_AUTORIZACION_REQUERIDO);
         }
 
         /* #92: el kardex de un producto que no existe. **404**, no 400: el dato tiene forma válida. */
