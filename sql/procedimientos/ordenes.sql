@@ -1427,6 +1427,24 @@ BEGIN
     END
 
     /* Criterio 3, con el literal exacto. `NULL` cae acá también: no hay actividad sin horas. */
+    /*
+     * **`'Finalizada'` exige fecha de fin.**
+     *
+     * Lo encontró la prueba de humo del recorrido completo: la lista de pendientes del #77 cuenta como
+     * abierta la actividad **sin `FechaFin`**, aunque el estado diga `'Finalizada'`. Con la fecha
+     * opcional, el mecánico marcaba la actividad como terminada, la entrega respondía «la orden tiene
+     * requisitos pendientes» y no había nada que corregir en la pantalla de entrega.
+     *
+     * Se valida acá, donde se escribe el dato, y no relajando la regla del #77: una actividad terminada
+     * sin cuándo no sirve para liquidar mano de obra ni para reconstruir una jornada.
+     */
+    IF @EstadoActividad = 'Finalizada' AND @FechaFin IS NULL
+       AND NOT EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenTrabajo
+                       WHERE EmpleadoXOrdenTrabajoID = @AsignacionID AND FechaFin IS NOT NULL)
+    BEGIN
+        THROW 51019, 'Para marcar la actividad como finalizada debe indicar la fecha de finalización.', 1;
+    END
+
     IF ISNULL(@HorasTrabajadas, 0) <= 0
     BEGIN
         THROW 51016, 'Las horas trabajadas deben ser mayores a cero.', 1;
@@ -1450,16 +1468,40 @@ BEGIN
     /*
      * **`UPDATE` y no `INSERT`** (§2.a): la asignación y la actividad son la misma fila.
      *
-     * Los campos opcionales se escriben con `ISNULL(@x, columna)` **sólo donde tiene sentido
-     * conservar** lo anterior: la actividad, las horas y el costo se reemplazan porque son el dato que
-     * el usuario acaba de mandar; las fechas y las observaciones conservan lo que había si no vinieron,
-     * para que una corrección de horas no borre la fecha de inicio que ya estaba.
+     * ------------------------------------------------------------
+     * LAS HORAS SE ACUMULAN, NO SE REEMPLAZAN
+     * ------------------------------------------------------------
+     *
+     * Antes esta columna se sobreescribía, y por el esquema —un mecánico tiene **una** fila por orden—
+     * eso significaba que la segunda jornada **borraba la primera en silencio**: registrar 3 horas el
+     * lunes y 4 el martes dejaba 4, y el costo de mano de obra del total bajaba sin que nadie lo
+     * pidiera.
+     *
+     * Ahora suma. Con eso:
+     *
+     *   - `@HorasTrabajadas` es **lo que se agrega**, no el total de la orden;
+     *   - `FechaInicio` conserva **la más temprana** y `FechaFin` **la más tardía**, que es el rango
+     *     real de la intervención;
+     *   - la actividad y las observaciones se quedan con lo último que mandó el usuario.
+     *
+     * Lo que se pierde es el detalle por jornada: para eso hace falta la tabla que el documento de
+     * dudas pide como petición de esquema 5.
      */
     UPDATE dbo.EmpleadosXOrdenTrabajo
     SET ActividadRealizada = @ActividadRealizada,
-        FechaInicio        = ISNULL(@FechaInicio, FechaInicio),
-        FechaFin           = ISNULL(@FechaFin, FechaFin),
-        HorasTrabajadas    = @HorasTrabajadas,
+        FechaInicio        = CASE
+                                 WHEN @FechaInicio IS NULL THEN FechaInicio
+                                 WHEN FechaInicio IS NULL THEN @FechaInicio
+                                 WHEN @FechaInicio < FechaInicio THEN @FechaInicio
+                                 ELSE FechaInicio
+                             END,
+        FechaFin           = CASE
+                                 WHEN @FechaFin IS NULL THEN FechaFin
+                                 WHEN FechaFin IS NULL THEN @FechaFin
+                                 WHEN @FechaFin > FechaFin THEN @FechaFin
+                                 ELSE FechaFin
+                             END,
+        HorasTrabajadas    = ISNULL(HorasTrabajadas, 0) + @HorasTrabajadas,
         CostoHora          = @CostoHora,
         EstadoActividad    = ISNULL(@EstadoActividad, EstadoActividad),
         Observaciones      = ISNULL(@Observaciones, Observaciones)

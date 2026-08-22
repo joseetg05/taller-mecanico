@@ -50,6 +50,7 @@ import {
     AVISO_SIN_DESCUENTO_POR_LINEA,
     AVISO_SIN_EMPLEADO_VINCULADO,
     AVISO_UNA_ACTIVIDAD_POR_MECANICO,
+    avisoDeHorasAcumuladas,
     CONFIRMAR_APROBACION,
     CONFIRMAR_CAMBIO_DE_ESTADO,
     CONFIRMAR_CONSUMO,
@@ -94,6 +95,7 @@ import {
     MENSAJE_CONSUMO_REGISTRADO,
     MENSAJE_EXISTENCIA_INSUFICIENTE,
     MENSAJE_FECHAS_INVERTIDAS,
+    MENSAJE_FECHA_FIN_REQUERIDA,
     MENSAJE_HORAS_INVALIDAS,
     MENSAJE_MECANICO_RETIRADO,
     MENSAJE_MECANICOS_ASIGNADOS,
@@ -1169,7 +1171,12 @@ const OrdenesPage = () => {
         setActividadRealizada(mecanico.actividad ?? '');
         setFechaInicio(mecanico.fechaInicio ? new Date(mecanico.fechaInicio) : null);
         setFechaFin(mecanico.fechaFin ? new Date(mecanico.fechaFin) : null);
-        setHorasTrabajadas(mecanico.horasTrabajadas);
+        /*
+         * **Las horas no se precargan**: desde el cambio del #69 el registro **suma** a lo que la
+         * asignación ya tiene, así que este campo es «cuántas horas agrego», no el total. Precargarlas
+         * las duplicaría en el primer guardado.
+         */
+        setHorasTrabajadas(null);
         setCostoHora(mecanico.costoHora);
         setEstadoActividad(mecanico.estadoActividad);
         setObservacionesActividad(mecanico.observaciones ?? '');
@@ -1198,6 +1205,15 @@ const OrdenesPage = () => {
         /* Criterio 2: sólo se compara cuando vienen las dos —una actividad sin cerrar es normal—. */
         if (fechaInicio && fechaFin && fechaFin < fechaInicio) {
             nuevos.fechaFin = MENSAJE_FECHAS_INVERTIDAS;
+        }
+
+        /*
+         * Espejo de la validación nueva del procedimiento: `'Finalizada'` **exige fecha de fin**,
+         * porque la lista de pendientes del #77 cuenta como abierta la actividad sin ella —y el
+         * usuario descubría el bloqueo dos pantallas después, al intentar entregar—.
+         */
+        if (estadoActividad === 'Finalizada' && !fechaFin && !actividadDe.fechaFin) {
+            nuevos.fechaFin = MENSAJE_FECHA_FIN_REQUERIDA;
         }
 
         setErroresActividad(nuevos);
@@ -2015,13 +2031,15 @@ const OrdenesPage = () => {
                     </div>
 
                     <div className="field col-12 md:col-6">
-                        <label htmlFor="horas">Horas trabajadas *</label>
+                        <label htmlFor="horas">Horas a agregar *</label>
                         {/*
                           * §11.1 de la guía: `InputNumber` **confirma al perder el foco**. Con
                           * `onValueChange` el estado sigue al valor, así que guardar con el campo
                           * enfocado manda lo que el usuario ve y no lo anterior.
                           */}
                         <InputNumber inputId="horas" value={horasTrabajadas} onValueChange={(evento) => setHorasTrabajadas(evento.value ?? null)} min={0.01} maxFractionDigits={2} className="w-full" />
+                        {/* Las horas **suman** a las ya registradas: acá va la jornada de hoy, no el total. */}
+                        <small className="text-500 block mt-1">{avisoDeHorasAcumuladas(actividadDe?.horasTrabajadas ?? null)}</small>
                         {erroresActividad.horasTrabajadas && <small className="p-error block mt-1">{erroresActividad.horasTrabajadas}</small>}
                     </div>
 

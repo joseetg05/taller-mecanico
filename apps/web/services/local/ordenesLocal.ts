@@ -32,6 +32,7 @@ import {
     MENSAJE_ESTADO_INEXISTENTE,
     MENSAJE_ESTADO_NO_APROBABLE,
     MENSAJE_EXISTENCIA_INSUFICIENTE,
+    MENSAJE_FECHA_FIN_REQUERIDA,
     MENSAJE_FECHAS_INVERTIDAS,
     MENSAJE_HORAS_INVALIDAS,
     MENSAJE_LINEA_INVALIDA,
@@ -536,6 +537,11 @@ export const ordenesLocal: OrdenesService = {
             throw new ErrorDeNegocio(MENSAJE_ESTADO_ACTIVIDAD_INVALIDO);
         }
 
+        /* La misma regla que el procedimiento: `'Finalizada'` sin fecha de fin bloquearía la entrega (#77). */
+        if (datos.estadoActividad === 'Finalizada' && !datos.fechaFin && !asignacion.fechaFin) {
+            throw new ErrorDeNegocio(MENSAJE_FECHA_FIN_REQUERIDA);
+        }
+
         const mecanicos = orden.mecanicos.map((item) =>
             item.empleadoId === datos.empleadoId
                 ? {
@@ -543,12 +549,13 @@ export const ordenesLocal: OrdenesService = {
                       actividad: datos.actividadRealizada.trim(),
                       /* `?? item.x`: una corrección de horas no borra la fecha que ya estaba. */
                       fechaInicio: datos.fechaInicio ?? item.fechaInicio,
-                      fechaFin: datos.fechaFin ?? item.fechaFin,
-                      horasTrabajadas: datos.horasTrabajadas,
+                      fechaFin: [datos.fechaFin, item.fechaFin].filter(Boolean).sort().pop() ?? null,
+                      /* Las horas **suman**, como en el procedimiento: reemplazarlas borraba la jornada anterior. */
+                      horasTrabajadas: Number(item.horasTrabajadas ?? 0) + datos.horasTrabajadas,
                       costoHora: datos.costoHora,
                       estadoActividad: datos.estadoActividad ?? item.estadoActividad,
                       observaciones: datos.observaciones?.trim() || item.observaciones,
-                      costoManoObra: datos.horasTrabajadas * datos.costoHora
+                      costoManoObra: (Number(item.horasTrabajadas ?? 0) + datos.horasTrabajadas) * datos.costoHora
                   }
                 : item
         );

@@ -25,6 +25,7 @@ import {
     MENSAJE_COTIZACION_INVALIDA,
     MENSAJE_EMPLEADO_INACTIVO,
     MENSAJE_ESTADO_ACTIVIDAD_INVALIDO,
+    MENSAJE_FECHA_FIN_REQUERIDA,
     MENSAJE_ESTADO_INEXISTENTE,
     MENSAJE_ESTADO_NO_APROBABLE,
     MENSAJE_EXISTENCIA_INSUFICIENTE,
@@ -1046,6 +1047,10 @@ export class OrdenesService {
 
         if (numero === 51018) {
             return new BadRequestException(message ?? MENSAJE_ESTADO_ACTIVIDAD_INVALIDO);
+        }
+
+        if (numero === 51019) {
+            return new BadRequestException(message ?? MENSAJE_FECHA_FIN_REQUERIDA);
         }
 
         /* #70: el catálogo de tipos de movimiento sin sembrar, o un producto sin bodega propia. */
