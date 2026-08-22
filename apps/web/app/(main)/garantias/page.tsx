@@ -13,7 +13,7 @@ import { Message } from 'primereact/message';
 import { MultiSelect } from 'primereact/multiselect';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { CatalogosDeGarantias, Cliente, FiltrosDeGarantias, Garantia, GarantiaListada, OrdenDeTrabajo, ReclamoDeGarantia, Venta } from '@/types';
+import { CatalogosDeGarantias, Cliente, ContextoDeOrdenDeGarantia, FiltrosDeGarantias, Garantia, GarantiaListada, OrdenDeTrabajo, ReclamoDeGarantia, Venta } from '@/types';
 import {
     AVISO_COBERTURA_POR_TIPO,
     AVISO_DOCUMENTO_OBLIGATORIO,
@@ -50,7 +50,18 @@ import {
     MENSAJE_SIN_RECLAMOS,
     TITULO_NUEVO_RECLAMO,
     TITULO_RECLAMOS,
-    severidadDeEstadoReclamo
+    severidadDeEstadoReclamo,
+    AVISO_ORDEN_SIN_COSTO,
+    AVISO_SIN_ORDEN_DE_ORIGEN,
+    AVISO_USUARIO_EN_BITACORA,
+    CLAVE_RESOLVER_RECLAMO,
+    ETIQUETA_RESOLVER,
+    LARGO_RESOLUCION,
+    MENSAJE_FALTA_RESULTADO,
+    MENSAJE_RECLAMO_RESUELTO,
+    MENSAJE_RESOLUCION_FALLIDA,
+    MENSAJE_SIN_RESOLUCION,
+    TITULO_RESOLVER
 } from '../../../data/garantias';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import { ErrorDeNegocio, ErrorHttp, clientesService, garantiasService, ordenesService, ventasService } from '../../../services';
@@ -100,6 +111,8 @@ const GarantiasPage = () => {
     const permisos = usePermisos('garantias');
     const puedeRegistrar = permisos.tiene(CLAVE_REGISTRAR_GARANTIA);
     const puedeConsultar = permisos.tiene(CLAVE_CONSULTAR_GARANTIAS);
+    /* #117, criterio 3: sin la clave, ni acción ni API. */
+    const puedeResolver = permisos.tiene(CLAVE_RESOLVER_RECLAMO);
 
     const [catalogos, setCatalogos] = useState<CatalogosDeGarantias | null>(null);
     const [ordenes, setOrdenes] = useState<OrdenDeTrabajo[]>([]);
@@ -130,6 +143,17 @@ const GarantiasPage = () => {
     const [reclamos, setReclamos] = useState<ReclamoDeGarantia[]>([]);
     const [reclamosVisibles, setReclamosVisibles] = useState(false);
     const [garantiaDeLosReclamos, setGarantiaDeLosReclamos] = useState<GarantiaListada | null>(null);
+
+    /* #117 — la resolución. */
+    const [resolverVisible, setResolverVisible] = useState(false);
+    const [reclamoAResolver, setReclamoAResolver] = useState<ReclamoDeGarantia | null>(null);
+    const [contextoDeOrden, setContextoDeOrden] = useState<ContextoDeOrdenDeGarantia | null>(null);
+    const [estadosDeReclamo, setEstadosDeReclamo] = useState<{ id: number; nombre: string }[]>([]);
+    const [resultado, setResultado] = useState<number | null>(null);
+    const [textoResolucion, setTextoResolucion] = useState('');
+    const [generarOrden, setGenerarOrden] = useState(false);
+    const [errorResolucion, setErrorResolucion] = useState<string | null>(null);
+    const [resolviendo, setResolviendo] = useState(false);
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
     const [documento, setDocumento] = useState<'orden' | 'venta'>('orden');
@@ -192,6 +216,7 @@ const GarantiasPage = () => {
             try {
                 /* Los ids de cobertura y estado, **del servidor** (§11.5). */
                 setCatalogos(await garantiasService.listarCatalogos());
+                setEstadosDeReclamo(await garantiasService.listarEstadosDeReclamo());
             } catch {
                 toast.current?.show({ severity: 'error', summary: MENSAJE_CATALOGOS_FALLIDOS, life: 5000 });
             }
@@ -376,6 +401,81 @@ const GarantiasPage = () => {
             toast.current?.show({ severity: 'error', summary: MENSAJE_RECLAMO_FALLIDO, detail: detalle, life: 8000 });
         } finally {
             setReclamando(false);
+        }
+    };
+
+    const abrirResolucion = async (reclamo: ReclamoDeGarantia) => {
+        setReclamoAResolver(reclamo);
+        setResultado(null);
+        setTextoResolucion('');
+        setGenerarOrden(false);
+        setErrorResolucion(null);
+        setContextoDeOrden(null);
+        setResolverVisible(true);
+
+        /* Si se puede generar la orden y con qué, **lo dice el servidor** (§2.b). */
+        setContextoDeOrden(await garantiasService.obtenerContextoDeOrden(reclamo.id).catch(() => null));
+    };
+
+    /**
+     * #117 — resuelve el reclamo.
+     *
+     * **Criterio 5: si falla, el estado original queda intacto** —lo garantiza el `ROLLBACK`— y el
+     * diálogo conserva lo escrito.
+     */
+    const resolver = async () => {
+        if (!reclamoAResolver) {
+            return;
+        }
+
+        if (!resultado) {
+            setErrorResolucion(MENSAJE_FALTA_RESULTADO);
+            return;
+        }
+
+        if (!textoResolucion.trim()) {
+            setErrorResolucion(MENSAJE_SIN_RESOLUCION);
+            return;
+        }
+
+        setResolviendo(true);
+
+        try {
+            const resuelto = await garantiasService.resolverReclamo(reclamoAResolver.id, {
+                estadoReclamoGarantiaId: resultado,
+                resolucion: textoResolucion.trim(),
+                generarOrden: generarOrden || undefined
+            });
+
+            /* Criterio 4, literal exacto. */
+            toast.current?.show({
+                severity: 'success',
+                summary: MENSAJE_RECLAMO_RESUELTO,
+                detail: resuelto.ordenGenerada ? `Orden de garantía ${resuelto.ordenGenerada}` : undefined,
+                life: 7000
+            });
+
+            /* Se resolvió pero la orden no salió: **se dice**. */
+            if (resuelto.avisoDeOrden) {
+                toast.current?.show({ severity: 'warn', summary: resuelto.avisoDeOrden, life: 10000 });
+            }
+
+            setResolverVisible(false);
+
+            if (garantiaDeLosReclamos) {
+                setReclamos(await garantiasService.listarReclamos(garantiaDeLosReclamos.id).catch(() => []));
+            }
+        } catch (excepcion) {
+            /* Criterio 5, literal exacto. El detalle del servidor va abajo. */
+            setErrorResolucion(detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO));
+            toast.current?.show({
+                severity: 'error',
+                summary: MENSAJE_RESOLUCION_FALLIDA,
+                detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO),
+                life: 9000
+            });
+        } finally {
+            setResolviendo(false);
         }
     };
 
@@ -801,7 +901,104 @@ const GarantiasPage = () => {
                     <Column header="Problema" body={(fila: ReclamoDeGarantia) => fila.descripcionProblema ?? '—'} />
                     <Column header="Registró" body={(fila: ReclamoDeGarantia) => fila.registro ?? '—'} />
                     <Column header="Estado" body={(fila: ReclamoDeGarantia) => <Tag severity={severidadDeEstadoReclamo(fila.estado)} value={fila.estado ?? '—'} />} />
+                    <Column header="Resolución" body={(fila: ReclamoDeGarantia) => fila.resolucion ?? '—'} />
+                    {/* #117, criterio 3 — **sin la clave, sin acción**. La API rechaza igual. */}
+                    <Column
+                        header=""
+                        body={(fila: ReclamoDeGarantia) =>
+                            puedeResolver && fila.estado === 'Pendiente' ? (
+                                <Button label={ETIQUETA_RESOLVER} icon="pi pi-check" size="small" outlined onClick={() => void abrirResolucion(fila)} />
+                            ) : null
+                        }
+                    />
                 </DataTable>
+                <Message severity="info" className="w-full mt-3 justify-content-start" text={AVISO_USUARIO_EN_BITACORA} />
+            </Dialog>
+
+            {/* ---- #117: la resolución ---- */}
+            <Dialog
+                header={TITULO_RESOLVER}
+                visible={resolverVisible}
+                style={{ width: '42rem' }}
+                modal
+                onHide={() => setResolverVisible(false)}
+                footer={
+                    <>
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={() => setResolverVisible(false)} disabled={resolviendo} />
+                        <Button label="Resolver" icon="pi pi-check" onClick={() => void resolver()} loading={resolviendo} />
+                    </>
+                }
+            >
+                {reclamoAResolver && (
+                    <div className="grid formgrid">
+                        <div className="col-12">
+                            <div className="surface-100 border-round p-3">{reclamoAResolver.descripcionProblema ?? '—'}</div>
+                        </div>
+
+                        <div className="field col-12 md:col-5">
+                            <label htmlFor="resultadoReclamo">
+                                Resultado <span className="text-red-500">*</span>
+                            </label>
+                            {/* El resultado **es** el estado: no hay columna propia (§2.a). */}
+                            <Dropdown
+                                inputId="resultadoReclamo"
+                                value={resultado}
+                                options={estadosDeReclamo.filter((estado) => estado.nombre !== 'Pendiente')}
+                                optionLabel="nombre"
+                                optionValue="id"
+                                placeholder="Procede o no procede"
+                                onChange={(evento) => {
+                                    setResultado(evento.value ?? null);
+                                    setErrorResolucion(null);
+                                }}
+                                className="w-full"
+                            />
+                        </div>
+
+                        <div className="field col-12">
+                            <label htmlFor="textoResolucion">
+                                Resolución <span className="text-red-500">*</span>
+                            </label>
+                            <InputTextarea
+                                id="textoResolucion"
+                                value={textoResolucion}
+                                onChange={(evento) => {
+                                    setTextoResolucion(evento.target.value);
+                                    setErrorResolucion(null);
+                                }}
+                                rows={4}
+                                maxLength={LARGO_RESOLUCION}
+                                className={`w-full ${errorResolucion ? 'p-invalid' : ''}`}
+                                autoResize
+                            />
+                            <small className="text-500">
+                                {textoResolucion.length}/{LARGO_RESOLUCION}
+                            </small>
+                            {errorResolucion && <div className="p-error mt-1">{errorResolucion}</div>}
+                        </div>
+
+                        {/* Criterio 2 — la orden de garantía, sólo si la garantía cuelga de una orden. */}
+                        <div className="col-12">
+                            {contextoDeOrden?.puedeGenerarOrden ? (
+                                <>
+                                    <div className="flex align-items-center gap-2 mb-2">
+                                        <Checkbox inputId="generarOrden" checked={generarOrden} onChange={(evento) => setGenerarOrden(Boolean(evento.checked))} />
+                                        <label htmlFor="generarOrden" className="mb-0">
+                                            Generar orden de garantía para {contextoDeOrden.vehiculo ?? 'el vehículo'} (sin costo)
+                                        </label>
+                                    </div>
+                                    <Message severity="info" className="w-full justify-content-start" text={AVISO_ORDEN_SIN_COSTO} />
+                                </>
+                            ) : (
+                                <Message severity="info" className="w-full justify-content-start" text={AVISO_SIN_ORDEN_DE_ORIGEN} />
+                            )}
+                        </div>
+
+                        <div className="col-12">
+                            <Message severity="info" className="w-full justify-content-start mt-2" text={AVISO_USUARIO_EN_BITACORA} />
+                        </div>
+                    </div>
+                )}
             </Dialog>
         </div>
     );

@@ -1,4 +1,4 @@
-import { CatalogosDeGarantias, Garantia, PaginaDeGarantias, ReclamoDeGarantia } from '@/types';
+import { CatalogosDeGarantias, ContextoDeOrdenDeGarantia, Garantia, PaginaDeGarantias, ReclamoDeGarantia, ResolucionDeReclamo } from '@/types';
 import { GarantiasService } from '../contratos';
 import { demora } from './almacen';
 
@@ -73,5 +73,28 @@ export const garantiasLocal: GarantiasService = {
         }
 
         return demora<ReclamoDeGarantia>(null as unknown as ReclamoDeGarantia);
+    },
+
+    async obtenerContextoDeOrden(reclamoId) {
+        return demora<ContextoDeOrdenDeGarantia>({
+            reclamoGarantiaId: reclamoId,
+            garantiaId: 0,
+            ordenOrigenId: null,
+            ordenOrigen: null,
+            vehiculoId: null,
+            vehiculo: null,
+            cotizacionId: null,
+            clienteId: null,
+            /* Más pobre, nunca más permisivo: el mock no ofrece generar la orden. */
+            puedeGenerarOrden: false
+        });
+    },
+
+    async resolverReclamo(_reclamoId, datos) {
+        if (!datos.resolucion.trim()) {
+            throw new Error('Debe describir la resolución del reclamo.');
+        }
+
+        return demora<ResolucionDeReclamo>(null as unknown as ResolucionDeReclamo);
     }
 };

@@ -2416,3 +2416,31 @@ export interface ReclamoNuevo {
     confirmadoVencida?: boolean;
     fechaReclamo?: string;
 }
+
+/** Lo que hace falta —y si se puede— para la orden de garantía (#117, criterio 2). */
+export interface ContextoDeOrdenDeGarantia {
+    reclamoGarantiaId: number;
+    garantiaId: number;
+    ordenOrigenId: number | null;
+    ordenOrigen: string | null;
+    vehiculoId: number | null;
+    vehiculo: string | null;
+    cotizacionId: number | null;
+    clienteId: number | null;
+    puedeGenerarOrden: boolean;
+}
+
+export interface ResolucionDeReclamoNueva {
+    estadoReclamoGarantiaId: number;
+    resolucion: string;
+    fechaResolucion?: string;
+    generarOrden?: boolean;
+    observacionesOrden?: string;
+}
+
+export interface ResolucionDeReclamo {
+    reclamo: ReclamoDeGarantia;
+    ordenGenerada: string | null;
+    /** Se resolvió, pero la orden no salió. Se muestra, no se esconde. */
+    avisoDeOrden: string | null;
+}

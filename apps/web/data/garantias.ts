@@ -127,3 +127,42 @@ export const severidadDeEstadoReclamo = (estado: string | null): 'success' | 'wa
 
     return estado === 'Pendiente' ? 'warning' : 'info';
 };
+
+/* ------------------------------------------------------------------
+   #117 — resolver el reclamo
+   ------------------------------------------------------------------ */
+
+export const TITULO_RESOLVER = 'Resolver reclamo';
+export const ETIQUETA_RESOLVER = 'Resolver';
+
+/** Criterio 4, literal exacto. */
+export const MENSAJE_RECLAMO_RESUELTO = 'Reclamo resuelto correctamente.';
+/** Criterio 5, literal exacto. */
+export const MENSAJE_RESOLUCION_FALLIDA = 'No se pudo resolver el reclamo, intente nuevamente.';
+
+export const MENSAJE_SIN_RESOLUCION = 'Debe describir la resolución del reclamo.';
+export const MENSAJE_FALTA_RESULTADO = 'Debe indicar si el reclamo procede o no procede.';
+
+/** El largo real de `ReclamosGarantias.Resolucion`, medido en `sys.columns`. */
+export const LARGO_RESOLUCION = 300;
+
+/**
+ * §2.d del #117 — **quién resolvió queda sólo en la bitácora.**
+ *
+ * `ReclamosGarantias` no tiene `UsuarioResuelveID`; sólo `UsuarioRegistroID`, que es quien **abrió** el
+ * reclamo. Pisarlo sería borrar un dato. Por eso ese registro de bitácora es obligatorio y transaccional.
+ */
+export const AVISO_USUARIO_EN_BITACORA = 'Quién resolvió el reclamo queda registrado en la bitácora: la tabla de reclamos no tiene esa columna.';
+
+/**
+ * §2.b del #117 — la orden de garantía **no tiene marca de «sin costo»**.
+ *
+ * Nace sin líneas, así que su total es cero, y reusa la cotización de la orden original porque
+ * `OrdenesTrabajo.CotizacionID` es `NOT NULL`. La razón por la que no se cobra vive en las observaciones
+ * y en la bitácora, no en una columna: sin ella, el reporte «cuánto costó la garantía» no se puede hacer.
+ */
+export const AVISO_ORDEN_SIN_COSTO =
+    'La orden de garantía nace sin líneas —total cero— y reusa la cotización de la orden original: el esquema no tiene una marca de «sin costo».';
+
+/** §2.b — una garantía de venta no tiene vehículo, y una orden lo exige. */
+export const AVISO_SIN_ORDEN_DE_ORIGEN = 'Esta garantía cubre una venta: no hay vehículo ni cotización, así que no se puede generar la orden de garantía.';

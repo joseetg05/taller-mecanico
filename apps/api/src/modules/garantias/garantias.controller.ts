@@ -1,9 +1,10 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { GarantiasService } from './garantias.service';
 import { CrearGarantiaDto } from './dto/garantia.dto';
 import { CrearReclamoDto } from './dto/reclamo.dto';
+import { ResolverReclamoDto } from './dto/resolver.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
@@ -90,6 +91,34 @@ export class GarantiasController {
     })
     crearReclamo(@Body() datos: CrearReclamoDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.garantiasService.crearReclamo(datos, actual.usuarioId, direccionIpDe(peticion));
+    }
+
+    /** El contexto de la orden de garantía: si se puede generar y con qué (#117, criterio 2). */
+    @RequierePermiso('garantias/resolver')
+    @Get('reclamos/:id/contexto-orden')
+    obtenerContextoDeOrden(@Param('id', ParseIntPipe) id: number) {
+        return this.garantiasService.obtenerContextoDeOrden(id);
+    }
+
+    /**
+     * #117 — resuelve el reclamo. **Clave propia: `garantias/resolver`.**
+     *
+     * Sin la clave, 403 (criterio 3). Ocultar el botón no es autorizar.
+     */
+    @RequierePermiso('garantias/resolver')
+    @Patch('reclamos/:id/resolver')
+    @ApiOperation({
+        summary: 'Resuelve un reclamo de garantía',
+        description:
+            'El resultado es el estado (Procede / No procede). Quién resolvió queda en la bitácora, de forma transaccional: ReclamosGarantias no tiene UsuarioResuelveID.'
+    })
+    resolverReclamo(
+        @Param('id', ParseIntPipe) id: number,
+        @Body() datos: ResolverReclamoDto,
+        @UsuarioActual() actual: UsuarioDeLaPeticion,
+        @Req() peticion: Request
+    ) {
+        return this.garantiasService.resolverReclamo(id, datos, actual.usuarioId, direccionIpDe(peticion));
     }
 
     @RequierePermiso('garantias/consultar')

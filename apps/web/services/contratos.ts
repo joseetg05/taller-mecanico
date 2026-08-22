@@ -125,6 +125,9 @@ import {
     GarantiaNueva,
     ReclamoDeGarantia,
     ReclamoNuevo,
+    ContextoDeOrdenDeGarantia,
+    ResolucionDeReclamoNueva,
+    ResolucionDeReclamo,
     FiltrosDeGarantias,
     PaginaDeGarantias,
     FiltrosDePagos,
@@ -1079,6 +1082,14 @@ export interface GarantiasService {
      * criterio 2**: la advertencia vive en el servidor, no sólo en la pantalla.
      */
     crearReclamo(datos: ReclamoNuevo): Promise<ReclamoDeGarantia>;
+
+    /* --- #117 --- */
+
+    /** Si se puede generar la orden de garantía y con qué. */
+    obtenerContextoDeOrden(reclamoId: number): Promise<ContextoDeOrdenDeGarantia>;
+
+    /** El resultado **es** el estado: `Procede` o `No procede`. */
+    resolverReclamo(reclamoId: number, datos: ResolucionDeReclamoNueva): Promise<ResolucionDeReclamo>;
 }
 
 export interface FacturasService {

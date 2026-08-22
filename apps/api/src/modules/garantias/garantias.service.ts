@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { CrearGarantiaDto } from './dto/garantia.dto';
 import { CrearReclamoDto } from './dto/reclamo.dto';
+import { ResolverReclamoDto } from './dto/resolver.dto';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
@@ -20,7 +21,15 @@ import {
     MENSAJE_FALTA_ESTADO_RECLAMO,
     MENSAJE_GARANTIA_VENCIDA,
     MENSAJE_SIN_DESCRIPCION,
-    MENSAJE_USUARIO_INEXISTENTE
+    MENSAJE_USUARIO_INEXISTENTE,
+    ACCION_ORDEN_DE_GARANTIA,
+    MENSAJE_FALTA_RESULTADO,
+    MENSAJE_ORDEN_NO_GENERADA,
+    MENSAJE_RECLAMO_INEXISTENTE,
+    MENSAJE_RECLAMO_YA_RESUELTO,
+    MENSAJE_RESULTADO_INEXISTENTE,
+    MENSAJE_SIN_ORDEN_DE_ORIGEN,
+    MENSAJE_SIN_RESOLUCION
 } from './mensajes';
 
 function mensajeDelProcedimiento(error: unknown): string | undefined {
@@ -132,6 +141,28 @@ export interface ReclamoDeGarantia {
     registro: string | null;
     estadoId: number;
     estado: string | null;
+}
+
+/** Lo que hace falta —y si se puede— para la orden de garantía del criterio 2 del #117. */
+export interface ContextoDeOrdenDeGarantia {
+    reclamoGarantiaId: number;
+    garantiaId: number;
+    ordenOrigenId: number | null;
+    ordenOrigen: string | null;
+    vehiculoId: number | null;
+    vehiculo: string | null;
+    cotizacionId: number | null;
+    clienteId: number | null;
+    /** `false` en las garantías de venta: sin vehículo ni cotización no hay orden posible. */
+    puedeGenerarOrden: boolean;
+}
+
+export interface ResolucionDeReclamo {
+    reclamo: ReclamoDeGarantia;
+    /** El código de la orden de garantía, o `null` si no se pidió o no se pudo. */
+    ordenGenerada: string | null;
+    /** Cuando la resolución salió bien pero la orden no: se dice, no se esconde. */
+    avisoDeOrden: string | null;
 }
 
 export interface CatalogosDeGarantias {
@@ -404,6 +435,130 @@ export class GarantiasService {
         return reclamo;
     }
 
+    async obtenerContextoDeOrden(reclamoId: number): Promise<ContextoDeOrdenDeGarantia> {
+        const filas: {
+            ReclamoGarantiaID: number;
+            GarantiaID: number;
+            OrdenOrigenID: number | null;
+            OrdenOrigen: string | null;
+            VehiculoID: number | null;
+            Vehiculo: string | null;
+            CotizacionID: number | null;
+            ClienteID: number | null;
+            PuedeGenerarOrden: boolean;
+        }[] = await this.ejecutar('EXEC sp_ReclamosGarantias_ObtenerContextoOrden @ReclamoGarantiaID = @0', [reclamoId]);
+
+        if (filas.length === 0) {
+            throw new NotFoundException(MENSAJE_RECLAMO_INEXISTENTE);
+        }
+
+        const fila = filas[0];
+
+        return {
+            reclamoGarantiaId: fila.ReclamoGarantiaID,
+            garantiaId: fila.GarantiaID,
+            ordenOrigenId: fila.OrdenOrigenID ?? null,
+            ordenOrigen: fila.OrdenOrigen ?? null,
+            vehiculoId: fila.VehiculoID ?? null,
+            vehiculo: fila.Vehiculo ?? null,
+            cotizacionId: fila.CotizacionID ?? null,
+            clienteId: fila.ClienteID ?? null,
+            puedeGenerarOrden: Boolean(fila.PuedeGenerarOrden)
+        };
+    }
+
+    /**
+     * #117 — resuelve el reclamo y, si se pide, genera la orden de garantía.
+     *
+     * **Dos pasos, no uno.** La orden la inserta `sp_OrdenesTrabajo_Insertar` —el escritor único de
+     * `OrdenesTrabajo`, del #63—, que abre su propia transacción y devuelve la orden como conjunto de
+     * resultados: no se puede llamar desde dentro del procedimiento de resolución sin ensuciar su salida.
+     *
+     * El orden elegido es **resolver primero**: si la orden falla, la resolución ya quedó —que es el
+     * dato importante— y la orden se puede crear después desde su módulo. Al revés quedaría una orden
+     * huérfana de un reclamo sin resolver. La respuesta **dice** cuando eso pasó.
+     */
+    async resolverReclamo(
+        reclamoId: number,
+        datos: ResolverReclamoDto,
+        usuarioId: number,
+        direccionIp: string | null
+    ): Promise<ResolucionDeReclamo> {
+        const contexto = await this.obtenerContextoDeOrden(reclamoId);
+
+        if (datos.generarOrden && !contexto.puedeGenerarOrden) {
+            throw new ConflictException(MENSAJE_SIN_ORDEN_DE_ORIGEN);
+        }
+
+        /*
+         * La bitácora de quién resolvió va **dentro del procedimiento**, no acá: es el único registro de
+         * ese dato —`ReclamosGarantias` no tiene `UsuarioResuelveID`— y por eso es transaccional.
+         */
+        await this.ejecutar(
+            'EXEC sp_ReclamosGarantias_Resolver @ReclamoGarantiaID = @0, @EstadoReclamoGarantiaID = @1, @Resolucion = @2, @UsuarioResuelveID = @3, @FechaResolucion = @4, @DireccionIp = @5',
+            [
+                reclamoId,
+                datos.estadoReclamoGarantiaId,
+                datos.resolucion,
+                usuarioId,
+                /* `datetime2`: acá **sí** se normaliza a UTC (§11.3). */
+                datos.fechaResolucion ? new Date(datos.fechaResolucion).toISOString() : null,
+                direccionIp
+            ]
+        );
+
+        const reclamos = await this.listarReclamos(contexto.garantiaId);
+        const reclamo = reclamos.find((candidato) => candidato.id === reclamoId) ?? reclamos[0];
+
+        let ordenGenerada: string | null = null;
+        let avisoDeOrden: string | null = null;
+
+        if (datos.generarOrden) {
+            try {
+                /*
+                 * Criterio 2 — **la orden nace sin líneas y sin costo**. No hay marca de «sin costo» en el
+                 * esquema: el total queda en cero porque no hay líneas, y la razón vive en las
+                 * observaciones y en la bitácora, no en una columna.
+                 *
+                 * Reusa la cotización de la orden original porque `OrdenesTrabajo.CotizacionID` es
+                 * `NOT NULL`: no se puede crear una orden sin cotización.
+                 */
+                const filas: { CodigoOrdenTrabajo?: string }[] = await this.ejecutar(
+                    'EXEC sp_OrdenesTrabajo_Insertar @VehiculoID = @0, @FechaEstimadaEntrega = @1, @Prioridad = @2, @UsuarioID = @3, @CotizacionID = @4, @Observaciones = @5, @ObservacionHistorial = @6',
+                    [
+                        contexto.vehiculoId,
+                        new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+                        'Media',
+                        usuarioId,
+                        contexto.cotizacionId,
+                        (datos.observacionesOrden?.trim() || `Garantía del reclamo ${reclamoId}. Sin costo para el cliente.`).slice(0, 300),
+                        `Orden de garantía por el reclamo ${reclamoId}.`.slice(0, 300)
+                    ]
+                );
+
+                ordenGenerada = filas[0]?.CodigoOrdenTrabajo ?? null;
+
+                await this.bitacoras.registrar({
+                    usuarioId,
+                    direccionIp,
+                    modulo: MODULO_BITACORA,
+                    accion: ACCION_ORDEN_DE_GARANTIA,
+                    tipoOperacion: 'INSERT',
+                    tablaAfectada: 'OrdenesTrabajo',
+                    registroAfectadoId: reclamoId,
+                    valoresNuevos: JSON.stringify({ reclamoId, orden: ordenGenerada }),
+                    /* `varchar(300)` y CP1252: `->`, nunca la flecha (§11.7). */
+                    descripcion: `${ACCION_ORDEN_DE_GARANTIA}: reclamo ${reclamoId} -> ${ordenGenerada ?? 'sin código'}, sin costo.`.slice(0, 300)
+                });
+            } catch {
+                /* Se resolvió igual: se avisa, no se esconde ni se revierte la resolución. */
+                avisoDeOrden = MENSAJE_ORDEN_NO_GENERADA;
+            }
+        }
+
+        return { reclamo, ordenGenerada, avisoDeOrden };
+    }
+
     protected deFilaReclamo(fila: FilaReclamo): ReclamoDeGarantia {
         return {
             id: fila.ReclamoGarantiaID,
@@ -507,6 +662,27 @@ export class GarantiasService {
          */
         if (numero === 52113) {
             return new ConflictException(message ?? MENSAJE_GARANTIA_VENCIDA);
+        }
+
+        if (numero === 52115) {
+            return new BadRequestException(message ?? MENSAJE_SIN_RESOLUCION);
+        }
+
+        if (numero === 52116) {
+            return new NotFoundException(message ?? MENSAJE_RECLAMO_INEXISTENTE);
+        }
+
+        /* **409**: el reclamo existe y los datos están bien; lo que no admite otra resolución es su estado. */
+        if (numero === 52117) {
+            return new ConflictException(message ?? MENSAJE_RECLAMO_YA_RESUELTO);
+        }
+
+        if (numero === 52118) {
+            return new NotFoundException(message ?? MENSAJE_RESULTADO_INEXISTENTE);
+        }
+
+        if (numero === 52119) {
+            return new BadRequestException(message ?? MENSAJE_FALTA_RESULTADO);
         }
 
         if (numero === 52114) {

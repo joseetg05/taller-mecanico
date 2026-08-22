@@ -30,3 +30,25 @@ export const MENSAJE_GARANTIA_VENCIDA = 'La garantía está vencida. ¿Desea reg
 
 export const MENSAJE_USUARIO_INEXISTENTE = 'El usuario que registra el reclamo no existe.';
 export const MENSAJE_FALTA_ESTADO_RECLAMO = 'Falta sembrar los estados de reclamo de garantía.';
+
+/* --- #117 --- */
+
+export const ACCION_RESUELTO = 'Reclamo resuelto';
+export const ACCION_ORDEN_DE_GARANTIA = 'Orden de garantía generada';
+
+export const MENSAJE_SIN_RESOLUCION = 'Debe describir la resolución del reclamo.';
+export const MENSAJE_RECLAMO_INEXISTENTE = 'El reclamo indicado no existe.';
+export const MENSAJE_RECLAMO_YA_RESUELTO = 'El reclamo ya fue resuelto.';
+export const MENSAJE_RESULTADO_INEXISTENTE = 'El resultado indicado no existe.';
+export const MENSAJE_FALTA_RESULTADO = 'Debe indicar si el reclamo procede o no procede.';
+
+/**
+ * Criterio 2 — la orden de garantía **no se puede generar** para una garantía de venta: no hay vehículo
+ * ni cotización, y `OrdenesTrabajo` exige las dos.
+ */
+export const MENSAJE_SIN_ORDEN_DE_ORIGEN =
+    'Sólo se puede generar la orden de garantía cuando la garantía cubre una orden de trabajo.';
+
+/** Se resolvió, pero la orden no salió: se dice, no se esconde. */
+export const MENSAJE_ORDEN_NO_GENERADA =
+    'El reclamo quedó resuelto, pero no se pudo generar la orden de garantía. Generala desde órdenes de trabajo.';

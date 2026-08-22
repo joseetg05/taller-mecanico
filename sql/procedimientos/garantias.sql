@@ -856,3 +856,185 @@ BEGIN
     ORDER BY r.FechaReclamo DESC, r.ReclamoGarantiaID DESC;
 END;
 GO
+
+/* ============================================================
+   #117 — resolver el reclamo
+   ============================================================
+
+   ------------------------------------------------------------
+   EL «RESULTADO» ES EL ESTADO, Y EL USUARIO NO TIENE COLUMNA
+   ------------------------------------------------------------
+
+   `ReclamosGarantias` no tiene `Resultado` ni `Procede bit`: lo que hay
+   es `EstadoReclamoGarantiaID` + `Resolucion` + `FechaResolucion`. El
+   resultado del criterio 1 se representa con el estado —`Procede` o
+   `No procede`, los que sembró el #116— y no hace falta pedir nada.
+
+   Lo que **sí** falta es `UsuarioResuelveID`. Sólo está
+   `UsuarioRegistroID`, que es **quien abrió** el reclamo: pisarlo sería
+   borrar un dato. Así que quién resolvió queda **sólo en la bitácora**,
+   y por eso ese registro es **obligatorio y transaccional** —no
+   best-effort—, igual que el motivo de anulación del #104.
+
+   Pedido de esquema: `ReclamosGarantias.UsuarioResuelveID int NULL`.
+
+   ------------------------------------------------------------
+   `FechaResolucion` ES `datetime2`, NO `date`
+   ------------------------------------------------------------
+
+   Al revés que las fechas de `Garantias`: acá **sí** aplica todo lo de
+   UTC. En el mismo módulo conviven columnas con reglas opuestas.
+   ============================================================ */
+
+IF OBJECT_ID('dbo.sp_ReclamosGarantias_Resolver', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ReclamosGarantias_Resolver;
+GO
+/**
+ * Resuelve un reclamo (#117).
+ *
+ * `@EstadoReclamoGarantiaID` tiene que ser un estado de cierre —`Procede` o `No procede`—: dejarlo en
+ * `Pendiente` no es resolver.
+ *
+ * **Un reclamo resuelto no se resuelve otra vez.** El estado se lee con `UPDLOCK, HOLDLOCK` dentro de la
+ * transacción: sin eso, dos clics dejan dos resoluciones y la última gana sin dejar rastro de la primera.
+ *
+ * La bitácora de quién resolvió es **parte de la transacción**, no un aviso: es el único lugar donde ese
+ * dato existe.
+ */
+CREATE PROCEDURE dbo.sp_ReclamosGarantias_Resolver
+    @ReclamoGarantiaID       INT,
+    @EstadoReclamoGarantiaID INT,
+    @Resolucion              VARCHAR(300),
+    @UsuarioResuelveID       INT,
+    @FechaResolucion         DATETIME2(3) = NULL,
+    @DireccionIp             VARCHAR(45) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @Propia BIT = CASE WHEN @@TRANCOUNT = 0 THEN 1 ELSE 0 END;
+
+    BEGIN TRY
+        IF @Propia = 1
+        BEGIN
+            BEGIN TRANSACTION;
+        END
+
+        /* Criterio 1: la descripción es obligatoria aunque la columna admita nulos. */
+        IF @Resolucion IS NULL OR LTRIM(RTRIM(@Resolucion)) = ''
+        BEGIN
+            THROW 52115, 'Debe describir la resolución del reclamo.', 1;
+        END
+
+        DECLARE @EstadoActual INT, @NombreActual VARCHAR(100);
+
+        SELECT @EstadoActual = r.EstadoReclamoGarantiaID, @NombreActual = e.Nombre
+        FROM dbo.ReclamosGarantias r WITH (UPDLOCK, HOLDLOCK)
+        LEFT JOIN dbo.EstadosReclamosGarantias e ON e.EstadoReclamoGarantiaID = r.EstadoReclamoGarantiaID
+        WHERE r.ReclamoGarantiaID = @ReclamoGarantiaID;
+
+        IF @EstadoActual IS NULL
+        BEGIN
+            THROW 52116, 'El reclamo indicado no existe.', 1;
+        END
+
+        IF LOWER(ISNULL(@NombreActual, '')) <> 'pendiente'
+        BEGIN
+            THROW 52117, 'El reclamo ya fue resuelto.', 1;
+        END
+
+        DECLARE @NombreNuevo VARCHAR(100) =
+            (SELECT Nombre FROM dbo.EstadosReclamosGarantias WHERE EstadoReclamoGarantiaID = @EstadoReclamoGarantiaID AND Estado = 1);
+
+        IF @NombreNuevo IS NULL
+        BEGIN
+            THROW 52118, 'El resultado indicado no existe.', 1;
+        END
+
+        IF LOWER(@NombreNuevo) = 'pendiente'
+        BEGIN
+            THROW 52119, 'Debe indicar si el reclamo procede o no procede.', 1;
+        END
+
+        /* `datetime2`: acá **sí** se guarda el instante UTC. */
+        UPDATE dbo.ReclamosGarantias
+        SET EstadoReclamoGarantiaID = @EstadoReclamoGarantiaID,
+            Resolucion              = LTRIM(RTRIM(@Resolucion)),
+            FechaResolucion         = ISNULL(@FechaResolucion, SYSUTCDATETIME())
+        WHERE ReclamoGarantiaID = @ReclamoGarantiaID;
+
+        /*
+         * Criterio 4 — **quién resolvió**. `ReclamosGarantias` no tiene `UsuarioResuelveID`, así que este
+         * `INSERT` es el único registro del dato: va **dentro de la transacción** y sin `TRY/CATCH`. Si
+         * falla, se cae toda la resolución, que es lo correcto: resolver sin saber quién no sirve.
+         *
+         * `Descripcion` es `varchar(300)` CP1252: se recorta contando el prefijo y se escribe `->`,
+         * **nunca la flecha**, que se guarda como `?`.
+         */
+        DECLARE @Descripcion VARCHAR(300) =
+            LEFT(CONCAT('Reclamo ', @ReclamoGarantiaID, ' resuelto: ', @NombreActual, ' -> ', @NombreNuevo,
+                        '. ', LTRIM(RTRIM(@Resolucion))), 300);
+
+        INSERT INTO dbo.Bitacoras (UsuarioID, Modulo, Accion, TipoOperacion, TablaAfectada, RegistroAfectadoID,
+                                   ValoresAnteriores, ValoresNuevos, Descripcion, DireccionIP, FechaHora)
+        VALUES (@UsuarioResuelveID, 'Garantias', 'Reclamo resuelto', 'UPDATE', 'ReclamosGarantias', @ReclamoGarantiaID,
+                CONCAT('{"estado":"', @NombreActual, '"}'),
+                CONCAT('{"estado":"', @NombreNuevo, '"}'),
+                @Descripcion, @DireccionIp, SYSUTCDATETIME());
+
+        IF @Propia = 1
+        BEGIN
+            COMMIT TRANSACTION;
+        END
+    END TRY
+    BEGIN CATCH
+        IF @Propia = 1 AND XACT_STATE() <> 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+        END;
+
+        THROW;
+    END CATCH
+END;
+GO
+
+IF OBJECT_ID('dbo.sp_ReclamosGarantias_ObtenerContextoOrden', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_ReclamosGarantias_ObtenerContextoOrden;
+GO
+/**
+ * Lo que hace falta para la orden de garantía del criterio 2, y **si se puede hacer**.
+ *
+ * Tres cosas que el esquema decide:
+ *
+ * - **no hay marca de «sin costo»** ni en `OrdenesTrabajo` ni en sus líneas: la orden se genera con las
+ *   líneas en **precio cero**, que da total cero, pero **no queda registrada la razón**;
+ * - **`OrdenesTrabajo.CotizacionID` es `NOT NULL`**: no se puede crear una orden sin cotización, así que
+ *   se reusa la de la orden original de la garantía;
+ * - **una garantía de venta no tiene vehículo** (#115 §2.a), y una orden lo exige → para esas garantías
+ *   **el criterio 2 no aplica**, y la opción se oculta.
+ */
+CREATE PROCEDURE dbo.sp_ReclamosGarantias_ObtenerContextoOrden
+    @ReclamoGarantiaID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        ReclamoGarantiaID = r.ReclamoGarantiaID,
+        GarantiaID        = g.GarantiaID,
+        OrdenOrigenID     = g.OrdenTrabajoID,
+        OrdenOrigen       = ot.CodigoOrdenTrabajo,
+        VehiculoID        = ot.VehiculoID,
+        Vehiculo          = veh.Placa,
+        CotizacionID      = ot.CotizacionID,
+        ClienteID         = ot.ClienteID,
+        /* Sin orden de origen no hay vehículo ni cotización: el criterio 2 no se puede cumplir. */
+        PuedeGenerarOrden = CASE WHEN ot.OrdenTrabajoID IS NOT NULL THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END
+    FROM dbo.ReclamosGarantias r
+    INNER JOIN dbo.Garantias g ON g.GarantiaID = r.GarantiaID
+    LEFT JOIN dbo.OrdenesTrabajo ot ON ot.OrdenTrabajoID = g.OrdenTrabajoID
+    LEFT JOIN dbo.Vehiculos veh ON veh.VehiculoID = ot.VehiculoID
+    WHERE r.ReclamoGarantiaID = @ReclamoGarantiaID;
+END;
+GO
