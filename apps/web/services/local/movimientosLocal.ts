@@ -1,0 +1,157 @@
+import { ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
+import { ErrorDeNegocio, MovimientosService } from '../contratos';
+import { demora } from './almacen';
+import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
+import { MENSAJE_CANTIDAD_INVALIDA, MENSAJE_EXISTENCIA_NEGATIVA, MENSAJE_USE_TRASLADO } from '../../data/inventario';
+
+/**
+ * Movimientos en memoria (#87).
+ *
+ * Los nueve tipos con **los mismos ids y los mismos signos** que la semilla de la base: si el mock los
+ * numerara distinto, una compra podría restar cuando se pasa a la API.
+ *
+ * **Más pobre que la API en dos cosas, y anotado**:
+ *
+ *   - no conoce los permisos de la sesión, así que **nunca autoriza** la existencia negativa —lo más
+ *     estricto, nunca más permisivo—;
+ *   - la existencia arranca de la semilla de repuestos y hay **una sola bodega**, así que el par
+ *     (producto, bodega) sin fila no se puede reproducir.
+ */
+const TIPOS: TipoDeMovimiento[] = [
+    { tipoMovimientoId: 1, nombre: 'Compra', signo: 1, disponibleEnAltaGeneral: true },
+    { tipoMovimientoId: 2, nombre: 'Venta', signo: -1, disponibleEnAltaGeneral: true },
+    { tipoMovimientoId: 3, nombre: 'Uso en orden de trabajo', signo: -1, disponibleEnAltaGeneral: true },
+    { tipoMovimientoId: 4, nombre: 'Devolución de cliente', signo: 1, disponibleEnAltaGeneral: true },
+    { tipoMovimientoId: 5, nombre: 'Devolución a proveedor', signo: -1, disponibleEnAltaGeneral: true },
+    { tipoMovimientoId: 6, nombre: 'Ajuste positivo', signo: 1, disponibleEnAltaGeneral: true },
+    { tipoMovimientoId: 7, nombre: 'Ajuste negativo', signo: -1, disponibleEnAltaGeneral: true },
+    { tipoMovimientoId: 8, nombre: 'Producto dañado', signo: -1, disponibleEnAltaGeneral: true },
+    /* El traslado toca dos bodegas: no se ofrece en el alta general (§2.d). */
+    { tipoMovimientoId: 9, nombre: 'Traslado entre bodegas', signo: 0, disponibleEnAltaGeneral: false }
+];
+
+const BODEGA_UNICA = { id: 1, nombre: 'Bodega principal' };
+
+let movimientos: MovimientoDeInventario[] = [];
+let existencias: Record<number, number> = Object.fromEntries(CATALOGOS_DE_DIAGNOSTICOS.repuestos.map((item) => [item.id, item.existenciaDisponible]));
+
+export const movimientosLocal: MovimientosService = {
+    async listarTipos() {
+        return demora(TIPOS);
+    },
+
+    async listar(filtros: FiltrosDeMovimientos = {}) {
+        let resultado = [...movimientos];
+
+        if (filtros.productoId) {
+            resultado = resultado.filter((item) => item.productoId === filtros.productoId);
+        }
+
+        if (filtros.bodegaId) {
+            resultado = resultado.filter((item) => item.bodegaId === filtros.bodegaId);
+        }
+
+        if (filtros.tipoMovimientoId) {
+            resultado = resultado.filter((item) => item.tipoMovimientoId === filtros.tipoMovimientoId);
+        }
+
+        /*
+         * **Más pobre que la API y anotado**: compara con la hora local del navegador en vez de traducir
+         * el borde del día del taller con `AT TIME ZONE`. El intervalo sigue siendo el mismo, pero en
+         * otra zona el borde puede correrse.
+         */
+        if (filtros.desde) {
+            const inicio = new Date(`${filtros.desde}T00:00:00`);
+            resultado = resultado.filter((item) => new Date(item.fechaHora ?? 0) >= inicio);
+        }
+
+        if (filtros.hasta) {
+            const limite = new Date(`${filtros.hasta}T00:00:00`);
+            limite.setDate(limite.getDate() + 1);
+            resultado = resultado.filter((item) => new Date(item.fechaHora ?? 0) < limite);
+        }
+
+        resultado.sort((a, b) => (b.fechaHora ?? '').localeCompare(a.fechaHora ?? ''));
+
+        return demora(resultado);
+    },
+
+    async listarExistencias(productoId?: number) {
+        return demora(
+            CATALOGOS_DE_DIAGNOSTICOS.repuestos
+                .filter((item) => !productoId || item.id === productoId)
+                .map<ExistenciaDeProducto>((item) => ({
+                    productoId: item.id,
+                    producto: item.nombre,
+                    codigoProducto: item.codigoInterno,
+                    existenciaMinima: null,
+                    bodegaId: BODEGA_UNICA.id,
+                    bodega: BODEGA_UNICA.nombre,
+                    existenciaActual: existencias[item.id] ?? 0,
+                    bajoMinimo: (existencias[item.id] ?? 0) <= 0
+                }))
+        );
+    },
+
+    /**
+     * Criterios 1, 3 y 4. **Las mismas reglas que `sp_MovimientosInventario_Insertar`**:
+     *
+     *   - cantidad `> 0`, con el literal del procedimiento;
+     *   - el traslado **se rechaza** (§2.d);
+     *   - el negativo **se rechaza siempre** —el mock no puede autorizar—;
+     *   - existencia anterior y posterior **siempre** llenas.
+     */
+    async registrar(datos: MovimientoNuevo) {
+        if (!(datos.cantidad > 0)) {
+            throw new ErrorDeNegocio(MENSAJE_CANTIDAD_INVALIDA);
+        }
+
+        const tipo = TIPOS.find((item) => item.tipoMovimientoId === datos.tipoMovimientoId);
+
+        if (!tipo) {
+            throw new ErrorDeNegocio('El tipo de movimiento indicado no existe o está inactivo.');
+        }
+
+        if (tipo.signo === 0) {
+            throw new ErrorDeNegocio(MENSAJE_USE_TRASLADO);
+        }
+
+        const producto = CATALOGOS_DE_DIAGNOSTICOS.repuestos.find((item) => item.id === datos.productoId);
+
+        if (!producto) {
+            throw new ErrorDeNegocio('El producto seleccionado no existe o está inactivo.');
+        }
+
+        const anterior = existencias[datos.productoId] ?? 0;
+        const posterior = anterior + tipo.signo * datos.cantidad;
+
+        if (posterior < 0) {
+            throw new ErrorDeNegocio(MENSAJE_EXISTENCIA_NEGATIVA);
+        }
+
+        const nuevo: MovimientoDeInventario = {
+            id: movimientos.reduce((maximo, item) => Math.max(maximo, item.id), 0) + 1,
+            productoId: datos.productoId,
+            producto: producto.nombre,
+            codigoProducto: producto.codigoInterno,
+            bodegaId: datos.bodegaId,
+            bodega: BODEGA_UNICA.nombre,
+            tipoMovimientoId: tipo.tipoMovimientoId,
+            tipoMovimiento: tipo.nombre,
+            signo: tipo.signo,
+            cantidad: datos.cantidad,
+            fechaHora: new Date().toISOString(),
+            usuarioId: 0,
+            usuario: null,
+            documentoReferencia: datos.documentoReferencia?.trim() || null,
+            existenciaAnterior: anterior,
+            existenciaPosterior: posterior,
+            observaciones: datos.observaciones?.trim() || null
+        };
+
+        existencias = { ...existencias, [datos.productoId]: posterior };
+        movimientos = [...movimientos, nuevo];
+
+        return demora(nuevo);
+    }
+};

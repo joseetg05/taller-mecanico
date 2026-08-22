@@ -1057,16 +1057,19 @@ export class OrdenesService {
         }
 
         /*
-         * Los 511xx son de `sql/procedimientos/inventario.sql`, que es **la vía general** y no sabe que
-         * la llama una orden. Por eso el 51106 —«dejaría la existencia en negativo», el literal del #87—
-         * se traduce **al literal del criterio 2 del #70**, que es el que el usuario de esta pantalla
-         * tiene que leer.
+         * Los **515xx** son de `sql/procedimientos/inventario.sql`, que es la vía general y no sabe que
+         * la llama una orden. El #70 los había numerado `511xx`; al integrar el módulo de inventario
+         * (#86 al #90) el rango quedó en `515xx`, que es el que el §4.3 de la guía le asigna. Traducir
+         * los viejos habría dejado el consumo devolviendo 500 con un mensaje genérico.
+         *
+         * El 51516 —«dejaría la existencia en negativo»— se traduce **al literal del criterio 2 del
+         * #70**, que es el que el usuario de esta pantalla tiene que leer.
          */
-        if (numero === 51106) {
+        if (numero === 51516) {
             return new ConflictException(MENSAJE_EXISTENCIA_INSUFICIENTE);
         }
 
-        if (numero === 51101 || numero === 51102 || numero === 51103 || numero === 51104 || numero === 51105) {
+        if (numero === 51511 || numero === 51512 || numero === 51513 || numero === 51514 || numero === 51515) {
             return new BadRequestException(message ?? MENSAJE_CAMPOS_OBLIGATORIOS);
         }
 

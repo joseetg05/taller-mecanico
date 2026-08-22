@@ -1,16 +1,25 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ActualizarBodegaDto, CambiarEstadoBodegaDto, CrearBodegaDto } from './dto/bodega.dto';
+import { RegistrarMovimientoDto } from './dto/movimiento.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
+import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_BODEGA_ALTA,
+    ACCION_MOVIMIENTO,
     ACCION_BODEGA_ESTADO,
     ACCION_BODEGA_MODIFICACION,
     MENSAJE_BODEGA_CON_EXISTENCIAS,
     MENSAJE_BODEGA_INEXISTENTE,
     MENSAJE_NOMBRE_REPETIDO,
+    MENSAJE_CANTIDAD_INVALIDA,
+    MENSAJE_EXISTENCIA_NEGATIVA,
     MENSAJE_NOMBRE_REQUERIDO,
-    MODULO_BITACORA
+    MENSAJE_PRODUCTO_INVALIDO,
+    MENSAJE_TIPO_INVALIDO,
+    MENSAJE_USE_TRASLADO,
+    MODULO_BITACORA,
+    PERMISO_AUTORIZAR_NEGATIVO
 } from './mensajes';
 
 /**
@@ -35,6 +44,78 @@ export interface BodegaRespuesta {
     productosPredeterminados: number;
 }
 
+/** Un tipo de movimiento (#87, criterio 2). **El id es el signo** (§2.a), así que sale del servidor. */
+export interface TipoDeMovimiento {
+    tipoMovimientoId: number;
+    nombre: string;
+    /** `+1` entrada, `-1` salida, `0` el traslado —que son **dos** movimientos y va por el #89—. */
+    signo: number;
+    disponibleEnAltaGeneral: boolean;
+}
+
+/** Un movimiento registrado (#87, criterio 1: los once datos). */
+export interface MovimientoRespuesta {
+    id: number;
+    productoId: number;
+    producto: string;
+    codigoProducto: string;
+    bodegaId: number;
+    bodega: string;
+    tipoMovimientoId: number;
+    tipoMovimiento: string;
+    signo: number;
+    cantidad: number | null;
+    fechaHora: string | null;
+    usuarioId: number;
+    usuario: string | null;
+    documentoReferencia: string | null;
+    /** Siempre llenas, aunque la columna admita nulos: son la trazabilidad por la que existe la tabla. */
+    existenciaAnterior: number | null;
+    existenciaPosterior: number | null;
+    observaciones: string | null;
+}
+
+/** La existencia de un producto en una bodega (#87, criterio 5). */
+export interface ExistenciaRespuesta {
+    productoId: number;
+    producto: string;
+    codigoProducto: string;
+    existenciaMinima: number | null;
+    bodegaId: number;
+    bodega: string;
+    existenciaActual: number;
+    bajoMinimo: boolean;
+}
+
+export interface FiltrosDeMovimientos {
+    productoId?: number;
+    bodegaId?: number;
+    tipoMovimientoId?: number;
+    /** Días del taller (`2026-08-20`), no instantes: el procedimiento traduce el borde a UTC. */
+    desde?: string;
+    hasta?: string;
+}
+
+interface FilaMovimiento {
+    MovInventarioID: number;
+    ProductoID: number;
+    Producto: string;
+    CodigoProducto: string;
+    BodegaID: number;
+    Bodega: string;
+    TipoMovInventarioID: number;
+    TipoMovimiento: string;
+    Signo: number;
+    Cantidad: number | string | null;
+    FechaHora: Date | null;
+    UsuarioID: number;
+    Usuario: string | null;
+    DocumentoReferencia: string | null;
+    ExistenciaAnterior: number | string | null;
+    ExistenciaPosterior: number | string | null;
+    Observaciones: string | null;
+}
+
 interface FilaBodega {
     BodegaID: number;
     Nombre: string;
@@ -45,6 +126,8 @@ interface FilaBodega {
     TieneMovimientos: boolean;
     ProductosPredeterminados: number;
 }
+
+const numero = (valor: number | string | null | undefined): number | null => (valor === null || valor === undefined ? null : Number(valor));
 
 function mensajeDelProcedimiento(error: unknown): string | undefined {
     const { message, originalError } = error as { message?: string; originalError?: { message?: string } };
@@ -180,6 +263,150 @@ export class InventarioService {
         return bodega;
     }
 
+    /**
+     * Los nueve tipos (#87, criterio 2), **desde el servidor**.
+     *
+     * §11.5 de la guía, con un motivo extra: **los ids son el signo** del movimiento (§2.a), así que una
+     * lista escrita en el front podría convertir una compra en una salida.
+     */
+    async listarTiposDeMovimiento(): Promise<TipoDeMovimiento[]> {
+        const filas: { TipoMovInventarioID: number; Nombre: string; Signo: number; DisponibleEnAltaGeneral: boolean }[] = await this.ejecutar(
+            'EXEC sp_TiposMovimientosInventario_Listar',
+            []
+        );
+
+        return filas.map((fila) => ({
+            tipoMovimientoId: fila.TipoMovInventarioID,
+            nombre: fila.Nombre,
+            signo: Number(fila.Signo),
+            disponibleEnAltaGeneral: Boolean(fila.DisponibleEnAltaGeneral)
+        }));
+    }
+
+    async listarMovimientos(filtros: FiltrosDeMovimientos = {}): Promise<MovimientoRespuesta[]> {
+        const filas: FilaMovimiento[] = await this.ejecutar('EXEC sp_MovimientosInventario_Listar @0, @1, @2, @3, @4, @5', [
+            null,
+            filtros.productoId ?? null,
+            filtros.bodegaId ?? null,
+            filtros.tipoMovimientoId ?? null,
+            /*
+             * Los días viajan **como los mandó la pantalla**: el procedimiento traduce el borde del día
+             * del taller a UTC con `AT TIME ZONE`. Normalizarlos acá también los correría dos veces.
+             */
+            filtros.desde ?? null,
+            filtros.hasta ?? null
+        ]);
+
+        return filas.map((fila) => ({
+            id: fila.MovInventarioID,
+            productoId: fila.ProductoID,
+            producto: fila.Producto,
+            codigoProducto: fila.CodigoProducto,
+            bodegaId: fila.BodegaID,
+            bodega: fila.Bodega,
+            tipoMovimientoId: fila.TipoMovInventarioID,
+            tipoMovimiento: fila.TipoMovimiento,
+            signo: Number(fila.Signo),
+            cantidad: numero(fila.Cantidad),
+            /* §11.3 de la guía: toda fecha que sale de la base pasa por `enIsoUtc`. */
+            fechaHora: enIsoUtc(fila.FechaHora),
+            usuarioId: fila.UsuarioID,
+            usuario: fila.Usuario ?? null,
+            documentoReferencia: fila.DocumentoReferencia ?? null,
+            existenciaAnterior: numero(fila.ExistenciaAnterior),
+            existenciaPosterior: numero(fila.ExistenciaPosterior),
+            observaciones: fila.Observaciones ?? null
+        }));
+    }
+
+    async listarExistencias(productoId?: number, bodegaId?: number): Promise<ExistenciaRespuesta[]> {
+        const filas: {
+            ProductoID: number;
+            Producto: string;
+            CodigoProducto: string;
+            ExistenciaMinima: number | string | null;
+            BodegaID: number;
+            Bodega: string;
+            ExistenciaActual: number | string;
+            BajoMinimo: boolean;
+        }[] = await this.ejecutar('EXEC sp_ExistenciasProductos_Listar @0, @1', [productoId ?? null, bodegaId ?? null]);
+
+        return filas.map((fila) => ({
+            productoId: fila.ProductoID,
+            producto: fila.Producto,
+            codigoProducto: fila.CodigoProducto,
+            existenciaMinima: numero(fila.ExistenciaMinima),
+            bodegaId: fila.BodegaID,
+            bodega: fila.Bodega,
+            existenciaActual: Number(fila.ExistenciaActual ?? 0),
+            bajoMinimo: Boolean(fila.BajoMinimo)
+        }));
+    }
+
+    /**
+     * Registro de un movimiento (#87, criterios 1, 3, 4 y 6).
+     *
+     * **La autorización del criterio 4 sale de los permisos de la sesión**, no del cuerpo: si el front
+     * mandara la marca y la API la pasara tal cual, el control no existiría (§2.c).
+     *
+     * El procedimiento hace el resto —candado, `MERGE`, existencia anterior y posterior, rechazo del
+     * negativo, rechazo del traslado— en **una** transacción. Acá no hay ni un `UPDATE`.
+     *
+     * La bitácora es best-effort: `MovimientosInventario` **es** el registro —guarda usuario, fecha,
+     * anterior y posterior—, así que perder la fila de auditoría no deja el movimiento sin responsable
+     * (§7.4 de la guía). Aun así se escribe, y con la existencia negativa marcada cuando ocurre: es una
+     * anomalía que alguien va a tener que explicar.
+     */
+    async registrarMovimiento(
+        datos: RegistrarMovimientoDto,
+        actual: { usuarioId: number; permisos: string[] },
+        direccionIp: string | null
+    ): Promise<MovimientoRespuesta> {
+        const permiteNegativo = actual.permisos.includes(PERMISO_AUTORIZAR_NEGATIVO);
+
+        await this.ejecutar('EXEC sp_MovimientosInventario_Insertar @0, @1, @2, @3, @4, @5, @6, @7', [
+            datos.productoId,
+            datos.bodegaId,
+            datos.tipoMovimientoId,
+            datos.cantidad,
+            actual.usuarioId,
+            datos.documentoReferencia?.trim() || null,
+            datos.observaciones?.trim() || null,
+            permiteNegativo ? 1 : 0
+        ]);
+
+        /*
+         * El procedimiento no devuelve la fila —su contrato es el `OUTPUT`, que el driver de TypeORM no
+         * expone—, así que se lee el último movimiento de ese producto y bodega. Es seguro porque la
+         * lectura ordena por id descendente y el `INSERT` acaba de ocurrir en esta misma conexión.
+         */
+        const movimientos = await this.listarMovimientos({ productoId: datos.productoId, bodegaId: datos.bodegaId });
+        const movimiento = movimientos[0];
+
+        await this.bitacoras.registrar({
+            usuarioId: actual.usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_MOVIMIENTO,
+            tipoOperacion: 'INSERT',
+            tablaAfectada: 'MovimientosInventario',
+            registroAfectadoId: movimiento?.id ?? 0,
+            valoresNuevos: JSON.stringify({
+                producto: movimiento?.producto,
+                bodega: movimiento?.bodega,
+                tipo: movimiento?.tipoMovimiento,
+                cantidad: movimiento?.cantidad,
+                existenciaAnterior: movimiento?.existenciaAnterior,
+                existenciaPosterior: movimiento?.existenciaPosterior,
+                /* Una existencia negativa autorizada es una anomalía: queda marcada. */
+                existenciaNegativa: (movimiento?.existenciaPosterior ?? 0) < 0
+            }),
+            descripcion: `${movimiento?.tipoMovimiento ?? 'Movimiento'} de ${movimiento?.cantidad ?? 0} en ${movimiento?.bodega ?? ''}: ${movimiento?.existenciaAnterior ?? 0} -> ${movimiento?.existenciaPosterior ?? 0}.`
+        });
+
+        return movimiento;
+    }
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -212,6 +439,40 @@ export class InventarioService {
          */
         if (numero === 51504) {
             return new ConflictException(message ?? MENSAJE_BODEGA_CON_EXISTENCIAS);
+        }
+
+        /* #87: cantidad, producto, bodega o tipo inválidos. **400**: hay que corregir el dato. */
+        if (numero === 51511) {
+            return new BadRequestException(message ?? MENSAJE_CANTIDAD_INVALIDA);
+        }
+
+        if (numero === 51512) {
+            return new BadRequestException(message ?? MENSAJE_PRODUCTO_INVALIDO);
+        }
+
+        if (numero === 51513) {
+            return new NotFoundException(message ?? MENSAJE_BODEGA_INEXISTENTE);
+        }
+
+        if (numero === 51514) {
+            return new BadRequestException(message ?? MENSAJE_TIPO_INVALIDO);
+        }
+
+        /*
+         * §2.d: el traslado toca dos bodegas y son dos movimientos. **400 y no 409**: el tipo elegido no
+         * corresponde a esta operación, y el mensaje dice cuál usar.
+         */
+        if (numero === 51515) {
+            return new BadRequestException(message ?? MENSAJE_USE_TRASLADO);
+        }
+
+        /*
+         * Criterio 4 del #87. **409**: el cuerpo está bien; lo que no admite la operación es la
+         * existencia. Y con `inventario/autorizar-negativo` la misma petición pasa, así que no es una
+         * negativa definitiva.
+         */
+        if (numero === 51516) {
+            return new ConflictException(message ?? MENSAJE_EXISTENCIA_NEGATIVA);
         }
 
         return error;

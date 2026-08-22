@@ -52,3 +52,41 @@ export const MENSAJE_CARGA_FALLIDA = 'No se pudieron cargar las bodegas, intente
 export const MENSAJE_NO_SE_PUDO_LEER = 'No se pudo leer la lista de bodegas.';
 
 export const LARGOS_DE_BODEGA = { nombre: 100, ubicacion: 175 };
+
+/* --- Movimientos de inventario (#87) --- */
+
+/** Criterio 4 del #87, literal exacto. */
+export const MENSAJE_EXISTENCIA_NEGATIVA = 'La operación dejaría la existencia en negativo.';
+
+/** Criterio 5 del #87, literal exacto. */
+export const MENSAJE_MOVIMIENTO_REGISTRADO = 'Movimiento registrado correctamente.';
+export const MENSAJE_MOVIMIENTO_FALLIDO = 'No se pudo registrar el movimiento, intente nuevamente.';
+
+export const MENSAJE_CANTIDAD_INVALIDA = 'La cantidad del movimiento debe ser mayor que cero.';
+
+/** §2.d del #87: el traslado toca **dos** bodegas y son **dos** movimientos (#89). */
+export const MENSAJE_USE_TRASLADO = 'Para un traslado entre bodegas use la acción de traslado.';
+
+/**
+ * §2.e del #87 — **la cantidad siempre es positiva y el signo lo pone el tipo.**
+ *
+ * Si se aceptara negativa, un «ajuste positivo» de `-5` sería una salida sin ningún rastro de que lo
+ * fue. Se dice en el formulario para que nadie intente escribir el signo a mano.
+ */
+export const AVISO_CANTIDAD_POSITIVA = 'La cantidad siempre es positiva: el tipo de movimiento decide si suma o resta.';
+
+/**
+ * §2.c del #87 — **la autorización del negativo es un permiso, no una casilla.**
+ *
+ * Y la clave es la del #68, `inventario/autorizar-negativo`: el documento del #87 propone otro nombre,
+ * pero dos claves para autorizar lo mismo dejarían la mitad de los roles autorizando y la otra mitad no.
+ */
+export const AVISO_AUTORIZACION_NEGATIVO = 'Dejar la existencia en negativo requiere un permiso especial; si no lo tiene, la operación se rechaza.';
+
+export const MENSAJE_SIN_MOVIMIENTOS = 'Todavía no hay movimientos registrados.';
+export const MENSAJE_SIN_MOVIMIENTOS_FILTRADOS = 'No se encontraron movimientos con ese criterio.';
+export const MENSAJE_CARGA_MOVIMIENTOS_FALLIDA = 'No se pudieron cargar los movimientos, intente nuevamente.';
+
+/** Cómo se lee el signo de un tipo, para no repetir el `switch` en la pantalla. */
+export const etiquetaDeSigno = (signo: number): string => (signo > 0 ? 'Entrada' : signo < 0 ? 'Salida' : 'Traslado');
+export const severidadDeSigno = (signo: number): 'success' | 'danger' | 'info' => (signo > 0 ? 'success' : signo < 0 ? 'danger' : 'info');

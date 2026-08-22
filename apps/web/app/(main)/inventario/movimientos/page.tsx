@@ -1,0 +1,545 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from 'primereact/button';
+import { Calendar } from 'primereact/calendar';
+import { Column } from 'primereact/column';
+import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
+import { Dialog } from 'primereact/dialog';
+import { Dropdown } from 'primereact/dropdown';
+import { FilterMatchMode } from 'primereact/api';
+import { InputNumber } from 'primereact/inputnumber';
+import { InputText } from 'primereact/inputtext';
+import { InputTextarea } from 'primereact/inputtextarea';
+import { Message } from 'primereact/message';
+import { Tag } from 'primereact/tag';
+import { Toast } from 'primereact/toast';
+import { Bodega, ExistenciaDeProducto, MovimientoDeInventario, TipoDeMovimiento } from '@/types';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_ERROR_INESPERADO } from '../../../../data/errores';
+import {
+    AVISO_AUTORIZACION_NEGATIVO,
+    AVISO_CANTIDAD_POSITIVA,
+    MENSAJE_CANTIDAD_INVALIDA,
+    MENSAJE_CARGA_MOVIMIENTOS_FALLIDA,
+    MENSAJE_MOVIMIENTO_FALLIDO,
+    MENSAJE_MOVIMIENTO_REGISTRADO,
+    MENSAJE_NO_SE_PUDO_LEER,
+    MENSAJE_SIN_MOVIMIENTOS,
+    MENSAJE_SIN_MOVIMIENTOS_FILTRADOS,
+    etiquetaDeSigno,
+    severidadDeSigno
+} from '../../../../data/inventario';
+import { ErrorDeNegocio, ErrorHttp, bodegasService, movimientosService } from '../../../../services';
+import { usePermisos } from '../../../../hooks/usePermisos';
+
+function detalleDelFallo(excepcion: unknown, respaldo: string): string {
+    if (excepcion instanceof ErrorHttp) {
+        return excepcion.estado < 500 ? excepcion.message : respaldo;
+    }
+
+    return excepcion instanceof ErrorDeNegocio ? excepcion.message : respaldo;
+}
+
+const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleString('es-CR') : '—');
+const soloFecha = (valor: Date | null | undefined): string | undefined => {
+    if (!valor) {
+        return undefined;
+    }
+
+    const mes = String(valor.getMonth() + 1).padStart(2, '0');
+    const dia = String(valor.getDate()).padStart(2, '0');
+
+    return `${valor.getFullYear()}-${mes}-${dia}`;
+};
+
+/**
+ * Movimientos de inventario (#87).
+ *
+ * La pantalla del **corazón del módulo**: todo lo que mueve existencias termina en el mismo
+ * procedimiento, y esta es la única puerta manual.
+ *
+ * Tres cosas que hace por decisiones que ya están tomadas:
+ *
+ * - **muestra la existencia actual antes de confirmar y la nueva después** (criterio 5), porque un
+ *   movimiento a ciegas es un movimiento que hay que corregir;
+ * - **no ofrece el traslado**: toca dos bodegas y son dos movimientos (#89);
+ * - **la cantidad es siempre positiva**; el signo lo pone el tipo.
+ */
+const MovimientosPage = () => {
+    const [movimientos, setMovimientos] = useState<MovimientoDeInventario[]>([]);
+    const [cargando, setCargando] = useState(true);
+    const [filtro, setFiltro] = useState('');
+    const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
+
+    /* Los filtros del tiquete: producto, bodega, tipo y rango. */
+    const [productoFiltrado, setProductoFiltrado] = useState<number | null>(null);
+    const [bodegaFiltrada, setBodegaFiltrada] = useState<number | null>(null);
+    const [tipoFiltrado, setTipoFiltrado] = useState<number | null>(null);
+    const [rango, setRango] = useState<(Date | null)[] | null>(null);
+
+    /*
+     * **Los productos salen de las existencias.** El catálogo de productos es del #82/#83; acá lo que
+     * hace falta es «qué productos puedo mover», y eso es exactamente lo que devuelve
+     * `listarExistencias`: incluye los pares (producto, bodega) **sin fila**, que son justo los que hay
+     * que poder elegir para una entrada (§2.b).
+     */
+    const [productos, setProductos] = useState<ExistenciaDeProducto[]>([]);
+    const [bodegas, setBodegas] = useState<Bodega[]>([]);
+    const [tipos, setTipos] = useState<TipoDeMovimiento[]>([]);
+
+    /* El alta. */
+    const [dialogoVisible, setDialogoVisible] = useState(false);
+    const [productoId, setProductoId] = useState<number | null>(null);
+    const [bodegaId, setBodegaId] = useState<number | null>(null);
+    const [tipoMovimientoId, setTipoMovimientoId] = useState<number | null>(null);
+    const [cantidad, setCantidad] = useState<number | null>(null);
+    const [documentoReferencia, setDocumentoReferencia] = useState('');
+    const [observaciones, setObservaciones] = useState('');
+    const [existenciaActual, setExistenciaActual] = useState<ExistenciaDeProducto | null>(null);
+    const [errores, setErrores] = useState<{ productoId?: string; bodegaId?: string; tipoMovimientoId?: string; cantidad?: string }>({});
+    const [guardando, setGuardando] = useState(false);
+
+    const toast = useRef<Toast>(null);
+    const permisos = usePermisos('inventario');
+    const puedeRegistrar = permisos.tiene('inventario/ajustar');
+
+    const cargar = useCallback(async () => {
+        setCargando(true);
+
+        try {
+            setMovimientos(
+                await movimientosService.listar({
+                    productoId: productoFiltrado ?? undefined,
+                    bodegaId: bodegaFiltrada ?? undefined,
+                    tipoMovimientoId: tipoFiltrado ?? undefined,
+                    /* Días del taller, no instantes: la API traduce el borde a UTC. */
+                    desde: soloFecha(rango?.[0]),
+                    hasta: soloFecha(rango?.[1])
+                })
+            );
+            setErrorDeCarga(null);
+        } catch (excepcion) {
+            setMovimientos([]);
+            setErrorDeCarga(detalleDelFallo(excepcion, MENSAJE_CARGA_MOVIMIENTOS_FALLIDA));
+        } finally {
+            setCargando(false);
+        }
+    }, [productoFiltrado, bodegaFiltrada, tipoFiltrado, rango]);
+
+    useEffect(() => {
+        void cargar();
+    }, [cargar]);
+
+    /** Los tres catálogos, una sola vez. Los ids **vienen del servidor** (§11.5). */
+    useEffect(() => {
+        let vivo = true;
+
+        const traer = async () => {
+            const [listaExistencias, listaBodegas, listaTipos] = await Promise.all([
+                movimientosService.listarExistencias().catch(() => [] as ExistenciaDeProducto[]),
+                bodegasService.listar().catch(() => [] as Bodega[]),
+                movimientosService.listarTipos().catch(() => [] as TipoDeMovimiento[])
+            ]);
+
+            if (vivo) {
+                /* Un producto puede venir repetido —una fila por bodega—, así que se deduplica. */
+                const unicos = new Map<number, ExistenciaDeProducto>();
+                listaExistencias.forEach((item) => {
+                    if (!unicos.has(item.productoId)) {
+                        unicos.set(item.productoId, item);
+                    }
+                });
+
+                setProductos(Array.from(unicos.values()));
+                setBodegas(listaBodegas.filter((bodega: Bodega) => bodega.activo));
+                setTipos(listaTipos);
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, []);
+
+    /**
+     * Criterio 5: **la existencia actual antes de confirmar.**
+     *
+     * Se pide cada vez que cambian producto y bodega, porque es exactamente el dato que decide si el
+     * movimiento va a dejar la existencia en negativo.
+     */
+    useEffect(() => {
+        if (!dialogoVisible || !productoId || !bodegaId) {
+            setExistenciaActual(null);
+            return;
+        }
+
+        let vivo = true;
+
+        const traer = async () => {
+            try {
+                const lista = await movimientosService.listarExistencias(productoId, bodegaId);
+
+                if (vivo) {
+                    setExistenciaActual(lista[0] ?? null);
+                }
+            } catch {
+                if (vivo) {
+                    setExistenciaActual(null);
+                }
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, [dialogoVisible, productoId, bodegaId]);
+
+    /*
+     * §11.1 de la guía: la búsqueda va con `filters` + entrada `global` en `useMemo`. Con `globalFilter`
+     * a secas la grilla se vacía y revienta con `TypeError`.
+     */
+    const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
+
+    const hayFiltroActivo = Boolean(filtro.trim() || productoFiltrado || bodegaFiltrada || tipoFiltrado || rango?.[0]);
+    const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : hayFiltroActivo ? MENSAJE_SIN_MOVIMIENTOS_FILTRADOS : MENSAJE_SIN_MOVIMIENTOS;
+
+    /** §2.d: el traslado **no se ofrece** en el alta general. */
+    const tiposDisponibles = useMemo(() => tipos.filter((tipo) => tipo.disponibleEnAltaGeneral), [tipos]);
+
+    const tipoElegido = useMemo(() => tipos.find((tipo) => tipo.tipoMovimientoId === tipoMovimientoId) ?? null, [tipos, tipoMovimientoId]);
+
+    /** Criterio 5: la existencia que quedaría, calculada con el signo del tipo. */
+    const existenciaResultante = useMemo(() => {
+        if (!existenciaActual || !tipoElegido || !cantidad) {
+            return null;
+        }
+
+        return existenciaActual.existenciaActual + tipoElegido.signo * cantidad;
+    }, [existenciaActual, tipoElegido, cantidad]);
+
+    const cerrar = () => {
+        setDialogoVisible(false);
+        setProductoId(null);
+        setBodegaId(bodegas.length === 1 ? bodegas[0].id : null);
+        setTipoMovimientoId(null);
+        setCantidad(null);
+        setDocumentoReferencia('');
+        setObservaciones('');
+        setErrores({});
+    };
+
+    const guardar = async () => {
+        const nuevos: typeof errores = {};
+
+        if (!productoId) {
+            nuevos.productoId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!bodegaId) {
+            nuevos.bodegaId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!tipoMovimientoId) {
+            nuevos.tipoMovimientoId = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        /* §2.e: siempre positiva. El signo lo pone el tipo. */
+        if (!cantidad || cantidad <= 0) {
+            nuevos.cantidad = MENSAJE_CANTIDAD_INVALIDA;
+        }
+
+        setErrores(nuevos);
+
+        if (Object.keys(nuevos).length > 0 || !productoId || !bodegaId || !tipoMovimientoId || !cantidad) {
+            return;
+        }
+
+        setGuardando(true);
+
+        try {
+            const registrado = await movimientosService.registrar({
+                productoId,
+                bodegaId,
+                tipoMovimientoId,
+                cantidad,
+                documentoReferencia: documentoReferencia.trim() || undefined,
+                observaciones: observaciones.trim() || undefined
+            });
+
+            /* Criterio 5: la nueva existencia sale de la respuesta, sin una segunda llamada. */
+            toast.current?.show({
+                severity: 'success',
+                summary: MENSAJE_MOVIMIENTO_REGISTRADO,
+                detail: `${registrado.producto}: ${registrado.existenciaAnterior} → ${registrado.existenciaPosterior}`,
+                life: 6000
+            });
+
+            cerrar();
+            await cargar();
+        } catch (excepcion) {
+            /*
+             * El 409 del criterio 4 llega con su literal. El diálogo **no se cierra**: el usuario puede
+             * corregir la cantidad sin volver a llenar todo.
+             */
+            toast.current?.show({ severity: 'error', summary: MENSAJE_MOVIMIENTO_FALLIDO, detail: detalleDelFallo(excepcion, MENSAJE_ERROR_INESPERADO), life: 8000 });
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    const encabezado = (
+        <div className="flex flex-column gap-3">
+            <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3">
+                <h5 className="m-0">Movimientos de inventario</h5>
+                <div className="flex flex-wrap gap-2">
+                    <span className="p-input-icon-left">
+                        <i className="pi pi-search" />
+                        <InputText value={filtro} onChange={(evento) => setFiltro(evento.target.value)} placeholder="Buscar" />
+                    </span>
+                    <Dropdown
+                        value={productoFiltrado}
+                        options={productos}
+                        optionLabel="producto"
+                        optionValue="productoId"
+                        onChange={(evento) => setProductoFiltrado(evento.value ?? null)}
+                        placeholder="Todo producto"
+                        showClear
+                        filter
+                    />
+                    <Dropdown
+                        value={bodegaFiltrada}
+                        options={bodegas}
+                        optionLabel="nombre"
+                        optionValue="id"
+                        onChange={(evento) => setBodegaFiltrada(evento.value ?? null)}
+                        placeholder="Toda bodega"
+                        showClear
+                    />
+                    <Dropdown
+                        value={tipoFiltrado}
+                        options={tipos}
+                        optionLabel="nombre"
+                        optionValue="tipoMovimientoId"
+                        onChange={(evento) => setTipoFiltrado(evento.value ?? null)}
+                        placeholder="Todo tipo"
+                        showClear
+                    />
+                    {/* El calendario manda **días**: la API traduce el borde del día del taller a UTC. */}
+                    <Calendar
+                        value={rango as Date[] | null}
+                        onChange={(evento) => setRango((evento.value as (Date | null)[]) ?? null)}
+                        selectionMode="range"
+                        readOnlyInput
+                        showIcon
+                        dateFormat="dd/mm/yy"
+                        placeholder="Rango de fechas"
+                    />
+                    {puedeRegistrar && <Button label="Nuevo movimiento" icon="pi pi-plus" onClick={() => setDialogoVisible(true)} />}
+                </div>
+            </div>
+            <span className="text-500 text-sm">
+                {movimientos.length} {movimientos.length === 1 ? 'movimiento' : 'movimientos'}
+            </span>
+        </div>
+    );
+
+    return (
+        <div className="grid">
+            <div className="col-12">
+                <div className="card">
+                    <Toast ref={toast} />
+
+                    {errorDeCarga && (
+                        <Message
+                            severity="error"
+                            className="w-full mb-3"
+                            content={
+                                <div className="flex flex-wrap align-items-center justify-content-between gap-3 w-full">
+                                    <span>{errorDeCarga}</span>
+                                    <Button label="Reintentar" icon="pi pi-refresh" size="small" onClick={cargar} loading={cargando} />
+                                </div>
+                            }
+                        />
+                    )}
+
+                    <DataTable
+                        value={movimientos}
+                        loading={cargando || permisos.cargando}
+                        dataKey="id"
+                        header={encabezado}
+                        filters={filtros}
+                        globalFilterFields={['producto', 'codigoProducto', 'bodega', 'tipoMovimiento', 'documentoReferencia', 'usuario']}
+                        paginator
+                        rows={10}
+                        rowsPerPageOptions={[10, 25, 50]}
+                        emptyMessage={mensajeDeGrillaVacia}
+                        responsiveLayout="scroll"
+                    >
+                        <Column field="fechaHora" header="Fecha y hora" body={(fila: MovimientoDeInventario) => enFechaHora(fila.fechaHora)} sortable />
+                        <Column field="producto" header="Producto" sortable />
+                        <Column field="bodega" header="Bodega" sortable />
+                        <Column
+                            field="tipoMovimiento"
+                            header="Tipo"
+                            body={(fila: MovimientoDeInventario) => (
+                                <div className="flex flex-column">
+                                    <span>{fila.tipoMovimiento}</span>
+                                    <Tag value={etiquetaDeSigno(fila.signo)} severity={severidadDeSigno(fila.signo)} />
+                                </div>
+                            )}
+                            sortable
+                        />
+                        <Column field="cantidad" header="Cantidad" />
+                        {/* Criterio 1: anterior y posterior, que es la trazabilidad por la que existe la tabla. */}
+                        <Column
+                            header="Existencia"
+                            body={(fila: MovimientoDeInventario) => (
+                                <span>
+                                    {fila.existenciaAnterior} → <strong>{fila.existenciaPosterior}</strong>
+                                </span>
+                            )}
+                        />
+                        <Column field="documentoReferencia" header="Documento" body={(fila: MovimientoDeInventario) => fila.documentoReferencia ?? '—'} />
+                        <Column field="usuario" header="Usuario" body={(fila: MovimientoDeInventario) => fila.usuario ?? '—'} />
+                        <Column field="observaciones" header="Observaciones" body={(fila: MovimientoDeInventario) => fila.observaciones ?? '—'} />
+                    </DataTable>
+                </div>
+            </div>
+
+            {/* --- El alta (criterios 1 a 5) --- */}
+            <Dialog
+                header="Nuevo movimiento"
+                visible={dialogoVisible}
+                style={{ width: '40rem' }}
+                breakpoints={{ '960px': '95vw' }}
+                modal
+                onHide={cerrar}
+                footer={
+                    <div className="flex justify-content-end gap-2">
+                        <Button label="Cancelar" icon="pi pi-times" text onClick={cerrar} disabled={guardando} />
+                        <Button label="Registrar" icon="pi pi-check" onClick={guardar} loading={guardando} />
+                    </div>
+                }
+            >
+                <div className="formgrid grid">
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="producto">Producto *</label>
+                        <Dropdown
+                            inputId="producto"
+                            value={productoId}
+                            options={productos}
+                            optionLabel="producto"
+                            optionValue="productoId"
+                            onChange={(evento) => setProductoId(evento.value ?? null)}
+                            placeholder="Producto"
+                            className="w-full"
+                            filter
+                        />
+                        {errores.productoId && <small className="p-error block mt-1">{errores.productoId}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="bodega">Bodega *</label>
+                        <Dropdown
+                            inputId="bodega"
+                            value={bodegaId}
+                            options={bodegas}
+                            optionLabel="nombre"
+                            optionValue="id"
+                            onChange={(evento) => setBodegaId(evento.value ?? null)}
+                            placeholder="Bodega"
+                            className="w-full"
+                        />
+                        {errores.bodegaId && <small className="p-error block mt-1">{errores.bodegaId}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="tipo">Tipo de movimiento *</label>
+                        {/* §2.d: el traslado no está en la lista. Toca dos bodegas y es el #89. */}
+                        <Dropdown
+                            inputId="tipo"
+                            value={tipoMovimientoId}
+                            options={tiposDisponibles}
+                            optionLabel="nombre"
+                            optionValue="tipoMovimientoId"
+                            itemTemplate={(item: TipoDeMovimiento) => (
+                                <div className="flex align-items-center gap-2">
+                                    <span>{item.nombre}</span>
+                                    <Tag value={etiquetaDeSigno(item.signo)} severity={severidadDeSigno(item.signo)} />
+                                </div>
+                            )}
+                            onChange={(evento) => setTipoMovimientoId(evento.value ?? null)}
+                            placeholder="Tipo"
+                            className="w-full"
+                        />
+                        {errores.tipoMovimientoId && <small className="p-error block mt-1">{errores.tipoMovimientoId}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="cantidad">Cantidad *</label>
+                        {/*
+                          * §11.1 de la guía: `InputNumber` **confirma al perder el foco**. Con
+                          * `onValueChange` el estado sigue al valor, así que registrar con el campo
+                          * enfocado manda lo que el usuario ve.
+                          */}
+                        <InputNumber inputId="cantidad" value={cantidad} onValueChange={(evento) => setCantidad(evento.value ?? null)} min={0.01} maxFractionDigits={2} className="w-full" />
+                        <small className="text-500 block mt-1">{AVISO_CANTIDAD_POSITIVA}</small>
+                        {errores.cantidad && <small className="p-error block mt-1">{errores.cantidad}</small>}
+                    </div>
+
+                    {/*
+                      * Criterio 5: **la existencia actual antes de confirmar y la que quedaría.** Un
+                      * movimiento a ciegas es un movimiento que hay que corregir después.
+                      */}
+                    {existenciaActual && (
+                        <div className="col-12">
+                            <Message
+                                severity={existenciaResultante !== null && existenciaResultante < 0 ? 'warn' : 'info'}
+                                className="w-full"
+                                content={
+                                    <div className="flex flex-column gap-1">
+                                        <span>
+                                            Existencia actual en {existenciaActual.bodega}: <strong>{existenciaActual.existenciaActual}</strong>
+                                            {existenciaResultante !== null && (
+                                                <>
+                                                    {' → quedaría en '}
+                                                    <strong>{existenciaResultante}</strong>
+                                                </>
+                                            )}
+                                        </span>
+                                        {/* Criterio 4: se avisa **antes** del rechazo, no después. */}
+                                        {existenciaResultante !== null && existenciaResultante < 0 && <small>{AVISO_AUTORIZACION_NEGATIVO}</small>}
+                                    </div>
+                                }
+                            />
+                        </div>
+                    )}
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="documento">Documento de referencia</label>
+                        <InputText id="documento" value={documentoReferencia} onChange={(evento) => setDocumentoReferencia(evento.target.value)} maxLength={50} className="w-full" />
+                    </div>
+
+                    <div className="field col-12">
+                        <label htmlFor="observaciones">Observaciones</label>
+                        <InputTextarea
+                            id="observaciones"
+                            value={observaciones}
+                            onChange={(evento) => setObservaciones(evento.target.value)}
+                            rows={2}
+                            maxLength={300}
+                            className="w-full"
+                            autoResize
+                        />
+                    </div>
+                </div>
+            </Dialog>
+        </div>
+    );
+};
+
+export default MovimientosPage;

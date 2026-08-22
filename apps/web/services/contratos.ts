@@ -74,7 +74,12 @@ import {
     CompatibilidadNueva,
     Bodega,
     BodegaNueva,
-    CambiosDeBodega
+    CambiosDeBodega,
+    TipoDeMovimiento,
+    MovimientoDeInventario,
+    ExistenciaDeProducto,
+    MovimientoNuevo,
+    FiltrosDeMovimientos
 } from '@/types';
 
 
@@ -207,6 +212,30 @@ export interface BodegasService {
 
     /** Criterio 3: **no se desactiva con existencias**. La regla la impone la API. */
     cambiarEstado(id: number, activo: boolean): Promise<Bodega>;
+}
+
+/**
+ * Movimientos de inventario (#87).
+ *
+ * **Es el único camino a las existencias**: los ajustes del #88, los traslados del #89, el automático
+ * del #90 y el consumo del #70 terminan todos en el mismo procedimiento.
+ */
+export interface MovimientosService {
+    /** Los nueve tipos, **del servidor**: los ids son el signo del movimiento (§2.a del #87). */
+    listarTipos(): Promise<TipoDeMovimiento[]>;
+
+    listar(filtros?: FiltrosDeMovimientos): Promise<MovimientoDeInventario[]>;
+
+    /** La existencia por producto y bodega, **incluidos los pares sin fila** (§2.b del #87). */
+    listarExistencias(productoId?: number, bodegaId?: number): Promise<ExistenciaDeProducto[]>;
+
+    /**
+     * Registra el movimiento y actualiza la existencia **en la misma transacción**.
+     *
+     * El negativo se rechaza salvo que el usuario tenga `inventario/autorizar-negativo`, y **el traslado
+     * se rechaza siempre**: toca dos bodegas y son dos movimientos (#89).
+     */
+    registrar(datos: MovimientoNuevo): Promise<MovimientoDeInventario>;
 }
 
 export interface RolesService {

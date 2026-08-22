@@ -1639,7 +1639,13 @@ BEGIN
                 @UsuarioID           = @UsuarioID,
                 @DocumentoReferencia = @Codigo,
                 @Observaciones       = 'Consumo de repuestos de la orden de trabajo.',
-                @PermiteNegativo     = @PermiteNegativo;
+                @PermiteNegativo     = @PermiteNegativo,
+                /*
+                 * §2.d del #88: **el literal del negativo lo elige quien llama.** El procedimiento
+                 * general diría «dejaría la existencia en negativo»; el criterio 2 del #70 pide «La
+                 * existencia disponible es insuficiente.», que es lo que el mecánico tiene que leer.
+                 */
+                @MensajeNegativo     = 'La existencia disponible es insuficiente.';
 
         FETCH NEXT FROM lineas INTO @ProductoID, @Cantidad, @Bodega;
     END
