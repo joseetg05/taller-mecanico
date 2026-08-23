@@ -93,6 +93,22 @@ WHERE p.Nombre IN ('garantias/consultar', 'garantias/registrar')
   AND NOT EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr WHERE pr.RolID = r.RolID AND pr.PermisoID = p.PermisoID);
 GO
 
+/*
+ * `garantias/resolver` también para Supervisor: el criterio 1 del #117 dice explícitamente
+ * "Como Supervisor o Gerente, quiero registrar la resolución...". Sin esta asignación quedaba
+ * sólo para Administrador -- el mismo defecto del #44 que este mismo archivo cita como razón
+ * para sembrar y asignar juntos. No hay rol "Gerente" en el catálogo (medido); "Supervisor" es
+ * el que corresponde.
+ */
+INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
+SELECT r.RolID, p.PermisoID
+FROM dbo.Roles r
+CROSS JOIN dbo.Permisos p
+WHERE p.Nombre = 'garantias/resolver'
+  AND r.Nombre = 'Supervisor'
+  AND NOT EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr WHERE pr.RolID = r.RolID AND pr.PermisoID = p.PermisoID);
+GO
+
 /* ------------------------------------------------------------
    Semillas. `NOT EXISTS` en las dos, porque el archivo se aplica más
    de una vez a lo largo del bloque.
