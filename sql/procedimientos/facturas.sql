@@ -1143,13 +1143,19 @@ BEGIN
         /*
          * §2.b — **la forma de pago sale de los pagos**, no de la factura, que no la tiene. Una recién
          * emitida no tiene ninguno, y ahí el documento escribe «Pendiente de pago» en vez de un blanco.
+         *
+         * `STRING_AGG`, no `FOR XML PATH ... .value(...)`: ese método de tipo XML exige
+         * `QUOTED_IDENTIFIER ON` al compilar, y el procedimiento —como todos los del proyecto— se crea
+         * con esa opción en `OFF`. Con `FOR XML` compilaba pero **cualquier ejecución** revienta con
+         * `Msg 1934`, así que `GET /facturas/:id/impresion` (#109) quedaba siempre en 500.
          */
-        FormasDePago = STUFF((
-            SELECT DISTINCT ', ' + fp.Nombre
-            FROM dbo.PagosFacturas pg
-            INNER JOIN dbo.FormasPago fp ON fp.FormaPagoID = pg.FormaPagoID
-            WHERE pg.FacturaID = f.FacturaID
-            FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, ''),
+        FormasDePago = (
+            SELECT STRING_AGG(fp.Nombre, ', ')
+            FROM (SELECT DISTINCT pg.FormaPagoID
+                  FROM dbo.PagosFacturas pg
+                  WHERE pg.FacturaID = f.FacturaID) d
+            INNER JOIN dbo.FormasPago fp ON fp.FormaPagoID = d.FormaPagoID
+        ),
 
         Servicios = ISNULL((
             SELECT d.ServicioID, Servicio = s.Nombre, d.Cantidad, d.PrecioUnitario,
