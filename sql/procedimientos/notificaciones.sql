@@ -330,16 +330,22 @@ BEGIN
     DECLARE @Hoy DATE = CAST(SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Central America Standard Time' AS DATE);
     DECLARE @Insertadas INT;
 
-    /* Las claves que el mapa de eventos necesita y que **no existen o no están asignadas a nadie**. */
+    /*
+     * Las claves que el mapa de eventos necesita y que **no existen o no están asignadas a nadie**.
+     *
+     * `STRING_AGG`, no `FOR XML PATH ... .value(...)`: ese método de tipo XML exige
+     * `QUOTED_IDENTIFIER ON` en el momento de compilar, y este procedimiento —como todos los del
+     * proyecto— se crea con esa opción en `OFF`. Con `FOR XML` compilaba pero **cualquier ejecución**
+     * revienta con `Msg 1934`, así que el barrido entero (#118) quedaba inutilizable.
+     */
     DECLARE @ClavesFaltantes VARCHAR(400) =
-        STUFF((SELECT ', ' + v.Clave
-               FROM (VALUES ('cotizaciones/consultar'), ('ordenes/consultar'), ('citas/consultar'),
-                            ('facturas/consultar'), ('compras/consultar'), ('inventario/consultar')) AS v(Clave)
-               WHERE NOT EXISTS (
-                   SELECT 1 FROM dbo.Permisos p
-                   INNER JOIN dbo.PermisosXRoles pr ON pr.PermisoID = p.PermisoID
-                   WHERE p.Nombre = v.Clave)
-               FOR XML PATH(''), TYPE).value('.', 'VARCHAR(400)'), 1, 2, '');
+        (SELECT STRING_AGG(v.Clave, ', ')
+         FROM (VALUES ('cotizaciones/consultar'), ('ordenes/consultar'), ('citas/consultar'),
+                      ('facturas/consultar'), ('compras/consultar'), ('inventario/consultar')) AS v(Clave)
+         WHERE NOT EXISTS (
+             SELECT 1 FROM dbo.Permisos p
+             INNER JOIN dbo.PermisosXRoles pr ON pr.PermisoID = p.PermisoID
+             WHERE p.Nombre = v.Clave));
 
     DECLARE @Tipo INT, @Mensaje VARCHAR(400), @Id INT, @Codigo VARCHAR(50);
 
