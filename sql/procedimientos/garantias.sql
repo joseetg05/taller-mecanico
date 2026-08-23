@@ -498,14 +498,24 @@ BEGIN
                                    WHEN g.FechaVencimiento >= @Hoy AND LOWER(ISNULL(e.Nombre, '')) = N'vencida' THEN CAST(1 AS BIT)
                                    ELSE CAST(0 AS BIT)
                                END,
-        /* La cobertura del criterio 1: N filas concatenadas para la lista. */
-        Coberturas = STUFF((
-            SELECT ', ' + t.Nombre
+        /*
+         * La cobertura del criterio 1: N filas concatenadas para la lista.
+         *
+         * **No usar `FOR XML PATH ... .value(...)`**: ese método de tipo XML exige
+         * `QUOTED_IDENTIFIER ON` en el momento de compilar el procedimiento, y todos los
+         * procedimientos del proyecto se crean con esa opción en `OFF` (medido: `uses_quoted_identifier`
+         * en `sys.sql_modules` da 0 hasta en procedimientos ya mergeados). Con `FOR XML` el
+         * procedimiento compila pero **cualquier ejecución** revienta con
+         * `Msg 1934, SELECT failed because the following SET options have incorrect settings`.
+         * Rompía por completo `GET /garantias`. `STRING_AGG` (SQL Server 2022) no tiene esa
+         * restricción.
+         */
+        Coberturas = (
+            SELECT STRING_AGG(t.Nombre, ', ') WITHIN GROUP (ORDER BY t.Nombre)
             FROM dbo.TiposCuberturaXGarantias x
             INNER JOIN dbo.TiposCuberturasGarantias t ON t.TipoCuberturaGarantia = x.TipoCuberturaGarantia
             WHERE x.GarantiaID = g.GarantiaID
-            ORDER BY t.Nombre
-            FOR XML PATH(''), TYPE).value('.', 'VARCHAR(500)'), 1, 2, ''),
+        ),
         Condiciones    = g.Condiciones,
         Observaciones  = g.Observaciones,
         DiasUmbral     = @Dias,
