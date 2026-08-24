@@ -1223,9 +1223,13 @@ BEGIN
          * §2.b — **la forma de pago sale de los pagos**, no de la factura, que no la tiene. Una recién
          * emitida no tiene ninguno, y ahí el documento escribe «Pendiente de pago» en vez de un blanco.
          *
-         * `STRING_AGG`, no `FOR XML PATH ... .value(...)`: exige `QUOTED_IDENTIFIER ON` al compilar, y
-         * el procedimiento se crea con esa opción en `OFF`. Compilaba pero cualquier ejecución
-         * reventaba con `Msg 1934`. Sin `WITHIN GROUP`: el destino es SQL Server 2019, exclusiva de 2022.
+         * `STRING_AGG`, no `FOR XML PATH ... .value(...)`: ese metodo de tipo XML exige
+         * `QUOTED_IDENTIFIER ON` al compilar. Cuando se escribio el #109 los procedimientos se
+         * creaban con esa opcion en `OFF`, asi que `FOR XML` compilaba pero **cualquier ejecucion**
+         * reventaba con `Msg 1934` y `GET /facturas/:id/impresion` quedaba siempre en 500. Hoy el
+         * archivo ya se aplica con `QUOTED_IDENTIFIER ON`, pero `STRING_AGG` se queda: es mas simple
+         * y no depende de la opcion. Sin `WITHIN GROUP`, que es exclusiva de SQL Server 2022 y el
+         * destino es 2019.
          */
         FormasDePago = (
             SELECT STRING_AGG(fp.Nombre, ', ')
