@@ -12,6 +12,7 @@ import { PermisosGuard } from './modules/auth/permisos.guard';
 import { BitacorasModule } from './modules/bitacoras/bitacoras.module';
 import { CatalogosVehiculosModule } from './modules/catalogos-vehiculos/catalogos-vehiculos.module';
 import { ConfiguracionModule } from './modules/configuracion/configuracion.module';
+import { ReportesModule } from './modules/reportes/reportes.module';
 import { CitasModule } from './modules/citas/citas.module';
 import { ClientesModule } from './modules/clientes/clientes.module';
 import { DiagnosticosModule } from './modules/diagnosticos/diagnosticos.module';
@@ -85,6 +86,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         VehiculosModule,
         CatalogosVehiculosModule,
         ConfiguracionModule,
+        ReportesModule,
         CitasModule,
         RecepcionesModule,
         DiagnosticosModule,
