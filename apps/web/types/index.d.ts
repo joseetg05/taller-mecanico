@@ -116,7 +116,77 @@ import {
     AjusteDeInventario,
     BajaPorDanio,
     TrasladoEntreBodegas,
-    AlertaDeInventario
+    AlertaDeInventario,
+    ProductoBajoMinimo,
+    CuadreDeKardex,
+    KardexDeProducto,
+    FiltrosDeKardex,
+    AutorizacionDeNegativo,
+    Proveedor,
+    ProveedorNuevo,
+    ProductoDelProveedor,
+    ContactoDelProveedor,
+    ContactoNuevo,
+    CompraDelProveedor,
+    PaginaDeCompras,
+    SaldosDelProveedor,
+    FiltrosDeComprasDeProveedor,
+    Compra,
+    CompraNueva,
+    LineaDeCompra,
+    LineaDeCompraNueva,
+    PagoDeCompra,
+    ModalidadDeCompra,
+    FiltrosDeCompras,
+    PaginaDeComprasLista,
+    EstadoDeCompra,
+    FormaDePago,
+    Venta,
+    VentaNueva,
+    LineaDeVenta,
+    LineaDeVentaNueva,
+    EstadoDeVenta,
+    ConfiguracionDeVentas,
+    FacturaDeVenta,
+    DevolucionDeVenta,
+    DevolucionNueva,
+    MotivoDeAnulacion,
+    FiltrosDeVentas,
+    PaginaDeVentas,
+    Factura,
+    FacturaNueva,
+    LineaDeFactura,
+    EstadoDeFactura,
+    DatosDelTaller,
+    MotivoDeAnulacionFactura,
+    FacturaParaImpresion,
+    PagoAplicado,
+    CuadreDeFactura,
+    CoberturaDeGarantia,
+    EstadoDeGarantia,
+    CatalogosDeGarantias,
+    Garantia,
+    GarantiaNueva,
+    GarantiaListada,
+    FiltrosDeGarantias,
+    PaginaDeGarantias,
+    ReclamoDeGarantia,
+    ReclamoNuevo,
+    ContextoDeOrdenDeGarantia,
+    ResolucionDeReclamoNueva,
+    ResolucionDeReclamo,
+    Notificacion,
+    PaginaDeNotificaciones,
+    ResultadoDelBarrido,
+    PagoListado,
+    ArqueoPorForma,
+    FiltrosDePagos,
+    PaginaDePagos,
+    CajeroConPagos,
+    LineaDeCobro,
+    PagoNuevo,
+    FiltrosDeFacturas,
+    PaginaDeFacturas
 } from './dominio';
 import {
     MenuProps,
@@ -151,9 +221,7 @@ export type { ConversionEnOrden, EventoDeOrden, ContextoDeEntrega, EntregaDeVehi
 
 export type { ConversionEnOrden, EventoDeOrden, AutorizacionDeEntrega, ContextoDeEntrega, EntregaDeVehiculo, EntregaNueva, PendienteDeOrden,  FiltrosDeOrdenes, LineaDeOrdenNueva, OrdenDeTrabajo, OrdenDeTrabajoNueva, RepuestoDeOrden, ServicioDeOrden, ResolucionDeCotizacion, TipoDeResolucion, CambiosDeCotizacion, Cotizaciones, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, RepuestoDeCotizacion, RepuestoDeCotizacionNuevo, RepuestoPrecargado, ServicioDeCotizacion, ServicioDeCotizacionNuevo, ServicioPrecargado, MenuProps, MenuModel, LayoutConfig, LayoutState, LayoutContextProps, MenuContextProps, AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, ChildContainerProps, AppMenuItem, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, MecanicoDelDiagnostico, RepuestoDelDiagnostico, ServicioDelDiagnostico, FotoDeRecepcion, AccesorioDeRecepcion, DanioDeRecepcion, Recepcion, RecepcionNueva, UltimoKilometraje, FiltrosDeRecepciones, ConflictoDeAgenda, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, OpcionDeCita, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CambioDeEstado, DiagnosticoDelHistorial, HistorialDelVehiculo, KilometrajeRegistrado, LineaDeOrden, OrdenDelHistorial, CatalogosDeVehiculos, OpcionDeCatalogo, OpcionDeModelo, Vehiculo, VehiculoNuevo, Cliente, ClienteNuevo, CompraDelCliente, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, PagoDeFactura, ReparacionDelCliente, VehiculoDelCliente, Empleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolAsignado, RolNuevo, TipoCliente, Usuario, UsuarioNuevo };
 
-export type { ConversionEnOrden, EventoDeOrden, FiltrosDeOrdenes, LineaDeOrdenNueva, OrdenDeTrabajo, OrdenDeTrabajoNueva, RepuestoDeOrden, ServicioDeOrden, ResolucionDeCotizacion, TipoDeResolucion, CambiosDeCotizacion, Cotizaciones, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, RepuestoDeCotizacion, RepuestoDeCotizacionNuevo, RepuestoPrecargado, ServicioDeCotizacion, ServicioDeCotizacionNuevo, ServicioPrecargado, MenuProps, MenuModel, LayoutConfig, LayoutState, LayoutContextProps, MenuContextProps, AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, ChildContainerProps, AppMenuItem, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, MecanicoDelDiagnostico, RepuestoDelDiagnostico, ServicioDelDiagnostico, FotoDeRecepcion, AccesorioDeRecepcion, DanioDeRecepcion, Recepcion, RecepcionNueva, UltimoKilometraje, FiltrosDeRecepciones, ConflictoDeAgenda, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, OpcionDeCita, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CambioDeEstado, DiagnosticoDelHistorial, HistorialDelVehiculo, KilometrajeRegistrado, LineaDeOrden, OrdenDelHistorial, CatalogosDeVehiculos, OpcionDeCatalogo, OpcionDeModelo, Vehiculo, VehiculoNuevo, Cliente, ClienteNuevo, CompraDelCliente, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, PagoDeFactura, ReparacionDelCliente, VehiculoDelCliente, Empleado, EmpleadoNuevo, PuestoDeEmpleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolAsignado, RolNuevo, TipoCliente, Usuario, UsuarioNuevo };
-
-export type { ConversionEnOrden, EventoDeOrden, FiltrosDeOrdenes, LineaDeOrdenNueva, OrdenDeTrabajo, OrdenDeTrabajoNueva, RepuestoDeOrden, ServicioDeOrden, ResolucionDeCotizacion, TipoDeResolucion, CambiosDeCotizacion, Cotizaciones, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, RepuestoDeCotizacion, RepuestoDeCotizacionNuevo, RepuestoPrecargado, ServicioDeCotizacion, ServicioDeCotizacionNuevo, ServicioPrecargado, MenuProps, MenuModel, LayoutConfig, LayoutState, LayoutContextProps, MenuContextProps, AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, ChildContainerProps, AppMenuItem, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, MecanicoDelDiagnostico, RepuestoDelDiagnostico, ServicioDelDiagnostico, FotoDeRecepcion, AccesorioDeRecepcion, DanioDeRecepcion, Recepcion, RecepcionNueva, UltimoKilometraje, FiltrosDeRecepciones, ConflictoDeAgenda, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, OpcionDeCita, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CambioDeEstado, DiagnosticoDelHistorial, HistorialDelVehiculo, KilometrajeRegistrado, LineaDeOrden, OrdenDelHistorial, CatalogosDeVehiculos, OpcionDeCatalogo, OpcionDeModelo, Vehiculo, VehiculoNuevo, Cliente, ClienteNuevo, CompraDelCliente, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, PagoDeFactura, ReparacionDelCliente, VehiculoDelCliente, Empleado, EmpleadoNuevo, CambiosDeEmpleado, CambioDeEstadoLaboral, PuestoDeEmpleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolAsignado, RolNuevo, TipoCliente, Usuario, UsuarioNuevo };
+export type { ConversionEnOrden, EventoDeOrden, FiltrosDeOrdenes, LineaDeOrdenNueva, OrdenDeTrabajo, OrdenDeTrabajoNueva, RepuestoDeOrden, ServicioDeOrden, ResolucionDeCotizacion, TipoDeResolucion, CambiosDeCotizacion, Cotizaciones, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, RepuestoDeCotizacion, RepuestoDeCotizacionNuevo, RepuestoPrecargado, ServicioDeCotizacion, ServicioDeCotizacionNuevo, ServicioPrecargado, MenuProps, MenuModel, LayoutConfig, LayoutState, LayoutContextProps, MenuContextProps, AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, ChildContainerProps, AppMenuItem, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, MecanicoDelDiagnostico, RepuestoDelDiagnostico, ServicioDelDiagnostico, FotoDeRecepcion, AccesorioDeRecepcion, DanioDeRecepcion, Recepcion, RecepcionNueva, UltimoKilometraje, FiltrosDeRecepciones, ConflictoDeAgenda, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, OpcionDeCita, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CambioDeEstado, DiagnosticoDelHistorial, HistorialDelVehiculo, KilometrajeRegistrado, LineaDeOrden, OrdenDelHistorial, CatalogosDeVehiculos, OpcionDeCatalogo, OpcionDeModelo, Vehiculo, VehiculoNuevo, Cliente, ClienteNuevo, CompraDelCliente, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, PagoDeFactura, ReparacionDelCliente, VehiculoDelCliente, Empleado, EmpleadoNuevo, PuestoDeEmpleado, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolAsignado, RolNuevo, TipoCliente, Usuario, UsuarioNuevo, CambiosDeEmpleado, CambioDeEstadoLaboral, SugerenciasDeEmpleado };
 
 export type { ConversionEnOrden, EventoDeOrden, FiltrosDeOrdenes, LineaDeOrdenNueva, OrdenDeTrabajo, OrdenDeTrabajoNueva, RepuestoDeOrden, ServicioDeOrden, ResolucionDeCotizacion, TipoDeResolucion, CambiosDeCotizacion, Cotizaciones, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, RepuestoDeCotizacion, RepuestoDeCotizacionNuevo, RepuestoPrecargado, ServicioDeCotizacion, ServicioDeCotizacionNuevo, ServicioPrecargado, MenuProps, MenuModel, LayoutConfig, LayoutState, LayoutContextProps, MenuContextProps, AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, ChildContainerProps, AppMenuItem, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, MecanicoDelDiagnostico, RepuestoDelDiagnostico, ServicioDelDiagnostico, FotoDeRecepcion, AccesorioDeRecepcion, DanioDeRecepcion, Recepcion, RecepcionNueva, UltimoKilometraje, FiltrosDeRecepciones, ConflictoDeAgenda, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, OpcionDeCita, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CambioDeEstado, DiagnosticoDelHistorial, HistorialDelVehiculo, KilometrajeRegistrado, LineaDeOrden, OrdenDelHistorial, CatalogosDeVehiculos, OpcionDeCatalogo, OpcionDeModelo, Vehiculo, VehiculoNuevo, Cliente, ClienteNuevo, CompraDelCliente, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, PagoDeFactura, ReparacionDelCliente, VehiculoDelCliente, Empleado, Servicio, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolAsignado, RolNuevo, TipoCliente, Usuario, UsuarioNuevo };
 
@@ -167,4 +235,4 @@ export type { ConversionEnOrden, EventoDeOrden, FiltrosDeOrdenes, LineaDeOrdenNu
 
 export type { ConversionEnOrden, EventoDeOrden, FiltrosDeOrdenes, LineaDeOrdenNueva, OrdenDeTrabajo, OrdenDeTrabajoNueva, RepuestoDeOrden, ServicioDeOrden, ResolucionDeCotizacion, TipoDeResolucion, CambiosDeCotizacion, Cotizaciones, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, RepuestoDeCotizacion, RepuestoDeCotizacionNuevo, RepuestoPrecargado, ServicioDeCotizacion, ServicioDeCotizacionNuevo, ServicioPrecargado, MenuProps, MenuModel, LayoutConfig, LayoutState, LayoutContextProps, MenuContextProps, AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, ChildContainerProps, AppMenuItem, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, MecanicoDelDiagnostico, RepuestoDelDiagnostico, ServicioDelDiagnostico, FotoDeRecepcion, AccesorioDeRecepcion, DanioDeRecepcion, Recepcion, RecepcionNueva, UltimoKilometraje, FiltrosDeRecepciones, ConflictoDeAgenda, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, OpcionDeCita, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CambioDeEstado, DiagnosticoDelHistorial, HistorialDelVehiculo, KilometrajeRegistrado, LineaDeOrden, OrdenDelHistorial, CatalogosDeVehiculos, OpcionDeCatalogo, OpcionDeModelo, Vehiculo, VehiculoNuevo, Cliente, ClienteNuevo, CompraDelCliente, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, PagoDeFactura, ReparacionDelCliente, VehiculoDelCliente, Empleado, Bodega, TipoDeMovimiento, MovimientoDeInventario, ExistenciaDeProducto, MovimientoNuevo, AjusteDeInventario, BajaPorDanio, TrasladoEntreBodegas, FiltrosDeMovimientos, BodegaNueva, CambiosDeBodega, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolAsignado, RolNuevo, TipoCliente, Usuario, UsuarioNuevo };
 
-export type { ConversionEnOrden, EventoDeOrden, FiltrosDeOrdenes, LineaDeOrdenNueva, OrdenDeTrabajo, OrdenDeTrabajoNueva, RepuestoDeOrden, ServicioDeOrden, ResolucionDeCotizacion, TipoDeResolucion, CambiosDeCotizacion, Cotizaciones, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, RepuestoDeCotizacion, RepuestoDeCotizacionNuevo, RepuestoPrecargado, ServicioDeCotizacion, ServicioDeCotizacionNuevo, ServicioPrecargado, MenuProps, MenuModel, LayoutConfig, LayoutState, LayoutContextProps, MenuContextProps, AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, ChildContainerProps, AppMenuItem, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, MecanicoDelDiagnostico, RepuestoDelDiagnostico, ServicioDelDiagnostico, FotoDeRecepcion, AccesorioDeRecepcion, DanioDeRecepcion, Recepcion, RecepcionNueva, UltimoKilometraje, FiltrosDeRecepciones, ConflictoDeAgenda, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, OpcionDeCita, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CambioDeEstado, DiagnosticoDelHistorial, HistorialDelVehiculo, KilometrajeRegistrado, LineaDeOrden, OrdenDelHistorial, CatalogosDeVehiculos, OpcionDeCatalogo, OpcionDeModelo, Vehiculo, VehiculoNuevo, Cliente, ClienteNuevo, CompraDelCliente, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, PagoDeFactura, ReparacionDelCliente, VehiculoDelCliente, Empleado, Bodega, TipoDeMovimiento, MovimientoDeInventario, ExistenciaDeProducto, MovimientoNuevo, AjusteDeInventario, BajaPorDanio, AlertaDeInventario, TrasladoEntreBodegas, FiltrosDeMovimientos, BodegaNueva, CambiosDeBodega, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolAsignado, RolNuevo, TipoCliente, Usuario, UsuarioNuevo };
+export type { ConversionEnOrden, EventoDeOrden, FiltrosDeOrdenes, LineaDeOrdenNueva, OrdenDeTrabajo, OrdenDeTrabajoNueva, RepuestoDeOrden, ServicioDeOrden, ResolucionDeCotizacion, TipoDeResolucion, CambiosDeCotizacion, Cotizaciones, CotizacionNueva, FiltrosDeCotizaciones, PrecargaDeCotizacion, RepuestoDeCotizacion, RepuestoDeCotizacionNuevo, RepuestoPrecargado, ServicioDeCotizacion, ServicioDeCotizacionNuevo, ServicioPrecargado, MenuProps, MenuModel, LayoutConfig, LayoutState, LayoutContextProps, MenuContextProps, AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, ChildContainerProps, AppMenuItem, CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos, MecanicoDelDiagnostico, RepuestoDelDiagnostico, ServicioDelDiagnostico, FotoDeRecepcion, AccesorioDeRecepcion, DanioDeRecepcion, Recepcion, RecepcionNueva, UltimoKilometraje, FiltrosDeRecepciones, ConflictoDeAgenda, DisponibilidadDelMecanico, CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, OpcionDeCita, CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo, CambioDeEstado, DiagnosticoDelHistorial, HistorialDelVehiculo, KilometrajeRegistrado, LineaDeOrden, OrdenDelHistorial, CatalogosDeVehiculos, OpcionDeCatalogo, OpcionDeModelo, Vehiculo, VehiculoNuevo, Cliente, ClienteNuevo, CompraDelCliente, ConsultaPermisos, FacturaDelCliente, FacturacionDelCliente, PagoDeFactura, ReparacionDelCliente, VehiculoDelCliente, Empleado, Bodega, TipoDeMovimiento, MovimientoDeInventario, ExistenciaDeProducto, MovimientoNuevo, AjusteDeInventario, BajaPorDanio, AlertaDeInventario, ProductoBajoMinimo, CuadreDeKardex, KardexDeProducto, FiltrosDeKardex, AutorizacionDeNegativo, TrasladoEntreBodegas, FiltrosDeMovimientos, BodegaNueva, CambiosDeBodega, PaginaDePermisos, Permiso, PermisoNuevo, Rol, RolAsignado, RolNuevo, TipoCliente, Usuario, UsuarioNuevo, Proveedor, ProveedorNuevo, ProductoDelProveedor, ContactoDelProveedor, ContactoNuevo, CompraDelProveedor, PaginaDeCompras, SaldosDelProveedor, FiltrosDeComprasDeProveedor, Compra, CompraNueva, LineaDeCompra, LineaDeCompraNueva, PagoDeCompra, ModalidadDeCompra, FiltrosDeCompras, PaginaDeComprasLista, EstadoDeCompra, FormaDePago, Venta, VentaNueva, LineaDeVenta, LineaDeVentaNueva, EstadoDeVenta, ConfiguracionDeVentas, FacturaDeVenta, DevolucionDeVenta, DevolucionNueva, MotivoDeAnulacion, FiltrosDeVentas, PaginaDeVentas, Factura, FacturaNueva, LineaDeFactura, EstadoDeFactura, DatosDelTaller, MotivoDeAnulacionFactura, FacturaParaImpresion, PagoAplicado, CuadreDeFactura, CoberturaDeGarantia, EstadoDeGarantia, CatalogosDeGarantias, Garantia, GarantiaNueva, GarantiaListada, FiltrosDeGarantias, PaginaDeGarantias, ReclamoDeGarantia, ReclamoNuevo, ContextoDeOrdenDeGarantia, ResolucionDeReclamoNueva, ResolucionDeReclamo, Notificacion, PaginaDeNotificaciones, ResultadoDelBarrido, PagoListado, ArqueoPorForma, FiltrosDePagos, PaginaDePagos, CajeroConPagos, LineaDeCobro, PagoNuevo, FiltrosDeFacturas, PaginaDeFacturas };

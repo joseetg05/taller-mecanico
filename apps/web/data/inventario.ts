@@ -191,3 +191,119 @@ export const MENSAJE_ALERTAS_FALLIDAS = 'No se pudieron cargar las alertas.';
  * cruzar** el mínimo, no en cada salida posterior.
  */
 export const AVISO_ALERTA_POR_TOTAL = 'El mínimo se compara contra la existencia total del producto, no contra la de una bodega; la alerta se genera cuando la cruza.';
+
+/* ------------------------------------------------------------------
+   #91 — Existencias bajo mínimo
+   ------------------------------------------------------------------ */
+
+export const TITULO_BAJO_MINIMO = 'Existencias bajo mínimo';
+export const MENSAJE_SIN_BAJO_MINIMO = 'No hay productos en existencia mínima.';
+export const MENSAJE_SIN_BAJO_MINIMO_FILTRADOS = 'Ningún producto coincide con la búsqueda.';
+export const MENSAJE_CARGA_BAJO_MINIMO_FALLIDA = 'No se pudo cargar la lista de productos bajo mínimo.';
+
+/**
+ * §2.c del #91. **«Sugerido», no «principal»**: `ProductosXProveedores` no tiene columna que diga
+ * cuál es el principal, así que la API devuelve el de menor precio de compra.
+ */
+export const ETIQUETA_PROVEEDOR_SUGERIDO = 'Proveedor sugerido';
+
+/** Con la tabla de proveedores vacía (hasta el #94/#95) la columna sale así. No es un error. */
+export const MENSAJE_SIN_PROVEEDOR = 'Sin proveedor registrado';
+
+/** El rótulo de la tarjeta del panel (#91, criterio 2). */
+export const TARJETA_BAJO_MINIMO = 'Productos bajo mínimo';
+
+/**
+ * Lo que muestra la tarjeta cuando el endpoint falla: **un guion, no un error a pantalla completa**.
+ * El panel no se cae porque un indicador no cargue (§2.a).
+ */
+export const CONTEO_NO_DISPONIBLE = '—';
+
+/* ------------------------------------------------------------------
+   #92 — Kardex de movimientos
+   ------------------------------------------------------------------ */
+
+export const TITULO_KARDEX = 'Kardex de movimientos';
+
+/** Criterio 5, literal exacto. La pantalla ofrece **Reintentar** al lado. */
+export const MENSAJE_KARDEX_FALLIDO = 'No se pudo cargar el kardex, intente nuevamente.';
+
+/** Sin producto elegido la pantalla **lo pide**, en vez de listar todo (eso es el listado del #87). */
+export const MENSAJE_ELEGIR_PRODUCTO = 'Elegí un producto para ver su kardex.';
+
+export const MENSAJE_SIN_MOVIMIENTOS_KARDEX = 'El producto no tiene movimientos registrados.';
+export const MENSAJE_SIN_MOVIMIENTOS_KARDEX_FILTRADOS = 'Ningún movimiento coincide con los filtros.';
+
+/**
+ * Criterio 3. **Advierte y no bloquea**: es información para quien investiga, no un error de la
+ * consulta. El descuadre significa que alguien escribió `ExistenciasProductos` por fuera del
+ * procedimiento, que es justo lo que el #87 quiso evitar.
+ */
+export const TITULO_DESCUADRE = 'La existencia registrada no coincide con el kardex';
+
+export const MENSAJE_CUADRE_CORRECTO = 'El kardex cuadra con la existencia actual en todas las bodegas.';
+
+/**
+ * §2.c — **CSV y no PDF ni XLSX.** Se abre en Excel sin plugins y no necesita librería nueva; meter
+ * una acá es una decisión que le corresponde al #109, que sí necesita PDF.
+ */
+export const ETIQUETA_EXPORTAR = 'Exportar CSV';
+export const MENSAJE_EXPORTACION_FALLIDA = 'No se pudo exportar el kardex, intente nuevamente.';
+export const MENSAJE_EXPORTACION_VACIA = 'No hay movimientos para exportar.';
+
+/**
+ * `;` y BOM UTF-8, los dos a propósito: Excel en español parte por `;` —con `,` mete todo en una
+ * columna— y sin BOM rompe los acentos. Es el detalle por el que un export «funciona» en la demo y
+ * no en la máquina del contador.
+ */
+export const SEPARADOR_CSV = ';';
+export const BOM_UTF8 = '﻿';
+
+/* ------------------------------------------------------------------
+   #93 — Autorizar existencia negativa
+   ------------------------------------------------------------------ */
+
+/**
+ * Criterio 2, literal exacto — **lo que ve quien NO tiene el permiso**.
+ *
+ * Va *junto* con el literal del bloqueo, no en su lugar: el bloqueo dice **qué pasó** («La existencia
+ * disponible es insuficiente.») y éste dice **qué hacer**. Hasta el #93 sólo se mostraba el primero y
+ * el operador no se enteraba de que la autorización existía.
+ */
+export const MENSAJE_REQUIERE_AUTORIZACION = 'Requiere autorización de un supervisor para continuar.';
+
+export const CLAVE_AUTORIZAR_NEGATIVO = 'inventario/autorizar-negativo';
+
+export const TITULO_AUTORIZAR_NEGATIVO = 'Autorizar existencia negativa';
+export const MENSAJE_MOTIVO_AUTORIZACION_REQUERIDO = 'Indicá el motivo de la autorización.';
+export const MENSAJE_AUTORIZACION_REGISTRADA = 'Autorización registrada.';
+export const MENSAJE_AUTORIZACION_FALLIDA = 'No se pudo registrar la autorización, intente nuevamente.';
+
+/** Quien firma tiene que ver **qué** firma, como en el #77. */
+export const AVISO_AUTORIZACION_QUEDA_REGISTRADA = 'La excepción queda registrada en la bitácora con tu usuario, la fecha y el motivo.';
+
+/** Largo de la columna `MovimientosInventario.Observaciones` y de `Bitacoras.Descripcion`. */
+export const LARGO_MOTIVO_AUTORIZACION = 300;
+
+/**
+ * Reconoce el bloqueo por existencia negativa para poder ofrecer la salida del criterio 2.
+ *
+ * Se mira **el texto** porque los tres literales del bloqueo —el del #87, el del #70 y el del #88—
+ * son distintos a propósito y todos llegan con el mismo 409. Frágil si alguien reescribe los
+ * literales, y por eso están todos acá y no dispersos por las pantallas.
+ */
+export const esBloqueoPorExistencia = (mensaje: string): boolean =>
+    /existencia\s+(disponible\s+es\s+insuficiente|en\s+negativo)|supera\s+la\s+existencia\s+disponible/i.test(mensaje);
+
+/** Lo que se le dice a quien **sí** puede autorizar: el bloqueo ocurrió, y hay una salida acá mismo. */
+export const MENSAJE_AUTORIZACION_DISPONIBLE = 'Podés autorizar la excepción indicando el motivo.';
+
+/**
+ * Reconoce el rechazo por **falta de motivo** de la autorización (#93).
+ *
+ * Hace falta porque quien **sí** tiene el permiso nunca ve el bloqueo del criterio 4: la API le pasa
+ * `@PermiteNegativo = 1` y el procedimiento le responde «falta el motivo», no «existencia
+ * insuficiente». Sin reconocer este segundo mensaje, el supervisor recibía un error genérico y **no
+ * se le ofrecía el diálogo** que el criterio 2 le promete.
+ */
+export const esFaltaDeMotivoAutorizacion = (mensaje: string): boolean => /motivo de la autorizaci[óo]n/i.test(mensaje);

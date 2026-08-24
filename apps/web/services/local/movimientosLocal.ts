@@ -1,4 +1,4 @@
-import { AjusteDeInventario, AlertaDeInventario, BajaPorDanio, TrasladoEntreBodegas, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
+import { AjusteDeInventario, AlertaDeInventario, ProductoBajoMinimo, KardexDeProducto, AutorizacionDeNegativo, BajaPorDanio, TrasladoEntreBodegas, ExistenciaDeProducto, FiltrosDeMovimientos, MovimientoDeInventario, MovimientoNuevo, TipoDeMovimiento } from '@/types';
 import { ErrorDeNegocio, MovimientosService } from '../contratos';
 import { demora } from './almacen';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
@@ -291,6 +291,36 @@ export const movimientosLocal: MovimientosService = {
      * repuestos no la trae— así que **no puede generar la alerta**. Devuelve la lista vacía, que es lo
      * honesto: mejor ninguna alerta que una inventada.
      */
+    /**
+     * #91. El mock **no recalcula el bajo mínimo**: devuelve la lista vacía.
+     *
+     * Es más pobre que la API a propósito, nunca más permisivo — la regla del mock. Reproducir acá el
+     * `<=` contra la suma entre bodegas sería una segunda implementación de la misma regla, y la que
+     * manda es la del procedimiento.
+     */
+    async listarBajoMinimo() {
+        return demora([] as ProductoBajoMinimo[]);
+    },
+
+    /**
+     * #92. El mock devuelve un kardex **vacío y que cuadra**: más pobre que la API, nunca más
+     * permisivo. Inventar un descuadre acá haría que la pantalla avisara de un problema que no existe.
+     */
+    async consultarKardex() {
+        return demora({ total: 0, pagina: 1, tamanioPagina: 25, cuadre: [], movimientos: [] } as KardexDeProducto);
+    },
+
+    /**
+     * #93. El mock **rechaza siempre**: más pobre que la API, nunca más permisivo.
+     *
+     * Dejar pasar la autorización acá sería justo lo contrario de la regla — el mock concedería una
+     * excepción de seguridad que la API concede sólo con permiso y con motivo registrado.
+     */
+    async autorizarNegativo(_datos: AutorizacionDeNegativo) {
+        await demora(null);
+        throw new ErrorDeNegocio('La autorización de existencia negativa no está disponible sin conexión.');
+    },
+
     async listarAlertas() {
         return demora([] as AlertaDeInventario[]);
     },

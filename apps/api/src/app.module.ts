@@ -21,6 +21,13 @@ import { EmpleadosModule } from './modules/empleados/empleados.module';
 import { ServiciosModule } from './modules/servicios/servicios.module';
 
 import { ProductosModule } from './modules/productos/productos.module';
+import { ProveedoresModule } from './modules/proveedores/proveedores.module';
+import { ComprasModule } from './modules/compras/compras.module';
+import { VentasModule } from './modules/ventas/ventas.module';
+import { FacturasModule } from './modules/facturas/facturas.module';
+import { PagosModule } from './modules/pagos/pagos.module';
+import { GarantiasModule } from './modules/garantias/garantias.module';
+import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
 
 import { InventarioModule } from './modules/inventario/inventario.module';
 import { PermisosModule } from './modules/permisos/permisos.module';
@@ -62,6 +69,13 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         HealthModule,
         EmpleadosModule,
         InventarioModule,
+        ProveedoresModule,
+        ComprasModule,
+        VentasModule,
+        FacturasModule,
+        PagosModule,
+        GarantiasModule,
+        NotificacionesModule,
         ProductosModule,
         ServiciosModule,
         ClientesModule,

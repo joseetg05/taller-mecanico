@@ -3,11 +3,13 @@ import { DataSource } from 'typeorm';
 import { ActualizarBodegaDto, CambiarEstadoBodegaDto, CrearBodegaDto } from './dto/bodega.dto';
 import { RegistrarMovimientoDto } from './dto/movimiento.dto';
 import { RegistrarAjusteDto, RegistrarDanioDto } from './dto/ajuste.dto';
+import { AutorizarNegativoDto } from './dto/autorizar-negativo.dto';
 import { RegistrarTrasladoDto } from './dto/traslado.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_AJUSTE,
+    ACCION_AUTORIZACION_NEGATIVO,
     ACCION_TRASLADO,
     ACCION_BODEGA_ALTA,
     ACCION_DANIO,
@@ -20,6 +22,7 @@ import {
     MENSAJE_CANTIDAD_INVALIDA,
     MENSAJE_EXISTENCIA_NEGATIVA,
     MENSAJE_NOMBRE_REQUERIDO,
+    MENSAJE_PRODUCTO_INEXISTENTE,
     MENSAJE_PRODUCTO_INVALIDO,
     MENSAJE_TIPO_INVALIDO,
     MENSAJE_AJUSTE_CERO,
@@ -27,6 +30,7 @@ import {
     MENSAJE_BODEGA_INACTIVA,
     MENSAJE_CANTIDAD_TRASLADO_INVALIDA,
     MENSAJE_MISMA_BODEGA,
+    MENSAJE_MOTIVO_AUTORIZACION_REQUERIDO,
     MENSAJE_MOTIVO_REQUERIDO,
     MENSAJE_NOTIFICACION_INEXISTENTE,
     MENSAJE_ORIGEN_SIN_EXISTENCIA,
@@ -127,6 +131,62 @@ interface FilaMovimiento {
     ExistenciaAnterior: number | string | null;
     ExistenciaPosterior: number | string | null;
     Observaciones: string | null;
+}
+
+/**
+ * El cuadre de integridad del criterio 3 del #92, **una entrada por bodega con movimientos**.
+ *
+ * La comparación es por **producto y bodega** y no por producto: `ExistenciaPosterior` es de la bodega
+ * del movimiento, así que contra la suma de todas daría un descuadre falso en cuanto haya dos.
+ */
+export interface CuadreDeKardex {
+    bodegaId: number;
+    bodega: string;
+    existenciaSegunKardex: number;
+    existenciaActual: number;
+    diferencia: number;
+    cuadra: boolean;
+}
+
+/** La respuesta del kardex (#92): la página de movimientos más el cuadre y el total. */
+export interface KardexDeProducto {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    /** Vacío mientras el producto no tenga movimientos. Todo `cuadra: true` es lo esperable. */
+    cuadre: CuadreDeKardex[];
+    movimientos: MovimientoRespuesta[];
+}
+
+export interface FiltrosDeKardex {
+    productoId: number;
+    bodegaId?: number;
+    tipoMovimientoId?: number;
+    desde?: string;
+    hasta?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    sinPaginar?: boolean;
+}
+
+/**
+ * Una fila del listado de productos bajo mínimo (#91, criterio 5).
+ *
+ * `proveedorSugerido*` y no «principal»: el esquema no tiene con qué decir cuál es el principal
+ * —`ProductosXProveedores` es `(ProductoID, ProveedorID, PrecioCompra)` y nada más—, así que el
+ * procedimiento devuelve el de **menor precio de compra**. Los tres campos son nulos mientras la
+ * tabla de proveedores esté vacía (hasta el #94/#95); **eso no es un error**.
+ */
+export interface ProductoBajoMinimo {
+    productoId: number;
+    codigoInterno: string;
+    nombre: string;
+    existenciaActual: number;
+    existenciaMinima: number;
+    diferencia: number;
+    proveedorSugeridoId: number | null;
+    proveedorSugerido: string | null;
+    proveedorSugeridoPrecio: number | null;
 }
 
 /**
@@ -483,6 +543,87 @@ export class InventarioService {
      * acción; duplicar el manejo de la transacción sería la forma más fácil de que una de las dos
      * terminara siendo best-effort sin que nadie lo notara.
      */
+    /**
+     * Autoriza una salida que deja la existencia en negativo (#93, criterios 3, 4 y 5).
+     *
+     * **Tres cosas que no son obvias:**
+     *
+     * 1. **La bitácora es obligatoria y transaccional** (§7.4). A diferencia del consumo del #70 —donde
+     *    es best-effort porque `MovimientosInventario` ya guarda quién, cuándo y cuánto—, acá el dato
+     *    que no vive en ninguna otra parte es **que esto fue una excepción y por qué se concedió**. Si
+     *    la bitácora falla, la existencia no se mueve: es el criterio 5.
+     * 2. **Se distingue por `Accion`, no por `TipoOperacion`.** El documento pide un `TipoOperacion` que
+     *    la distinga, pero `Bitacoras` tiene un `CHECK` que sólo admite `INSERT`/`UPDATE`/`DELETE`/`NULL`
+     *    — la base manda (§4.2).
+     * 3. **El procedimiento delega**: no escribe existencias por su cuenta, llama a `_Insertar`, que
+     *    sigue siendo el único escritor de `ExistenciasProductos`.
+     */
+    async autorizarNegativo(datos: AutorizarNegativoDto, usuarioId: number, direccionIp: string | null): Promise<MovimientoRespuesta> {
+        const motivo = datos.motivo.trim();
+
+        if (!motivo) {
+            throw new BadRequestException(MENSAJE_MOTIVO_AUTORIZACION_REQUERIDO);
+        }
+
+        return this.dataSource.transaction(async (manager) => {
+            try {
+                await manager.query('EXEC sp_MovimientosInventario_AutorizarNegativo @0, @1, @2, @3, @4, @5, @6', [
+                    datos.productoId,
+                    datos.bodegaId,
+                    datos.tipoMovimientoId,
+                    datos.cantidad,
+                    usuarioId,
+                    motivo,
+                    datos.documentoReferencia?.trim() || null
+                ]);
+            } catch (error) {
+                /* `traducir` y no `ejecutar`: la sentencia va por el `manager` de la transacción. */
+                throw this.traducir(error);
+            }
+
+            const filas = (await manager.query('EXEC sp_MovimientosInventario_Listar @0, @1, @2, @3, @4, @5', [
+                null,
+                datos.productoId,
+                datos.bodegaId,
+                null,
+                null,
+                null
+            ])) as FilaMovimiento[];
+
+            const movimiento = this.deFilaMovimiento(filas[0]);
+
+            await this.bitacoras.registrarObligatorio(
+                {
+                    usuarioId,
+                    direccionIp,
+                    modulo: MODULO_BITACORA,
+                    accion: ACCION_AUTORIZACION_NEGATIVO,
+                    /* El `CHECK` de la tabla no admite otra cosa; lo que distingue la excepción es `accion`. */
+                    tipoOperacion: 'INSERT',
+                    tablaAfectada: 'MovimientosInventario',
+                    registroAfectadoId: movimiento.id,
+                    valoresAnteriores: JSON.stringify({ existencia: movimiento.existenciaAnterior }),
+                    valoresNuevos: JSON.stringify({
+                        existencia: movimiento.existenciaPosterior,
+                        producto: movimiento.producto,
+                        bodega: movimiento.bodega,
+                        tipo: movimiento.tipoMovimiento,
+                        cantidad: movimiento.cantidad,
+                        motivo
+                    }),
+                    /*
+                     * `Descripcion` es `varchar(300)` y CP1252: se recorta y se escribe `->`, **nunca**
+                     * `→`, que se guarda como `?` (pasó en seis tiquetes).
+                     */
+                    descripcion: `${ACCION_AUTORIZACION_NEGATIVO}: ${movimiento.producto} en ${movimiento.bodega}, ${movimiento.existenciaAnterior} -> ${movimiento.existenciaPosterior}. Motivo: ${motivo}`.slice(0, 300)
+                },
+                manager
+            );
+
+            return movimiento;
+        });
+    }
+
     private async registrarConAuditoria(
         sentencia: string,
         parametros: unknown[],
@@ -605,6 +746,110 @@ export class InventarioService {
      * Sin esta lectura, la notificación que el criterio 5 genera existiría en una tabla que **ninguna
      * pantalla lee**. La bandeja completa de notificaciones es el #118/#119; acá va sólo lo de inventario.
      */
+    /**
+     * Los productos en o por debajo de su existencia mínima (#91, criterios 2, 5 y 6).
+     *
+     * **Un solo endpoint alimenta el indicador del panel y su detalle**: el conteo es el largo de esta
+     * lista. Dos consultas para el mismo dato se desincronizan (§2.a del documento).
+     *
+     * La diferencia viene **calculada por el procedimiento**, no por el front: es lo que ordena la
+     * lista, y calcularla en dos lados es tenerla mal en uno.
+     */
+    /**
+     * El kardex de un producto (#92, criterios 1, 2 y 3).
+     *
+     * **No es `listarMovimientos` con un filtro más.** Ese es el registro de operaciones, descendente;
+     * éste es la vida de un producto, **ascendente**, para que la existencia posterior se lea como un
+     * saldo que avanza. Por eso `productoId` es obligatorio y la primera página es la más antigua.
+     *
+     * El procedimiento devuelve **una sola fila** con el total, el cuadre y los movimientos en JSON: el
+     * driver entrega sólo el primer recordset (§5.5) y con un filtro sin resultados no habría ninguna
+     * fila donde colgar el cuadre, que hay que advertir igual.
+     */
+    async consultarKardex(filtros: FiltrosDeKardex): Promise<KardexDeProducto> {
+        const filas: {
+            Total: number;
+            Pagina: number;
+            TamanioPagina: number;
+            Cuadre: string;
+            Movimientos: string;
+        }[] = await this.ejecutar('EXEC sp_MovimientosInventario_ListarKardex @0, @1, @2, @3, @4, @5, @6, @7', [
+            filtros.productoId,
+            filtros.bodegaId ?? null,
+            filtros.tipoMovimientoId ?? null,
+            /* Los días viajan como los mandó la pantalla: el `AT TIME ZONE` del borde lo hace el SP. */
+            filtros.desde ?? null,
+            filtros.hasta ?? null,
+            filtros.pagina ?? 1,
+            filtros.tamanioPagina ?? 25,
+            filtros.sinPaginar ? 1 : 0
+        ]);
+
+        const fila = filas[0];
+
+        const cuadre: {
+            BodegaID: number;
+            Bodega: string;
+            ExistenciaSegunKardex: number | string;
+            ExistenciaActual: number | string;
+            Diferencia: number | string;
+            Cuadra: boolean;
+        }[] = JSON.parse(fila.Cuadre);
+
+        const movimientos: FilaMovimiento[] = JSON.parse(fila.Movimientos);
+
+        return {
+            total: Number(fila.Total),
+            pagina: Number(fila.Pagina),
+            tamanioPagina: Number(fila.TamanioPagina),
+            cuadre: cuadre.map((entrada) => ({
+                bodegaId: entrada.BodegaID,
+                bodega: entrada.Bodega,
+                /* Los tres los calcula el procedimiento y nunca son nulos: `Number` directo, no `numero`. */
+                existenciaSegunKardex: Number(entrada.ExistenciaSegunKardex),
+                existenciaActual: Number(entrada.ExistenciaActual),
+                diferencia: Number(entrada.Diferencia),
+                cuadra: Boolean(entrada.Cuadra)
+            })),
+            /*
+             * `deFilaMovimiento` es el mismo mapeo del #87 —una sola forma del movimiento en toda la
+             * API— y su `enIsoUtc` es justo lo que hace falta acá: dentro de `FOR JSON PATH` la fecha
+             * viaja **sin zona** y `new Date` la leería como hora local, corriéndola seis horas (§11.3).
+             */
+            movimientos: movimientos.map((movimiento) => this.deFilaMovimiento(movimiento))
+        };
+    }
+
+    async listarBajoMinimo(): Promise<ProductoBajoMinimo[]> {
+        const filas: {
+            ProductoID: number;
+            CodigoInterno: string;
+            Nombre: string;
+            ExistenciaActual: number;
+            ExistenciaMinima: number;
+            Diferencia: number;
+            ProveedorSugeridoID: number | null;
+            ProveedorSugerido: string | null;
+            ProveedorSugeridoPrecio: number | null;
+        }[] = await this.ejecutar('EXEC sp_Productos_ListarBajoMinimo', []);
+
+        return filas.map((fila) => ({
+            productoId: fila.ProductoID,
+            codigoInterno: fila.CodigoInterno,
+            nombre: fila.Nombre,
+            existenciaActual: Number(fila.ExistenciaActual),
+            existenciaMinima: Number(fila.ExistenciaMinima),
+            diferencia: Number(fila.Diferencia),
+            /* §11.2: sin proveedor cargado las tres claves llegan `undefined`, y el contrato promete `null`. */
+            proveedorSugeridoId: fila.ProveedorSugeridoID ?? null,
+            proveedorSugerido: fila.ProveedorSugerido ?? null,
+            proveedorSugeridoPrecio:
+                fila.ProveedorSugeridoPrecio === null || fila.ProveedorSugeridoPrecio === undefined
+                    ? null
+                    : Number(fila.ProveedorSugeridoPrecio)
+        }));
+    }
+
     async listarAlertas(usuarioId: number, soloNoLeidas = false): Promise<AlertaDeInventario[]> {
         const filas: {
             NotificacionID: number;
@@ -755,6 +1000,19 @@ export class InventarioService {
          */
         if (numero === 51536) {
             return new ConflictException(message ?? MENSAJE_ORIGEN_SIN_EXISTENCIA);
+        }
+
+        /*
+         * #93. **400 y no 409**: falta un dato del cuerpo y hay que escribirlo (§4.3). No es que el
+         * sistema no admita la operación ahora — la admite en cuanto venga el motivo.
+         */
+        if (numero === 51517) {
+            return new BadRequestException(message ?? MENSAJE_MOTIVO_AUTORIZACION_REQUERIDO);
+        }
+
+        /* #92: el kardex de un producto que no existe. **404**, no 400: el dato tiene forma válida. */
+        if (numero === 51592) {
+            return new NotFoundException(message ?? MENSAJE_PRODUCTO_INEXISTENTE);
         }
 
         if (numero === 51523) {
