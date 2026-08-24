@@ -26,9 +26,9 @@ export const CATALOGO_REPORTES: ReporteDelCatalogo[] = [
     { codigo: 'REP-03', nombre: 'Horas trabajadas por empleado', descripcion: 'Horas trabajadas por empleado.', tiquete: 122, ruta: 'horas-por-empleado', tieneGrafico: false },
     { codigo: 'REP-04', nombre: 'Servicios más solicitados', descripcion: 'Los servicios más solicitados.', tiquete: 122, ruta: 'servicios-mas-solicitados', tieneGrafico: false },
 
-    { codigo: 'REP-05', nombre: 'Vehículos por marca y modelo', descripcion: 'Vehículos atendidos por marca y modelo.', tiquete: 123, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-06', nombre: 'Clientes con más visitas', descripcion: 'Clientes con mayor cantidad de visitas.', tiquete: 123, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-07', nombre: 'Clientes con mayor facturación', descripcion: 'Clientes con mayor facturación.', tiquete: 123, ruta: null, tieneGrafico: false },
+    { codigo: 'REP-05', nombre: 'Vehículos por marca y modelo', descripcion: 'Vehículos atendidos por marca y modelo.', tiquete: 123, ruta: 'vehiculos-por-marca-y-modelo', tieneGrafico: false },
+    { codigo: 'REP-06', nombre: 'Clientes con más visitas', descripcion: 'Clientes con mayor cantidad de visitas.', tiquete: 123, ruta: 'clientes-con-mas-visitas', tieneGrafico: false },
+    { codigo: 'REP-07', nombre: 'Clientes con mayor facturación', descripcion: 'Clientes con mayor facturación.', tiquete: 123, ruta: 'clientes-con-mayor-facturacion', tieneGrafico: false },
 
     { codigo: 'REP-08', nombre: 'Ventas por período', descripcion: 'Ventas en un rango de fechas.', tiquete: 124, ruta: null, tieneGrafico: false },
     { codigo: 'REP-09', nombre: 'Ventas por vendedor', descripcion: 'Ventas por vendedor.', tiquete: 124, ruta: null, tieneGrafico: false },
@@ -45,5 +45,5 @@ export const CATALOGO_REPORTES: ReporteDelCatalogo[] = [
     { codigo: 'REP-19', nombre: 'Utilidad estimada por orden', descripcion: 'Utilidad estimada por orden de trabajo.', tiquete: 125, ruta: null, tieneGrafico: false },
     { codigo: 'REP-20', nombre: 'Estado de órdenes', descripcion: 'Órdenes pendientes, atrasadas y finalizadas.', tiquete: 125, ruta: null, tieneGrafico: false },
 
-    { codigo: 'REP-21', nombre: 'Historial completo de vehículo', descripcion: 'Historial completo de un vehículo: servicios, diagnósticos, repuestos y kilometrajes.', tiquete: 123, ruta: null, tieneGrafico: false }
+    { codigo: 'REP-21', nombre: 'Historial completo de vehículo', descripcion: 'Historial completo de un vehículo: servicios, diagnósticos, repuestos y kilometrajes.', tiquete: 123, ruta: 'historial-vehiculo', tieneGrafico: false }
 ];

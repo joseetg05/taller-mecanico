@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { enIsoUtc } from '../../common/fechas';
@@ -31,6 +31,41 @@ interface FilaServicioMasSolicitado {
     Servicio: string;
     VecesSolicitado: number;
     CantidadTotal: number | string;
+}
+
+interface FilaVehiculoPorMarcaYModelo {
+    MarcaVehiculoID: number;
+    Marca: string;
+    ModeloVehiculoID: number;
+    Modelo: string;
+    CantidadVehiculos: number;
+}
+
+interface FilaClienteConVisitas {
+    ClienteID: number;
+    Cliente: string;
+    Visitas: number;
+}
+
+interface FilaClienteConFacturacion {
+    ClienteID: number;
+    Cliente: string;
+    TotalFacturado: number | string;
+    CantidadFacturas: number;
+}
+
+/** `Recepciones`/`Diagnosticos`/`Servicios`/`Repuestos` llegan como texto JSON (`FOR JSON PATH`). */
+interface FilaHistorialVehiculo {
+    VehiculoID: number;
+    Placa: string;
+    Marca: string;
+    Modelo: string;
+    KilometrajeActual: number;
+    Cliente: string;
+    Recepciones: string | null;
+    Diagnosticos: string | null;
+    Servicios: string | null;
+    Repuestos: string | null;
 }
 
 /**
@@ -83,5 +118,96 @@ export class ReportesService {
             vecesSolicitado: fila.VecesSolicitado,
             cantidadTotal: Number(fila.CantidadTotal)
         }));
+    }
+
+    async vehiculosPorMarcaYModelo() {
+        const filas: FilaVehiculoPorMarcaYModelo[] = await this.dataSource.query('EXEC sp_Reportes_VehiculosPorMarcaYModelo');
+
+        return filas.map((fila) => ({
+            marcaId: fila.MarcaVehiculoID,
+            marca: fila.Marca,
+            modeloId: fila.ModeloVehiculoID,
+            modelo: fila.Modelo,
+            cantidadVehiculos: fila.CantidadVehiculos
+        }));
+    }
+
+    async clientesConMasVisitas(filtro: FiltroReporteDto) {
+        const filas: FilaClienteConVisitas[] = await this.dataSource.query('EXEC sp_Reportes_ClientesConMasVisitas @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+
+        return filas.map((fila) => ({
+            clienteId: fila.ClienteID,
+            cliente: fila.Cliente,
+            visitas: fila.Visitas
+        }));
+    }
+
+    async clientesConMayorFacturacion(filtro: FiltroReporteDto) {
+        const filas: FilaClienteConFacturacion[] = await this.dataSource.query('EXEC sp_Reportes_ClientesConMayorFacturacion @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+
+        return filas.map((fila) => ({
+            clienteId: fila.ClienteID,
+            cliente: fila.Cliente,
+            totalFacturado: Number(fila.TotalFacturado),
+            cantidadFacturas: fila.CantidadFacturas
+        }));
+    }
+
+    async historialVehiculo(vehiculoId: number) {
+        let filas: FilaHistorialVehiculo[];
+
+        try {
+            filas = await this.dataSource.query('EXEC sp_Reportes_HistorialVehiculo @0', [vehiculoId]);
+        } catch (error) {
+            const { number: numero } = error as { number?: number };
+
+            if (numero === 52101) {
+                throw new NotFoundException('El vehículo no existe.');
+            }
+
+            throw error;
+        }
+
+        if (filas.length === 0) {
+            throw new NotFoundException('El vehículo no existe.');
+        }
+
+        const fila = filas[0];
+        const lista = <T>(json: string | null): T[] => (json ? JSON.parse(json) : []);
+
+        return {
+            vehiculoId: fila.VehiculoID,
+            placa: fila.Placa,
+            marca: fila.Marca,
+            modelo: fila.Modelo,
+            kilometrajeActual: fila.KilometrajeActual,
+            cliente: fila.Cliente,
+            recepciones: lista<{ RecepcionID: number; CodigoRecepcion: string; FechaHoraIngreso: string; KilometrajeActual: number; MotivoVisita: string }>(fila.Recepciones).map((r) => ({
+                recepcionId: r.RecepcionID,
+                codigo: r.CodigoRecepcion,
+                fechaHoraIngreso: enIsoUtc(r.FechaHoraIngreso),
+                kilometraje: r.KilometrajeActual,
+                motivoVisita: r.MotivoVisita
+            })),
+            diagnosticos: lista<{ DiagnosticoID: number; FechaHora: string; ProblemasEncontrados: string; Estado: string }>(fila.Diagnosticos).map((d) => ({
+                diagnosticoId: d.DiagnosticoID,
+                fechaHora: enIsoUtc(d.FechaHora),
+                problemasEncontrados: d.ProblemasEncontrados,
+                estado: d.Estado
+            })),
+            servicios: lista<{ ServicioXOrdenTrabajoID: number; ServicioID: number; Nombre: string; CodigoOrdenTrabajo: string; FechaApertura: string }>(fila.Servicios).map((s) => ({
+                servicioId: s.ServicioID,
+                nombre: s.Nombre,
+                ordenTrabajo: s.CodigoOrdenTrabajo,
+                fecha: enIsoUtc(s.FechaApertura)
+            })),
+            repuestos: lista<{ RepuestoXOrdenTrabajoID: number; ProductoID: number; Nombre: string; Cantidad: number; CodigoOrdenTrabajo: string; FechaApertura: string }>(fila.Repuestos).map((r) => ({
+                productoId: r.ProductoID,
+                nombre: r.Nombre,
+                cantidad: r.Cantidad,
+                ordenTrabajo: r.CodigoOrdenTrabajo,
+                fecha: enIsoUtc(r.FechaApertura)
+            }))
+        };
     }
 }

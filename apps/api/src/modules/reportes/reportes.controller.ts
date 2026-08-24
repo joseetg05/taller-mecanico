@@ -1,4 +1,4 @@
-import { Controller, Get, Query, Res } from '@nestjs/common';
+import { Controller, Get, Param, ParseIntPipe, Query, Res } from '@nestjs/common';
 import { Response } from 'express';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
@@ -77,5 +77,51 @@ export class ReportesController {
         }
 
         respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-05: vehículos por marca y modelo', description: 'Vehículos activos, agrupados por marca y modelo.' })
+    @Get('vehiculos-por-marca-y-modelo')
+    async vehiculosPorMarcaYModelo(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.vehiculosPorMarcaYModelo();
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'vehiculos-por-marca-y-modelo', ['Marca', 'Modelo', 'Cantidad de vehículos'], filas.map((f) => [f.marca, f.modelo, f.cantidadVehiculos]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-06: clientes con más visitas', description: 'Cantidad de recepciones (visitas al taller) por cliente.' })
+    @Get('clientes-con-mas-visitas')
+    async clientesConMasVisitas(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.clientesConMasVisitas(filtro);
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'clientes-con-mas-visitas', ['Cliente', 'Visitas'], filas.map((f) => [f.cliente, f.visitas]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-07: clientes con mayor facturación', description: 'Suma de facturas por cliente, excluyendo las anuladas.' })
+    @Get('clientes-con-mayor-facturacion')
+    async clientesConMayorFacturacion(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.clientesConMayorFacturacion(filtro);
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'clientes-con-mayor-facturacion', ['Cliente', 'Total facturado', 'Cantidad de facturas'], filas.map((f) => [f.cliente, f.totalFacturado, f.cantidadFacturas]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-21: historial completo de vehículo', description: 'Recepciones (con su kilometraje), diagnósticos, servicios y repuestos de un vehículo.' })
+    @Get('historial-vehiculo/:vehiculoId')
+    historialVehiculo(@Param('vehiculoId', ParseIntPipe) vehiculoId: number) {
+        return this.reportesService.historialVehiculo(vehiculoId);
     }
 }

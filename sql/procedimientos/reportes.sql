@@ -200,3 +200,199 @@ BEGIN
     ORDER BY VecesSolicitado DESC, s.Nombre;
 END;
 GO
+
+/* ============================================================
+   #123 — REP-05, REP-06, REP-07 y REP-21: vehículos, clientes e
+   historial de vehículo
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Reportes_VehiculosPorMarcaYModelo (REP-05)
+
+   Cuenta vehículos activos (`Estado = 1`): un vehículo desactivado no
+   está "en operación", y volver a contarlo desviaría el reporte hacia
+   flotas que ya no se atienden.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_VehiculosPorMarcaYModelo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_VehiculosPorMarcaYModelo;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_VehiculosPorMarcaYModelo
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        ma.MarcaVehiculoID,
+        ma.Nombre AS Marca,
+        mo.ModeloVehiculoID,
+        mo.Nombre AS Modelo,
+        COUNT(*) AS CantidadVehiculos
+    FROM dbo.Vehiculos v
+    JOIN dbo.MarcasVehiculos ma ON ma.MarcaVehiculoID = v.MarcaID
+    JOIN dbo.ModelosVehiculos mo ON mo.ModeloVehiculoID = v.ModeloID
+    WHERE v.Estado = 1
+    GROUP BY ma.MarcaVehiculoID, ma.Nombre, mo.ModeloVehiculoID, mo.Nombre
+    ORDER BY CantidadVehiculos DESC, ma.Nombre, mo.Nombre;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_ClientesConMasVisitas (REP-06)
+
+   Una "visita" es una recepción: es el momento en que el vehículo
+   entra de verdad al taller (§8 de la guía técnica, "el vehículo entra
+   al taller"). Una cita no es una visita —puede no presentarse— y una
+   orden de trabajo ya es consecuencia de una recepción, así que
+   contarla también sería contar la misma visita dos veces.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_ClientesConMasVisitas', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_ClientesConMasVisitas;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_ClientesConMasVisitas
+    @Desde DATETIME2 = NULL,
+    @Hasta DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    SELECT
+        c.ClienteID,
+        c.Nombre AS Cliente,
+        COUNT(*) AS Visitas
+    FROM dbo.Recepciones r
+    JOIN dbo.Clientes c ON c.ClienteID = r.ClienteID
+    WHERE (@DesdeUtc IS NULL OR r.FechaHoraIngreso >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR r.FechaHoraIngreso < @HastaUtc)
+    GROUP BY c.ClienteID, c.Nombre
+    ORDER BY Visitas DESC, c.Nombre;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_ClientesConMayorFacturacion (REP-07)
+
+   Suma `Facturas.Total`, excluyendo `Anulada`: una factura anulada no
+   es facturación real, es la que se deshizo. `Reembolsada` SÍ cuenta
+   —el servicio se prestó y se facturó; que después se reembolsara es
+   un hecho posterior, no borra que hubo facturación—.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_ClientesConMayorFacturacion', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_ClientesConMayorFacturacion;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_ClientesConMayorFacturacion
+    @Desde DATETIME2 = NULL,
+    @Hasta DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    SELECT
+        c.ClienteID,
+        c.Nombre AS Cliente,
+        SUM(f.Total) AS TotalFacturado,
+        COUNT(*) AS CantidadFacturas
+    FROM dbo.Facturas f
+    JOIN dbo.Clientes c ON c.ClienteID = f.ClienteID
+    JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
+    WHERE LOWER(e.Nombre) <> N'anulada'
+      AND (@DesdeUtc IS NULL OR f.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR f.FechaHora < @HastaUtc)
+    GROUP BY c.ClienteID, c.Nombre
+    ORDER BY TotalFacturado DESC, c.Nombre;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_HistorialVehiculo (REP-21)
+
+   Una fila por vehículo, con cuatro listas anidadas por `FOR JSON
+   PATH` (§5.5 de la guía técnica: el driver sólo entrega el primer
+   recordset, así que todo va en uno). El kilometraje "histórico" que
+   pide el criterio es la serie de recepciones —cada una anota el
+   kilometraje del momento—, no una tabla de kilometrajes aparte que
+   el esquema no tiene.
+
+   Servicios y repuestos se DISTINCT por línea (`ServicioXOrdenTrabajoID`)
+   y no por tipo: dos reparaciones del mismo servicio en fechas
+   distintas son dos hechos del historial, no uno.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_HistorialVehiculo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_HistorialVehiculo;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_HistorialVehiculo
+    @VehiculoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Vehiculos WHERE VehiculoID = @VehiculoID)
+    BEGIN
+        THROW 52101, 'El vehículo no existe.', 1;
+    END
+
+    SELECT
+        v.VehiculoID,
+        v.Placa,
+        ma.Nombre AS Marca,
+        mo.Nombre AS Modelo,
+        v.KilometrajeActual,
+        cl.Nombre AS Cliente,
+
+        Recepciones = (
+            SELECT r.RecepcionID, r.CodigoRecepcion, r.FechaHoraIngreso, r.KilometrajeActual, r.MotivoVisita
+            FROM dbo.Recepciones r
+            WHERE r.VehiculoID = @VehiculoID
+            ORDER BY r.FechaHoraIngreso
+            FOR JSON PATH
+        ),
+
+        Diagnosticos = (
+            SELECT d.DiagnosticoID, d.FechaHora, d.ProblemasEncontrados, ed.Nombre AS Estado
+            FROM dbo.Diagnosticos d
+            JOIN dbo.Recepciones r ON r.RecepcionID = d.RecepcionID
+            JOIN dbo.EstadosDiagnosticos ed ON ed.EstadoDiagnosticoID = d.EstadoDiagnosticoID
+            WHERE r.VehiculoID = @VehiculoID
+            ORDER BY d.FechaHora
+            FOR JSON PATH
+        ),
+
+        Servicios = (
+            SELECT sxo.ServicioXOrdenTrabajoID, s.ServicioID, s.Nombre, o.CodigoOrdenTrabajo, o.FechaApertura
+            FROM dbo.ServiciosXOrdenesTrabajo sxo
+            JOIN dbo.OrdenesTrabajo o ON o.OrdenTrabajoID = sxo.OrdenTrabajoID
+            JOIN dbo.Servicios s ON s.ServicioID = sxo.ServicioID
+            WHERE o.VehiculoID = @VehiculoID
+            ORDER BY o.FechaApertura
+            FOR JSON PATH
+        ),
+
+        Repuestos = (
+            SELECT rxo.RepuestoXOrdenTrabajoID, p.ProductoID, p.Nombre, rxo.Cantidad, o.CodigoOrdenTrabajo, o.FechaApertura
+            FROM dbo.RepuestosXOrdenTrabajo rxo
+            JOIN dbo.OrdenesTrabajo o ON o.OrdenTrabajoID = rxo.OrdenTrabajoID
+            JOIN dbo.Productos p ON p.ProductoID = rxo.ProductoID
+            WHERE o.VehiculoID = @VehiculoID
+            ORDER BY o.FechaApertura
+            FOR JSON PATH
+        )
+    FROM dbo.Vehiculos v
+    JOIN dbo.MarcasVehiculos ma ON ma.MarcaVehiculoID = v.MarcaID
+    JOIN dbo.ModelosVehiculos mo ON mo.ModeloVehiculoID = v.ModeloID
+    JOIN dbo.Clientes cl ON cl.ClienteID = v.ClienteID
+    WHERE v.VehiculoID = @VehiculoID;
+END;
+GO
