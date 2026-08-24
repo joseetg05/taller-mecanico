@@ -122,7 +122,7 @@ const AgendaDeCitas = ({ citas, onSeleccionar, mensajeVacio = MENSAJE_SIN_CITAS_
                                                 <span>
                                                     <i className="pi pi-id-card text-500 mr-2" />
                                                     {cita.empleadoNombre ?? '—'}
-                                                    {cita.especialidad && <span className="text-500"> — {cita.especialidad}</span>}
+                                                    {cita.puesto && <span className="text-500"> — {cita.puesto}</span>}
                                                 </span>
                                             </div>
                                         </div>

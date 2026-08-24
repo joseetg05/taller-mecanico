@@ -942,7 +942,7 @@ const CitasPage = () => {
                                         <span className="text-500 text-sm block">Mecánico</span>
                                         <span>
                                             {detalleDe.empleadoNombre ?? '—'}
-                                            {detalleDe.especialidad && <span className="text-500"> — {detalleDe.especialidad}</span>}
+                                            {detalleDe.puesto && <span className="text-500"> — {detalleDe.puesto}</span>}
                                         </span>
                                     </div>
                                     {detalleDe.observaciones && (

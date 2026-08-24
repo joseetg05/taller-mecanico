@@ -225,11 +225,17 @@ BEGIN
             ORDER BY pr.Nombre ASC
             FOR JSON PATH
         ), '[]'),
-        /* Criterio 4: varios mecánicos. `MecanicosXDiagnosticos` es un puente simple. */
+        /*
+         * Criterio 4: varios mecánicos. `MecanicosXDiagnosticos` es un puente simple.
+         *
+         * `Especialidad` se eliminó (fase 2 de la alineación con el esquema oficial): se muestra el
+         * puesto, vía el catálogo `PuestosEmpleados`.
+         */
         Mecanicos = ISNULL((
-            SELECT me.EmpleadoID AS id, me.Nombre AS nombre, me.Especialidad AS especialidad
+            SELECT me.EmpleadoID AS id, me.Nombre AS nombre, pe.Nombre AS especialidad
             FROM dbo.MecanicosXDiagnosticos mxd
             INNER JOIN dbo.Empleados me ON me.EmpleadoID = mxd.EmpleadoID
+            INNER JOIN dbo.PuestosEmpleados pe ON pe.PuestoEmpleadoID = me.PuestoEmpleadoID
             WHERE mxd.DiagnosticoID = d.DiagnosticoID
             ORDER BY me.Nombre ASC
             FOR JSON PATH

@@ -65,7 +65,7 @@ import {
     AutorizacionDeEntrega,
     PendienteDeOrden,
     EmpleadoNuevo,
-    SugerenciasDeEmpleado,
+    PuestoDeEmpleado,
     CambiosDeEmpleado,
     CambioDeEstadoLaboral,
     Servicio,
@@ -137,12 +137,10 @@ export interface EmpleadosService {
     crear(datos: EmpleadoNuevo): Promise<Empleado>;
 
     /**
-     * Los valores ya usados de puesto y especialidad (§2.d del #73).
-     *
-     * No es un catálogo —las dos columnas son texto libre— pero sin la sugerencia terminan conviviendo
-     * `'Mecanico'`, `'Mecánico'` y `'mecanico'` como tres puestos distintos.
+     * El catálogo de puestos (`PuestosEmpleados`), alineado con el esquema oficial del hosting
+     * (fase 2). Los ids **salen de acá** (§11.5 de la guía), no de una lista escrita a mano.
      */
-    listarSugerencias(): Promise<SugerenciasDeEmpleado>;
+    listarPuestos(): Promise<PuestoDeEmpleado[]>;
 
     /** #74. **Parcial**: lo que no viaja no se toca; `null` o `''` borran un opcional. */
     actualizar(id: number, cambios: CambiosDeEmpleado): Promise<Empleado>;

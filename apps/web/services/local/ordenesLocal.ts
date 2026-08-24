@@ -13,6 +13,7 @@ import { ErrorDeNegocio, OrdenesService } from '../contratos';
 import { demora, leerEmpleados } from './almacen';
 import { almacenDeCotizaciones } from './cotizacionesLocal';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
+import { esMecanico } from '../../data/empleados';
 import {
     CONFIRMAR_RETIRO_CON_ACTIVIDAD,
     costoDeManoObra,
@@ -376,10 +377,9 @@ export const ordenesLocal: OrdenesService = {
     /**
      * El desplegable del criterio 1 del #67.
      *
-     * **Más pobre que la API y a propósito**: `Empleado` en el front no tiene `especialidad`, así que
-     * el mock no puede reproducir el filtro «activo y con especialidad» que usa la base. Filtra por
-     * `puesto === 'Mecánico'`, que sobre la semilla del mock es **más estricto** —deja fuera al
-     * Administrador— y nunca más permisivo, que es la regla del mock (§6.2 de la guía).
+     * Filtra por **puesto de mecánico** (alineación con el esquema oficial, fase 2): antes filtraba por
+     * `especialidad`, columna que ya no existe. `esMecanico` es la misma función que usa la pantalla de
+     * empleados, para que los dos desplegables del sistema no muestren gente distinta.
      */
     async listarMecanicosAsignables(ordenTrabajoId?: number) {
         const asignados = new Set(
@@ -388,12 +388,11 @@ export const ordenesLocal: OrdenesService = {
 
         return demora(
             leerEmpleados()
-                .filter((empleado) => empleado.activo && (empleado.puesto ?? '').toLowerCase() === 'mecánico')
+                .filter((empleado) => empleado.activo && esMecanico(empleado))
                 .map((empleado) => ({
                     empleadoId: empleado.id,
                     nombre: empleado.nombre,
                     puesto: empleado.puesto ?? null,
-                    especialidad: null,
                     asignado: asignados.has(empleado.id)
                 }))
         );
@@ -439,7 +438,7 @@ export const ordenesLocal: OrdenesService = {
                 id: siguienteId,
                 empleadoId,
                 nombre: empleados.find((empleado) => empleado.id === empleadoId)?.nombre ?? '',
-                especialidad: null,
+                puesto: empleados.find((empleado) => empleado.id === empleadoId)?.puesto ?? null,
                 actividad: null,
                 fechaInicio: null,
                 fechaFin: null,
