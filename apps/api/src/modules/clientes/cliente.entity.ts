@@ -16,12 +16,8 @@ export class Cliente {
     @PrimaryGeneratedColumn({ name: 'ClienteID' })
     id!: number;
 
-    /**
-     * `'Fisico'` o `'Juridico'`, **sin tilde**: la tabla tiene un CHECK con esos dos
-     * valores exactos. La etiqueta acentuada que ve el usuario es de la pantalla.
-     */
-    @Column({ name: 'TipoCliente', type: 'varchar', length: 10 })
-    tipoCliente!: string;
+    @Column({ name: 'TipoIdentificacionID', type: 'int' })
+    tipoIdentificacionId!: number;
 
     @Column({ name: 'Identificacion', type: 'varchar', length: 20 })
     identificacion!: string;
@@ -39,7 +35,7 @@ export class Cliente {
     direccion?: string | null;
 
     @Column({ name: 'Estado', type: 'bit', default: true })
-    activo?: boolean;
+    activo!: boolean;
 
     /** La pone el DEFAULT de la tabla, no la API. Sólo lectura. */
     @Column({ name: 'FechaRegistro', type: 'datetime2' })

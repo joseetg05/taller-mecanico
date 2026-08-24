@@ -17,11 +17,9 @@ export { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CORREO_INVALIDO } from '../../comm
 export const MENSAJE_IDENTIFICACION_REPETIDA = 'Ya existe un cliente con esa identificación.';
 
 /**
- * El 50304. `TipoCliente` tiene un CHECK con `'Fisico'` y `'Juridico'` **sin tilde**, y
- * el DTO ya rechaza cualquier otro valor con `@IsIn`: este texto es el del procedimiento,
- * que es la última palabra si alguien ejecuta el SP desde SQL.
+ * El 50304 indica que el ID recibido no existe en `TiposIdentificaciones`.
  */
-export const MENSAJE_TIPO_INVALIDO = 'El tipo de cliente debe ser Físico o Jurídico.';
+export const MENSAJE_TIPO_INVALIDO = 'El tipo de identificación no existe.';
 
 /** El 50303: el que produce el 404 del que dependen la edición, el estado y el historial. */
 export const MENSAJE_CLIENTE_INEXISTENTE = 'El cliente no existe.';

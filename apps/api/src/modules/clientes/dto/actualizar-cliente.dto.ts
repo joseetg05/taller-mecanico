@@ -1,7 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateIf } from 'class-validator';
+import { IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min, ValidateIf } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CORREO_INVALIDO } from '../mensajes';
-import { TIPOS_DE_CLIENTE } from './crear-cliente.dto';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
 
 /**
@@ -24,9 +23,10 @@ import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorato
  */
 export class ActualizarClienteDto {
     @IsOptional()
-    @IsIn(TIPOS_DE_CLIENTE, { message: 'El tipo de cliente debe ser Físico o Jurídico.' })
-    @ApiProperty({ enum: TIPOS_DE_CLIENTE, required: false })
-    tipoCliente?: (typeof TIPOS_DE_CLIENTE)[number];
+    @IsInt()
+    @Min(1)
+    @ApiProperty({ type: Number, required: false, description: 'ID del tipo de identificación (catálogo).' })
+    tipoIdentificacionId?: number;
 
     /*
      * Los tres obligatorios siguen siendo obligatorios cuando viajan: mandar

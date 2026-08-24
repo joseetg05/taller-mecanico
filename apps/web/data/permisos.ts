@@ -39,6 +39,7 @@ export const MODULOS: Modulo[] = [
     { modulo: 'vehiculos', etiqueta: 'Vehículos', ruta: '/vehiculos' },
     // El módulo y sus tres claves de permiso los estrena el #48 (§2.f de su documento).
     { modulo: 'catalogos', etiqueta: 'Catálogos de vehículos', ruta: '/catalogos-vehiculos' },
+    { modulo: 'tipos-identificaciones', etiqueta: 'Tipos de identificación', ruta: '/tipos-identificaciones' },
     // El módulo lo estrena el #49. Los permisos `citas/*` ya existían en el catálogo (#22).
     { modulo: 'citas', etiqueta: 'Citas', ruta: '/citas' },
     // El módulo y sus dos claves de permiso los estrena el #53 (§2.e de su documento).

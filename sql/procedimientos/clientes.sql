@@ -28,17 +28,14 @@ GO
      50301  faltan campos obligatorios
      50302  ya existe un cliente con esa identificación
      50303  el cliente no existe
-     50304  el tipo de cliente no es 'Fisico' ni 'Juridico'
+    50304  el tipo de identificación no existe en el catálogo
      50305  el cliente tiene información asociada y no se puede eliminar
 
    Dos reglas que valen para todo el archivo:
 
-   - **`TipoCliente` va sin tilde.** La tabla tiene
-     `CK_Clientes_TipoCliente CHECK (TipoCliente IN ('Fisico','Juridico'))`,
-     así que 'Físico' con tilde rompe el INSERT. La etiqueta acentuada
-     es de la pantalla; lo que viaja a la base es el valor sin tilde, y
-     el 50304 lo rechaza antes de que lo haga el CHECK con un error
-     crudo.
+     - **`TipoIdentificacionID` es una FK al catálogo.** La API debe enviar
+         un id existente en `TiposIdentificaciones`; el procedimiento valida
+         la referencia y evita que el error de FK llegue sin contexto.
    - **La identificación no es única en la base.** `Clientes` tiene un
      solo índice, el de la clave primaria. El criterio 3 de la #40 lo
      impone acá, y por eso el chequeo está en `sp_Clientes_Insertar`
@@ -97,7 +94,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    SELECT ClienteID, TipoCliente, Identificacion, Nombre, Telefono, Correo, Direccion, Estado, FechaRegistro
+    SELECT ClienteID, TipoIdentificacionID, Identificacion, Nombre, Telefono, Correo, Direccion, Estado, FechaRegistro
     FROM dbo.Clientes
     WHERE @ClienteID IS NULL OR ClienteID = @ClienteID
     ORDER BY ClienteID ASC;
@@ -123,7 +120,7 @@ IF OBJECT_ID('dbo.sp_Clientes_Insertar', 'P') IS NOT NULL
 GO
 
 CREATE PROCEDURE dbo.sp_Clientes_Insertar
-    @TipoCliente    VARCHAR(10),
+    @TipoIdentificacionID INT,
     @Identificacion VARCHAR(20),
     @Nombre         VARCHAR(150),
     @Telefono       VARCHAR(20)  = NULL,
@@ -134,7 +131,6 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    SET @TipoCliente    = LTRIM(RTRIM(ISNULL(@TipoCliente, '')));
     SET @Identificacion = LTRIM(RTRIM(ISNULL(@Identificacion, '')));
     SET @Nombre         = LTRIM(RTRIM(ISNULL(@Nombre, '')));
     SET @Telefono       = NULLIF(LTRIM(RTRIM(ISNULL(@Telefono, ''))), '');
@@ -142,14 +138,18 @@ BEGIN
     SET @Direccion      = NULLIF(LTRIM(RTRIM(ISNULL(@Direccion, ''))), '');
 
     -- Criterio 2: tipo, identificación y nombre. Los otros tres son opcionales de verdad.
-    IF @TipoCliente = '' OR @Identificacion = '' OR @Nombre = ''
+    IF @TipoIdentificacionID IS NULL OR @Identificacion = '' OR @Nombre = ''
     BEGIN
         THROW 50301, 'Debe completar los campos obligatorios.', 1;
     END
 
-    IF @TipoCliente NOT IN ('Fisico', 'Juridico')
+    IF NOT EXISTS (
+        SELECT 1
+        FROM dbo.TiposIdentificaciones
+        WHERE TipoIdentificacionID = @TipoIdentificacionID
+    )
     BEGIN
-        THROW 50304, 'El tipo de cliente debe ser Físico o Jurídico.', 1;
+        ;THROW 50304, 'El tipo de identificación no existe.', 1;
     END
 
     -- Criterio 3: la base no lo impide, lo impone este procedimiento.
@@ -158,12 +158,12 @@ BEGIN
         THROW 50302, 'Ya existe un cliente con esa identificación.', 1;
     END
 
-    INSERT INTO dbo.Clientes (TipoCliente, Identificacion, Nombre, Telefono, Correo, Direccion, Estado)
-    VALUES (@TipoCliente, @Identificacion, @Nombre, @Telefono, @Correo, @Direccion, ISNULL(@Estado, 1));
+    INSERT INTO dbo.Clientes (TipoIdentificacionID, Identificacion, Nombre, Telefono, Correo, Direccion, Estado)
+    VALUES (@TipoIdentificacionID, @Identificacion, @Nombre, @Telefono, @Correo, @Direccion, ISNULL(@Estado, 1));
 
     DECLARE @ClienteID INT = CAST(SCOPE_IDENTITY() AS INT);
 
-    SELECT ClienteID, TipoCliente, Identificacion, Nombre, Telefono, Correo, Direccion, Estado, FechaRegistro
+    SELECT ClienteID, TipoIdentificacionID, Identificacion, Nombre, Telefono, Correo, Direccion, Estado, FechaRegistro
     FROM dbo.Clientes
     WHERE ClienteID = @ClienteID;
 END;
@@ -196,7 +196,7 @@ GO
 
 CREATE PROCEDURE dbo.sp_Clientes_Actualizar
     @ClienteID      INT,
-    @TipoCliente    VARCHAR(10)  = NULL,
+    @TipoIdentificacionID INT    = NULL,
     @Identificacion VARCHAR(20)  = NULL,
     @Nombre         VARCHAR(150) = NULL,
     @Telefono       VARCHAR(20)  = NULL,
@@ -211,13 +211,16 @@ BEGIN
         THROW 50303, 'El cliente no existe.', 1;
     END
 
-    SET @TipoCliente    = NULLIF(LTRIM(RTRIM(ISNULL(@TipoCliente, ''))), '');
     SET @Identificacion = NULLIF(LTRIM(RTRIM(ISNULL(@Identificacion, ''))), '');
     SET @Nombre         = NULLIF(LTRIM(RTRIM(ISNULL(@Nombre, ''))), '');
 
-    IF @TipoCliente IS NOT NULL AND @TipoCliente NOT IN ('Fisico', 'Juridico')
+    IF @TipoIdentificacionID IS NOT NULL AND NOT EXISTS (
+        SELECT 1
+        FROM dbo.TiposIdentificaciones
+        WHERE TipoIdentificacionID = @TipoIdentificacionID
+    )
     BEGIN
-        THROW 50304, 'El tipo de cliente debe ser Físico o Jurídico.', 1;
+        ;THROW 50304, 'El tipo de identificación no existe.', 1;
     END
 
     IF @Identificacion IS NOT NULL AND EXISTS (
@@ -225,11 +228,11 @@ BEGIN
         WHERE LOWER(Identificacion) = LOWER(@Identificacion) AND ClienteID <> @ClienteID
     )
     BEGIN
-        THROW 50302, 'Ya existe un cliente con esa identificación.', 1;
+        ;THROW 50302, 'Ya existe un cliente con esa identificación.', 1;
     END
 
     UPDATE dbo.Clientes
-    SET TipoCliente    = ISNULL(@TipoCliente, TipoCliente),
+    SET TipoIdentificacionID = ISNULL(@TipoIdentificacionID, TipoIdentificacionID),
         Identificacion = ISNULL(@Identificacion, Identificacion),
         Nombre         = ISNULL(@Nombre, Nombre),
         Telefono       = CASE WHEN @Telefono IS NULL THEN Telefono
@@ -240,7 +243,7 @@ BEGIN
                               ELSE NULLIF(LTRIM(RTRIM(@Direccion)), '') END
     WHERE ClienteID = @ClienteID;
 
-    SELECT ClienteID, TipoCliente, Identificacion, Nombre, Telefono, Correo, Direccion, Estado, FechaRegistro
+    SELECT ClienteID, TipoIdentificacionID, Identificacion, Nombre, Telefono, Correo, Direccion, Estado, FechaRegistro
     FROM dbo.Clientes
     WHERE ClienteID = @ClienteID;
 END;
@@ -279,7 +282,7 @@ BEGIN
     SET Estado = ISNULL(@Estado, Estado)
     WHERE ClienteID = @ClienteID;
 
-    SELECT ClienteID, TipoCliente, Identificacion, Nombre, Telefono, Correo, Direccion, Estado, FechaRegistro
+    SELECT ClienteID, TipoIdentificacionID, Identificacion, Nombre, Telefono, Correo, Direccion, Estado, FechaRegistro
     FROM dbo.Clientes
     WHERE ClienteID = @ClienteID;
 END;

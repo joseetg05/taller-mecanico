@@ -1,4 +1,5 @@
-import { Cliente, ContactoDelProveedor, Empleado, Permiso, ProductoDelProveedor, Proveedor, Rol, Usuario, Vehiculo } from '@/types';
+import { Cliente, ContactoDelProveedor, Empleado, Permiso, ProductoDelProveedor, Proveedor, Rol, TipoIdentificacion, Usuario, Vehiculo } from '@/types';
+import { TIPOS_IDENTIFICACIONES_SEMILLA } from '../../data/tipos-identificaciones';
 import { CATALOGO_PERMISOS } from '../../data/catalogo-permisos';
 import { ROLES_DE_SEMILLA } from '../../data/roles-semilla';
 import { ordenarClaves } from '../../data/permisos';
@@ -15,6 +16,13 @@ export const CLAVE_EMPLEADOS = 'taller.empleados';
 export const CLAVE_PERMISOS = 'taller.permisos';
 export const CLAVE_CLIENTES = 'taller.clientes';
 export const CLAVE_VEHICULOS = 'taller.vehiculos';
+export const CLAVE_USUARIOS = 'taller.usuarios';
+export const CLAVE_ROLES = 'taller.roles';
+export const CLAVE_EMPLEADOS = 'taller.empleados';
+export const CLAVE_PERMISOS = 'taller.permisos';
+export const CLAVE_CLIENTES = 'taller.clientes';
+export const CLAVE_VEHICULOS = 'taller.vehiculos';
+export const CLAVE_TIPOS_IDENTIFICACIONES = 'taller.tipos-identificaciones';
 export const CLAVE_PROVEEDORES = 'taller.proveedores';
 export const CLAVE_PRODUCTOS_PROVEEDOR = 'taller.proveedores.productos';
 export const CLAVE_CONTACTOS_PROVEEDOR = 'taller.proveedores.contactos';
@@ -115,7 +123,7 @@ const USUARIOS_SEMILLA: UsuarioAlmacenado[] = [
 const CLIENTES_SEMILLA: Cliente[] = [
     {
         id: 1,
-        tipoCliente: 'Fisico',
+        tipoIdentificacionId: 1,
         identificacion: '111222333',
         nombre: 'José Pérez',
         telefono: '88881111',
@@ -126,7 +134,7 @@ const CLIENTES_SEMILLA: Cliente[] = [
     },
     {
         id: 2,
-        tipoCliente: 'Juridico',
+        tipoIdentificacionId: 2,
         identificacion: '3101999888',
         nombre: 'Taller Hermanos S.A.',
         telefono: '22223333',
@@ -137,7 +145,7 @@ const CLIENTES_SEMILLA: Cliente[] = [
     },
     {
         id: 3,
-        tipoCliente: 'Fisico',
+        tipoIdentificacionId: 1,
         identificacion: '204450678',
         nombre: 'María Rodríguez',
         telefono: null,
@@ -223,6 +231,8 @@ export const leerPermisos = () => leer<Permiso>(CLAVE_PERMISOS, PERMISOS_SEMILLA
 
 export const leerClientes = () => leer<Cliente>(CLAVE_CLIENTES, CLIENTES_SEMILLA);
 export const escribirClientes = (clientes: Cliente[]) => escribir(CLAVE_CLIENTES, clientes);
+export const leerTiposIdentificaciones = () => leer<TipoIdentificacion>(CLAVE_TIPOS_IDENTIFICACIONES, TIPOS_IDENTIFICACIONES_SEMILLA);
+export const escribirTiposIdentificaciones = (tipos: TipoIdentificacion[]) => escribir(CLAVE_TIPOS_IDENTIFICACIONES, tipos);
 
 /**
  * Vehículos (#44). La semilla usa los ids de `CATALOGOS_DE_VEHICULOS`, que replica la que
@@ -373,6 +383,7 @@ export function reiniciarDatos(): void {
     escribir(CLAVE_USUARIOS, USUARIOS_SEMILLA);
     escribir(CLAVE_CLIENTES, CLIENTES_SEMILLA);
     escribir(CLAVE_VEHICULOS, VEHICULOS_SEMILLA);
+    escribir(CLAVE_TIPOS_IDENTIFICACIONES, TIPOS_IDENTIFICACIONES_SEMILLA);
 }
 
 /**

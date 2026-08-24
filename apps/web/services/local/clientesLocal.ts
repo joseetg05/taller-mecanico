@@ -1,8 +1,8 @@
 import { Cliente, ClienteNuevo } from '@/types';
 import { comprasDelCliente, facturasDelCliente, reparacionesDelCliente, vehiculosDelCliente } from '../../data/historial-cliente';
 import { ClientesService, ErrorDeNegocio } from '../contratos';
-import { demora, escribirClientes, leerClientes, siguienteId } from './almacen';
-import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CLIENTE_CON_INFORMACION, MENSAJE_CLIENTE_INEXISTENTE, MENSAJE_IDENTIFICACION_REPETIDA, TIPOS_DE_CLIENTE } from '../../data/clientes';
+import { demora, escribirClientes, leerClientes, leerTiposIdentificaciones, siguienteId } from './almacen';
+import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CLIENTE_CON_INFORMACION, MENSAJE_CLIENTE_INEXISTENTE, MENSAJE_IDENTIFICACION_REPETIDA } from '../../data/clientes';
 
 const normalizar = (texto: string) => texto.trim().toLowerCase();
 
@@ -18,13 +18,14 @@ const opcional = (valor: string | null | undefined): string | null => {
  * propósito: si fuera más permisivo, un flujo que anda contra `localStorage` fallaría
  * contra HTTP (trampa 4 del contexto) y los criterios 2 y 3 no se podrían ver sin base.
  */
-export function validarObligatorios(datos: Pick<ClienteNuevo, 'tipoCliente' | 'identificacion' | 'nombre'>): void {
-    if (!datos.tipoCliente || !datos.identificacion?.trim() || !datos.nombre?.trim()) {
+export function validarObligatorios(datos: Pick<ClienteNuevo, 'tipoIdentificacionId' | 'identificacion' | 'nombre'>, permitirInactivo = false): void {
+    if (!datos.tipoIdentificacionId || !datos.identificacion?.trim() || !datos.nombre?.trim()) {
         throw new ErrorDeNegocio(MENSAJE_CAMPOS_OBLIGATORIOS);
     }
 
-    if (!TIPOS_DE_CLIENTE.some((tipo) => tipo.valor === datos.tipoCliente)) {
-        throw new ErrorDeNegocio('El tipo de cliente debe ser Físico o Jurídico.');
+    const tipo = leerTiposIdentificaciones().find((item) => item.id === datos.tipoIdentificacionId);
+    if (!tipo || (!tipo.activo && !permitirInactivo)) {
+        throw new ErrorDeNegocio('El tipo de identificación no existe o está inactivo.');
     }
 }
 
@@ -59,7 +60,7 @@ export const clientesLocal: ClientesService = {
 
         const nuevo: Cliente = {
             id: siguienteId(clientes),
-            tipoCliente: datos.tipoCliente,
+            tipoIdentificacionId: datos.tipoIdentificacionId,
             identificacion: datos.identificacion.trim(),
             nombre: datos.nombre.trim(),
             telefono: opcional(datos.telefono),
@@ -97,7 +98,7 @@ export const clientesLocal: ClientesService = {
 
         const fusionado: Cliente = {
             ...actual,
-            tipoCliente: cambios.tipoCliente ?? actual.tipoCliente,
+            tipoIdentificacionId: cambios.tipoIdentificacionId ?? actual.tipoIdentificacionId,
             identificacion: cambios.identificacion?.trim() ?? actual.identificacion,
             nombre: cambios.nombre?.trim() ?? actual.nombre,
             telefono: cambios.telefono === undefined ? actual.telefono : opcional(cambios.telefono),
@@ -105,7 +106,7 @@ export const clientesLocal: ClientesService = {
             direccion: cambios.direccion === undefined ? actual.direccion : opcional(cambios.direccion)
         };
 
-        validarObligatorios(fusionado);
+        validarObligatorios(fusionado, true);
         validarIdentificacionLibre(clientes, fusionado.identificacion, id);
 
         escribirClientes(clientes.map((cliente) => (cliente.id === id ? fusionado : cliente)));

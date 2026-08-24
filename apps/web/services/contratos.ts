@@ -53,6 +53,8 @@ import {
     PermisoNuevo,
     Rol,
     RolNuevo,
+    TipoIdentificacion,
+    TipoIdentificacionNuevo,
     Usuario,
     UsuarioNuevo,
     CatalogoDeLineasDeOrden,
@@ -143,7 +145,6 @@ import {
     PaginaDePagos,
     CajeroConPagos
 } from '@/types';
-
 
 /**
  * Contrato que consumen los componentes. Hoy lo implementa el mock de `localStorage`
@@ -362,6 +363,15 @@ export interface MovimientosService {
 
     /** Sólo las propias: la API filtra por el usuario de la sesión. */
     marcarAlertaLeida(id: number): Promise<AlertaDeInventario[]>;
+}
+
+export interface TiposIdentificacionesService {
+    listar(): Promise<TipoIdentificacion[]>;
+    obtener(id: number): Promise<TipoIdentificacion | null>;
+    crear(datos: TipoIdentificacionNuevo): Promise<TipoIdentificacion>;
+    actualizar(id: number, cambios: Partial<Omit<TipoIdentificacionNuevo, 'activo'>>): Promise<TipoIdentificacion>;
+    cambiarEstado(id: number, activo: boolean): Promise<TipoIdentificacion>;
+    eliminar(id: number): Promise<void>;
 }
 
 export interface RolesService {
