@@ -1,7 +1,24 @@
-import { CambiosDeEmpleado, Empleado, EmpleadoNuevo } from '@/types';
+import { CambiosDeEmpleado, Empleado, EmpleadoNuevo, PuestoDeEmpleado } from '@/types';
 import { EmpleadosService, ErrorDeNegocio } from '../contratos';
 import { demora, leerEmpleados } from './almacen';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_EMPLEADO_INEXISTENTE, MENSAJE_IDENTIFICACION_REPETIDA, MENSAJE_MOTIVO_REQUERIDO } from '../../data/empleados';
+
+/**
+ * El mismo catálogo de puestos que siembra `sql/procedimientos/empleados.sql` (`PuestosEmpleados`),
+ * alineado con el esquema oficial del hosting. El mock no tiene tabla propia: es una constante.
+ */
+const PUESTOS_MOCK: PuestoDeEmpleado[] = [
+    { id: 1, nombre: 'Gerente general' },
+    { id: 2, nombre: 'Supervisor de taller' },
+    { id: 3, nombre: 'Recepcionista' },
+    { id: 4, nombre: 'Mecánico general' },
+    { id: 5, nombre: 'Mecánico especialista' },
+    { id: 6, nombre: 'Técnico electricista' },
+    { id: 7, nombre: 'Encargado de inventario' },
+    { id: 8, nombre: 'Vendedor' },
+    { id: 9, nombre: 'Cajero' },
+    { id: 10, nombre: 'Asistente administrativo' }
+];
 
 /**
  * Empleados en memoria (#73).
@@ -42,9 +59,9 @@ export const empleadosLocal: EmpleadosService = {
     async crear(datos: EmpleadoNuevo) {
         const identificacion = datos.identificacion?.trim() ?? '';
         const nombre = datos.nombre?.trim() ?? '';
-        const puesto = datos.puesto?.trim() ?? '';
+        const puestoElegido = PUESTOS_MOCK.find((puesto) => puesto.id === datos.puestoEmpleadoId);
 
-        if (!identificacion || !nombre || !puesto) {
+        if (!identificacion || !nombre || !puestoElegido) {
             throw new ErrorDeNegocio(MENSAJE_CAMPOS_OBLIGATORIOS);
         }
 
@@ -57,12 +74,12 @@ export const empleadosLocal: EmpleadosService = {
             id: lista().reduce((maximo, empleado) => Math.max(maximo, empleado.id), 0) + 1,
             identificacion,
             nombre,
-            puesto,
+            puesto: puestoElegido.nombre,
+            puestoEmpleadoId: puestoElegido.id,
             telefono: datos.telefono?.trim() || null,
             correo: datos.correo?.trim() || null,
             direccion: datos.direccion?.trim() || null,
             fechaContratacion: datos.fechaContratacion ?? null,
-            especialidad: datos.especialidad?.trim() || null,
             activo: datos.activo ?? true,
             /* El vínculo con el usuario no se puede reproducir acá: ver el comentario del módulo. */
             usuarioId: null,
@@ -117,16 +134,22 @@ export const empleadosLocal: EmpleadosService = {
             throw new ErrorDeNegocio(MENSAJE_IDENTIFICACION_REPETIDA);
         }
 
+        const puestoElegido = cambios.puestoEmpleadoId === undefined ? null : PUESTOS_MOCK.find((puesto) => puesto.id === cambios.puestoEmpleadoId);
+
+        if (cambios.puestoEmpleadoId !== undefined && !puestoElegido) {
+            throw new ErrorDeNegocio(MENSAJE_CAMPOS_OBLIGATORIOS);
+        }
+
         const actualizado: Empleado = {
             ...actual,
             identificacion,
             nombre: obligatorio(cambios.nombre, actual.nombre),
-            puesto: obligatorio(cambios.puesto, actual.puesto ?? ''),
+            puesto: puestoElegido ? puestoElegido.nombre : actual.puesto,
+            puestoEmpleadoId: puestoElegido ? puestoElegido.id : actual.puestoEmpleadoId,
             telefono: opcional(cambios.telefono, actual.telefono),
             correo: opcional(cambios.correo, actual.correo),
             direccion: opcional(cambios.direccion, actual.direccion),
-            fechaContratacion: opcional(cambios.fechaContratacion, actual.fechaContratacion),
-            especialidad: opcional(cambios.especialidad, actual.especialidad)
+            fechaContratacion: opcional(cambios.fechaContratacion, actual.fechaContratacion)
         };
 
         empleados = lista().map((empleado) => (empleado.id === id ? actualizado : empleado));
@@ -159,14 +182,8 @@ export const empleadosLocal: EmpleadosService = {
         return demora({ empleado: actualizado, tieneUsuarioActivo: false, usuarioId: null, nombreUsuario: null });
     },
 
-    /** Las sugerencias salen de lo que ya hay, igual que `sp_Empleados_ListarPuestos`. */
-    async listarSugerencias() {
-        const unicos = (valores: (string | null | undefined)[]): string[] =>
-            Array.from(new Set(valores.filter((valor): valor is string => Boolean(valor && valor.trim())))).sort((a, b) => a.localeCompare(b));
-
-        return demora({
-            puestos: unicos(lista().map((empleado) => empleado.puesto)),
-            especialidades: unicos(lista().map((empleado) => empleado.especialidad))
-        });
+    /** El catálogo de puestos, igual que `sp_Empleados_ListarPuestos` contra `PuestosEmpleados`. */
+    async listarPuestos() {
+        return demora([...PUESTOS_MOCK].sort((a, b) => a.nombre.localeCompare(b.nombre)));
     }
 };

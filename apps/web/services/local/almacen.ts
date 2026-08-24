@@ -59,6 +59,11 @@ const ROLES_SEMILLA: Rol[] = ROLES_DE_SEMILLA.map((rol, indice) => ({
     usuariosAsignados: 0
 }));
 
+/*
+ * `puestoEmpleadoId` es una FK en el esquema real (`PuestosEmpleados`, alineación con el esquema
+ * oficial del hosting, fase 2); acá son sólo ids de la semilla del mock, no tienen que coincidir con
+ * los del catálogo real. `puesto` sí importa: `esMecanico()` compara por ese nombre exacto.
+ */
 const EMPLEADOS_SEMILLA: Empleado[] = [
     {
         id: 1,
@@ -66,7 +71,8 @@ const EMPLEADOS_SEMILLA: Empleado[] = [
         nombre: 'Administrador',
         correo: 'admin@taller.local',
         telefono: null,
-        puesto: 'Administración',
+        puesto: 'Asistente administrativo',
+        puestoEmpleadoId: 10,
         activo: true
     },
     {
@@ -75,7 +81,8 @@ const EMPLEADOS_SEMILLA: Empleado[] = [
         nombre: 'Mecánico de prueba',
         correo: 'mecanico@taller.local',
         telefono: null,
-        puesto: 'Mecánico',
+        puesto: 'Mecánico general',
+        puestoEmpleadoId: 4,
         activo: true
     }
 ];

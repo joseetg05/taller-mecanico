@@ -14,10 +14,10 @@ import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { Empleado, SugerenciasDeEmpleado } from '@/types';
+import { Empleado, PuestoDeEmpleado } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
-    AVISO_PUESTO_TEXTO_LIBRE,
+    AVISO_PUESTO_CATALOGO,
     AVISO_SOLO_MECANICOS,
     AVISO_SUSPENDIDO_PENDIENTE,
     AVISO_USUARIO_ACTIVO,
@@ -66,8 +66,9 @@ const enFecha = (iso: string | null | undefined): string => (iso ? new Date(iso)
  *
  * Dos cosas que conviene saber antes de tocarla:
  *
- * - **`Puesto` y `Especialidad` son texto libre**, y de la segunda sale «quién es mecánico» en toda la
- *   aplicación. Por eso el formulario **sugiere** los valores ya usados en vez de imponer un catálogo.
+ * - **`Puesto` es una FK contra `PuestosEmpleados`** (alineación con el esquema oficial del hosting,
+ *   fase 2): antes era texto libre y `Especialidad` no existe en el esquema oficial. El formulario usa
+ *   el catálogo real, cerrado, no una lista de sugerencias.
  * - **El «usuario asociado» del criterio 1 no se puede vincular desde acá hoy**: `Usuarios.EmpleadoID`
  *   es `NOT NULL`, así que no existe ningún usuario libre. El aviso lo dice en vez de ofrecer un
  *   desplegable que siempre falla.
@@ -77,7 +78,7 @@ const EmpleadosPage = () => {
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
-    const [sugerencias, setSugerencias] = useState<SugerenciasDeEmpleado>({ puestos: [], especialidades: [] });
+    const [puestos, setPuestos] = useState<PuestoDeEmpleado[]>([]);
 
     /* #74: `null` = alta; con empleado = edición precargada. Un solo diálogo, dos modos. */
     const [editando, setEditando] = useState<Empleado | null>(null);
@@ -88,15 +89,14 @@ const EmpleadosPage = () => {
     const [motivoBaja, setMotivoBaja] = useState('');
     const [errorMotivo, setErrorMotivo] = useState<string | null>(null);
 
-    /* #75: los dos filtros del criterio 3. El de especialidad se arma con **los valores reales**. */
-    const [especialidadFiltrada, setEspecialidadFiltrada] = useState<string | null>(null);
+    /* #75: los dos filtros del criterio 3. El de puesto se arma con el catálogo real. */
+    const [puestoFiltrado, setPuestoFiltrado] = useState<string | null>(null);
     const [soloMecanicos, setSoloMecanicos] = useState(false);
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
     const [identificacion, setIdentificacion] = useState('');
     const [nombre, setNombre] = useState('');
-    const [puesto, setPuesto] = useState<string | null>(null);
-    const [especialidad, setEspecialidad] = useState<string | null>(null);
+    const [puestoEmpleadoId, setPuestoEmpleadoId] = useState<number | null>(null);
     const [telefono, setTelefono] = useState('');
     const [correo, setCorreo] = useState('');
     const [direccion, setDireccion] = useState('');
@@ -133,25 +133,26 @@ const EmpleadosPage = () => {
     }, [cargar]);
 
     /**
-     * Las sugerencias de puesto y especialidad (§2.d).
+     * El catálogo de puestos (§2.d, fase 2 de la alineación con el esquema oficial).
      *
-     * Se piden al abrir el diálogo y no al cargar la pantalla: cambian cada vez que se agrega un
-     * empleado, así que pedirlas una sola vez al inicio las dejaría viejas.
+     * Es un catálogo cerrado, no valores «ya usados»: alcanza con pedirlo una sola vez al montar la
+     * pantalla, a diferencia de la versión anterior que lo recargaba en cada apertura del diálogo
+     * porque los valores eran texto libre y podían cambiar.
      */
     useEffect(() => {
         let vivo = true;
 
         const traer = async () => {
             try {
-                const datos = await empleadosService.listarSugerencias();
+                const datos = await empleadosService.listarPuestos();
 
                 if (vivo) {
-                    setSugerencias(datos);
+                    setPuestos(datos);
                 }
             } catch {
-                /* Son sugerencias: sin ellas el campo sigue aceptando texto libre. */
+                /* Sin el catálogo el desplegable queda vacío; el formulario lo dice al validar. */
                 if (vivo) {
-                    setSugerencias({ puestos: [], especialidades: [] });
+                    setPuestos([]);
                 }
             }
         };
@@ -161,12 +162,7 @@ const EmpleadosPage = () => {
         return () => {
             vivo = false;
         };
-        /*
-         * Se recargan **también** al cerrar el diálogo: un empleado nuevo puede traer una especialidad
-         * que antes no existía, y el filtro del criterio 3 tiene que poder encontrarla. Si se pidieran
-         * una sola vez al montar, la lista quedaría vieja.
-         */
-    }, [dialogoVisible]);
+    }, []);
 
     /*
      * §11.1 de la guía: la búsqueda de un `DataTable` va con la prop `filters` y una entrada `global`,
@@ -185,16 +181,16 @@ const EmpleadosPage = () => {
     const visibles = useMemo(
         () =>
             empleados
-                .filter((empleado) => !especialidadFiltrada || empleado.especialidad === especialidadFiltrada)
+                .filter((empleado) => !puestoFiltrado || empleado.puesto === puestoFiltrado)
                 .filter((empleado) => !soloMecanicos || esMecanico(empleado)),
-        [empleados, especialidadFiltrada, soloMecanicos]
+        [empleados, puestoFiltrado, soloMecanicos]
     );
 
     /*
      * Los **tres estados de grilla** distinguidos: la carga que falló no dice lo mismo que «no hay
      * empleados», y ninguna de las dos dice lo mismo que «tu filtro no encontró nada».
      */
-    const hayFiltroActivo = Boolean(filtro.trim() || especialidadFiltrada || soloMecanicos);
+    const hayFiltroActivo = Boolean(filtro.trim() || puestoFiltrado || soloMecanicos);
     const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : hayFiltroActivo ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_EMPLEADOS;
 
     /**
@@ -208,8 +204,7 @@ const EmpleadosPage = () => {
         setEditando(empleado);
         setIdentificacion(empleado.identificacion);
         setNombre(empleado.nombre);
-        setPuesto(empleado.puesto ?? null);
-        setEspecialidad(empleado.especialidad ?? null);
+        setPuestoEmpleadoId(empleado.puestoEmpleadoId);
         setTelefono(empleado.telefono ?? '');
         setCorreo(empleado.correo ?? '');
         setDireccion(empleado.direccion ?? '');
@@ -223,8 +218,7 @@ const EmpleadosPage = () => {
         setEditando(null);
         setIdentificacion('');
         setNombre('');
-        setPuesto(null);
-        setEspecialidad(null);
+        setPuestoEmpleadoId(null);
         setTelefono('');
         setCorreo('');
         setDireccion('');
@@ -244,8 +238,8 @@ const EmpleadosPage = () => {
             nuevos.nombre = MENSAJE_CAMPOS_OBLIGATORIOS;
         }
 
-        /* `Puesto` es nullable en la tabla y obligatorio por criterio (§2.b). */
-        if (!puesto?.trim()) {
+        /* `PuestoEmpleadoID` es FK obligatoria (§2.b, fase 2 de la alineación con el esquema oficial). */
+        if (!puestoEmpleadoId) {
             nuevos.puesto = MENSAJE_CAMPOS_OBLIGATORIOS;
         }
 
@@ -267,8 +261,7 @@ const EmpleadosPage = () => {
                 const actualizado = await empleadosService.actualizar(editando.id, {
                     identificacion: identificacion.trim(),
                     nombre: nombre.trim(),
-                    puesto: (puesto ?? '').trim(),
-                    especialidad: especialidad?.trim() ?? '',
+                    puestoEmpleadoId: puestoEmpleadoId ?? undefined,
                     telefono: telefono.trim(),
                     correo: correo.trim(),
                     direccion: direccion.trim(),
@@ -292,8 +285,7 @@ const EmpleadosPage = () => {
             const creado = await empleadosService.crear({
                 identificacion: identificacion.trim(),
                 nombre: nombre.trim(),
-                puesto: (puesto ?? '').trim(),
-                especialidad: especialidad?.trim() || undefined,
+                puestoEmpleadoId: puestoEmpleadoId as number,
                 telefono: telefono.trim() || undefined,
                 correo: correo.trim() || undefined,
                 direccion: direccion.trim() || undefined,
@@ -435,12 +427,12 @@ const EmpleadosPage = () => {
                         <i className="pi pi-search" />
                         <InputText value={filtro} onChange={(evento) => setFiltro(evento.target.value)} placeholder="Buscar" />
                     </span>
-                    {/* Criterio 3: el desplegable se arma con **los valores que ya existen**, no con una lista escrita a mano. */}
+                    {/* Criterio 3: el desplegable se arma con el catálogo real de puestos. */}
                     <Dropdown
-                        value={especialidadFiltrada}
-                        options={sugerencias.especialidades}
-                        onChange={(evento) => setEspecialidadFiltrada(evento.value ?? null)}
-                        placeholder="Toda especialidad"
+                        value={puestoFiltrado}
+                        options={puestos.map((puesto) => puesto.nombre)}
+                        onChange={(evento) => setPuestoFiltrado(evento.value ?? null)}
+                        placeholder="Todo puesto"
                         showClear
                         filter
                     />
@@ -489,7 +481,7 @@ const EmpleadosPage = () => {
                         dataKey="id"
                         header={encabezado}
                         filters={filtros}
-                        globalFilterFields={['identificacion', 'nombre', 'puesto', 'especialidad', 'correo', 'nombreUsuario']}
+                        globalFilterFields={['identificacion', 'nombre', 'puesto', 'correo', 'nombreUsuario']}
                         paginator
                         rows={10}
                         rowsPerPageOptions={[10, 25, 50]}
@@ -501,7 +493,6 @@ const EmpleadosPage = () => {
                         <Column field="identificacion" header="Identificación" sortable />
                         <Column field="nombre" header="Nombre" sortable />
                         <Column field="puesto" header="Puesto" body={(fila: Empleado) => fila.puesto ?? '—'} sortable />
-                        <Column field="especialidad" header="Especialidad" body={(fila: Empleado) => fila.especialidad ?? '—'} />
                         <Column field="telefono" header="Teléfono" body={(fila: Empleado) => fila.telefono ?? '—'} />
                         <Column field="correo" header="Correo" body={(fila: Empleado) => fila.correo ?? '—'} />
                         <Column header="Contratación" body={(fila: Empleado) => enFecha(fila.fechaContratacion)} />
@@ -573,41 +564,24 @@ const EmpleadosPage = () => {
 
                     <div className="col-12">
                         {/* §2.d: se dice **por qué** los dos campos son libres y qué consecuencia tiene. */}
-                        <Message severity="info" className="w-full" text={AVISO_PUESTO_TEXTO_LIBRE} />
+                        <Message severity="info" className="w-full" text={AVISO_PUESTO_CATALOGO} />
                     </div>
 
                     <div className="field col-12 md:col-6">
                         <label htmlFor="puesto">Puesto *</label>
                         {/*
-                          * `editable`: es un desplegable **de sugerencias**, no un catálogo. Cerrarlo
-                          * impediría el primer puesto nuevo, y abrirlo sin sugerencias deja que
-                          * convivan tres formas de escribir «Mecánico».
+                          * Catálogo cerrado (`PuestosEmpleados`), no un desplegable de sugerencias:
+                          * de acá sale también «quién es mecánico» en toda la aplicación (§2.d).
                           */}
                         <Dropdown
                             inputId="puesto"
-                            value={puesto}
-                            options={sugerencias.puestos}
-                            onChange={(evento) => setPuesto(evento.value ?? null)}
-                            editable
+                            value={puestoEmpleadoId}
+                            options={puestos.map((puesto) => ({ label: puesto.nombre, value: puesto.id }))}
+                            onChange={(evento) => setPuestoEmpleadoId(evento.value ?? null)}
                             placeholder="Puesto"
                             className="w-full"
                         />
                         {errores.puesto && <small className="p-error block mt-1">{errores.puesto}</small>}
-                    </div>
-
-                    <div className="field col-12 md:col-6">
-                        <label htmlFor="especialidad">Especialidad</label>
-                        {/* De este campo sale «quién es mecánico» en toda la aplicación (§2.d). */}
-                        <Dropdown
-                            inputId="especialidad"
-                            value={especialidad}
-                            options={sugerencias.especialidades}
-                            onChange={(evento) => setEspecialidad(evento.value ?? null)}
-                            editable
-                            showClear
-                            placeholder="Especialidad"
-                            className="w-full"
-                        />
                     </div>
 
                     <div className="field col-12 md:col-6">

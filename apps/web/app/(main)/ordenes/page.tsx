@@ -1946,7 +1946,7 @@ const OrdenesPage = () => {
                                     itemTemplate={(item: MecanicoAsignable) => (
                                         <div className="flex flex-column">
                                             <span>{item.nombre}</span>
-                                            {item.especialidad && <small className="text-500">{item.especialidad}</small>}
+                                            {item.puesto && <small className="text-500">{item.puesto}</small>}
                                         </div>
                                     )}
                                     onChange={(evento) => setSeleccionados((evento.value as number[]) ?? [])}
@@ -1964,7 +1964,7 @@ const OrdenesPage = () => {
                         ) : (
                             <DataTable value={asignadosVigentes} dataKey="id" responsiveLayout="scroll">
                                 <Column field="nombre" header="Mecánico" />
-                                <Column field="especialidad" header="Especialidad" body={(fila: MecanicoDeOrden) => fila.especialidad ?? '—'} />
+                                <Column field="puesto" header="Puesto" body={(fila: MecanicoDeOrden) => fila.puesto ?? '—'} />
                                 {/* Las horas las llena el #69; acá se muestran porque deciden si el retiro pide confirmación. */}
                                 <Column field="horasTrabajadas" header="Horas" body={(fila: MecanicoDeOrden) => fila.horasTrabajadas ?? '—'} />
                                 <Column

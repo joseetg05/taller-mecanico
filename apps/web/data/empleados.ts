@@ -36,22 +36,16 @@ export const LARGOS_DE_EMPLEADO = {
     nombre: 150,
     telefono: 20,
     correo: 100,
-    direccion: 200,
-    puesto: 50,
-    especialidad: 100
+    direccion: 200
 };
 
 /**
- * §2.d del #73 — **la convención que este módulo no cambia.**
- *
- * `Puesto` y `Especialidad` son texto libre sin CHECK ni catálogo, y hoy «es mecánico» significa
- * «tiene especialidad y está activo»: así lo filtra la agenda de citas (#49) y así lo usa la asignación
- * de la orden (#67). Un catálogo cerrado acá cambiaría esa regla sin que nadie lo pidiera.
- *
- * Lo que sí se hace es **sugerir los valores ya usados**, para que no convivan `'Mecanico'`,
- * `'Mecánico'` y `'mecanico'` como tres puestos distintos.
+ * Alineación con el esquema oficial del hosting (fase 2): `Puesto` era texto libre y `Especialidad`
+ * no existe en el esquema oficial — se eliminó. `Puesto` pasó a ser una FK contra el catálogo real
+ * `PuestosEmpleados` (10 puestos sembrados, iguales a los del hosting), así que el formulario ya no
+ * necesita sugerir valores: el desplegable **es** el catálogo, cerrado.
  */
-export const AVISO_PUESTO_TEXTO_LIBRE = 'Puesto y especialidad son texto libre: elija uno de los ya usados para no crear variantes del mismo.';
+export const AVISO_PUESTO_CATALOGO = 'El puesto es un catálogo: elija uno de la lista.';
 
 export const MENSAJE_SIN_EMPLEADOS = 'Todavía no hay empleados registrados.';
 export const MENSAJE_SIN_COINCIDENCIAS = 'No se encontraron empleados con ese criterio.';
@@ -104,18 +98,26 @@ export const MENSAJE_CARGA_EMPLEADOS_FALLIDA = 'No se pudieron cargar los emplea
 export const ETIQUETA_SOLO_LECTURA = 'Solo lectura';
 
 /**
- * Criterio 3 del #75 — **para qué existe el filtro de especialidad.**
+ * Criterio 3 del #75 — **para qué existe el filtro de mecánicos.**
  *
- * El criterio dice «para ver rápidamente los mecánicos disponibles para asignar», así que el atajo
- * filtra por **«tiene especialidad»**, que es lo que «ser mecánico» significa hoy en todo el sistema
- * (§2.d del #73): así lo filtra la agenda de citas (#49) y así lo usa la asignación de la orden (#67).
+ * El criterio dice «para ver rápidamente los mecánicos disponibles para asignar». Desde la alineación
+ * con el esquema oficial (fase 2), «ser mecánico» se decide por **puesto**, no por «tiene
+ * especialidad» (columna eliminada): así lo filtra la agenda de citas (#49) y así lo usa la asignación
+ * de la orden (#67).
  */
 export const ETIQUETA_SOLO_MECANICOS = 'Solo mecánicos';
 
-export const AVISO_SOLO_MECANICOS = 'Mecánico es quien tiene especialidad registrada: es el mismo criterio que usan la agenda de citas y la asignación de órdenes.';
+export const AVISO_SOLO_MECANICOS = 'Mecánico es quien tiene un puesto de mecánico o técnico: es el mismo criterio que usan la agenda de citas y la asignación de órdenes.';
 
-/** «Tiene especialidad» = es mecánico. La misma definición que el resto del sistema. */
-export const esMecanico = (empleado: { especialidad?: string | null }): boolean => Boolean(empleado.especialidad && empleado.especialidad.trim());
+/**
+ * Los tres puestos que cuentan como «mecánico» en toda la aplicación — mismos nombres que siembra
+ * `sql/procedimientos/empleados.sql` en `PuestosEmpleados`, iguales a los del esquema oficial.
+ */
+export const PUESTOS_DE_MECANICO = ['Mecánico general', 'Mecánico especialista', 'Técnico electricista'];
+
+/** Es mecánico quien tiene uno de los tres puestos de mecánico. Ya no se decide por «tiene especialidad». */
+export const esMecanico = (empleado: { puesto?: string | null }): boolean =>
+    Boolean(empleado.puesto && PUESTOS_DE_MECANICO.includes(empleado.puesto));
 
 /* --- El motivo del cambio de estado laboral (decisión de la ronda de dudas sobre el #74) --- */
 

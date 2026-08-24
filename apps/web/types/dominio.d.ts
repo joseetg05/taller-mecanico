@@ -208,15 +208,12 @@ export interface Empleado {
     correo?: string | null;
     telefono?: string | null;
     puesto?: string | null;
+    /** FK contra `PuestosEmpleados` (alineación con el esquema oficial del hosting, fase 2). */
+    puestoEmpleadoId: number;
     activo: boolean;
     /* Los cuatro campos que el #73 agrega al contrato: la tabla ya los tenía. */
     direccion?: string | null;
     fechaContratacion?: string | null;
-    /**
-     * Texto libre, **y de acá sale «quién es mecánico»**: la agenda de citas (#49) y la asignación de
-     * la orden (#67) filtran por «tiene especialidad». El #73 no cambia esa convención.
-     */
-    especialidad?: string | null;
     /**
      * El «usuario asociado» del criterio 1 del #73. **No es una columna de `Empleados`**: el vínculo
      * vive en `Usuarios.EmpleadoID` y la API lo resuelve.
@@ -310,15 +307,12 @@ export interface Empleado {
     correo?: string | null;
     telefono?: string | null;
     puesto?: string | null;
+    /** FK contra `PuestosEmpleados` (alineación con el esquema oficial del hosting, fase 2). */
+    puestoEmpleadoId: number;
     activo: boolean;
     /* Los cuatro campos que el #73 agrega al contrato: la tabla ya los tenía. */
     direccion?: string | null;
     fechaContratacion?: string | null;
-    /**
-     * Texto libre, **y de acá sale «quién es mecánico»**: la agenda de citas (#49) y la asignación de
-     * la orden (#67) filtran por «tiene especialidad». El #73 no cambia esa convención.
-     */
-    especialidad?: string | null;
     /**
      * El «usuario asociado» del criterio 1 del #73. **No es una columna de `Empleados`**: el vínculo
      * vive en `Usuarios.EmpleadoID` y la API lo resuelve.
@@ -338,12 +332,11 @@ export interface Empleado {
 export interface EmpleadoNuevo {
     identificacion: string;
     nombre: string;
-    puesto: string;
+    puestoEmpleadoId: number;
     telefono?: string;
     correo?: string;
     direccion?: string;
     fechaContratacion?: string;
-    especialidad?: string;
     activo?: boolean;
     usuarioId?: number;
 }
@@ -356,12 +349,11 @@ export interface EmpleadoNuevo {
 export interface CambiosDeEmpleado {
     identificacion?: string;
     nombre?: string;
-    puesto?: string;
+    puestoEmpleadoId?: number;
     telefono?: string | null;
     correo?: string | null;
     direccion?: string | null;
     fechaContratacion?: string | null;
-    especialidad?: string | null;
 }
 
 /**
@@ -378,10 +370,10 @@ export interface CambioDeEstadoLaboral {
     nombreUsuario: string | null;
 }
 
-/** Los valores ya usados de puesto y especialidad, como sugerencia (§2.d del #73). */
-export interface SugerenciasDeEmpleado {
-    puestos: string[];
-    especialidades: string[];
+/** El catálogo de puestos (`PuestosEmpleados`), alineado con el esquema oficial del hosting. */
+export interface PuestoDeEmpleado {
+    id: number;
+    nombre: string;
 }
 
 /**
@@ -796,7 +788,7 @@ export interface Cita {
     /** «Mecánico o área asignada» del criterio 1. */
     empleadoAsignadoId: number;
     empleadoNombre: string | null;
-    especialidad: string | null;
+    puesto: string | null;
     /** ISO 8601 con `Z`. */
     fechaHora: string | null;
     /**
@@ -832,7 +824,7 @@ export interface OpcionDeCita {
     /** Sólo servicios. */
     precioBase?: number;
     /** Sólo mecánicos. */
-    especialidad?: string | null;
+    puesto?: string | null;
 }
 
 /**
@@ -1057,7 +1049,7 @@ export interface RepuestoDelDiagnostico {
 export interface MecanicoDelDiagnostico {
     id: number;
     nombre: string;
-    especialidad: string | null;
+    puesto: string | null;
 }
 
 export interface Diagnostico {
@@ -1477,7 +1469,7 @@ export interface MecanicoDeOrden {
     id: number;
     empleadoId: number;
     nombre: string;
-    especialidad: string | null;
+    puesto: string | null;
     actividad: string | null;
     fechaInicio: string | null;
     fechaFin: string | null;
@@ -1495,7 +1487,6 @@ export interface MecanicoAsignable {
     empleadoId: number;
     nombre: string;
     puesto: string | null;
-    especialidad: string | null;
     asignado: boolean;
 }
 
@@ -1549,7 +1540,7 @@ export interface ActividadDeOrden {
 export interface MecanicoAsignadoALaOrden {
     empleadoId: number;
     nombre: string;
-    especialidad: string | null;
+    puesto: string | null;
 }
 
 export interface LineaDeOrdenNueva {

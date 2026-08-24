@@ -20,10 +20,14 @@ const SERVICIOS = [
     { id: 6, nombre: 'Mantenimiento preventivo', precioBase: 55000 }
 ];
 
+/*
+ * `puesto`, no `especialidad` (columna eliminada, fase 2 de la alineación con el esquema oficial):
+ * mismos nombres que siembra `PuestosEmpleados` en el hosting.
+ */
 const MECANICOS = [
-    { id: 1, nombre: 'Luis Mora', especialidad: 'Motor y transmisión' },
-    { id: 2, nombre: 'Ana Solís', especialidad: 'Frenos y suspensión' },
-    { id: 3, nombre: 'Carlos Jiménez', especialidad: 'Electricidad automotriz' }
+    { id: 1, nombre: 'Luis Mora', puesto: 'Mecánico general' },
+    { id: 2, nombre: 'Ana Solís', puesto: 'Mecánico general' },
+    { id: 3, nombre: 'Carlos Jiménez', puesto: 'Técnico electricista' }
 ];
 
 /** Los seis del #50, en el orden en que los siembra el procedimiento. */
@@ -55,7 +59,7 @@ export const CITAS_SEMILLA: Cita[] = [
         servicio: 'Cambio de aceite y filtro',
         empleadoAsignadoId: 1,
         empleadoNombre: 'Luis Mora',
-        especialidad: 'Motor y transmisión',
+        puesto: 'Mecánico general',
         fechaHora: '2026-09-01T14:00:00.000Z',
         duracionEstimadaMin: 60,
         estadoCitaId: 1,
@@ -75,7 +79,7 @@ export const CITAS_SEMILLA: Cita[] = [
         servicio: 'Revisión de frenos',
         empleadoAsignadoId: 1,
         empleadoNombre: 'Luis Mora',
-        especialidad: 'Motor y transmisión',
+        puesto: 'Mecánico general',
         // Dos horas después de la primera: el mismo mecánico, sin solaparse.
         fechaHora: '2026-09-01T16:00:00.000Z',
         duracionEstimadaMin: 90,
