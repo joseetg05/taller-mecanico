@@ -68,6 +68,49 @@ interface FilaHistorialVehiculo {
     Repuestos: string | null;
 }
 
+interface FilaVentaPorPeriodo {
+    VentaID: number;
+    CodigoVenta: string;
+    FechaHora: Date | string;
+    Cliente: string;
+    Total: number | string;
+    TotalRegistros: number;
+    TotalGeneral: number | string;
+}
+
+interface FilaVentaPorVendedor {
+    EmpleadoID: number;
+    Vendedor: string;
+    CantidadVentas: number;
+    TotalVendido: number | string;
+}
+
+interface FilaVentaPorCategoria {
+    CategoriaProductoID: number;
+    Categoria: string;
+    CantidadVendida: number | string;
+    TotalVendido: number | string;
+}
+
+interface FilaProductoMasVendido {
+    ProductoID: number;
+    Producto: string;
+    CantidadVendida: number | string;
+    TotalVendido: number | string;
+}
+
+interface FilaProductoConPocaExistencia {
+    ProductoID: number;
+    Producto: string;
+    ExistenciaMinima: number | string;
+    ExistenciaTotal: number | string;
+}
+
+interface FilaProductoSinMovimiento {
+    ProductoID: number;
+    Producto: string;
+}
+
 /**
  * REP-01 a REP-04 (#122). Cada método es un `EXEC` directo: son reportes de sólo lectura, sin
  * reglas de negocio que traducir más allá de las que ya resuelve el procedimiento.
@@ -209,5 +252,70 @@ export class ReportesService {
                 fecha: enIsoUtc(r.FechaApertura)
             }))
         };
+    }
+
+    async ventasPorPeriodo(filtro: FiltroReporteDto) {
+        const filas: FilaVentaPorPeriodo[] = await this.dataSource.query('EXEC sp_Reportes_VentasPorPeriodo @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+
+        return filas.map((fila) => ({
+            ventaId: fila.VentaID,
+            codigo: fila.CodigoVenta,
+            fechaHora: enIsoUtc(fila.FechaHora),
+            cliente: fila.Cliente,
+            total: Number(fila.Total)
+        }));
+    }
+
+    async ventasPorVendedor(filtro: FiltroReporteDto) {
+        const filas: FilaVentaPorVendedor[] = await this.dataSource.query('EXEC sp_Reportes_VentasPorVendedor @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+
+        return filas.map((fila) => ({
+            empleadoId: fila.EmpleadoID,
+            vendedor: fila.Vendedor,
+            cantidadVentas: fila.CantidadVentas,
+            totalVendido: Number(fila.TotalVendido)
+        }));
+    }
+
+    async ventasPorCategoria(filtro: FiltroReporteDto) {
+        const filas: FilaVentaPorCategoria[] = await this.dataSource.query('EXEC sp_Reportes_VentasPorCategoria @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+
+        return filas.map((fila) => ({
+            categoriaId: fila.CategoriaProductoID,
+            categoria: fila.Categoria,
+            cantidadVendida: Number(fila.CantidadVendida),
+            totalVendido: Number(fila.TotalVendido)
+        }));
+    }
+
+    async productosMasVendidos(filtro: FiltroReporteDto) {
+        const filas: FilaProductoMasVendido[] = await this.dataSource.query('EXEC sp_Reportes_ProductosMasVendidos @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+
+        return filas.map((fila) => ({
+            productoId: fila.ProductoID,
+            producto: fila.Producto,
+            cantidadVendida: Number(fila.CantidadVendida),
+            totalVendido: Number(fila.TotalVendido)
+        }));
+    }
+
+    async productosConPocaExistencia() {
+        const filas: FilaProductoConPocaExistencia[] = await this.dataSource.query('EXEC sp_Reportes_ProductosConPocaExistencia');
+
+        return filas.map((fila) => ({
+            productoId: fila.ProductoID,
+            producto: fila.Producto,
+            existenciaMinima: Number(fila.ExistenciaMinima),
+            existenciaTotal: Number(fila.ExistenciaTotal)
+        }));
+    }
+
+    async productosSinMovimiento(filtro: FiltroReporteDto) {
+        const filas: FilaProductoSinMovimiento[] = await this.dataSource.query('EXEC sp_Reportes_ProductosSinMovimiento @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+
+        return filas.map((fila) => ({
+            productoId: fila.ProductoID,
+            producto: fila.Producto
+        }));
     }
 }

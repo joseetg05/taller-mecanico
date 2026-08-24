@@ -30,12 +30,12 @@ export const CATALOGO_REPORTES: ReporteDelCatalogo[] = [
     { codigo: 'REP-06', nombre: 'Clientes con más visitas', descripcion: 'Clientes con mayor cantidad de visitas.', tiquete: 123, ruta: 'clientes-con-mas-visitas', tieneGrafico: false },
     { codigo: 'REP-07', nombre: 'Clientes con mayor facturación', descripcion: 'Clientes con mayor facturación.', tiquete: 123, ruta: 'clientes-con-mayor-facturacion', tieneGrafico: false },
 
-    { codigo: 'REP-08', nombre: 'Ventas por período', descripcion: 'Ventas en un rango de fechas.', tiquete: 124, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-09', nombre: 'Ventas por vendedor', descripcion: 'Ventas por vendedor.', tiquete: 124, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-10', nombre: 'Ventas por categoría', descripcion: 'Ventas por categoría de producto.', tiquete: 124, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-11', nombre: 'Productos más vendidos', descripcion: 'Los productos más vendidos.', tiquete: 124, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-12', nombre: 'Productos con poca existencia', descripcion: 'Productos con poca existencia.', tiquete: 124, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-13', nombre: 'Productos sin movimiento', descripcion: 'Productos sin movimiento.', tiquete: 124, ruta: null, tieneGrafico: false },
+    { codigo: 'REP-08', nombre: 'Ventas por período', descripcion: 'Ventas en un rango de fechas.', tiquete: 124, ruta: 'ventas-por-periodo', tieneGrafico: false },
+    { codigo: 'REP-09', nombre: 'Ventas por vendedor', descripcion: 'Ventas por vendedor.', tiquete: 124, ruta: 'ventas-por-vendedor', tieneGrafico: false },
+    { codigo: 'REP-10', nombre: 'Ventas por categoría', descripcion: 'Ventas por categoría de producto.', tiquete: 124, ruta: 'ventas-por-categoria', tieneGrafico: false },
+    { codigo: 'REP-11', nombre: 'Productos más vendidos', descripcion: 'Los productos más vendidos.', tiquete: 124, ruta: 'productos-mas-vendidos', tieneGrafico: false },
+    { codigo: 'REP-12', nombre: 'Productos con poca existencia', descripcion: 'Productos con poca existencia.', tiquete: 124, ruta: 'productos-con-poca-existencia', tieneGrafico: false },
+    { codigo: 'REP-13', nombre: 'Productos sin movimiento', descripcion: 'Productos sin movimiento.', tiquete: 124, ruta: 'productos-sin-movimiento', tieneGrafico: false },
 
     { codigo: 'REP-14', nombre: 'Compras por proveedor', descripcion: 'Compras por proveedor.', tiquete: 125, ruta: null, tieneGrafico: false },
     { codigo: 'REP-15', nombre: 'Ingresos por servicios', descripcion: 'Ingresos generados por servicios.', tiquete: 125, ruta: null, tieneGrafico: false },

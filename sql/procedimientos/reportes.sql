@@ -396,3 +396,228 @@ BEGIN
     WHERE v.VehiculoID = @VehiculoID;
 END;
 GO
+
+/* ============================================================
+   #124 — REP-08 a REP-13: ventas y productos
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Reportes_VentasPorPeriodo (REP-08)
+
+   Excluye `Anulada`: una venta anulada no es una venta que ocurrió,
+   es la que se deshizo (mismo criterio que REP-07 con facturas).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_VentasPorPeriodo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_VentasPorPeriodo;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_VentasPorPeriodo
+    @Desde DATETIME2 = NULL,
+    @Hasta DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    SELECT
+        v.VentaID,
+        v.CodigoVenta,
+        v.FechaHora,
+        c.Nombre AS Cliente,
+        v.Total,
+        COUNT(*) OVER () AS TotalRegistros,
+        SUM(v.Total) OVER () AS TotalGeneral
+    FROM dbo.Ventas v
+    JOIN dbo.Clientes c ON c.ClienteID = v.ClienteID
+    JOIN dbo.EstadosVentas e ON e.EstadoVentaID = v.EstadoVentaID
+    WHERE LOWER(e.Nombre) <> N'anulada'
+      AND (@DesdeUtc IS NULL OR v.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR v.FechaHora < @HastaUtc)
+    ORDER BY v.FechaHora DESC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_VentasPorVendedor (REP-09)
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_VentasPorVendedor', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_VentasPorVendedor;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_VentasPorVendedor
+    @Desde DATETIME2 = NULL,
+    @Hasta DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    SELECT
+        emp.EmpleadoID,
+        emp.Nombre AS Vendedor,
+        COUNT(*) AS CantidadVentas,
+        SUM(v.Total) AS TotalVendido
+    FROM dbo.Ventas v
+    JOIN dbo.Empleados emp ON emp.EmpleadoID = v.EmpleadoVendedorID
+    JOIN dbo.EstadosVentas e ON e.EstadoVentaID = v.EstadoVentaID
+    WHERE LOWER(e.Nombre) <> N'anulada'
+      AND (@DesdeUtc IS NULL OR v.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR v.FechaHora < @HastaUtc)
+    GROUP BY emp.EmpleadoID, emp.Nombre
+    ORDER BY TotalVendido DESC, emp.Nombre;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_VentasPorCategoria (REP-10)
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_VentasPorCategoria', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_VentasPorCategoria;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_VentasPorCategoria
+    @Desde DATETIME2 = NULL,
+    @Hasta DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    SELECT
+        cat.CategoriaProductoID,
+        cat.Nombre AS Categoria,
+        SUM(dv.Cantidad) AS CantidadVendida,
+        SUM(dv.Cantidad * dv.PrecioUnitario - dv.Descuentos) AS TotalVendido
+    FROM dbo.DetallesVentas dv
+    JOIN dbo.Ventas v ON v.VentaID = dv.VentaID
+    JOIN dbo.Productos p ON p.ProductoID = dv.ProductoID
+    JOIN dbo.CategoriasProductos cat ON cat.CategoriaProductoID = p.CategoriaProductoID
+    JOIN dbo.EstadosVentas e ON e.EstadoVentaID = v.EstadoVentaID
+    WHERE LOWER(e.Nombre) <> N'anulada'
+      AND (@DesdeUtc IS NULL OR v.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR v.FechaHora < @HastaUtc)
+    GROUP BY cat.CategoriaProductoID, cat.Nombre
+    ORDER BY TotalVendido DESC, cat.Nombre;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_ProductosMasVendidos (REP-11)
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_ProductosMasVendidos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_ProductosMasVendidos;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_ProductosMasVendidos
+    @Desde DATETIME2 = NULL,
+    @Hasta DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    SELECT
+        p.ProductoID,
+        p.Nombre AS Producto,
+        SUM(dv.Cantidad) AS CantidadVendida,
+        SUM(dv.Cantidad * dv.PrecioUnitario - dv.Descuentos) AS TotalVendido
+    FROM dbo.DetallesVentas dv
+    JOIN dbo.Ventas v ON v.VentaID = dv.VentaID
+    JOIN dbo.Productos p ON p.ProductoID = dv.ProductoID
+    JOIN dbo.EstadosVentas e ON e.EstadoVentaID = v.EstadoVentaID
+    WHERE LOWER(e.Nombre) <> N'anulada'
+      AND (@DesdeUtc IS NULL OR v.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR v.FechaHora < @HastaUtc)
+    GROUP BY p.ProductoID, p.Nombre
+    ORDER BY CantidadVendida DESC, p.Nombre;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_ProductosConPocaExistencia (REP-12)
+
+   Suma la existencia entre TODAS las bodegas del producto: la
+   pantalla de compra decide reabastecer por producto, no por bodega
+   (no hay ningún criterio de bodegas en este bloque), y un producto
+   puede estar bajo el mínimo en total aunque una bodega puntual tenga
+   de más. Sólo productos activos: uno desactivado no se va a
+   reabastecer.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_ProductosConPocaExistencia', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_ProductosConPocaExistencia;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_ProductosConPocaExistencia
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        p.ProductoID,
+        p.Nombre AS Producto,
+        p.ExistenciaMinima,
+        ISNULL(SUM(e.ExistenciaActual), 0) AS ExistenciaTotal
+    FROM dbo.Productos p
+    LEFT JOIN dbo.ExistenciasProductos e ON e.ProductoID = p.ProductoID
+    WHERE p.Estado = 1
+    GROUP BY p.ProductoID, p.Nombre, p.ExistenciaMinima
+    HAVING ISNULL(SUM(e.ExistenciaActual), 0) <= p.ExistenciaMinima
+    ORDER BY ExistenciaTotal ASC, p.Nombre;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_ProductosSinMovimiento (REP-13)
+
+   "Sin movimiento" es no tener ninguna fila en `MovimientosInventario`
+   dentro del rango (o nunca, si no se manda rango): ventas, compras,
+   consumos de orden, ajustes y devoluciones pasan todos por esa tabla
+   (§8 de la guía técnica), así que es la única fuente que puede
+   decir "no se tocó". Sólo productos activos.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_ProductosSinMovimiento', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_ProductosSinMovimiento;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_ProductosSinMovimiento
+    @Desde DATETIME2 = NULL,
+    @Hasta DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    SELECT
+        p.ProductoID,
+        p.Nombre AS Producto
+    FROM dbo.Productos p
+    WHERE p.Estado = 1
+      AND NOT EXISTS (
+          SELECT 1 FROM dbo.MovimientosInventario m
+          WHERE m.ProductoID = p.ProductoID
+            AND (@DesdeUtc IS NULL OR m.FechaHora >= @DesdeUtc)
+            AND (@HastaUtc IS NULL OR m.FechaHora < @HastaUtc)
+      )
+    ORDER BY p.Nombre;
+END;
+GO

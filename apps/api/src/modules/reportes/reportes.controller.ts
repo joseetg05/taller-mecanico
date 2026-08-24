@@ -124,4 +124,82 @@ export class ReportesController {
     historialVehiculo(@Param('vehiculoId', ParseIntPipe) vehiculoId: number) {
         return this.reportesService.historialVehiculo(vehiculoId);
     }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-08: ventas por período', description: 'Ventas en el rango de fechas, excluyendo las anuladas.' })
+    @Get('ventas-por-periodo')
+    async ventasPorPeriodo(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.ventasPorPeriodo(filtro);
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'ventas-por-periodo', ['Código', 'Fecha', 'Cliente', 'Total'], filas.map((f) => [f.codigo, f.fechaHora, f.cliente, f.total]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-09: ventas por vendedor', description: 'Cantidad y total vendido por cada vendedor, excluyendo las ventas anuladas.' })
+    @Get('ventas-por-vendedor')
+    async ventasPorVendedor(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.ventasPorVendedor(filtro);
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'ventas-por-vendedor', ['Vendedor', 'Cantidad de ventas', 'Total vendido'], filas.map((f) => [f.vendedor, f.cantidadVentas, f.totalVendido]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-10: ventas por categoría', description: 'Cantidad y total vendido por categoría de producto, excluyendo las ventas anuladas.' })
+    @Get('ventas-por-categoria')
+    async ventasPorCategoria(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.ventasPorCategoria(filtro);
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'ventas-por-categoria', ['Categoría', 'Cantidad vendida', 'Total vendido'], filas.map((f) => [f.categoria, f.cantidadVendida, f.totalVendido]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-11: productos más vendidos', description: 'Cantidad y total vendido por producto, excluyendo las ventas anuladas.' })
+    @Get('productos-mas-vendidos')
+    async productosMasVendidos(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.productosMasVendidos(filtro);
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'productos-mas-vendidos', ['Producto', 'Cantidad vendida', 'Total vendido'], filas.map((f) => [f.producto, f.cantidadVendida, f.totalVendido]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-12: productos con poca existencia', description: 'Productos activos cuya existencia total (todas las bodegas) está en o por debajo de su existencia mínima.' })
+    @Get('productos-con-poca-existencia')
+    async productosConPocaExistencia(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.productosConPocaExistencia();
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'productos-con-poca-existencia', ['Producto', 'Existencia mínima', 'Existencia total'], filas.map((f) => [f.producto, f.existenciaMinima, f.existenciaTotal]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-13: productos sin movimiento', description: 'Productos activos sin ninguna fila en MovimientosInventario dentro del rango (o nunca, si no se manda rango).' })
+    @Get('productos-sin-movimiento')
+    async productosSinMovimiento(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.productosSinMovimiento(filtro);
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'productos-sin-movimiento', ['Producto'], filas.map((f) => [f.producto]));
+        }
+
+        respuesta.json(filas);
+    }
 }
