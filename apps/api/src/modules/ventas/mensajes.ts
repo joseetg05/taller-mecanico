@@ -46,6 +46,9 @@ export const MENSAJE_VENTA_ANULADA = 'No se pueden agregar líneas a una venta a
 export const ACCION_ALTA = 'Registro de venta';
 export const ACCION_LINEA_AGREGADA = 'Línea agregada a la venta';
 
+/** #134, TRV-02, criterios 3 y 4: el descuento superó el límite y se autorizó con el permiso. */
+export const ACCION_DESCUENTO_AUTORIZADO = 'Descuento autorizado sobre el límite';
+
 /* --- Claves de permiso de otros módulos que este consume --- */
 
 /** Del #93. La comprobación la hace el servicio con la sesión, nunca el cuerpo. */
