@@ -484,6 +484,29 @@ GO
 
 
 
+IF OBJECT_ID('dbo.PuestosEmpleados', 'U') IS NULL
+    CREATE TABLE PuestosEmpleados (
+        PuestoEmpleadoID INT IDENTITY(1,1) NOT NULL,
+        Codigo VARCHAR(30) NOT NULL,
+        Nombre VARCHAR(100) NOT NULL,
+        Estado BIT NOT NULL DEFAULT 1,
+    
+        CONSTRAINT PK_PuestosEmpleados 
+            PRIMARY KEY CLUSTERED (PuestoEmpleadoID),
+
+        CONSTRAINT UQ_PuestosEmpleados_Codigo UNIQUE (Codigo),
+    
+        CONSTRAINT UQ_PuestosEmpleados_Nombre 
+            UNIQUE (Nombre),
+    
+        CONSTRAINT CH_PuestosEmpleados_Nombre_NoVacio 
+            CHECK (LEN(TRIM(Nombre)) > 0
+                    AND Nombre NOT LIKE ' %'
+                    AND Nombre NOT LIKE '% '
+                    AND Nombre NOT LIKE '%  %')
+    );
+GO
+
 /* ============================================================
    4. CATÁLOGOS COMERCIALES
    ============================================================ */
@@ -702,13 +725,15 @@ IF OBJECT_ID('dbo.Empleados', 'U') IS NULL
         Correo VARCHAR(100) NULL,
         Direccion VARCHAR(200) NULL,
         FechaContratacion DATE NOT NULL,
-        Puesto VARCHAR(50) NOT NULL,
-        Especialidad VARCHAR(100) NULL,
+        PuestoEmpleadoID INT NOT NULL,
         EstadoLaboral BIT NOT NULL DEFAULT 1,
     
         CONSTRAINT PK_Empleados 
             PRIMARY KEY CLUSTERED (EmpleadoID),
     
+        CONSTRAINT FK_Empleados_PuestoEmpleado 
+            FOREIGN KEY (PuestoEmpleadoID) REFERENCES PuestosEmpleados(PuestoEmpleadoID),
+
         CONSTRAINT UQ_Empleados_Identificacion 
             UNIQUE (Identificacion),
     
@@ -724,12 +749,6 @@ IF OBJECT_ID('dbo.Empleados', 'U') IS NULL
                     AND Nombre NOT LIKE ' %'
                     AND Nombre NOT LIKE '% '
                     AND Nombre NOT LIKE '%  %'),
-    
-        CONSTRAINT CH_Empleados_Puesto_NoVacio 
-            CHECK (LEN(TRIM(Puesto)) > 0
-                    AND Puesto NOT LIKE ' %'
-                    AND Puesto NOT LIKE '% '
-                    AND Puesto NOT LIKE '%  %'),
     
         CONSTRAINT CH_Empleados_Correo_Formato
             CHECK (Correo IS NULL OR (
