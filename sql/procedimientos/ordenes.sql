@@ -61,10 +61,11 @@ GO
    de obligatorios del criterio 3, y pedirlo permitiría registrar una
    orden cuyo cliente no es el dueño del carro.
 
-   Y un detalle de nombres: la columna de la cabecera es
-   **`EstadoOrdenTrabajoID`**, la llave del catálogo es
-   **`EstadoOrdenTrabajoID`**. Están desalineados en el esquema
-   oficial, como `CategoriasVehiculos` en el #44.
+   La columna de la cabecera y la llave del catálogo se llaman las dos
+   **`EstadoOrdenTrabajoID`** — alineado con el esquema oficial del
+   hosting. El Docker local tenía `OrdenesTrabajo.EstadoOrdenID` (sin
+   `TrabajoID`), desalineado con la PK de `EstadosOrdenesTrabajo`
+   como `CategoriasVehiculos` en el #44; se corrigió al alinear.
    ============================================================ */
 
 /* ------------------------------------------------------------

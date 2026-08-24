@@ -724,33 +724,24 @@ BEGIN
                                    ' quedó en ', CAST(@TotalPosterior AS VARCHAR(20)),
                                    ', en o por debajo de su existencia mínima (', CAST(@Minimo AS VARCHAR(20)), ').');
 
-                        INSERT INTO dbo.Notificaciones
-                            (TipoNotificacionID, Mensaje, UsuarioDestinoID, TablaReferencia, RegistroReferenciaID, FechaGeneracion, NotificacionLeida, EnviadaPorCorreo)
-                        SELECT DISTINCT @TipoAlerta, @Mensaje, u.UsuarioID, 'Productos', @ProductoID, SYSUTCDATETIME(), 0, 0
-                        FROM dbo.Usuarios u
-                        INNER JOIN dbo.RolesXUsuarios ru ON ru.UsuarioID = u.UsuarioID
-                        INNER JOIN dbo.PermisosXRoles pr ON pr.RolID = ru.RolID
-                        INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
-                        WHERE u.Estado = 1 AND p.Nombre = 'inventario/consultar'
-                          /*
-                           * El criterio 4 del #91. «Sólo al cruzar» —la condición de arriba— cubre el
-                           * caso normal, pero **no** el del producto que cruza, sube y vuelve a cruzar
-                           * mientras la primera alerta sigue sin leer: ahí las dos son cruces legítimos
-                           * y se generaban dos avisos del mismo faltante.
-                           *
-                           * Se filtra **por usuario**, no globalmente, porque cada destinatario tiene su
-                           * propia fila: si uno ya la leyó y otro no, el que la leyó vuelve a recibirla
-                           * —que es lo correcto— y el que no, no la ve duplicada.
-                           */
-                          AND NOT EXISTS (
-                              SELECT 1
-                              FROM dbo.Notificaciones n
-                              WHERE n.UsuarioDestinoID = u.UsuarioID
-                                AND n.TipoNotificacionID = @TipoAlerta
-                                AND n.TablaReferencia = 'Productos'
-                                AND n.RegistroReferenciaID = @ProductoID
-                                AND n.NotificacionLeida = 0
-                          );
+                        /*
+                         * #118 — **acá había un `INSERT` directo a `Notificaciones`.**
+                         *
+                         * Lo reemplaza la llamada al escritor único, en `notificaciones.sql`. Con dos
+                         * módulos escribiendo la misma tabla se repetía la historia de
+                         * `ExistenciasProductos`, que necesitó tres tiquetes para volver a tener uno.
+                         *
+                         * El comportamiento no cambia: mismos destinatarios —los de
+                         * `inventario/consultar`, activos— y la misma guarda de «no repetir mientras no
+                         * se haya leído», que acá es la correcta porque un producto **puede volver a
+                         * caer** bajo el mínimo después de reponerse.
+                         */
+                        EXEC dbo.sp_Notificaciones_Insertar
+                            @TipoNotificacionID = @TipoAlerta,
+                            @Mensaje = @Mensaje,
+                            @TablaReferencia = 'Productos',
+                            @RegistroReferenciaID = @ProductoID,
+                            @ClavePermiso = 'inventario/consultar';
                     END
                 END
             END
@@ -1590,6 +1581,13 @@ IF OBJECT_ID('dbo.sp_Notificaciones_ListarInventario', 'P') IS NOT NULL
     DROP PROCEDURE dbo.sp_Notificaciones_ListarInventario;
 GO
 
+/**
+ * #118 — **este listado ya no filtra por su cuenta.**
+ *
+ * La bandeja completa vive en `sp_Notificaciones_Listar` (`notificaciones.sql`). Este procedimiento
+ * queda como envoltorio del tipo de inventario para no romper a quien ya lo llamaba, y **delega**: dos
+ * consultas con el mismo propósito se desincronizan a la primera columna nueva.
+ */
 CREATE PROCEDURE dbo.sp_Notificaciones_ListarInventario
     @UsuarioID    INT,
     @SoloNoLeidas BIT = 0
@@ -1597,54 +1595,27 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    SELECT
-        n.NotificacionID,
-        n.TipoNotificacionID,
-        Tipo = t.Nombre,
-        n.Mensaje,
-        n.UsuarioDestinoID,
-        n.TablaReferencia,
-        n.RegistroReferenciaID,
-        n.FechaGeneracion,
-        n.NotificacionLeida
-    FROM dbo.Notificaciones n
-    INNER JOIN dbo.TiposNotificaciones t ON t.TipoNotificacionID = n.TipoNotificacionID
-    WHERE n.UsuarioDestinoID = @UsuarioID
-      AND LOWER(t.Nombre) = N'existencia mínima'
-      AND (ISNULL(@SoloNoLeidas, 0) = 0 OR n.NotificacionLeida = 0)
-    ORDER BY n.FechaGeneracion DESC, n.NotificacionID DESC;
+    DECLARE @Tipo INT = (SELECT TOP 1 TipoNotificacionID FROM dbo.TiposNotificaciones
+                         WHERE LOWER(Nombre) = N'existencia mínima' ORDER BY TipoNotificacionID);
+
+    EXEC dbo.sp_Notificaciones_Listar
+        @UsuarioID = @UsuarioID,
+        @SoloNoLeidas = @SoloNoLeidas,
+        @TipoNotificacionID = @Tipo,
+        @Pagina = 1,
+        @TamanioPagina = 200;
 END;
 GO
 
 /* ------------------------------------------------------------
-   sp_Notificaciones_MarcarLeida  (#90, criterio 5)
+   `sp_Notificaciones_MarcarLeida` **se mudó a `notificaciones.sql`**
+   (#118, §2.a).
 
-   Sin esto, la alerta del criterio 5 se queda en el buzón para
-   siempre y a la tercera nadie la mira.
+   Lo creó el #90 acá, y el #119 lo necesita para todas las
+   notificaciones y no sólo las de inventario. Dejarlo en dos
+   archivos habría dejado dos versiones del mismo procedimiento, que
+   es la misma trampa que el `INSERT` de arriba.
    ------------------------------------------------------------ */
-IF OBJECT_ID('dbo.sp_Notificaciones_MarcarLeida', 'P') IS NOT NULL
-    DROP PROCEDURE dbo.sp_Notificaciones_MarcarLeida;
-GO
-
-CREATE PROCEDURE dbo.sp_Notificaciones_MarcarLeida
-    @NotificacionID INT,
-    @UsuarioID      INT
-AS
-BEGIN
-    SET NOCOUNT ON;
-    SET XACT_ABORT ON;
-
-    /* El `AND UsuarioDestinoID` evita que alguien marque como leída la notificación de otro. */
-    IF NOT EXISTS (SELECT 1 FROM dbo.Notificaciones WHERE NotificacionID = @NotificacionID AND UsuarioDestinoID = @UsuarioID)
-    BEGIN
-        THROW 51541, 'La notificación indicada no existe.', 1;
-    END
-
-    UPDATE dbo.Notificaciones
-    SET NotificacionLeida = 1
-    WHERE NotificacionID = @NotificacionID AND UsuarioDestinoID = @UsuarioID;
-END;
-GO
 
 /* ------------------------------------------------------------
    sp_ExistenciasProductos_ObtenerDisponible  (#70)

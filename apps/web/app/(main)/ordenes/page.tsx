@@ -145,7 +145,9 @@ import {
     MENSAJE_FALTAN_CONFIRMACIONES,
     MENSAJE_KILOMETRAJE_MENOR,
     SIN_ENTREGA,
-    avisoDeGarantia
+    avisoDeGarantia,
+    ETIQUETA_REGISTRAR_GARANTIA,
+    rutaDeGarantiaDeLaOrden
 } from '../../../data/entregas';
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
@@ -2400,7 +2402,29 @@ const OrdenesPage = () => {
                       * registro.
                       */}
                     <div className="col-12">
-                        <Message severity="info" className="w-full" text={avisoDeGarantia(contextoEntrega?.plazoGarantiaDias ?? null)} />
+                        <Message
+                            severity="info"
+                            className="w-full justify-content-start"
+                            content={
+                                <div className="flex flex-wrap align-items-center gap-3">
+                                    <span>{avisoDeGarantia(contextoEntrega?.plazoGarantiaDias ?? null)}</span>
+                                    {/*
+                                      * §2.d del #114 — la decisión que quedó pendiente del #76: la entrega
+                                      * **ofrece** registrar la garantía con la orden ya elegida, y sigue sin
+                                      * crearla acá. Un solo camino al registro.
+                                      */}
+                                    {detalleDe && (
+                                        <Button
+                                            label={ETIQUETA_REGISTRAR_GARANTIA}
+                                            icon="pi pi-verified"
+                                            size="small"
+                                            outlined
+                                            onClick={() => window.open(rutaDeGarantiaDeLaOrden(detalleDe.id), '_blank')}
+                                        />
+                                    )}
+                                </div>
+                            }
+                        />
                     </div>
 
                     <div className="field col-12 md:col-6">

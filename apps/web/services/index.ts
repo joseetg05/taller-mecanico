@@ -15,7 +15,14 @@ import {
     ServiciosService,
     ProductosService,
     BodegasService,
-    MovimientosService
+    MovimientosService,
+    ProveedoresService,
+    ComprasService,
+    VentasService,
+    FacturasService,
+    PagosService,
+    GarantiasService,
+    NotificacionesService
 } from './contratos';
 
 import { cotizacionesApi } from './api/cotizacionesApi';
@@ -28,6 +35,13 @@ import { productosApi } from './api/productosApi';
 
 import { bodegasApi } from './api/bodegasApi';
 import { movimientosApi } from './api/movimientosApi';
+import { proveedoresApi } from './api/proveedoresApi';
+import { comprasApi } from './api/comprasApi';
+import { ventasApi } from './api/ventasApi';
+import { facturasApi } from './api/facturasApi';
+import { pagosApi } from './api/pagosApi';
+import { garantiasApi } from './api/garantiasApi';
+import { notificacionesApi } from './api/notificacionesApi';
 import { catalogosVehiculosApi } from './api/catalogosVehiculosApi';
 import { citasApi } from './api/citasApi';
 import { diagnosticosApi } from './api/diagnosticosApi';
@@ -48,6 +62,13 @@ import { productosLocal } from './local/productosLocal';
 
 import { bodegasLocal } from './local/bodegasLocal';
 import { movimientosLocal } from './local/movimientosLocal';
+import { proveedoresLocal } from './local/proveedoresLocal';
+import { comprasLocal } from './local/comprasLocal';
+import { ventasLocal } from './local/ventasLocal';
+import { facturasLocal } from './local/facturasLocal';
+import { pagosLocal } from './local/pagosLocal';
+import { garantiasLocal } from './local/garantiasLocal';
+import { notificacionesLocal } from './local/notificacionesLocal';
 import { catalogosVehiculosLocal } from './local/catalogosVehiculosLocal';
 import { citasLocal } from './local/citasLocal';
 import { diagnosticosLocal } from './local/diagnosticosLocal';
@@ -95,6 +116,22 @@ export const bodegasService: BodegasService = usaApi ? bodegasApi : bodegasLocal
 
 /** Movimientos de inventario (#87). **El único camino a las existencias.** */
 export const movimientosService: MovimientosService = usaApi ? movimientosApi : movimientosLocal;
+
+/* #94. */
+export const proveedoresService: ProveedoresService = usaApi ? proveedoresApi : proveedoresLocal;
+
+/* #97. */
+export const comprasService: ComprasService = usaApi ? comprasApi : comprasLocal;
+
+/* #101. */
+export const ventasService: VentasService = usaApi ? ventasApi : ventasLocal;
+
+/* #106. */
+export const facturasService: FacturasService = usaApi ? facturasApi : facturasLocal;
+/* #111 — el cobro tiene su propia clave (`pagos/registrar`) y su propio servicio. */
+export const pagosService: PagosService = usaApi ? pagosApi : pagosLocal;
+export const garantiasService: GarantiasService = usaApi ? garantiasApi : garantiasLocal;
+export const notificacionesService: NotificacionesService = usaApi ? notificacionesApi : notificacionesLocal;
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';

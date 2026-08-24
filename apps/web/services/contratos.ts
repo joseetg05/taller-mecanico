@@ -87,7 +87,58 @@ import {
     ProductoBajoMinimo,
     KardexDeProducto,
     FiltrosDeKardex,
-    AutorizacionDeNegativo
+    AutorizacionDeNegativo,
+    Proveedor,
+    ProveedorNuevo,
+    ProductoDelProveedor,
+    ContactoDelProveedor,
+    ContactoNuevo,
+    PaginaDeCompras,
+    SaldosDelProveedor,
+    FiltrosDeComprasDeProveedor,
+    Compra,
+    CompraNueva,
+    LineaDeCompraNueva,
+    EstadoDeCompra,
+    FormaDePago,
+    FiltrosDeCompras,
+    PaginaDeComprasLista,
+    Venta,
+    VentaNueva,
+    LineaDeVentaNueva,
+    EstadoDeVenta,
+    ConfiguracionDeVentas,
+    FacturaDeVenta,
+    DevolucionDeVenta,
+    DevolucionNueva,
+    MotivoDeAnulacion,
+    FiltrosDeVentas,
+    PaginaDeVentas,
+    Factura,
+    FacturaNueva,
+    EstadoDeFactura,
+    DatosDelTaller,
+    MotivoDeAnulacionFactura,
+    FacturaParaImpresion,
+    FiltrosDeFacturas,
+    PaginaDeFacturas,
+    PagoNuevo,
+    CuadreDeFactura,
+    CatalogosDeGarantias,
+    Garantia,
+    GarantiaNueva,
+    ReclamoDeGarantia,
+    ReclamoNuevo,
+    ContextoDeOrdenDeGarantia,
+    ResolucionDeReclamoNueva,
+    ResolucionDeReclamo,
+    PaginaDeNotificaciones,
+    ResultadoDelBarrido,
+    FiltrosDeGarantias,
+    PaginaDeGarantias,
+    FiltrosDePagos,
+    PaginaDePagos,
+    CajeroConPagos
 } from '@/types';
 
 
@@ -850,4 +901,267 @@ export interface OrdenesService {
      * `'Aprobada'` y `'Entregada'` **se rechazan**: tienen su propia acción (#66 y #76).
      */
     cambiarEstado(id: number, datos: CambioDeEstadoDeOrdenNuevo): Promise<OrdenDeTrabajo>;
+}
+
+/**
+ * Proveedores (#94).
+ *
+ * **Sin `eliminar`**, y es deliberado: el criterio 6 no nombra un `_Eliminar`, el proyecto desactiva en
+ * vez de borrar, y borrar un proveedor con compras rompería la trazabilidad (misma decisión del #86).
+ */
+export interface ProveedoresService {
+    /** `soloActivos` es lo que consume el catálogo de compras: un desactivado no se ofrece (criterio 4). */
+    listar(soloActivos?: boolean): Promise<Proveedor[]>;
+    obtener(id: number): Promise<Proveedor | null>;
+
+    /** Criterio 3, **antes** de que el usuario termine de llenar el formulario. */
+    validarIdentificacion(identificacion: string, proveedorId?: number): Promise<{ disponible: boolean }>;
+
+    crear(datos: ProveedorNuevo): Promise<Proveedor>;
+    actualizar(id: number, datos: ProveedorNuevo): Promise<Proveedor>;
+
+    /** Criterio 4: desactivar **conserva el historial**. */
+    cambiarEstado(id: number, activo: boolean): Promise<Proveedor>;
+
+    /* --- #95: productos suministrados --- */
+
+    listarProductos(proveedorId: number): Promise<ProductoDelProveedor[]>;
+
+    /** **Rechaza** el duplicado con el literal del criterio 3; corregir el precio es otra operación. */
+    asignarProducto(proveedorId: number, productoId: number, precioCompra: number): Promise<ProductoDelProveedor[]>;
+
+    /** §2.b: el costo de referencia cambia y se corrige sin borrar la asociación. */
+    actualizarPrecioCompra(proveedorId: number, productoId: number, precioCompra: number): Promise<ProductoDelProveedor[]>;
+
+    /** **Las dos claves**: la tabla no tiene id propio. */
+    eliminarProducto(proveedorId: number, productoId: number): Promise<ProductoDelProveedor[]>;
+
+    /* --- #95: contactos --- */
+
+    listarContactos(proveedorId: number): Promise<ContactoDelProveedor[]>;
+    agregarContacto(proveedorId: number, datos: ContactoNuevo): Promise<ContactoDelProveedor[]>;
+    actualizarContacto(proveedorId: number, contactoId: number, datos: ContactoNuevo): Promise<ContactoDelProveedor[]>;
+
+    /** **Borra de verdad**: la tabla no tiene `Estado`. Por eso la pantalla confirma (criterio 5). */
+    eliminarContacto(proveedorId: number, contactoId: number): Promise<ContactoDelProveedor[]>;
+
+    /* --- #96: compras y saldos (sólo lectura) --- */
+
+    /** Paginado **en el servidor**, de la compra más vieja a la más nueva. */
+    listarCompras(proveedorId: number, filtros?: FiltrosDeComprasDeProveedor): Promise<PaginaDeCompras>;
+
+    /** El total y el detalle **en la misma llamada**: sumarlo en dos lados da distinto. */
+    obtenerSaldos(proveedorId: number): Promise<SaldosDelProveedor>;
+}
+
+/**
+ * Compras (#97, y base del #98 al #100).
+ *
+ * **No mueve inventario**: la compra nace pendiente de confirmación y las existencias son el #98.
+ */
+export interface ComprasService {
+    /** #100 — paginada **en el servidor**, con los filtros del criterio 2. */
+    listar(filtros?: FiltrosDeCompras): Promise<PaginaDeComprasLista>;
+
+    /** #100, criterio 3 — la cabecera con sus líneas **y sus pagos**. */
+    obtener(id: number): Promise<Compra | null>;
+
+    /** Del servidor, nunca de una constante del front (§11.5). */
+    listarEstados(): Promise<EstadoDeCompra[]>;
+
+    /** Catálogo **compartido** con ventas y pagos. */
+    listarFormasDePago(): Promise<FormaDePago[]>;
+
+    /**
+     * Registra la compra con sus líneas y, según la modalidad, su primer pago.
+     *
+     * La modalidad **no se guarda**: decide qué pago se crea y después se deriva del saldo.
+     */
+    crear(datos: CompraNueva): Promise<Compra>;
+
+    /** Sólo sobre una compra **pendiente de confirmación**. */
+    agregarLinea(id: number, datos: LineaDeCompraNueva): Promise<Compra>;
+
+    /**
+     * #98 — confirma la compra y **actualiza el inventario**, todo en una transacción.
+     *
+     * `bodegaId` opcional: sin él cada producto entra a su bodega por omisión.
+     */
+    confirmar(id: number, bodegaId?: number): Promise<Compra>;
+
+    /**
+     * #99 — anula la compra. **El motivo es obligatorio** y queda en la bitácora.
+     *
+     * Si estaba confirmada, revierte el inventario con un movimiento contrario. La autorización del
+     * negativo sale del permiso de la sesión, no del cuerpo.
+     */
+    anular(id: number, motivo: string): Promise<Compra>;
+}
+
+/**
+ * Ventas (#101, y base del #102 al #105).
+ *
+ * **No escribe existencias**: el inventario lo mueve el procedimiento delegando en el único escritor.
+ */
+export interface VentasService {
+    /** #105 — paginada **en el servidor**, con los filtros del criterio 2. */
+    listar(filtros?: FiltrosDeVentas): Promise<PaginaDeVentas>;
+
+    obtener(id: number): Promise<Venta | null>;
+
+    /** Del servidor (§11.5). */
+    listarEstados(): Promise<EstadoDeVenta[]>;
+
+    /** El límite de descuento, el impuesto por omisión y el id del cliente genérico. */
+    obtenerConfiguracion(): Promise<ConfiguracionDeVentas>;
+
+    /**
+     * Registra la venta y descuenta el inventario, en una transacción.
+     *
+     * Las dos autorizaciones —existencia negativa y descuento sobre el límite— salen de los permisos
+     * de la sesión, no del cuerpo.
+     */
+    crear(datos: VentaNueva): Promise<Venta>;
+
+    agregarLinea(id: number, datos: LineaDeVentaNueva & { bodegaId?: number; motivoAutorizacion?: string }): Promise<Venta>;
+
+    /* --- #102: comprobante --- */
+
+    /** Sólo desde una venta confirmada. Si ya tiene comprobante, rechaza. */
+    generarComprobante(ventaId: number): Promise<FacturaDeVenta>;
+
+    /** El comprobante ya generado, para poder **ofrecer abrirlo** tras el rechazo. `null` si no hay. */
+    obtenerComprobante(ventaId: number): Promise<FacturaDeVenta | null>;
+
+    /* --- #103: devoluciones --- */
+
+    /** **Devuelve la línea completa**: la tabla no tiene columna de cantidad. */
+    registrarDevolucion(ventaId: number, datos: DevolucionNueva): Promise<Venta>;
+
+    listarDevoluciones(ventaId: number): Promise<DevolucionDeVenta[]>;
+
+    /* --- #104: anulación --- */
+
+    /** El motivo es obligatorio y **queda sólo en la bitácora**. */
+    anular(ventaId: number, motivo: string): Promise<Venta>;
+
+    /** El motivo de la anulación, desde la bitácora: no hay otra fuente. */
+    obtenerMotivoAnulacion(ventaId: number): Promise<MotivoDeAnulacion | null>;
+}
+
+/**
+ * Facturación (#106, y base del #107 al #110).
+ *
+ * **`sp_Facturas_Insertar` es el escritor único de `Facturas`** y lo comparte con el #102.
+ */
+/**
+ * Pagos (#111).
+ *
+ * El cobro vive en su propio servicio aunque la ruta cuelgue de la factura: la clave es
+ * `pagos/registrar` y no `facturas/registrar`.
+ */
+export interface PagosService {
+    /** Los ids de forma de pago **vienen del servidor** (§11.5). */
+    listarFormasDePago(): Promise<FormaDePago[]>;
+
+    /** Devuelve la **factura recargada**, con su saldo y estado nuevos: la pantalla no resta nada. */
+    registrar(facturaId: number, datos: PagoNuevo): Promise<Factura>;
+
+    /**
+     * #112 — el cuadre: facturado, pagado, saldo guardado y saldo calculado.
+     *
+     * El total pagado lo suma **el servidor**, no el navegador sobre la página que tiene a mano.
+     */
+    obtenerCuadre(facturaId: number): Promise<CuadreDeFactura>;
+
+    /* --- #113 --- */
+
+    /** Paginado y filtrado **en el servidor**, con el arqueo del rango completo. */
+    listar(filtros?: FiltrosDePagos): Promise<PaginaDePagos>;
+
+    /** Los cajeros que efectivamente recibieron pagos. */
+    listarCajeros(): Promise<CajeroConPagos[]>;
+}
+
+/** Garantías (#114 al #117). */
+export interface GarantiasService {
+    listarCatalogos(): Promise<CatalogosDeGarantias>;
+
+    /** #115 — paginado y filtrado **en el servidor**. */
+    listar(filtros?: FiltrosDeGarantias): Promise<PaginaDeGarantias>;
+
+    /** #115, criterio 3 — **no se llama al abrir la pantalla**: duplicaría la campana en cada recarga. */
+    notificarProximasAVencer(): Promise<{ generadas: number }>;
+
+    obtener(id: number): Promise<Garantia>;
+
+    /** Sin `fechaVencimiento`, la calcula el procedimiento con el plazo configurado. */
+    crear(datos: GarantiaNueva): Promise<Garantia>;
+
+    /* --- #116 --- */
+
+    listarEstadosDeReclamo(): Promise<{ id: number; nombre: string }[]>;
+    listarReclamos(garantiaId: number): Promise<ReclamoDeGarantia[]>;
+
+    /**
+     * Con la garantía vencida y sin `confirmadoVencida`, la API responde **409 con el literal del
+     * criterio 2**: la advertencia vive en el servidor, no sólo en la pantalla.
+     */
+    crearReclamo(datos: ReclamoNuevo): Promise<ReclamoDeGarantia>;
+
+    /* --- #117 --- */
+
+    /** Si se puede generar la orden de garantía y con qué. */
+    obtenerContextoDeOrden(reclamoId: number): Promise<ContextoDeOrdenDeGarantia>;
+
+    /** El resultado **es** el estado: `Procede` o `No procede`. */
+    resolverReclamo(reclamoId: number, datos: ResolucionDeReclamoNueva): Promise<ResolucionDeReclamo>;
+}
+
+/** Notificaciones (#118 al #120). El usuario **sale de la sesión**, nunca de un parámetro. */
+export interface NotificacionesService {
+    listar(filtros?: { soloNoLeidas?: boolean; tipoNotificacionId?: number; pagina?: number; tamanioPagina?: number }): Promise<PaginaDeNotificaciones>;
+    listarTipos(): Promise<{ id: number; nombre: string }[]>;
+    marcarLeida(id: number): Promise<{ noLeidas: number }>;
+
+    /** Criterio 5 del #119: la confirmación la pide la pantalla. */
+    marcarTodasLeidas(): Promise<{ marcadas: number; noLeidas: number }>;
+
+    /** #118 — el barrido. Requiere una clave de operación, no de consulta. */
+    generarPendientes(): Promise<ResultadoDelBarrido>;
+}
+
+export interface FacturasService {
+    /** #110 — paginada **en el servidor**, con los filtros del criterio 2. */
+    listar(filtros?: FiltrosDeFacturas): Promise<PaginaDeFacturas>;
+    obtener(id: number): Promise<Factura | null>;
+    listarEstados(): Promise<EstadoDeFactura[]>;
+
+    /** Los datos del taller y el límite de descuento, **del servidor** (§11.5). */
+    obtenerDatosDelTaller(): Promise<DatosDelTaller>;
+
+    /**
+     * Emite la factura. Nace **`Pendiente` y sin forma de pago**: la registra el #111.
+     *
+     * El descuento sobre el límite exige `ventas/aplicar-descuento`, que sale de la sesión.
+     */
+    crear(datos: FacturaNueva): Promise<Factura>;
+
+    agregarProducto(id: number, datos: { productoId: number; cantidad: number; precioUnitario: number }): Promise<Factura>;
+    agregarServicio(id: number, datos: { servicioId: number; cantidad: number; precioUnitario: number }): Promise<Factura>;
+
+    /* --- #107 y #108 --- */
+
+    /** Recalcula el saldo desde los pagos y deriva el estado. **Único camino** al saldo. */
+    actualizarEstadoYSaldo(id: number, estado?: string): Promise<Factura>;
+
+    /** El motivo es obligatorio y queda **sólo en la bitácora**. No toca inventario ni pagos. */
+    anular(id: number, motivo: string): Promise<Factura>;
+
+    obtenerMotivoAnulacion(id: number): Promise<MotivoDeAnulacionFactura | null>;
+
+    /* --- #109: impresión --- */
+
+    /** La factura con los datos del taller, en **una sola consulta**. No devuelve un PDF. */
+    obtenerParaImpresion(id: number): Promise<FacturaParaImpresion>;
 }
