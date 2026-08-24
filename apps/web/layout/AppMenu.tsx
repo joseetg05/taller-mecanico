@@ -53,6 +53,10 @@ const MENU: EntradaDelMenu[] = [
             { label: 'Kardex', icon: 'pi pi-fw pi-book', to: '/inventario/kardex', modulo: 'inventario' },
             { label: 'Órdenes de trabajo', icon: 'pi pi-fw pi-wrench', to: '/ordenes', modulo: 'ordenes' }
         ]
+    },
+    {
+        label: 'Gestión',
+        items: [{ label: 'Reportes', icon: 'pi pi-fw pi-chart-bar', to: '/reportes', modulo: 'reportes' }]
     }
 ];
 
