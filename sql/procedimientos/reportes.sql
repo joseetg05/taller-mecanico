@@ -41,17 +41,35 @@ GO
    `Cancelada` — una orden cancelada no es un trabajo que se hizo.
    `@Desde`/`@Hasta` filtran por `FechaApertura` (la única fecha de cabecera
    que tiene `OrdenesTrabajo`; no hay `FechaCierre`).
+
+   Paginado desde el #135 (criterio 6, aplicado porque es un SP nuevo de este
+   bloque): a diferencia de los reportes agregados por categoría/empleado/
+   producto (que quedan chicos por naturaleza, acotados por cuántas categorías
+   o empleados hay), éste lista una fila **por orden**, y las órdenes sí
+   crecen sin límite con el tiempo. Sin `@Busqueda`: no hay texto libre que
+   filtrar acá que no sea ya `@Desde`/`@Hasta` (misma decisión que
+   `clientes.sql`, trampa 6 de la guía técnica — no meter un parámetro que
+   nadie va a usar).
    ------------------------------------------------------------ */
 IF OBJECT_ID('dbo.sp_Reportes_TrabajosPorPeriodo', 'P') IS NOT NULL
     DROP PROCEDURE dbo.sp_Reportes_TrabajosPorPeriodo;
 GO
 
 CREATE PROCEDURE dbo.sp_Reportes_TrabajosPorPeriodo
-    @Desde DATETIME2 = NULL,
-    @Hasta DATETIME2 = NULL
+    @Desde         DATETIME2    = NULL,
+    @Hasta         DATETIME2    = NULL,
+    @Pagina        INT          = 1,
+    @TamanioPagina INT          = 25,
+    @Orden         VARCHAR(30)  = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
+
+    IF @Pagina IS NULL OR @Pagina < 1 SET @Pagina = 1;
+    IF @TamanioPagina IS NULL OR @TamanioPagina < 1 SET @TamanioPagina = 25;
+    IF @TamanioPagina > 200 SET @TamanioPagina = 200;
+
+    SET @Orden = LOWER(NULLIF(LTRIM(RTRIM(ISNULL(@Orden, ''))), ''));
 
     DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
         ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
@@ -73,7 +91,12 @@ BEGIN
     WHERE LOWER(e.Nombre) <> N'cancelada'
       AND (@DesdeUtc IS NULL OR o.FechaApertura >= @DesdeUtc)
       AND (@HastaUtc IS NULL OR o.FechaApertura < @HastaUtc)
-    ORDER BY o.FechaApertura DESC;
+    ORDER BY
+        CASE WHEN @Orden = 'fecha_asc' THEN o.FechaApertura END ASC,
+        CASE WHEN @Orden IS NULL OR @Orden NOT IN ('fecha_asc') THEN o.FechaApertura END DESC,
+        o.OrdenTrabajoID DESC
+    OFFSET (@Pagina - 1) * @TamanioPagina ROWS
+    FETCH NEXT @TamanioPagina ROWS ONLY;
 END;
 GO
 
@@ -746,15 +769,32 @@ GO
    Mismo criterio de "tiene saldo" que ya calcula `sp_Facturas_Listar`
    desde el #110: `SaldoPendiente > 0` y el estado no es `Anulada` ni
    `Reembolsada` (esas dos no admiten un pago pendiente real).
+
+   Paginado desde el #135 (criterio 6): las facturas pendientes también
+   crecen sin límite natural, a diferencia de un reporte agregado por
+   categoría. `@TamanioPagina` por omisión sube a 200 (no 25, como en las
+   grillas de pantalla): el panel (#127) usa este mismo procedimiento sólo
+   para **contar** cuántas hay, y un tope de 25 le mentiría el conteo a
+   cualquier taller con más de 25 facturas pendientes. Quien sí pagine de
+   verdad (una futura pantalla del reporte) manda su propio `@TamanioPagina`.
    ------------------------------------------------------------ */
 IF OBJECT_ID('dbo.sp_Reportes_FacturasPendientesDePago', 'P') IS NOT NULL
     DROP PROCEDURE dbo.sp_Reportes_FacturasPendientesDePago;
 GO
 
 CREATE PROCEDURE dbo.sp_Reportes_FacturasPendientesDePago
+    @Pagina        INT         = 1,
+    @TamanioPagina INT         = 200,
+    @Orden         VARCHAR(30) = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
+
+    IF @Pagina IS NULL OR @Pagina < 1 SET @Pagina = 1;
+    IF @TamanioPagina IS NULL OR @TamanioPagina < 1 SET @TamanioPagina = 200;
+    IF @TamanioPagina > 500 SET @TamanioPagina = 500;
+
+    SET @Orden = LOWER(NULLIF(LTRIM(RTRIM(ISNULL(@Orden, ''))), ''));
 
     SELECT
         f.FacturaID,
@@ -764,13 +804,19 @@ BEGIN
         f.Total,
         f.SaldoPendiente,
         e.Nombre AS Estado,
-        DATEDIFF(DAY, f.FechaHora, SYSUTCDATETIME()) AS DiasDesdeEmision
+        DATEDIFF(DAY, f.FechaHora, SYSUTCDATETIME()) AS DiasDesdeEmision,
+        COUNT(*) OVER () AS TotalRegistros
     FROM dbo.Facturas f
     JOIN dbo.Clientes c ON c.ClienteID = f.ClienteID
     JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
     WHERE f.SaldoPendiente > 0
       AND LOWER(e.Nombre) NOT IN (N'anulada', N'reembolsada')
-    ORDER BY f.FechaHora ASC;
+    ORDER BY
+        CASE WHEN @Orden = 'fecha_desc' THEN f.FechaHora END DESC,
+        CASE WHEN @Orden IS NULL OR @Orden NOT IN ('fecha_desc') THEN f.FechaHora END ASC,
+        f.FacturaID ASC
+    OFFSET (@Pagina - 1) * @TamanioPagina ROWS
+    FETCH NEXT @TamanioPagina ROWS ONLY;
 END;
 GO
 

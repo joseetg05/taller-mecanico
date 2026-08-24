@@ -176,7 +176,12 @@ export class ReportesService {
     constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
     async trabajosPorPeriodo(filtro: FiltroReporteDto) {
-        const filas: FilaTrabajoPorPeriodo[] = await this.dataSource.query('EXEC sp_Reportes_TrabajosPorPeriodo @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+        const filas: FilaTrabajoPorPeriodo[] = await this.dataSource.query('EXEC sp_Reportes_TrabajosPorPeriodo @0, @1, @2, @3', [
+            filtro.desde ?? null,
+            filtro.hasta ?? null,
+            filtro.pagina ?? null,
+            filtro.tamanioPagina ?? null
+        ]);
 
         return filas.map((fila) => ({
             ordenTrabajoId: fila.OrdenTrabajoID,

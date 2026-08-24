@@ -725,8 +725,18 @@ El código ya está escrito para que, cuando lleguen, sólo haya que **borrar un
   fase: los siembran los procedimientos.
 - **No hay tests automatizados todavía.** La verificación es manual y está documentada
   tiquete por tiquete. Es la primera deuda que conviene pagar.
-
----
+- **TRV-03 (búsqueda, filtro, orden y paginación, RF-078) no llegó a los ~67 `sp_*_Listar`
+  que ya existían antes del bloque #121-#136** (#135, alcance reducido a propósito, decidido
+  con el dueño del repo): sólo 18 de esos 67 ya declaraban `@Pagina`/`@TamanioPagina` antes de
+  este bloque, y ninguno de los ~49 restantes se tocó. El criterio 6 del #135 se aplicó
+  **sólo** a los procedimientos de listado nuevos de este bloque
+  (`sp_Bitacoras_Listar` del #129, `sp_Reportes_TrabajosPorPeriodo` y
+  `sp_Reportes_FacturasPendientesDePago` del #135) y a los que ya paginaban, que se dejaron
+  sin tocar porque ya cumplían. Reescribir los ~49 restantes es un trabajo de varios
+  tiquetes —una revisión por módulo, no un cambio mecánico único, porque cada uno tiene su
+  propio conjunto de columnas ordenables y de filtros que ya usa la pantalla— y no cabía en
+  la estimación de 5 puntos del #135. Ver `docs/DUDAS-121-136.md`, sección #135, para el
+  detalle de qué SP se pagino y por qué esos dos.
 
 ## 13. Glosario
 
