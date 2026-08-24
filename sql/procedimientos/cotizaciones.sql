@@ -94,14 +94,15 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    INSERT INTO dbo.EstadosCotizaciones (Nombre, Estado)
-    SELECT e.Nombre, 1
+    INSERT INTO dbo.EstadosCotizaciones (Codigo, Nombre, Estado)
+    SELECT e.Codigo, e.Nombre, 1
     /*
      * `'Aprobada parcialmente'` la agrega el **#62** (§2.a de su documento): la aprobación puede ser
      * parcial y `'Aprobada'` a secas perdería el matiz — y el #63 necesita saber que sólo parte del
      * documento está autorizada antes de copiarlo a una orden de trabajo.
      */
-    FROM (VALUES ('Pendiente'), ('Enviada'), ('Aprobada'), ('Aprobada parcialmente'), ('Rechazada'), ('Vencida')) AS e(Nombre)
+    FROM (VALUES ('PENDIENTE', 'Pendiente'), ('ENVIADA', 'Enviada'), ('APROBADA', 'Aprobada'),
+                 ('APROBADA_PARCIAL', 'Aprobada parcialmente'), ('RECHAZADA', 'Rechazada'), ('VENCIDA', 'Vencida')) AS e(Codigo, Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosCotizaciones x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     /*

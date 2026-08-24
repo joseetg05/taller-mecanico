@@ -91,10 +91,10 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    INSERT INTO dbo.EstadosDiagnosticos (Nombre, Estado)
-    SELECT e.Nombre, 1
-    FROM (VALUES ('Pendiente'), ('En revisión'), ('Finalizado'),
-                 ('Aprobado'), ('Rechazado por el cliente')) AS e(Nombre)
+    INSERT INTO dbo.EstadosDiagnosticos (Codigo, Nombre, Estado)
+    SELECT e.Codigo, e.Nombre, 1
+    FROM (VALUES ('PENDIENTE', 'Pendiente'), ('EN_REVISION', 'En revisión'), ('FINALIZADO', 'Finalizado'),
+                 ('APROBADO', 'Aprobado'), ('RECHAZADO', 'Rechazado por el cliente')) AS e(Codigo, Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosDiagnosticos x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     SELECT EstadoDiagnosticoID AS Id, Nombre, Estado FROM dbo.EstadosDiagnosticos ORDER BY EstadoDiagnosticoID ASC;

@@ -88,11 +88,11 @@ BEGIN
      * El `NOT EXISTS` por nombre mantiene la semilla idempotente, así que aplicar este archivo
      * sobre una base que ya tenía los seis **no duplica nada**.
      */
-    INSERT INTO dbo.EstadosOrdenesTrabajo (Nombre, Estado)
-    SELECT e.Nombre, 1
-    FROM (VALUES ('Registrada'), ('En proceso'), ('En espera de repuestos'),
-                 ('Finalizada'), ('Entregada'), ('Cancelada'),
-                 (N'Pendiente de aprobación'), ('Aprobada'), ('Suspendida'), ('Facturada')) AS e(Nombre)
+    INSERT INTO dbo.EstadosOrdenesTrabajo (Codigo, Nombre, Estado)
+    SELECT e.Codigo, e.Nombre, 1
+    FROM (VALUES ('REGISTRADA', 'Registrada'), ('EN_PROCESO', 'En proceso'), ('ESPERA_REPUESTOS', 'En espera de repuestos'),
+                 ('FINALIZADA', 'Finalizada'), ('ENTREGADA', 'Entregada'), ('CANCELADA', 'Cancelada'),
+                 ('PENDIENTE_APROBACION', N'Pendiente de aprobación'), ('APROBADA', 'Aprobada'), ('SUSPENDIDA', 'Suspendida'), ('FACTURADA', 'Facturada')) AS e(Codigo, Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosOrdenesTrabajo x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     SELECT EstadoOrdenTrabajoID, Nombre, Estado FROM dbo.EstadosOrdenesTrabajo ORDER BY EstadoOrdenTrabajoID;
