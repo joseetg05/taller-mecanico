@@ -73,6 +73,7 @@ export const empleadosLocal: EmpleadosService = {
         const nuevo: Empleado = {
             id: lista().reduce((maximo, empleado) => Math.max(maximo, empleado.id), 0) + 1,
             identificacion,
+            tipoIdentificacionId: datos.tipoIdentificacionId,
             nombre,
             puesto: puestoElegido.nombre,
             puestoEmpleadoId: puestoElegido.id,

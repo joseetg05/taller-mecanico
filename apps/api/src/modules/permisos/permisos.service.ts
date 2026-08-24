@@ -12,7 +12,13 @@ interface FilaPermiso {
     PermisoID: number;
     Nombre: string;
     Descripcion: string | null;
-    Modulo: string | null;
+    /**
+     * La columna real es `ModuloRuta` (ver `sql/procedimientos/permisos.sql`), no `Modulo`. Este
+     * campo estaba mal nombrado y `aPermiso()` leía `fila.Modulo` — siempre `undefined`, así que la
+     * columna "Módulo" de la pantalla salía vacía para todo el catálogo. Revisión general en vivo
+     * posterior al bloque #121-#136, ver `docs/REVISION-GENERAL-HALLAZGOS.md`.
+     */
+    ModuloRuta: string | null;
     Estado: boolean;
     Total?: number;
 }
@@ -48,7 +54,7 @@ export class PermisosService {
         permiso.id = fila.PermisoID;
         permiso.nombre = fila.Nombre;
         permiso.descripcion = fila.Descripcion;
-        permiso.modulo = fila.Modulo;
+        permiso.modulo = fila.ModuloRuta;
         permiso.activo = Boolean(fila.Estado);
 
         return permiso;

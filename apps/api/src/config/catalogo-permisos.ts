@@ -41,15 +41,63 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
     { nombre: 'vehiculos/consultar', descripcion: 'Ver la lista de vehículos', modulo: 'vehiculos' },
     { nombre: 'vehiculos/registrar', descripcion: 'Registrar vehículos', modulo: 'vehiculos' },
     { nombre: 'vehiculos/modificar', descripcion: 'Editar vehículos existentes', modulo: 'vehiculos' },
+    /* Faltaba: `vehiculos.controller.ts` exige `vehiculos/desactivar` para el `PATCH` de estado desde
+       siempre, y nunca estuvo en el catálogo — 403 para cualquiera, incluido `admin`. */
+    { nombre: 'vehiculos/desactivar', descripcion: 'Desactivar vehículos', modulo: 'vehiculos' },
+
+    /*
+     * Revisión general en vivo posterior al bloque #121-#136. **Nunca existió ninguna clave
+     * `catalogos/*`**, a pesar de que `catalogos-vehiculos.controller.ts` y
+     * `tiposIdentificaciones.controller.ts` ya la exigían con `@RequierePermiso` desde que se
+     * escribieron — medido en vivo: `GET /api/catalogos-vehiculos/marcas` devolvía 403 incluso para
+     * `admin`, y las pantallas "Catálogos de vehículos" y "Tipos de identificación" nunca aparecían
+     * en el menú de nadie. `modulo: 'catalogos'` agrupa ambas pantallas porque las dos son catálogos
+     * de apoyo (marca/modelo/tipo/categoría de vehículo, y tipos de identificación), no porque sean
+     * el mismo dato.
+     */
+    { nombre: 'catalogos/consultar', descripcion: 'Ver los catálogos de vehículos y tipos de identificación', modulo: 'catalogos' },
+    { nombre: 'catalogos/registrar', descripcion: 'Crear elementos de catálogo', modulo: 'catalogos' },
+    { nombre: 'catalogos/desactivar', descripcion: 'Desactivar elementos de catálogo', modulo: 'catalogos' },
 
     // Taller
     { nombre: 'citas/consultar', descripcion: 'Ver la agenda de citas', modulo: 'citas' },
     { nombre: 'citas/registrar', descripcion: 'Agendar citas', modulo: 'citas' },
     { nombre: 'citas/modificar', descripcion: 'Reprogramar citas', modulo: 'citas' },
     { nombre: 'citas/cancelar', descripcion: 'Cancelar citas', modulo: 'citas' },
+
+    /*
+     * Mismo hallazgo que `catalogos/*` arriba: `recepciones.controller.ts` exige
+     * `recepciones/consultar`/`recepciones/registrar` desde que se escribió y esa clave nunca
+     * estuvo en el catálogo — `GET /api/recepciones` devolvía 403 incluso para `admin`.
+     */
+    { nombre: 'recepciones/consultar', descripcion: 'Ver las recepciones de vehículos', modulo: 'recepciones' },
+    { nombre: 'recepciones/registrar', descripcion: 'Registrar recepciones de vehículos', modulo: 'recepciones' },
+
     { nombre: 'diagnosticos/consultar', descripcion: 'Ver diagnósticos', modulo: 'diagnosticos' },
     { nombre: 'diagnosticos/registrar', descripcion: 'Registrar diagnósticos', modulo: 'diagnosticos' },
+    /* Faltaban: `diagnosticos.controller.ts` exige `diagnosticos/modificar` (editar) y
+       `diagnosticos/rechazar` desde siempre, y ninguna de las dos estuvo nunca en el catálogo. */
+    { nombre: 'diagnosticos/modificar', descripcion: 'Editar diagnósticos', modulo: 'diagnosticos' },
     { nombre: 'diagnosticos/aprobar', descripcion: 'Aprobar diagnósticos', modulo: 'diagnosticos' },
+    { nombre: 'diagnosticos/rechazar', descripcion: 'Rechazar diagnósticos', modulo: 'diagnosticos' },
+
+    /*
+     * Mismo hallazgo que `catalogos/*`/`recepciones/*` arriba: `cotizaciones.controller.ts` exige
+     * `cotizaciones/consultar`/`registrar`/`resolver` desde que se escribió y esa clave nunca estuvo
+     * en el catálogo — `GET /api/cotizaciones` devolvía 403 incluso para `admin`.
+     * `cotizaciones/aplicar-descuento` ya existía (usada por #134), no se duplica.
+     */
+    { nombre: 'cotizaciones/consultar', descripcion: 'Ver cotizaciones', modulo: 'cotizaciones' },
+    { nombre: 'cotizaciones/registrar', descripcion: 'Registrar y editar cotizaciones', modulo: 'cotizaciones' },
+    { nombre: 'cotizaciones/resolver', descripcion: 'Aprobar o rechazar cotizaciones', modulo: 'cotizaciones' },
+    /*
+     * Este también faltaba: `cotizaciones.service.ts` lee `PERMISO_APLICAR_DESCUENTO =
+     * 'cotizaciones/aplicar-descuento'` para decidir si el descuento sobre el límite queda
+     * autorizado (#60/#134), pero nunca estuvo en el catálogo — nadie podía tener este permiso de
+     * verdad, así que la autorización siempre fallaba en silencio.
+     */
+    { nombre: 'cotizaciones/aplicar-descuento', descripcion: 'Aplicar descuentos sobre el límite en una cotización', modulo: 'cotizaciones' },
+
     { nombre: 'ordenes/consultar', descripcion: 'Ver órdenes de trabajo', modulo: 'ordenes' },
     { nombre: 'ordenes/registrar', descripcion: 'Crear órdenes de trabajo', modulo: 'ordenes' },
     { nombre: 'ordenes/aprobar', descripcion: 'Aprobar órdenes de trabajo', modulo: 'ordenes' },
