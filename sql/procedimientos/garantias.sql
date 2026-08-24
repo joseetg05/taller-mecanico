@@ -507,11 +507,13 @@ BEGIN
          * en `sys.sql_modules` da 0 hasta en procedimientos ya mergeados). Con `FOR XML` el
          * procedimiento compila pero **cualquier ejecución** revienta con
          * `Msg 1934, SELECT failed because the following SET options have incorrect settings`.
-         * Rompía por completo `GET /garantias`. `STRING_AGG` (SQL Server 2022) no tiene esa
-         * restricción.
+         * Rompía por completo `GET /garantias`. `STRING_AGG` no tiene esa restricción.
+         *
+         * **Sin `WITHIN GROUP`**: el destino real es SQL Server 2019 (hosting), y esa cláusula de
+         * `STRING_AGG` es exclusiva de 2022. El orden alfabético no es crítico para esta lista corta.
          */
         Coberturas = (
-            SELECT STRING_AGG(t.Nombre, ', ') WITHIN GROUP (ORDER BY t.Nombre)
+            SELECT STRING_AGG(t.Nombre, ', ')
             FROM dbo.TiposCuberturaXGarantias x
             INNER JOIN dbo.TiposCuberturasGarantias t ON t.TipoCuberturaGarantia = x.TipoCuberturaGarantia
             WHERE x.GarantiaID = g.GarantiaID
