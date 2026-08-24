@@ -116,8 +116,8 @@ GO
    Asignación: a los roles que ya tienen `diagnosticos/registrar` —el
    mecánico que escribe el diagnóstico es el que lo corrige—.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
-SELECT 'diagnosticos/modificar', 'Modificar diagnósticos existentes', 'diagnosticos', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT 'DIAGNOSTICOS_MODIFICAR', 'diagnosticos/modificar', 'Modificar diagnósticos existentes', 'diagnosticos', 1
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos WHERE Nombre = 'diagnosticos/modificar');
 GO
 
@@ -1330,8 +1330,8 @@ GO
    `recepciones/registrar`**, que son los que atienden el mostrador y
    reciben el «no» del cliente. Medido, no supuesto.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
-SELECT 'diagnosticos/rechazar', 'Registrar el rechazo del cliente', 'diagnosticos', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT 'DIAGNOSTICOS_RECHAZAR', 'diagnosticos/rechazar', 'Registrar el rechazo del cliente', 'diagnosticos', 1
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos WHERE Nombre = 'diagnosticos/rechazar');
 GO
 

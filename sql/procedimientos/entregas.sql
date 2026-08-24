@@ -603,8 +603,8 @@ GO
    validar por nombre repetiría el acoplamiento que el #69 dejó
    anotado.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
-SELECT c.Nombre, c.Descripcion, 'ordenes', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'ordenes', 1
 FROM (VALUES ('ordenes/autorizar-entrega', 'Autorizar la entrega de un vehículo con requisitos pendientes')) AS c(Nombre, Descripcion)
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos p WHERE p.Nombre = c.Nombre);
 GO

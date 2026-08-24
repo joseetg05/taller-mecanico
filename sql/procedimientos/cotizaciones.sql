@@ -169,8 +169,8 @@ GO
      `ventas/aplicar-descuento` **o** `diagnosticos/aprobar`, que son
      los roles de decisión.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
-SELECT c.Nombre, c.Descripcion, 'cotizaciones', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'cotizaciones', 1
 FROM (VALUES
         ('cotizaciones/consultar',         'Ver y consultar cotizaciones'),
         ('cotizaciones/registrar',         'Generar y modificar cotizaciones'),

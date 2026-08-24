@@ -495,8 +495,8 @@ GO
    que lo agrega, que es la convención del proyecto: los
    procedimientos van con su tiquete.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
-SELECT 'vehiculos/desactivar', 'Desactivar o eliminar vehículos', 'vehiculos', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT 'VEHICULOS_DESACTIVAR', 'vehiculos/desactivar', 'Desactivar o eliminar vehículos', 'vehiculos', 1
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos WHERE Nombre = 'vehiculos/desactivar');
 GO
 
