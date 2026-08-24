@@ -83,7 +83,11 @@ import {
     AjusteDeInventario,
     BajaPorDanio,
     TrasladoEntreBodegas,
-    AlertaDeInventario
+    AlertaDeInventario,
+    ProductoBajoMinimo,
+    KardexDeProducto,
+    FiltrosDeKardex,
+    AutorizacionDeNegativo
 } from '@/types';
 
 
@@ -230,6 +234,28 @@ export interface BodegasService {
 export interface MovimientosService {
     /** Los nueve tipos, **del servidor**: los ids son el signo del movimiento (§2.a del #87). */
     listarTipos(): Promise<TipoDeMovimiento[]>;
+
+    /**
+     * Los productos bajo mínimo (#91, criterios 2 y 5).
+     *
+     * **Un solo método alimenta el indicador del panel y su detalle**: el conteo es `length`. Dos
+     * llamadas para el mismo dato se desincronizan.
+     */
+    listarBajoMinimo(): Promise<ProductoBajoMinimo[]>;
+
+    /**
+     * El kardex de un producto (#92). **No es `listar` con un filtro más**: viene ascendente, con el
+     * saldo que avanza, y trae el cuadre de integridad del criterio 3.
+     */
+    consultarKardex(filtros: FiltrosDeKardex): Promise<KardexDeProducto>;
+
+    /**
+     * #93. Autoriza una salida que deja la existencia en negativo, **con motivo obligatorio**.
+     *
+     * No lleva bandera de autorización: la concede el permiso de la sesión
+     * (`inventario/autorizar-negativo`), y la excepción queda en la bitácora.
+     */
+    autorizarNegativo(datos: AutorizacionDeNegativo): Promise<MovimientoDeInventario>;
 
     listar(filtros?: FiltrosDeMovimientos): Promise<MovimientoDeInventario[]>;
 

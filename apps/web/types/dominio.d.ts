@@ -192,6 +192,81 @@ export interface AlertaDeInventario {
     leida: boolean;
 }
 
+/**
+ * Un producto en o por debajo de su existencia mínima (#91, criterio 5).
+ *
+ * **`proveedorSugerido`, no «principal».** `ProductosXProveedores` no tiene con qué decir cuál es el
+ * principal, así que la API devuelve el de **menor precio de compra**. Los tres campos son `null`
+ * mientras no haya proveedores cargados (hasta el #94/#95) y la pantalla muestra «sin proveedor
+ * registrado»: no es un error.
+ */
+export interface ProductoBajoMinimo {
+    productoId: number;
+    codigoInterno: string;
+    nombre: string;
+    existenciaActual: number;
+    existenciaMinima: number;
+    /** La calcula el procedimiento, no el front: es lo que ordena la lista. */
+    diferencia: number;
+    proveedorSugeridoId: number | null;
+    proveedorSugerido: string | null;
+    proveedorSugeridoPrecio: number | null;
+}
+
+/**
+ * El cuadre de integridad del kardex (#92, criterio 3), **una entrada por bodega con movimientos**.
+ *
+ * La comparación es por producto **y bodega**: `existenciaSegunKardex` es la existencia posterior del
+ * último movimiento de esa bodega, y contra la suma de todas daría un descuadre falso.
+ */
+export interface CuadreDeKardex {
+    bodegaId: number;
+    bodega: string;
+    existenciaSegunKardex: number;
+    existenciaActual: number;
+    diferencia: number;
+    cuadra: boolean;
+}
+
+/** La respuesta del kardex de un producto (#92). Los movimientos vienen **ascendentes**. */
+export interface KardexDeProducto {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    cuadre: CuadreDeKardex[];
+    movimientos: MovimientoDeInventario[];
+}
+
+export interface FiltrosDeKardex {
+    /** Obligatorio: sin producto el kardex no significa nada. */
+    productoId: number;
+    bodegaId?: number;
+    tipoMovimientoId?: number;
+    /** Días del taller (`2026-08-20`): la API traduce el borde a UTC. */
+    desde?: string;
+    hasta?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    /** Para la exportación: baja **lo filtrado**, no la página. */
+    sinPaginar?: boolean;
+}
+
+/**
+ * El cuerpo de la autorización de existencia negativa (#93).
+ *
+ * **Sin bandera de autorización**: la concede el permiso de la sesión, no el cuerpo.
+ */
+export interface AutorizacionDeNegativo {
+    productoId: number;
+    bodegaId: number;
+    tipoMovimientoId: number;
+    /** Siempre positiva: el signo lo pone el tipo. */
+    cantidad: number;
+    /** Obligatorio. Queda en el movimiento y en la bitácora. */
+    motivo: string;
+    documentoReferencia?: string;
+}
+
 export interface FiltrosDeMovimientos {
     productoId?: number;
     bodegaId?: number;

@@ -1635,7 +1635,19 @@ CREATE PROCEDURE dbo.sp_OrdenesTrabajo_ConsumirRepuestos
     /** Opcional (§2.b): con `NULL` cada línea sale de la bodega propia de su producto. */
     @BodegaID        INT = NULL,
     /** `1` **sólo** si la API comprobó `inventario/autorizar-negativo` (§2.c). */
-    @PermiteNegativo BIT = 0
+    @PermiteNegativo BIT = 0,
+    /**
+     * #93 — **el motivo de la excepción.**
+     *
+     * Hasta el #93 este camino autorizaba en silencio: quien tenía el permiso consumía repuestos que no
+     * existían y en la bitácora se veía un consumo normal. Ahora el motivo viaja hasta `_Insertar`, que
+     * lo exige **si alguna línea deja la existencia realmente negativa** y lo deja escrito en la
+     * observación del movimiento.
+     *
+     * Sigue siendo opcional en la firma: el consumo normal —el que no toca el negativo— no tiene por
+     * qué pedir un motivo que no aplica.
+     */
+    @MotivoAutorizacion VARCHAR(300) = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -1734,6 +1746,8 @@ BEGIN
                 @DocumentoReferencia = @Codigo,
                 @Observaciones       = 'Consumo de repuestos de la orden de trabajo.',
                 @PermiteNegativo     = @PermiteNegativo,
+                /* #93: si esta línea deja la existencia en negativo, `_Insertar` exige este motivo. */
+                @MotivoAutorizacion  = @MotivoAutorizacion,
                 /*
                  * §2.d del #88: **el literal del negativo lo elige quien llama.** El procedimiento
                  * general diría «dejaría la existencia en negativo»; el criterio 2 del #70 pide «La

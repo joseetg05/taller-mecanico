@@ -509,6 +509,14 @@ CREATE PROCEDURE dbo.sp_MovimientosInventario_Insertar
      */
     @MensajeNegativo     VARCHAR(200) = NULL,
     /**
+     * #93 — **el motivo de la excepción.** Obligatorio cuando `@PermiteNegativo = 1` **y** la operación
+     * deja realmente la existencia por debajo de cero; en cualquier otro caso se ignora.
+     *
+     * Va en `_Insertar` y no en cada llamador porque éste es el único que escribe existencias: acá
+     * cierra los cuatro caminos de una vez y ninguno puede olvidarse de pedirlo.
+     */
+    @MotivoAutorizacion  VARCHAR(300) = NULL,
+    /**
      * §2.c del #89 — **el único caso en que el signo no lo pone el tipo.**
      *
      * El traslado usa **un solo tipo** para sus **dos** filas —una salida del origen y una entrada al
@@ -603,6 +611,44 @@ BEGIN
         END
 
         /*
+         * ------------------------------------------------------------
+         * #93 — LA AUTORIZACIÓN NO PASA MÁS EN SILENCIO
+         * ------------------------------------------------------------
+         *
+         * Hasta el #93, `@PermiteNegativo = 1` alcanzaba por sí solo: quien tenía el permiso dejaba la
+         * existencia en negativo **sin explicar por qué**, y en la bitácora se veía un consumo normal.
+         *
+         * La validación va **acá y no en cada llamador** a propósito. `_Insertar` es el único que
+         * escribe existencias, así que exigir el motivo en este punto cierra **todos** los caminos de
+         * una vez —el consumo del #70, el ajuste y la baja del #88, y el endpoint nuevo del #93—. Puesta
+         * en los llamadores habría que acordarse en cada uno que se agregue, y el que se olvide vuelve a
+         * autorizar en silencio.
+         *
+         * Se exige **sólo cuando la existencia queda realmente negativa**: pedir motivo a una operación
+         * autorizada que no llegó a usar la autorización sería pedirlo casi siempre y sin razón.
+         */
+        IF @ExistenciaPosterior < 0 AND ISNULL(@PermiteNegativo, 0) = 1
+        BEGIN
+            SET @MotivoAutorizacion = NULLIF(LTRIM(RTRIM(ISNULL(@MotivoAutorizacion, ''))), '');
+
+            IF @MotivoAutorizacion IS NULL
+            BEGIN
+                THROW 51517, 'Debe indicar el motivo de la autorización de existencia negativa.', 1;
+            END
+
+            /*
+             * El motivo queda **en el movimiento**, no sólo en la bitácora: `MovimientosInventario` es
+             * lo que mira quien audita el inventario, y la observación propia del llamador —«Consumo de
+             * repuestos de la orden»— no dice nada de la excepción. Se antepone para que se lea primero
+             * y se recorta a la columna, que es `varchar(300)` (§11.7).
+             */
+            SET @Observaciones = LEFT(
+                CONCAT('Existencia negativa autorizada. Motivo: ', @MotivoAutorizacion,
+                       CASE WHEN @Observaciones IS NULL THEN '' ELSE CONCAT(' | ', @Observaciones) END),
+                300);
+        END
+
+        /*
          * **`MERGE` y no `UPDATE`** (§2.b del #87): sin esto, el producto que nunca estuvo en la bodega
          * no tiene fila, el `UPDATE` no afecta nada **y no falla**, y la existencia se queda en cero
          * mientras el movimiento dice que entraron diez. Es el defecto más probable del módulo.
@@ -685,7 +731,26 @@ BEGIN
                         INNER JOIN dbo.RolesXUsuarios ru ON ru.UsuarioID = u.UsuarioID
                         INNER JOIN dbo.PermisosXRoles pr ON pr.RolID = ru.RolID
                         INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
-                        WHERE u.Estado = 1 AND p.Nombre = 'inventario/consultar';
+                        WHERE u.Estado = 1 AND p.Nombre = 'inventario/consultar'
+                          /*
+                           * El criterio 4 del #91. «Sólo al cruzar» —la condición de arriba— cubre el
+                           * caso normal, pero **no** el del producto que cruza, sube y vuelve a cruzar
+                           * mientras la primera alerta sigue sin leer: ahí las dos son cruces legítimos
+                           * y se generaban dos avisos del mismo faltante.
+                           *
+                           * Se filtra **por usuario**, no globalmente, porque cada destinatario tiene su
+                           * propia fila: si uno ya la leyó y otro no, el que la leyó vuelve a recibirla
+                           * —que es lo correcto— y el que no, no la ve duplicada.
+                           */
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM dbo.Notificaciones n
+                              WHERE n.UsuarioDestinoID = u.UsuarioID
+                                AND n.TipoNotificacionID = @TipoAlerta
+                                AND n.TablaReferencia = 'Productos'
+                                AND n.RegistroReferenciaID = @ProductoID
+                                AND n.NotificacionLeida = 0
+                          );
                     END
                 END
             END
@@ -1037,6 +1102,12 @@ BEGIN
             @DocumentoReferencia = NULL,
             @Observaciones       = @Motivo,
             @PermiteNegativo     = @PermiteNegativo,
+            /*
+             * #93. El motivo del ajuste/la baja **es** el motivo de la excepción: ya es obligatorio
+             * desde el #88, así que este camino nunca autorizó del todo en silencio. Pasándolo,
+             * `_Insertar` lo deja escrito en la observación cuando la existencia queda negativa.
+             */
+            @MotivoAutorizacion  = @Motivo,
             @MensajeNegativo     = 'El ajuste supera la existencia disponible.';
 END;
 GO
@@ -1095,6 +1166,12 @@ BEGIN
             @DocumentoReferencia = NULL,
             @Observaciones       = @Motivo,
             @PermiteNegativo     = @PermiteNegativo,
+            /*
+             * #93. El motivo del ajuste/la baja **es** el motivo de la excepción: ya es obligatorio
+             * desde el #88, así que este camino nunca autorizó del todo en silencio. Pasándolo,
+             * `_Insertar` lo deja escrito en la observación cuando la existencia queda negativa.
+             */
+            @MotivoAutorizacion  = @Motivo,
             /* La baja también usa el literal del criterio 5: es el mismo caso desde el punto de vista del usuario. */
             @MensajeNegativo     = 'El ajuste supera la existencia disponible.';
 END;
@@ -1598,5 +1675,346 @@ BEGIN
                              WHERE ex.ProductoID = p.ProductoID), 0)
     FROM dbo.Productos p
     WHERE p.ProductoID = @ProductoID;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Productos_ListarBajoMinimo  (#91, criterios 5 y 6)
+
+   La lista que alimenta **el indicador del panel y su detalle**:
+   un solo procedimiento para los dos, porque el conteo es el
+   largo de la lista. Dos consultas para el mismo dato se
+   desincronizan (§2.a del documento del #91).
+
+   ------------------------------------------------------------
+   «PROVEEDOR PRINCIPAL» NO EXISTE EN EL ESQUEMA
+   ------------------------------------------------------------
+
+   Medido: `ProductosXProveedores(ProductoID, ProveedorID,
+   PrecioCompra)`. **No hay columna de principal, ni de
+   preferencia, ni fecha de última compra.**
+
+   Lo que se hizo, que es la recomendación de §2.c: se devuelve el
+   proveedor **de menor `PrecioCompra`**, y se llama **sugerido**,
+   no principal. Es una regla explicable —a quién le compraría— y
+   no promete un dato que la base no tiene.
+
+   El desempate por `ProveedorID` no es cosmético: sin él, dos
+   proveedores con el mismo precio harían que la lista cambiara de
+   fila entre dos llamadas iguales.
+
+   Petición de esquema anotada: `ProductosXProveedores.EsPrincipal
+   bit`. El día que llegue, esto es cambiar el `ORDER BY`.
+
+   Ojo: la tabla está **vacía** hasta que el #94 y el #95 carguen
+   proveedores, así que la columna sale nula. **No es un error**;
+   la pantalla dice «sin proveedor registrado».
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Productos_ListarBajoMinimo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Productos_ListarBajoMinimo;
+GO
+
+CREATE PROCEDURE dbo.sp_Productos_ListarBajoMinimo
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    /*
+     * `ExistenciaMinima = 0` se excluye: un producto sin mínimo definido no tiene faltante que
+     * reportar, y con `<=` entrarían **todos** los productos agotados sin mínimo. Es el mismo
+     * `ISNULL(@Minimo, 0) > 0` que usa la alerta del #90, para que el indicador y el aviso hablen
+     * del mismo conjunto.
+     *
+     * Sólo productos activos: uno dado de baja no es un faltante que haya que comprar.
+     */
+    SELECT
+        p.ProductoID,
+        p.CodigoInterno,
+        p.Nombre,
+        ExistenciaActual  = ISNULL(ex.Total, 0),
+        p.ExistenciaMinima,
+        /* La diferencia la calcula el procedimiento, no el front: es lo que ordena la lista. */
+        Diferencia        = p.ExistenciaMinima - ISNULL(ex.Total, 0),
+        ProveedorSugeridoID     = prov.ProveedorID,
+        ProveedorSugerido       = prov.RazonSocial,
+        ProveedorSugeridoPrecio = prov.PrecioCompra
+    FROM dbo.Productos p
+    OUTER APPLY (
+        SELECT Total = SUM(e.ExistenciaActual)
+        FROM dbo.ExistenciasProductos e
+        WHERE e.ProductoID = p.ProductoID
+    ) ex
+    /*
+     * `OUTER APPLY`, no `INNER JOIN`: un producto bajo mínimo **sin proveedor cargado** tiene que
+     * salir igual en la lista. Con `INNER JOIN` desaparecería sin error — la trampa de §11.6 — y
+     * hoy, con la tabla vacía, la lista saldría entera en blanco.
+     */
+    OUTER APPLY (
+        SELECT TOP 1 pv.ProveedorID, pr.RazonSocial, pv.PrecioCompra
+        FROM dbo.ProductosXProveedores pv
+        INNER JOIN dbo.Proveedores pr ON pr.ProveedorID = pv.ProveedorID
+        WHERE pv.ProductoID = p.ProductoID
+          AND pr.Estado = 1
+        ORDER BY pv.PrecioCompra ASC, pv.ProveedorID ASC
+    ) prov
+    WHERE p.Estado = 1
+      AND p.ExistenciaMinima > 0
+      AND ISNULL(ex.Total, 0) <= p.ExistenciaMinima
+    /* Lo más grave primero: es lo que se compra antes. */
+    ORDER BY Diferencia DESC, p.Nombre ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_MovimientosInventario_ListarKardex  (#92, criterios 1, 2, 3 y 6)
+
+   **No es el listado del #87 con un filtro más.** Son dos lecturas
+   distintas de la misma tabla (§2.a del documento del #92):
+
+     - `sp_MovimientosInventario_Listar` es **el registro de
+       operaciones**: todo, descendente, lo último primero.
+     - el kardex es **la vida de un producto**: uno solo, en orden
+       **cronológico ascendente**, para que `ExistenciaPosterior` se
+       lea como un saldo que avanza.
+
+   Por eso `@ProductoID` es **obligatorio** y el orden es `ASC`. Si se
+   pagina, la primera página es la **más antigua**: un kardex leído de
+   atrás para adelante no se puede leer.
+
+   ------------------------------------------------------------
+   POR QUÉ DEVUELVE UNA SOLA FILA CON JSON ADENTRO
+   ------------------------------------------------------------
+
+   El driver entrega **sólo el primer recordset** (§5.5 de la guía), así
+   que el total de la paginación y el cuadre del criterio 3 no pueden
+   ir en un segundo `SELECT`: se perderían en silencio.
+
+   Y no pueden ir repetidos en cada fila del movimiento, porque **con
+   un filtro que no devuelve nada no habría ninguna fila** donde
+   colgarlos — y el descuadre hay que advertirlo igual.
+
+   ------------------------------------------------------------
+   EL CUADRE ES POR PRODUCTO **Y BODEGA**
+   ------------------------------------------------------------
+
+   El error más probable de este tiquete (§2.b). `ExistenciaAnterior` y
+   `ExistenciaPosterior` son de **la bodega del movimiento**, no del
+   producto entero: comparar el último movimiento contra la suma de
+   todas las bodegas da un descuadre falso en cuanto haya dos.
+
+   El cuadre se calcula sobre **todos** los movimientos del producto,
+   sin aplicar los filtros de la consulta: es una auditoría de
+   integridad del producto, no del recorte que se esté mirando. Un
+   filtro por fecha no puede «arreglar» ni inventar un descuadre.
+
+   Detecta exactamente lo que el #87 quiso evitar: alguien escribiendo
+   `ExistenciasProductos` por fuera del procedimiento.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_MovimientosInventario_ListarKardex', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_MovimientosInventario_ListarKardex;
+GO
+
+CREATE PROCEDURE dbo.sp_MovimientosInventario_ListarKardex
+    @ProductoID          INT,
+    @BodegaID            INT = NULL,
+    @TipoMovInventarioID INT = NULL,
+    @Desde               DATETIME2 = NULL,
+    @Hasta               DATETIME2 = NULL,
+    /** Página 1-based. Con `@SinPaginar = 1` se ignoran los dos. */
+    @Pagina              INT = 1,
+    @TamanioPagina       INT = 25,
+    /**
+     * §2.c: la exportación baja **lo filtrado**, no la página. Exportar 20 filas cuando la consulta
+     * tiene 800 es una trampa silenciosa, así que el export pide el mismo filtro sin paginar.
+     */
+    @SinPaginar          BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID)
+    BEGIN
+        THROW 51592, 'El producto indicado no existe.', 1;
+    END
+
+    /* Los bordes del día del taller, con la misma traducción del #64, del #72 y del #87. */
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+                                       ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    /* `Hasta` inclusivo: el día siguiente, exclusivo. Misma convención que el resto del proyecto. */
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+                                       ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2)
+                                                 AT TIME ZONE 'Central America Standard Time'
+                                                 AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    DECLARE @Pag  INT = CASE WHEN ISNULL(@Pagina, 1) < 1 THEN 1 ELSE @Pagina END;
+    DECLARE @Tam  INT = CASE WHEN ISNULL(@TamanioPagina, 25) < 1 THEN 25 ELSE @TamanioPagina END;
+    DECLARE @Salto INT = (@Pag - 1) * @Tam;
+
+    /* El universo filtrado, una sola vez: lo usan el total y la página. */
+    DECLARE @Filtrados TABLE (MovInventarioID INT PRIMARY KEY);
+
+    INSERT INTO @Filtrados (MovInventarioID)
+    SELECT mi.MovInventarioID
+    FROM dbo.MovimientosInventario mi
+    WHERE mi.ProductoID = @ProductoID
+      AND (@BodegaID            IS NULL OR mi.BodegaID            = @BodegaID)
+      AND (@TipoMovInventarioID IS NULL OR mi.TipoMovInventarioID = @TipoMovInventarioID)
+      AND (@DesdeUtc            IS NULL OR mi.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc            IS NULL OR mi.FechaHora <  @HastaUtc);
+
+    DECLARE @Total INT = (SELECT COUNT(*) FROM @Filtrados);
+
+    SELECT
+        Total      = @Total,
+        Pagina     = CASE WHEN ISNULL(@SinPaginar, 0) = 1 THEN 1 ELSE @Pag END,
+        TamanioPagina = CASE WHEN ISNULL(@SinPaginar, 0) = 1 THEN @Total ELSE @Tam END,
+
+        /*
+         * El cuadre del criterio 3, **una fila por bodega con movimientos**. `Cuadra` lo decide la
+         * base y no el front: es la misma comparación para la pantalla, para el export y para
+         * cualquier otro cliente.
+         *
+         * `ISNULL(..., '[]')`: `FOR JSON PATH` devuelve `NULL` —no un arreglo vacío— cuando no hay
+         * filas, y el `JSON.parse` del servicio reventaría con un producto sin movimientos.
+         */
+        Cuadre = ISNULL((
+            SELECT
+                ult.BodegaID,
+                Bodega = b.Nombre,
+                ExistenciaSegunKardex = ult.ExistenciaPosterior,
+                ExistenciaActual      = ISNULL(ex.ExistenciaActual, 0),
+                Diferencia            = ISNULL(ex.ExistenciaActual, 0) - ult.ExistenciaPosterior,
+                Cuadra                = CASE WHEN ISNULL(ex.ExistenciaActual, 0) = ult.ExistenciaPosterior
+                                             THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END
+            FROM (
+                /*
+                 * El último movimiento **de cada bodega**, sin los filtros de la consulta: el cuadre
+                 * es del producto, no del recorte que se esté mirando.
+                 */
+                SELECT mi.BodegaID, mi.ExistenciaPosterior,
+                       Puesto = ROW_NUMBER() OVER (PARTITION BY mi.BodegaID
+                                                   ORDER BY mi.FechaHora DESC, mi.MovInventarioID DESC)
+                FROM dbo.MovimientosInventario mi
+                WHERE mi.ProductoID = @ProductoID
+            ) ult
+            INNER JOIN dbo.Bodegas b ON b.BodegaID = ult.BodegaID
+            LEFT  JOIN dbo.ExistenciasProductos ex
+                   ON ex.ProductoID = @ProductoID AND ex.BodegaID = ult.BodegaID
+            WHERE ult.Puesto = 1
+            ORDER BY b.Nombre
+            FOR JSON PATH
+        ), '[]'),
+
+        Movimientos = ISNULL((
+            SELECT
+                mi.MovInventarioID,
+                mi.ProductoID,
+                Producto = p.Nombre,
+                CodigoProducto = p.CodigoInterno,
+                mi.BodegaID,
+                Bodega = b.Nombre,
+                mi.TipoMovInventarioID,
+                TipoMovimiento = t.Nombre,
+                Signo = dbo.fn_SignoMovimientoInventario(mi.TipoMovInventarioID),
+                mi.Cantidad,
+                mi.FechaHora,
+                mi.UsuarioID,
+                Usuario = ISNULL(em.Nombre, u.NombreUsuario),
+                mi.DocumentoReferencia,
+                mi.ExistenciaAnterior,
+                mi.ExistenciaPosterior,
+                mi.Observaciones
+            FROM dbo.MovimientosInventario mi
+            INNER JOIN @Filtrados f ON f.MovInventarioID = mi.MovInventarioID
+            INNER JOIN dbo.Productos p ON p.ProductoID = mi.ProductoID
+            INNER JOIN dbo.Bodegas b ON b.BodegaID = mi.BodegaID
+            INNER JOIN dbo.TiposMovimientosInventario t ON t.TipoMovInventarioID = mi.TipoMovInventarioID
+            LEFT  JOIN dbo.Usuarios u ON u.UsuarioID = mi.UsuarioID
+            LEFT  JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
+            /* **Ascendente**: el saldo se lee hacia adelante, y la primera página es la más antigua. */
+            ORDER BY mi.FechaHora ASC, mi.MovInventarioID ASC
+            OFFSET (CASE WHEN ISNULL(@SinPaginar, 0) = 1 THEN 0 ELSE @Salto END) ROWS
+            FETCH NEXT (CASE WHEN ISNULL(@SinPaginar, 0) = 1 THEN @Total + 1 ELSE @Tam END) ROWS ONLY
+            FOR JSON PATH
+        ), '[]');
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_MovimientosInventario_AutorizarNegativo  (#93, criterios 3, 5 y 6)
+
+   **Envoltorio delgado**, como el `sp_ExistenciasProductos_Actualizar`
+   del #90 y por la misma razón: el que sabe mover existencias es
+   `sp_MovimientosInventario_Insertar`, con su candado, su `MERGE` y su
+   alerta de mínimo. Duplicar ese núcleo acá sería el segundo escritor
+   de `ExistenciasProductos` — justo lo que el módulo evita desde el #86.
+
+   Lo que este procedimiento agrega es **el motivo obligatorio** y el
+   `@PermiteNegativo = 1` explícito. La bitácora de excepción la escribe
+   el servicio dentro de la misma transacción (§7.4 de la guía), que es
+   el patrón del #77 y del #88.
+
+   ------------------------------------------------------------
+   POR QUÉ EL MOTIVO SE EXIGE DOS VECES
+   ------------------------------------------------------------
+
+   Acá se exige **siempre**, aunque `_Insertar` lo exija también.
+
+   No es redundancia: `_Insertar` sólo puede pedirlo **cuando la
+   existencia queda realmente negativa**, y este endpoint existe
+   precisamente para autorizar una excepción. Pedirlo desde el vamos
+   deja el error en el borde —«te falta el motivo»— en vez de dejar que
+   la petición avance y falle adentro por una razón que el usuario no
+   escribió.
+
+   Transacción: la abre `_Insertar` si nadie la abrió antes; cuando
+   llama el servicio, la abrió el servicio y el `ROLLBACK` es uno solo.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_MovimientosInventario_AutorizarNegativo', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_MovimientosInventario_AutorizarNegativo;
+GO
+
+CREATE PROCEDURE dbo.sp_MovimientosInventario_AutorizarNegativo
+    @ProductoID          INT,
+    @BodegaID            INT,
+    @TipoMovInventarioID INT,
+    /** Siempre **positiva**: el signo lo pone el tipo (§2.e del #87). */
+    @Cantidad            DECIMAL(9, 2),
+    @UsuarioID           INT,
+    /** Criterio 3: **obligatorio**, y con algo más que espacios. */
+    @Motivo              VARCHAR(300),
+    @DocumentoReferencia VARCHAR(50) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    SET @Motivo = NULLIF(LTRIM(RTRIM(ISNULL(@Motivo, ''))), '');
+
+    IF @Motivo IS NULL
+    BEGIN
+        THROW 51517, 'Debe indicar el motivo de la autorización de existencia negativa.', 1;
+    END
+
+    /*
+     * **`@PermiteNegativo = 1` fijo, no un parámetro.** Es lo que este procedimiento significa: si
+     * viniera de afuera, el endpoint de autorizar podría llamarse sin autorizar y el nombre mentiría.
+     *
+     * La comprobación del permiso la hace la API con la sesión (`@RequierePermiso`), no el cuerpo de la
+     * petición: una bandera enviada por el cliente no autoriza nada.
+     */
+    EXEC dbo.sp_MovimientosInventario_Insertar
+            @ProductoID          = @ProductoID,
+            @BodegaID            = @BodegaID,
+            @TipoMovInventarioID = @TipoMovInventarioID,
+            @Cantidad            = @Cantidad,
+            @UsuarioID           = @UsuarioID,
+            @DocumentoReferencia = @DocumentoReferencia,
+            @Observaciones       = NULL,
+            @PermiteNegativo     = 1,
+            @MotivoAutorizacion  = @Motivo;
 END;
 GO
