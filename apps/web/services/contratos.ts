@@ -2,6 +2,9 @@ import {
     CategoriaDeOrdenes,
     ClienteConVisitas,
     VehiculoPorMarcaYModelo,
+    VentaPorCategoria,
+    ServicioMasSolicitado,
+    FacturaPendiente,
     ConversionEnOrden,
     FiltrosDeOrdenes,
     MecanicoAsignable,
@@ -1178,4 +1181,11 @@ export interface ReportesService {
     estadoDeOrdenes(): Promise<CategoriaDeOrdenes[]>;
     clientesConMasVisitas(): Promise<ClienteConVisitas[]>;
     vehiculosPorMarcaYModelo(): Promise<VehiculoPorMarcaYModelo[]>;
+
+    /** #127, PAN-03: los dos gráficos del panel reusan estos dos reportes ya existentes. */
+    ventasPorCategoria(): Promise<VentaPorCategoria[]>;
+    serviciosMasSolicitados(): Promise<ServicioMasSolicitado[]>;
+
+    /** #127, PAN-02: el indicador de facturas pendientes reusa REP-17 tal cual. */
+    facturasPendientesDePago(): Promise<FacturaPendiente[]>;
 }

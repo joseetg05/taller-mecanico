@@ -2574,3 +2574,29 @@ export interface VehiculoPorMarcaYModelo {
     modelo: string;
     cantidadVehiculos: number;
 }
+
+/** #127: los dos gráficos del panel (PAN-03) y el indicador de facturas pendientes (PAN-02). */
+export interface VentaPorCategoria {
+    categoriaId: number;
+    categoria: string;
+    cantidadVendida: number;
+    totalVendido: number;
+}
+
+export interface ServicioMasSolicitado {
+    servicioId: number;
+    servicio: string;
+    vecesSolicitado: number;
+    cantidadTotal: number;
+}
+
+export interface FacturaPendiente {
+    facturaId: number;
+    codigo: string;
+    fechaHora: string | null;
+    cliente: string;
+    total: number;
+    saldoPendiente: number;
+    estado: string;
+    diasDesdeEmision: number;
+}
