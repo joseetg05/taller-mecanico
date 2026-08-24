@@ -36,6 +36,7 @@ const MENU: EntradaDelMenu[] = [
             { label: 'Diagnósticos', icon: 'pi pi-fw pi-search-plus', to: '/diagnosticos', modulo: 'diagnosticos' },
             { label: 'Cotizaciones', icon: 'pi pi-fw pi-file-edit', to: '/cotizaciones', modulo: 'cotizaciones' },
             { label: 'Empleados', icon: 'pi pi-fw pi-id-card', to: '/empleados', modulo: 'empleados' },
+            { label: 'Puestos de empleados', icon: 'pi pi-fw pi-briefcase', to: '/puestos-empleados', modulo: 'empleados' },
 
             { label: 'Servicios', icon: 'pi pi-fw pi-wrench', to: '/servicios', modulo: 'servicios' },
 

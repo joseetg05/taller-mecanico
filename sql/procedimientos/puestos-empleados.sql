@@ -134,11 +134,21 @@ BEGIN
     BEGIN TRY
         BEGIN TRANSACTION;
 
-        UPDATE dbo.PuestosEmpleados
-        SET Codigo = TRIM(@Codigo),
-            Nombre = TRIM(@Nombre),
-            Estado = @Estado
-        WHERE PuestoEmpleadoID = @PuestoEmpleadoID;
+        IF NOT EXISTS (
+            SELECT 1
+            FROM dbo.PuestosEmpleados
+            WHERE PuestoEmpleadoID = @PuestoEmpleadoID
+              AND Codigo = TRIM(@Codigo)
+              AND Nombre = TRIM(@Nombre)
+              AND Estado = @Estado
+        )
+        BEGIN
+            UPDATE dbo.PuestosEmpleados
+            SET Codigo = TRIM(@Codigo),
+                Nombre = TRIM(@Nombre),
+                Estado = @Estado
+            WHERE PuestoEmpleadoID = @PuestoEmpleadoID;
+        END;
 
         COMMIT TRANSACTION;
         EXEC dbo.sp_PuestosEmpleados_Listar @PuestoEmpleadoID = @PuestoEmpleadoID;
@@ -220,7 +230,7 @@ BEGIN
                 @CantidadEmpleados,
                 ' empleado(s).'
             );
-            ;;THROW 51211, @Mensaje, 1;
+            ;THROW 51211, @Mensaje, 1;
         END;
 
         DELETE FROM dbo.PuestosEmpleados
@@ -230,7 +240,7 @@ BEGIN
     END TRY
     BEGIN CATCH
         IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
-        ;;THROW;
+        ;THROW;
     END CATCH;
 END;
 GO

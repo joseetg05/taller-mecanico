@@ -8,6 +8,7 @@ import {
     RecepcionesService,
     ClientesService,
     EmpleadosService,
+    PuestosEmpleadosService,
     PermisosService,
     RolesService,
     UsuariosService,
@@ -34,6 +35,7 @@ import { diagnosticosApi } from './api/diagnosticosApi';
 import { recepcionesApi } from './api/recepcionesApi';
 import { clientesApi } from './api/clientesApi';
 import { empleadosApi } from './api/empleadosApi';
+import { puestosEmpleadosApi } from './api/puestosEmpleadosApi';
 import { permisosApi } from './api/permisosApi';
 import { rolesApi } from './api/rolesApi';
 import { usuariosApi } from './api/usuariosApi';
@@ -54,6 +56,7 @@ import { diagnosticosLocal } from './local/diagnosticosLocal';
 import { recepcionesLocal } from './local/recepcionesLocal';
 import { clientesLocal } from './local/clientesLocal';
 import { empleadosLocal } from './local/empleadosLocal';
+import { puestosEmpleadosLocal } from './local/puestosEmpleadosLocal';
 import { permisosLocal } from './local/permisosLocal';
 import { rolesLocal } from './local/rolesLocal';
 import { usuariosLocal } from './local/usuariosLocal';
@@ -71,6 +74,7 @@ export const usaApi = Boolean(process.env.NEXT_PUBLIC_API_URL);
 export const usuariosService: UsuariosService = usaApi ? usuariosApi : usuariosLocal;
 export const rolesService: RolesService = usaApi ? rolesApi : rolesLocal;
 export const empleadosService: EmpleadosService = usaApi ? empleadosApi : empleadosLocal;
+export const puestosEmpleadosService: PuestosEmpleadosService = usaApi ? puestosEmpleadosApi : puestosEmpleadosLocal;
 export const permisosService: PermisosService = usaApi ? permisosApi : permisosLocal;
 export const clientesService: ClientesService = usaApi ? clientesApi : clientesLocal;
 export const vehiculosService: VehiculosService = usaApi ? vehiculosApi : vehiculosLocal;
@@ -98,4 +102,4 @@ export const movimientosService: MovimientosService = usaApi ? movimientosApi : 
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';
-export type { OrdenesService, CotizacionesService, CambiosDeVehiculo, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
+export type { OrdenesService, CotizacionesService, CambiosDeVehiculo, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PuestosEmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';

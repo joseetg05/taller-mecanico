@@ -118,6 +118,8 @@ import {
     TrasladoEntreBodegas,
     AlertaDeInventario
 } from './dominio';
+
+export type { PuestoEmpleado, PuestoEmpleadoNuevo, CambiosDePuestoEmpleado } from './dominio';
 import {
     MenuProps,
     MenuModel,
