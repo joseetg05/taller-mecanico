@@ -1,4 +1,4 @@
-import { OrdenesService, CotizacionesService, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
+import { OrdenesService, CotizacionesService, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, TiposIdentificacionesService, UsuariosService, VehiculosService } from './contratos';
 import { cotizacionesApi } from './api/cotizacionesApi';
 import { ordenesApi } from './api/ordenesApi';
 import { catalogosVehiculosApi } from './api/catalogosVehiculosApi';
@@ -11,6 +11,7 @@ import { permisosApi } from './api/permisosApi';
 import { rolesApi } from './api/rolesApi';
 import { usuariosApi } from './api/usuariosApi';
 import { vehiculosApi } from './api/vehiculosApi';
+import { tiposIdentificacionesApi } from './api/tiposIdentificacionesApi';
 import { cotizacionesLocal } from './local/cotizacionesLocal';
 import { ordenesLocal } from './local/ordenesLocal';
 import { catalogosVehiculosLocal } from './local/catalogosVehiculosLocal';
@@ -23,6 +24,7 @@ import { permisosLocal } from './local/permisosLocal';
 import { rolesLocal } from './local/rolesLocal';
 import { usuariosLocal } from './local/usuariosLocal';
 import { vehiculosLocal } from './local/vehiculosLocal';
+import { tiposIdentificacionesLocal } from './local/tiposIdentificacionesLocal';
 
 /**
  * Punto único de entrada a los datos: las pantallas importan siempre desde acá.
@@ -39,6 +41,7 @@ export const empleadosService: EmpleadosService = usaApi ? empleadosApi : emplea
 export const permisosService: PermisosService = usaApi ? permisosApi : permisosLocal;
 export const clientesService: ClientesService = usaApi ? clientesApi : clientesLocal;
 export const vehiculosService: VehiculosService = usaApi ? vehiculosApi : vehiculosLocal;
+export const tiposIdentificacionesService: TiposIdentificacionesService = usaApi ? tiposIdentificacionesApi : tiposIdentificacionesLocal;
 export const catalogosVehiculosService: CatalogosVehiculosService = usaApi ? catalogosVehiculosApi : catalogosVehiculosLocal;
 export const citasService: CitasService = usaApi ? citasApi : citasLocal;
 export const recepcionesService: RecepcionesService = usaApi ? recepcionesApi : recepcionesLocal;
@@ -48,4 +51,4 @@ export const ordenesService: OrdenesService = usaApi ? ordenesApi : ordenesLocal
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';
-export type { OrdenesService, CotizacionesService, CambiosDeVehiculo, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, UsuariosService, VehiculosService } from './contratos';
+export type { OrdenesService, CotizacionesService, CambiosDeVehiculo, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, TiposIdentificacionesService, UsuariosService, VehiculosService } from './contratos';

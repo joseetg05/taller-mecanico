@@ -1,5 +1,3 @@
-import { TipoCliente } from '@/types';
-
 /**
  * Literales del módulo de clientes (#40 a #43), con el mismo criterio que
  * `data/usuarios.ts` y `data/roles.ts`: los criterios piden el texto exacto, y dejarlos
@@ -21,13 +19,6 @@ export { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CORREO_INVALIDO } from './errores'
  * `'Fisico'` y `'Juridico'`. Acá viven juntos los dos lados de esa traducción, en un
  * solo lugar: el desplegable muestra `etiqueta` y lo que viaja es `valor`.
  */
-export const TIPOS_DE_CLIENTE: { valor: TipoCliente; etiqueta: string }[] = [
-    { valor: 'Fisico', etiqueta: 'Físico' },
-    { valor: 'Juridico', etiqueta: 'Jurídico' }
-];
-
-export const etiquetaDeTipo = (tipo: string): string => TIPOS_DE_CLIENTE.find((item) => item.valor === tipo)?.etiqueta ?? tipo;
-
 /** Criterio 3 de la #40, sin distinguir mayúsculas. El mismo texto que el 50302. */
 export const MENSAJE_IDENTIFICACION_REPETIDA = 'Ya existe un cliente con esa identificación.';
 

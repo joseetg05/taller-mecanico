@@ -14,7 +14,7 @@ import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
-import { Cliente, ClienteNuevo, TipoCliente } from '@/types';
+import { Cliente, ClienteNuevo, TipoIdentificacion } from '@/types';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CORREO_INVALIDO, MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     CONFIRMAR_CAMBIO_DE_ESTADO,
@@ -28,14 +28,12 @@ import {
     MENSAJE_NO_SE_PUDO_LEER,
     MENSAJE_SIN_CLIENTES,
     MENSAJE_SIN_COINCIDENCIAS,
-    TIPOS_DE_CLIENTE,
-    etiquetaDeTipo
 } from '../../../data/clientes';
-import { ErrorDeNegocio, ErrorHttp, clientesService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, clientesService, tiposIdentificacionesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 import HistorialDelCliente from './HistorialDelCliente';
 
-type Errores = Partial<Record<'tipoCliente' | 'identificacion' | 'nombre' | 'correo', string>>;
+type Errores = Partial<Record<'tipoIdentificacionId' | 'identificacion' | 'nombre' | 'correo', string>>;
 
 /**
  * El mismo `detalleDelFallo` que usan las pantallas de usuarios y roles (#32 a #37): los
@@ -60,6 +58,7 @@ const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const ClientesPage = () => {
     const [clientes, setClientes] = useState<Cliente[]>([]);
+    const [tiposIdentificacion, setTiposIdentificacion] = useState<TipoIdentificacion[]>([]);
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
     /**
@@ -72,7 +71,7 @@ const ClientesPage = () => {
     const [dialogoVisible, setDialogoVisible] = useState(false);
     /** El cliente en edición, o `null` cuando el diálogo es un alta. Decide literales y endpoint. */
     const [editando, setEditando] = useState<Cliente | null>(null);
-    const [tipoCliente, setTipoCliente] = useState<TipoCliente | null>(null);
+    const [tipoIdentificacionId, setTipoIdentificacionId] = useState<number | null>(null);
     const [identificacion, setIdentificacion] = useState('');
     const [nombre, setNombre] = useState('');
     const [telefono, setTelefono] = useState('');
@@ -121,6 +120,10 @@ const ClientesPage = () => {
     };
 
     useEffect(() => {
+        tiposIdentificacionesService.listar().then(setTiposIdentificacion).catch(() => setTiposIdentificacion([]));
+    }, []);
+
+    useEffect(() => {
         cargar();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -133,7 +136,7 @@ const ClientesPage = () => {
 
     const abrirNuevo = () => {
         setEditando(null);
-        setTipoCliente(null);
+        setTipoIdentificacionId(null);
         setIdentificacion('');
         setNombre('');
         setTelefono('');
@@ -154,7 +157,7 @@ const ClientesPage = () => {
      */
     const abrirEdicion = (cliente: Cliente) => {
         setEditando(cliente);
-        setTipoCliente(cliente.tipoCliente);
+        setTipoIdentificacionId(cliente.tipoIdentificacionId);
         setIdentificacion(cliente.identificacion);
         setNombre(cliente.nombre);
         setTelefono(cliente.telefono ?? '');
@@ -178,8 +181,8 @@ const ClientesPage = () => {
     const validar = (): boolean => {
         const nuevos: Errores = {};
 
-        if (!tipoCliente) {
-            nuevos.tipoCliente = MENSAJE_CAMPOS_OBLIGATORIOS;
+        if (!tipoIdentificacionId) {
+            nuevos.tipoIdentificacionId = MENSAJE_CAMPOS_OBLIGATORIOS;
         }
 
         if (!identificacion.trim()) {
@@ -206,7 +209,7 @@ const ClientesPage = () => {
      * costo real del error.
      */
     const guardar = async () => {
-        if (!validar() || !tipoCliente) {
+        if (!validar() || !tipoIdentificacionId) {
             return;
         }
 
@@ -221,7 +224,7 @@ const ClientesPage = () => {
              * `fechaRegistro` tampoco viaja: la pone la base con su DEFAULT.
              */
             const datos: ClienteNuevo = {
-                tipoCliente,
+                tipoIdentificacionId,
                 identificacion: identificacion.trim(),
                 nombre: nombre.trim(),
                 telefono: telefono.trim() || null,
@@ -242,7 +245,7 @@ const ClientesPage = () => {
                  * «límpialo», mientras `null` significa «no vino, no lo toques».
                  */
                 const cambios = {
-                    tipoCliente,
+                    tipoIdentificacionId,
                     identificacion: identificacion.trim(),
                     nombre: nombre.trim(),
                     telefono: telefono.trim(),
@@ -372,7 +375,8 @@ const ClientesPage = () => {
 
     /* --- render --- */
 
-    const columnaTipo = (cliente: Cliente) => <Tag value={etiquetaDeTipo(cliente.tipoCliente)} severity={cliente.tipoCliente === 'Juridico' ? 'warning' : 'info'} />;
+    const nombreTipo = (id: number) => tiposIdentificacion.find((tipo) => tipo.id === id)?.nombre ?? `Tipo #${id}`;
+    const columnaTipo = (cliente: Cliente) => <Tag value={nombreTipo(cliente.tipoIdentificacionId)} severity="info" />;
 
     const columnaOpcional = (valor: string | null) => (valor ? <span>{valor}</span> : <span className="text-500">—</span>);
 
@@ -514,7 +518,7 @@ const ClientesPage = () => {
                         emptyMessage={mensajeDeGrillaVacia}
                         responsiveLayout="scroll"
                     >
-                        <Column field="tipoCliente" header="Tipo" body={columnaTipo} sortable style={{ width: '8rem' }} />
+                        <Column field="tipoIdentificacionId" header="Tipo de identificación" body={columnaTipo} sortable style={{ width: '12rem' }} />
                         <Column field="identificacion" header="Identificación" sortable style={{ width: '11rem' }} />
                         <Column field="nombre" header="Nombre o razón social" sortable />
                         <Column field="telefono" header="Teléfono" body={(cliente: Cliente) => columnaOpcional(cliente.telefono)} sortable style={{ width: '10rem' }} />
@@ -531,19 +535,19 @@ const ClientesPage = () => {
                               * traducción viven juntas en `data/clientes.ts`.
                               */}
                             <div className="field col-12 md:col-4">
-                                <label htmlFor="tipoCliente">Tipo de cliente *</label>
+                                <label htmlFor="tipoIdentificacionId">Tipo de identificación *</label>
                                 <Dropdown
-                                    inputId="tipoCliente"
-                                    value={tipoCliente}
-                                    options={TIPOS_DE_CLIENTE}
-                                    optionLabel="etiqueta"
-                                    optionValue="valor"
+                                    inputId="tipoIdentificacionId"
+                                    value={tipoIdentificacionId}
+                                    options={tiposIdentificacion.filter((tipo) => tipo.activo || tipo.id === editando?.tipoIdentificacionId)}
+                                    optionLabel="nombre"
+                                    optionValue="id"
                                     placeholder="Seleccione"
-                                    onChange={(e) => setTipoCliente(e.value as TipoCliente)}
+                                    onChange={(e) => setTipoIdentificacionId(e.value as number)}
                                     disabled={soloVer}
-                                    className={classNames('w-full', { 'p-invalid': errores.tipoCliente })}
+                                    className={classNames('w-full', { 'p-invalid': errores.tipoIdentificacionId })}
                                 />
-                                {errores.tipoCliente && <small className="p-error block mt-1">{errores.tipoCliente}</small>}
+                                {errores.tipoIdentificacionId && <small className="p-error block mt-1">{errores.tipoIdentificacionId}</small>}
                             </div>
 
                             <div className="field col-12 md:col-8">
