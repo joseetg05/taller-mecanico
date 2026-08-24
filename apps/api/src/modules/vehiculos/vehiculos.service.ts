@@ -364,11 +364,11 @@ export class VehiculosService {
                 datos.tipoVehiculoId,
                 datos.tipoCombustibleId,
                 datos.categoriaVehiculoId,
-                datos.vin?.trim() || null,
-                datos.anio ?? null,
-                datos.color?.trim() || null,
-                datos.cilindraje?.trim() || null,
-                datos.kilometrajeActual ?? null,
+                datos.vin.trim(),
+                datos.anio,
+                datos.color.trim(),
+                datos.cilindraje.trim(),
+                datos.kilometrajeActual,
                 datos.observaciones?.trim() || null,
                 datos.activo ?? true
             ]
@@ -383,27 +383,19 @@ export class VehiculosService {
      * Un PATCH parcial **no pisa** los campos que no viajan: el procedimiento deja como está
      * toda columna cuyo parámetro llegue en NULL.
      *
-     * Los cuatro opcionales de texto distinguen «no vino» (`undefined` → NULL → se conserva)
-     * de «vino vacío» (`''` → se limpia), que es la única forma de quitarle el VIN a un
-     * vehículo que ya lo tenía.
-     *
-     * Los **numéricos** no tienen cadena vacía, así que `null` explícito activa el
-     * interruptor `@LimpiarAnio` / `@LimpiarKilometraje` del procedimiento. Ojo con el
-     * `hasOwnProperty`: `datos.anio === null` sólo distingue «mandó null» de «no mandó nada»
-     * si se pregunta por la **presencia** de la clave, y `undefined` en JSON llega como clave
-     * ausente.
+     * `VIN`, `Color`, `Cilindraje`, `Anio` y `KilometrajeActual` son `NOT NULL` en la tabla:
+     * no se pueden vaciar, sólo corregir. `@VacioEsAusente` del DTO ya convierte una cadena
+     * vacía en `undefined` antes de llegar acá, así que `texto()` sólo distingue «no vino»
+     * de «vino con contenido».
      *
      * `activo` no está en el DTO: el estado va por `cambiarEstado`.
      */
     async actualizar(id: number, cambios: ActualizarVehiculoDto): Promise<VehiculoRespuesta> {
-        /** `undefined` → NULL (conservar); `''` → cadena vacía (limpiar). */
+        /** `undefined` → NULL (conservar); string → recortada (actualizar). */
         const texto = (valor: string | undefined): string | null => (valor === undefined ? null : valor.trim());
 
-        const limpiaAnio = Object.prototype.hasOwnProperty.call(cambios, 'anio') && cambios.anio === null;
-        const limpiaKilometraje = Object.prototype.hasOwnProperty.call(cambios, 'kilometrajeActual') && cambios.kilometrajeActual === null;
-
         const filas: FilaVehiculo[] = await this.ejecutar(
-            'EXEC sp_Vehiculos_Actualizar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11, @12, @13, @14, @15',
+            'EXEC sp_Vehiculos_Actualizar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11, @12, @13',
             [
                 id,
                 cambios.clienteId ?? null,
@@ -418,9 +410,7 @@ export class VehiculosService {
                 texto(cambios.color),
                 texto(cambios.cilindraje),
                 cambios.kilometrajeActual ?? null,
-                texto(cambios.observaciones),
-                limpiaAnio,
-                limpiaKilometraje
+                texto(cambios.observaciones)
             ]
         );
 

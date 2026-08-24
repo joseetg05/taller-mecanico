@@ -5,6 +5,22 @@
 SET QUOTED_IDENTIFIER ON;
 GO
 
+/* Limpieza del error de nomenclatura encontrado en la revisión general en vivo: los seis
+   procedimientos de "tipos de combustible" se habían creado en singular
+   (`sp_TiposCombustible_*`), distinto de los otros cuatro catálogos de este mismo archivo
+   (todos en plural, como la tabla real `TiposCombustibles`). El servicio de la API siempre
+   compuso el nombre en plural (`entidad: 'TiposCombustibles'`), así que
+   `GET /catalogos-vehiculos/combustibles` rompía con un 500 crudo ("Could not find stored
+   procedure") desde que existe la pantalla. Se borran los seis viejos por si ya están
+   creados en esta base; las versiones correctas (en plural) se crean más abajo. */
+IF OBJECT_ID('dbo.sp_TiposCombustible_Listar', 'P') IS NOT NULL DROP PROCEDURE dbo.sp_TiposCombustible_Listar;
+IF OBJECT_ID('dbo.sp_TiposCombustible_Validar', 'P') IS NOT NULL DROP PROCEDURE dbo.sp_TiposCombustible_Validar;
+IF OBJECT_ID('dbo.sp_TiposCombustible_Insertar', 'P') IS NOT NULL DROP PROCEDURE dbo.sp_TiposCombustible_Insertar;
+IF OBJECT_ID('dbo.sp_TiposCombustible_Actualizar', 'P') IS NOT NULL DROP PROCEDURE dbo.sp_TiposCombustible_Actualizar;
+IF OBJECT_ID('dbo.sp_TiposCombustible_CambiarEstado', 'P') IS NOT NULL DROP PROCEDURE dbo.sp_TiposCombustible_CambiarEstado;
+IF OBJECT_ID('dbo.sp_TiposCombustible_Eliminar', 'P') IS NOT NULL DROP PROCEDURE dbo.sp_TiposCombustible_Eliminar;
+GO
+
 /* ============================================================
    Procedimientos almacenados de los catálogos de vehículos (#48)
 
@@ -793,7 +809,7 @@ GO
    ============================================================ */
 
 /* ------------------------------------------------------------
-   sp_TiposCombustible_Listar  (#48, criterio 6)
+   sp_TiposCombustibles_Listar  (#48, criterio 6)
    La lista completa **sin filtrar por estado**: la pantalla de
    administración tiene que ver los inactivos para poder
    reactivarlos. El criterio 5 —no ofrecerlos en los
@@ -803,11 +819,11 @@ GO
    `@TipoCombustibleID` con un id devuelve esa fila, para que la lectura
    suelta y la lista tengan un solo mapeo.
    ------------------------------------------------------------ */
-IF OBJECT_ID('dbo.sp_TiposCombustible_Listar', 'P') IS NOT NULL
-    DROP PROCEDURE dbo.sp_TiposCombustible_Listar;
+IF OBJECT_ID('dbo.sp_TiposCombustibles_Listar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_TiposCombustibles_Listar;
 GO
 
-CREATE PROCEDURE dbo.sp_TiposCombustible_Listar
+CREATE PROCEDURE dbo.sp_TiposCombustibles_Listar
     @TipoCombustibleID INT = NULL
 AS
 BEGIN
@@ -824,7 +840,7 @@ END;
 GO
 
 /* ------------------------------------------------------------
-   sp_TiposCombustible_Validar  (#48, criterio 3)
+   sp_TiposCombustibles_Validar  (#48, criterio 3)
    Las dos reglas del criterio 3 —nombre obligatorio y nombre no
    repetido— en un solo lugar, porque `Insertar` y `Actualizar`
    las necesitan iguales y la misma regla escrita dos veces se
@@ -834,11 +850,11 @@ GO
 
    `@TipoCombustibleID` excluye al propio registro en la edición.
    ------------------------------------------------------------ */
-IF OBJECT_ID('dbo.sp_TiposCombustible_Validar', 'P') IS NOT NULL
-    DROP PROCEDURE dbo.sp_TiposCombustible_Validar;
+IF OBJECT_ID('dbo.sp_TiposCombustibles_Validar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_TiposCombustibles_Validar;
 GO
 
-CREATE PROCEDURE dbo.sp_TiposCombustible_Validar
+CREATE PROCEDURE dbo.sp_TiposCombustibles_Validar
     @Nombre VARCHAR(50),
     @TipoCombustibleID INT = NULL
 AS
@@ -862,15 +878,15 @@ END;
 GO
 
 /* ------------------------------------------------------------
-   sp_TiposCombustible_Insertar  (#48, criterio 6)
+   sp_TiposCombustibles_Insertar  (#48, criterio 6)
    Valida, inserta y devuelve la fila creada, para que el
    servicio responda sin una segunda lectura.
    ------------------------------------------------------------ */
-IF OBJECT_ID('dbo.sp_TiposCombustible_Insertar', 'P') IS NOT NULL
-    DROP PROCEDURE dbo.sp_TiposCombustible_Insertar;
+IF OBJECT_ID('dbo.sp_TiposCombustibles_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_TiposCombustibles_Insertar;
 GO
 
-CREATE PROCEDURE dbo.sp_TiposCombustible_Insertar
+CREATE PROCEDURE dbo.sp_TiposCombustibles_Insertar
     @Nombre VARCHAR(50),
     @Estado BIT = 1
 AS
@@ -879,28 +895,28 @@ BEGIN
 
     SET @Nombre = LTRIM(RTRIM(ISNULL(@Nombre, '')));
 
-    EXEC dbo.sp_TiposCombustible_Validar @Nombre = @Nombre, @TipoCombustibleID = NULL;
+    EXEC dbo.sp_TiposCombustibles_Validar @Nombre = @Nombre, @TipoCombustibleID = NULL;
 
     INSERT INTO dbo.TiposCombustibles (Nombre, Estado)
     VALUES (@Nombre, ISNULL(@Estado, 1));
 
     DECLARE @Id INT = CAST(SCOPE_IDENTITY() AS INT);
 
-    EXEC dbo.sp_TiposCombustible_Listar @TipoCombustibleID = @Id;
+    EXEC dbo.sp_TiposCombustibles_Listar @TipoCombustibleID = @Id;
 END;
 GO
 
 /* ------------------------------------------------------------
-   sp_TiposCombustible_Actualizar  (#48, criterio 6)
+   sp_TiposCombustibles_Actualizar  (#48, criterio 6)
    El nombre en NULL deja la columna como está, para servir un
    PATCH parcial. `@Estado` **no** es parámetro: el estado tiene
-   un solo camino, `sp_TiposCombustible_CambiarEstado`.
+   un solo camino, `sp_TiposCombustibles_CambiarEstado`.
    ------------------------------------------------------------ */
-IF OBJECT_ID('dbo.sp_TiposCombustible_Actualizar', 'P') IS NOT NULL
-    DROP PROCEDURE dbo.sp_TiposCombustible_Actualizar;
+IF OBJECT_ID('dbo.sp_TiposCombustibles_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_TiposCombustibles_Actualizar;
 GO
 
-CREATE PROCEDURE dbo.sp_TiposCombustible_Actualizar
+CREATE PROCEDURE dbo.sp_TiposCombustibles_Actualizar
     @TipoCombustibleID INT,
     @Nombre VARCHAR(50) = NULL
 AS
@@ -921,29 +937,29 @@ BEGIN
      */
     DECLARE @NombreFinal VARCHAR(50) = ISNULL(@Nombre, (SELECT Nombre FROM dbo.TiposCombustibles WHERE TipoCombustibleID = @TipoCombustibleID));
 
-    EXEC dbo.sp_TiposCombustible_Validar @Nombre = @NombreFinal, @TipoCombustibleID = @TipoCombustibleID;
+    EXEC dbo.sp_TiposCombustibles_Validar @Nombre = @NombreFinal, @TipoCombustibleID = @TipoCombustibleID;
 
     UPDATE dbo.TiposCombustibles
     SET Nombre = ISNULL(@Nombre, Nombre)
     WHERE TipoCombustibleID = @TipoCombustibleID;
 
-    EXEC dbo.sp_TiposCombustible_Listar @TipoCombustibleID = @TipoCombustibleID;
+    EXEC dbo.sp_TiposCombustibles_Listar @TipoCombustibleID = @TipoCombustibleID;
 END;
 GO
 
 /* ------------------------------------------------------------
-   sp_TiposCombustible_CambiarEstado  (#48, criterios 5 y 6)
+   sp_TiposCombustibles_CambiarEstado  (#48, criterios 5 y 6)
    Sólo `Estado`. Desactivar **no borra**: el tipo de combustible deja de
    ofrecerse en los desplegables de alta —eso lo hace
    `sp_Vehiculos_ListarCatalogos`— pero sigue visible en los
    registros que ya la usan, y en esta pantalla, para poder
    reactivarla.
    ------------------------------------------------------------ */
-IF OBJECT_ID('dbo.sp_TiposCombustible_CambiarEstado', 'P') IS NOT NULL
-    DROP PROCEDURE dbo.sp_TiposCombustible_CambiarEstado;
+IF OBJECT_ID('dbo.sp_TiposCombustibles_CambiarEstado', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_TiposCombustibles_CambiarEstado;
 GO
 
-CREATE PROCEDURE dbo.sp_TiposCombustible_CambiarEstado
+CREATE PROCEDURE dbo.sp_TiposCombustibles_CambiarEstado
     @TipoCombustibleID INT,
     @Estado BIT
 AS
@@ -959,23 +975,23 @@ BEGIN
     SET Estado = ISNULL(@Estado, Estado)
     WHERE TipoCombustibleID = @TipoCombustibleID;
 
-    EXEC dbo.sp_TiposCombustible_Listar @TipoCombustibleID = @TipoCombustibleID;
+    EXEC dbo.sp_TiposCombustibles_Listar @TipoCombustibleID = @TipoCombustibleID;
 END;
 GO
 
 /* ------------------------------------------------------------
-   sp_TiposCombustible_Eliminar  (#48, criterio 4)
+   sp_TiposCombustibles_Eliminar  (#48, criterio 4)
    El criterio 6 no lo nombra, pero el criterio 4 restringe un
    borrado que tiene que existir para poder restringirse.
 
    Cuenta en **1** tabla(s), medidas con
    `sys.foreign_keys` y no supuestas: Vehiculos.
    ------------------------------------------------------------ */
-IF OBJECT_ID('dbo.sp_TiposCombustible_Eliminar', 'P') IS NOT NULL
-    DROP PROCEDURE dbo.sp_TiposCombustible_Eliminar;
+IF OBJECT_ID('dbo.sp_TiposCombustibles_Eliminar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_TiposCombustibles_Eliminar;
 GO
 
-CREATE PROCEDURE dbo.sp_TiposCombustible_Eliminar
+CREATE PROCEDURE dbo.sp_TiposCombustibles_Eliminar
     @TipoCombustibleID INT
 AS
 BEGIN

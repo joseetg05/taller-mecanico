@@ -28,7 +28,7 @@ export class ClientesController {
     }
 
     @RequierePermiso('clientes/registrar')
-    @ApiOperation({ summary: 'Registrar un cliente', description: 'El tipo de cliente son los valores Fisico o Juridico, sin tilde: es el valor de la base, no la etiqueta de la pantalla.' })
+    @ApiOperation({ summary: 'Registrar un cliente', description: 'tipoIdentificacionId es el id del catálogo TiposIdentificaciones (GET /tipos-identificaciones).' })
     @Post()
     crear(@Body() datos: CrearClienteDto) {
         return this.clientesService.crear(datos);

@@ -37,11 +37,17 @@ GO
      **y** en `sp_Vehiculos_Actualizar` (#45) excluyendo al propio
      vehículo. Es la tercera vez que aparece este patrón —el correo
      en usuarios (#32) y la identificación en clientes (#40)—.
-   - **El VIN es opcional y dos NULL no son un duplicado.** `VIN`
-     admite nulos, así que el chequeo de VIN se hace **sólo si
-     viene**: si no, el segundo vehículo sin VIN se rechazaría
-     contra el primero. Es el mismo cuidado que se tuvo con los
-     correos nulos en el #32.
+   - **El VIN es obligatorio, no opcional.** `Vehiculos.VIN` es
+     `VARCHAR(30) NOT NULL` en el esquema oficial desde el primer
+     commit del schema (medido, no es drift ni cambio del #198): la
+     premisa original de este archivo —"VIN admite nulos"— era
+     incorrecta y hacía que el alta rompiera con un 515 crudo en
+     cuanto alguien probaba el formulario en vivo sin VIN. Corregido
+     en el cierre de dudas de la revisión general en vivo: `VIN`,
+     `Anio`, `Color`, `Cilindraje` y `KilometrajeActual` son todos
+     `NOT NULL` en la tabla y ahora también obligatorios acá — el
+     chequeo de unicidad de VIN sigue igual (siempre corre, porque
+     siempre hay valor).
    - **Las cinco FK tienen que existir Y estar activas.** Un
      vehículo no puede nacer con una marca desactivada. Y ojo con
      el nombre: la PK de `CategoriasVehiculos` se llama
@@ -431,11 +437,11 @@ CREATE PROCEDURE dbo.sp_Vehiculos_Insertar
     @TipoVehiculoID      INT,
     @TipoCombustibleID   INT,
     @CategoriaVehiculoID INT,
-    @VIN                 VARCHAR(50)  = NULL,
-    @Anio                INT          = NULL,
-    @Color               VARCHAR(30)  = NULL,
-    @Cilindraje          VARCHAR(20)  = NULL,
-    @KilometrajeActual   INT          = NULL,
+    @VIN                 VARCHAR(30),
+    @Anio                INT,
+    @Color               VARCHAR(30),
+    @Cilindraje          VARCHAR(15),
+    @KilometrajeActual   INT,
     @Observaciones       VARCHAR(500) = NULL,
     @Estado              BIT          = 1
 AS
@@ -443,19 +449,20 @@ BEGIN
     SET NOCOUNT ON;
 
     SET @Placa         = LTRIM(RTRIM(ISNULL(@Placa, '')));
-    SET @VIN           = NULLIF(LTRIM(RTRIM(ISNULL(@VIN, ''))), '');
-    SET @Color         = NULLIF(LTRIM(RTRIM(ISNULL(@Color, ''))), '');
-    SET @Cilindraje    = NULLIF(LTRIM(RTRIM(ISNULL(@Cilindraje, ''))), '');
+    SET @VIN           = LTRIM(RTRIM(ISNULL(@VIN, '')));
+    SET @Color         = LTRIM(RTRIM(ISNULL(@Color, '')));
+    SET @Cilindraje    = LTRIM(RTRIM(ISNULL(@Cilindraje, '')));
     SET @Observaciones = NULLIF(LTRIM(RTRIM(ISNULL(@Observaciones, ''))), '');
 
     /*
-     * Criterio 3: cliente, placa, marca y modelo. Tipo, combustible y
-     * categoría son NOT NULL en la tabla, así que también se exigen
-     * —si no, el INSERT fallaría con un error crudo del motor en vez
-     * del literal del criterio—.
+     * Criterio 3: cliente, placa, marca y modelo. Los demás son NOT NULL en la tabla
+     * (`VIN`, `Anio`, `Color`, `Cilindraje`, `KilometrajeActual`, y los tres catálogos de
+     * tipo/combustible/categoría), así que también se exigen acá — si no, el INSERT
+     * fallaría con un error crudo del motor en vez del literal del criterio.
      */
     IF @ClienteID IS NULL OR @Placa = '' OR @MarcaID IS NULL OR @ModeloID IS NULL
        OR @TipoVehiculoID IS NULL OR @TipoCombustibleID IS NULL OR @CategoriaVehiculoID IS NULL
+       OR @VIN = '' OR @Anio IS NULL OR @Color = '' OR @Cilindraje = '' OR @KilometrajeActual IS NULL
     BEGIN
         THROW 50401, 'Debe completar los campos obligatorios.', 1;
     END
@@ -544,16 +551,12 @@ GO
    un PATCH parcial sin releer la fila desde la API. El molde es
    `sp_Clientes_Actualizar`.
 
-   Los opcionales de texto distinguen «no vino» de «vino vacío»:
-   NULL deja la columna como está, y una cadena vacía la limpia a
-   NULL. Sin esa distinción no habría forma de borrarle el VIN o el
-   color a un vehículo que ya lo tenía.
-
-   Los **numéricos** no pueden hacer eso —no hay «cadena vacía» de
-   un `int`—, así que `@Anio` y `@KilometrajeActual` llevan su
-   propio interruptor: ver `@LimpiarAnio` y `@LimpiarKilometraje`.
-   Es fiero, pero la alternativa es que un kilometraje mal cargado
-   no se pueda borrar nunca.
+   **`VIN`, `Color`, `Cilindraje`, `Anio` y `KilometrajeActual` son NOT NULL en la tabla**
+   (corregido en la revisión general en vivo: la premisa original de este archivo —que
+   admitían nulos y por eso se podían "borrar"— era incorrecta, medida contra el esquema
+   real). Se tratan igual que `Placa`: si viajan, se actualizan (rechazando vacío); si no
+   viajan, se conserva lo que ya había. No existe "borrarlos" — nunca existió una forma
+   válida de hacerlo sin violar el NOT NULL.
 
    `@Estado` NO es parámetro: el estado tiene un solo camino,
    `sp_Vehiculos_CambiarEstado`. Si viajara también por acá habría
@@ -584,15 +587,12 @@ CREATE PROCEDURE dbo.sp_Vehiculos_Actualizar
     @TipoVehiculoID      INT          = NULL,
     @TipoCombustibleID   INT          = NULL,
     @CategoriaVehiculoID INT          = NULL,
-    @VIN                 VARCHAR(50)  = NULL,
+    @VIN                 VARCHAR(30)  = NULL,
     @Anio                INT          = NULL,
     @Color               VARCHAR(30)  = NULL,
-    @Cilindraje          VARCHAR(20)  = NULL,
+    @Cilindraje          VARCHAR(15)  = NULL,
     @KilometrajeActual   INT          = NULL,
-    @Observaciones       VARCHAR(500) = NULL,
-    /** Los dos interruptores de los numéricos: 1 pone la columna en NULL. */
-    @LimpiarAnio         BIT          = 0,
-    @LimpiarKilometraje  BIT          = 0
+    @Observaciones       VARCHAR(500) = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -631,12 +631,18 @@ BEGIN
         @CategoriaVehiculoID = @CategoriaVehiculoID;
 
     /*
-     * Placa y VIN, excluyendo al propio vehículo. El VIN se pasa sólo si viene con
-     * contenido: una cadena vacía es «bórralo», no «comparalo contra los demás».
+     * VIN, Color y Cilindraje: NOT NULL en la tabla, tratados igual que Placa — si viajan
+     * en blanco después de recortar espacios, es un dato ausente, y la API (`@VacioEsAusente`
+     * en el DTO) nunca debería mandar una cadena vacía a propósito para estos tres, porque no
+     * hay una forma válida de "borrarlos". Si igual llega vacía, se conserva el valor
+     * existente en vez de intentar guardar NULL (que rompería el NOT NULL sin avisar).
      */
-    DECLARE @VinAComparar VARCHAR(50) = NULLIF(LTRIM(RTRIM(ISNULL(@VIN, ''))), '');
+    SET @VIN        = NULLIF(LTRIM(RTRIM(@VIN)), '');
+    SET @Color      = NULLIF(LTRIM(RTRIM(@Color)), '');
+    SET @Cilindraje = NULLIF(LTRIM(RTRIM(@Cilindraje)), '');
 
-    EXEC dbo.sp_Vehiculos_ValidarPlacaYVin @Placa = @Placa, @VIN = @VinAComparar, @VehiculoID = @VehiculoID;
+    /* Placa y VIN, excluyendo al propio vehículo. */
+    EXEC dbo.sp_Vehiculos_ValidarPlacaYVin @Placa = @Placa, @VIN = @VIN, @VehiculoID = @VehiculoID;
 
     UPDATE dbo.Vehiculos
     SET ClienteID           = ISNULL(@ClienteID, ClienteID),
@@ -646,18 +652,13 @@ BEGIN
         TipoVehiculoID      = ISNULL(@TipoVehiculoID, TipoVehiculoID),
         TipoCombustibleID   = ISNULL(@TipoCombustibleID, TipoCombustibleID),
         CategoriaVehiculoID = ISNULL(@CategoriaVehiculoID, CategoriaVehiculoID),
-        VIN                 = CASE WHEN @VIN IS NULL THEN VIN
-                                   ELSE NULLIF(LTRIM(RTRIM(@VIN)), '') END,
-        Color               = CASE WHEN @Color IS NULL THEN Color
-                                   ELSE NULLIF(LTRIM(RTRIM(@Color)), '') END,
-        Cilindraje          = CASE WHEN @Cilindraje IS NULL THEN Cilindraje
-                                   ELSE NULLIF(LTRIM(RTRIM(@Cilindraje)), '') END,
+        VIN                 = ISNULL(@VIN, VIN),
+        Color               = ISNULL(@Color, Color),
+        Cilindraje          = ISNULL(@Cilindraje, Cilindraje),
         Observaciones       = CASE WHEN @Observaciones IS NULL THEN Observaciones
                                    ELSE NULLIF(LTRIM(RTRIM(@Observaciones)), '') END,
-        -- Los numéricos: el interruptor gana, después el valor, después lo que había.
-        Anio                = CASE WHEN @LimpiarAnio = 1 THEN NULL ELSE ISNULL(@Anio, Anio) END,
-        KilometrajeActual   = CASE WHEN @LimpiarKilometraje = 1 THEN NULL
-                                   ELSE ISNULL(@KilometrajeActual, KilometrajeActual) END
+        Anio                = ISNULL(@Anio, Anio),
+        KilometrajeActual   = ISNULL(@KilometrajeActual, KilometrajeActual)
     WHERE VehiculoID = @VehiculoID;
 
     EXEC dbo.sp_Vehiculos_Listar @VehiculoID = @VehiculoID;

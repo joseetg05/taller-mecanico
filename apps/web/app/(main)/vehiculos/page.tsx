@@ -37,7 +37,12 @@ import { CambiosDeVehiculo, ErrorDeNegocio, ErrorHttp, clientesService, vehiculo
 import { usePermisos } from '../../../hooks/usePermisos';
 import HistorialDelVehiculo from './HistorialDelVehiculo';
 
-type Errores = Partial<Record<'clienteId' | 'placa' | 'marcaId' | 'modeloId' | 'tipoVehiculoId' | 'tipoCombustibleId' | 'categoriaVehiculoId', string>>;
+type Errores = Partial<
+    Record<
+        'clienteId' | 'placa' | 'marcaId' | 'modeloId' | 'tipoVehiculoId' | 'tipoCombustibleId' | 'categoriaVehiculoId' | 'vin' | 'anio' | 'color' | 'cilindraje' | 'kilometrajeActual',
+        string
+    >
+>;
 
 /** El mismo `detalleDelFallo` de las otras pantallas (#32 a #43). */
 function detalleDelFallo(excepcion: unknown, respaldo: string): string {
@@ -284,6 +289,31 @@ const VehiculosPage = () => {
             nuevos.categoriaVehiculoId = MENSAJE_CAMPOS_OBLIGATORIOS;
         }
 
+        /*
+         * VIN, año, color, cilindraje y kilometraje: NOT NULL en la tabla (corregido en la
+         * revisión general en vivo — antes el formulario los trataba como opcionales y el
+         * alta rompía con un 500 crudo en cuanto se probaba sin ellos).
+         */
+        if (!vin.trim()) {
+            nuevos.vin = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (anio === null) {
+            nuevos.anio = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!color.trim()) {
+            nuevos.color = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!cilindraje.trim()) {
+            nuevos.cilindraje = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (kilometrajeActual === null) {
+            nuevos.kilometrajeActual = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
         setErrores(nuevos);
 
         return Object.keys(nuevos).length === 0;
@@ -291,7 +321,20 @@ const VehiculosPage = () => {
 
     /** Criterio 5. Si falla, el diálogo **sigue abierto con los datos**. */
     const guardar = async () => {
-        if (!validar() || !clienteId || !marcaId || !modeloId || !tipoVehiculoId || !tipoCombustibleId || !categoriaVehiculoId) {
+        if (
+            !validar() ||
+            !clienteId ||
+            !marcaId ||
+            !modeloId ||
+            !tipoVehiculoId ||
+            !tipoCombustibleId ||
+            !categoriaVehiculoId ||
+            !vin.trim() ||
+            anio === null ||
+            !color.trim() ||
+            !cilindraje.trim() ||
+            kilometrajeActual === null
+        ) {
             return;
         }
 
@@ -307,15 +350,15 @@ const VehiculosPage = () => {
             const datos: VehiculoNuevo = {
                 clienteId,
                 placa: placa.trim(),
-                vin: vin.trim() || null,
+                vin: vin.trim(),
                 marcaId,
                 modeloId,
                 anio,
                 tipoVehiculoId,
                 tipoCombustibleId,
                 categoriaVehiculoId,
-                color: color.trim() || null,
-                cilindraje: cilindraje.trim() || null,
+                color: color.trim(),
+                cilindraje: cilindraje.trim(),
                 kilometrajeActual,
                 observaciones: observaciones.trim() || null,
                 activo
@@ -326,10 +369,9 @@ const VehiculosPage = () => {
                  * Sin `activo`: el estado va por `PATCH /vehiculos/:id/estado` y el PATCH
                  * general responde 400 si le llega.
                  *
-                 * Los cuatro de texto viajan como cadena vacía cuando el usuario los borró:
-                 * `''` es «límpialo» para el procedimiento. Los **dos numéricos** viajan como
-                 * `null` explícito, que es su equivalente — `undefined` desaparecería del JSON
-                 * y significaría «no lo toques», así que un kilometraje borrado no se borraría.
+                 * VIN, color, cilindraje, año y kilometraje son NOT NULL en la tabla: no se
+                 * pueden vaciar, sólo corregir — por eso viajan siempre con su valor actual del
+                 * formulario, ya validado como no vacío por `validar()`.
                  */
                 const { activo: _sinEstado, ...resto } = datos;
                 const cambios: CambiosDeVehiculo = {
@@ -679,14 +721,23 @@ const VehiculosPage = () => {
                             </div>
 
                             <div className="field col-12 md:col-8">
-                                <label htmlFor="vin">VIN</label>
-                                <InputText id="vin" value={vin} maxLength={50} onChange={(e) => setVin(e.target.value)} className="w-full" />
-                                <small className="text-500">Opcional. Dos vehículos sin VIN no se consideran duplicados.</small>
+                                <label htmlFor="vin">VIN *</label>
+                                <InputText id="vin" value={vin} maxLength={30} onChange={(e) => setVin(e.target.value)} className={classNames('w-full', { 'p-invalid': errores.vin })} />
+                                {error('vin')}
                             </div>
 
                             <div className="field col-12 md:col-4">
-                                <label htmlFor="anio">Año</label>
-                                <InputNumber inputId="anio" value={anio} onValueChange={(e) => setAnio(e.value ?? null)} useGrouping={false} min={1900} max={new Date().getFullYear() + 1} className="w-full" />
+                                <label htmlFor="anio">Año *</label>
+                                <InputNumber
+                                    inputId="anio"
+                                    value={anio}
+                                    onValueChange={(e) => setAnio(e.value ?? null)}
+                                    useGrouping={false}
+                                    min={1900}
+                                    max={new Date().getFullYear() + 1}
+                                    className={classNames('w-full', { 'p-invalid': errores.anio })}
+                                />
+                                {error('anio')}
                             </div>
 
                             <div className="field col-12 md:col-4">
@@ -735,19 +786,28 @@ const VehiculosPage = () => {
                             </div>
 
                             <div className="field col-12 md:col-4">
-                                <label htmlFor="color">Color</label>
-                                <InputText id="color" value={color} maxLength={30} onChange={(e) => setColor(e.target.value)} className="w-full" />
+                                <label htmlFor="color">Color *</label>
+                                <InputText id="color" value={color} maxLength={30} onChange={(e) => setColor(e.target.value)} className={classNames('w-full', { 'p-invalid': errores.color })} />
+                                {error('color')}
                             </div>
 
                             {/* Texto y no número: en la tabla es `varchar` ('1.8L', '2000cc'). */}
                             <div className="field col-12 md:col-4">
-                                <label htmlFor="cilindraje">Cilindraje</label>
-                                <InputText id="cilindraje" value={cilindraje} maxLength={20} onChange={(e) => setCilindraje(e.target.value)} className="w-full" placeholder="1.8L" />
+                                <label htmlFor="cilindraje">Cilindraje *</label>
+                                <InputText id="cilindraje" value={cilindraje} maxLength={15} onChange={(e) => setCilindraje(e.target.value)} className={classNames('w-full', { 'p-invalid': errores.cilindraje })} placeholder="1.8L" />
+                                {error('cilindraje')}
                             </div>
 
                             <div className="field col-12 md:col-4">
-                                <label htmlFor="kilometrajeActual">Kilometraje</label>
-                                <InputNumber inputId="kilometrajeActual" value={kilometrajeActual} onValueChange={(e) => setKilometrajeActual(e.value ?? null)} min={0} className="w-full" />
+                                <label htmlFor="kilometrajeActual">Kilometraje *</label>
+                                <InputNumber
+                                    inputId="kilometrajeActual"
+                                    value={kilometrajeActual}
+                                    onValueChange={(e) => setKilometrajeActual(e.value ?? null)}
+                                    min={0}
+                                    className={classNames('w-full', { 'p-invalid': errores.kilometrajeActual })}
+                                />
+                                {error('kilometrajeActual')}
                             </div>
 
                             <div className="field col-12">

@@ -1,8 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, Max, MaxLength, Min } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS } from '../mensajes';
 import { ANIO_MAXIMO, ANIO_MINIMO } from './crear-vehiculo.dto';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
+
+/** Mismo criterio que en el alta: una cadena vacía es "no lo llenó", no "bórralo". */
+const VacioEsAusente = () => Transform(({ value }) => (typeof value === 'string' && value.trim() === '' ? undefined : value));
 
 /**
  * Cuerpo de `PATCH /vehiculos/:id` (#45, criterio 1). Todos los campos son opcionales: lo
@@ -71,16 +75,21 @@ export class ActualizarVehiculoDto {
     categoriaVehiculoId?: number;
 
     /*
-     * Los cuatro de texto libre: `''` los borra. `@IsOptional()` a secas y **sin**
-     * `@VacioEsAusente`, que es lo que los distingue del alta.
+     * `VIN`, `Color` y `Cilindraje` son `NOT NULL` en la tabla (corregido en la revisión
+     * general en vivo — la premisa anterior, que admitían NULL y por eso una cadena vacía
+     * los "borraba", era incorrecta). Se tratan igual que `Placa`: opcionales en el PATCH
+     * (lo que no viaja no se toca), pero **no se pueden vaciar** — `@VacioEsAusente`, como
+     * en el alta, para que `''` se interprete como "no lo cambió" y no como "bórralo".
      */
+    @VacioEsAusente()
     @IsOptional()
     @IsString()
-    @MaxLength(50)
+    @MaxLength(30)
     @SinEtiquetas()
-    @ApiProperty({ type: String, required: false, description: 'Los cuatro de texto libre: `\'\'` los borra. `@IsOptional()` a secas y **sin `@VacioEsAusente`, que es lo que los distingue del alta.' })
+    @ApiProperty({ type: String, required: false })
     vin?: string;
 
+    @VacioEsAusente()
     @IsOptional()
     @IsString()
     @MaxLength(30)
@@ -88,9 +97,10 @@ export class ActualizarVehiculoDto {
     @ApiProperty({ type: String, required: false })
     color?: string;
 
+    @VacioEsAusente()
     @IsOptional()
     @IsString()
-    @MaxLength(20)
+    @MaxLength(15)
     @SinEtiquetas()
     @ApiProperty({ type: String, required: false })
     cilindraje?: string;
@@ -103,25 +113,22 @@ export class ActualizarVehiculoDto {
     observaciones?: string;
 
     /*
-     * Los dos numéricos **no tienen cadena vacía**: no hay forma de decir «bórralo» con un
-     * `int`. Se manda `null` explícito, y el servicio lo traduce al interruptor
-     * `@LimpiarAnio` / `@LimpiarKilometraje` del procedimiento.
-     *
-     * Es fiero, pero la alternativa es que un kilometraje mal cargado no se pueda borrar
-     * nunca. El tipo lo dice: `number | null`, no `number | undefined`.
+     * `Anio` y `KilometrajeActual` son `NOT NULL` en la tabla: no se pueden vaciar, sólo
+     * corregir. Opcionales en el PATCH (lo que no viaja no se toca), como cualquier otro
+     * campo obligatorio de este DTO.
      */
     @IsOptional()
     @IsInt()
     @Min(ANIO_MINIMO)
     @Max(ANIO_MAXIMO)
-    @ApiProperty({ required: false, description: 'Los dos numéricos **no tienen cadena vacía**: no hay forma de decir «bórralo» con un `int`. Se manda `null` explícito, y el servicio lo traduce al interruptor `@LimpiarAnio` / `@LimpiarKilometraje` del procedimiento. Es fiero, pero la alternativa es que un kilometraje mal cargado no se pueda borrar nunca. El tipo lo dice: `number | null`, no `number | undefined`.' })
-    anio?: number | null;
+    @ApiProperty({ required: false })
+    anio?: number;
 
     @IsOptional()
     @IsInt()
     @Min(0)
     @ApiProperty({ required: false })
-    kilometrajeActual?: number | null;
+    kilometrajeActual?: number;
 
     /*
      * `activo` **no se declara acá a propósito**, y no alcanza con documentarlo: una
