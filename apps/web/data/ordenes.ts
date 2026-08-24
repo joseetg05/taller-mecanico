@@ -99,8 +99,14 @@ export const ESTADOS_SIN_CAMBIO_DE_ASIGNACION = ['Finalizada', 'Facturada', 'Ent
 
 export const MENSAJE_ORDEN_NO_ASIGNABLE = 'No se pueden cambiar las asignaciones de una orden finalizada, facturada, entregada o cancelada.';
 
-/** §2.c: la marca de la asignación retirada. No es una asignación vigente, pero su costo es de la orden. */
-export const ESTADO_ACTIVIDAD_RETIRADO = 'Retirado';
+/**
+ * §2.c: la marca de la asignación retirada. No es una asignación vigente, pero su costo es de la orden.
+ *
+ * `'Cancelada'`, no `'Retirado'`: desde la alineación con el esquema oficial del hosting (fase 2), el
+ * estado de la actividad es una FK contra `EstadosActividadesOrdenesTrabajo`, y ese catálogo no tiene
+ * un valor `'Retirado'` — se reusa `Cancelada`, que sí trae.
+ */
+export const ESTADO_ACTIVIDAD_RETIRADO = 'Cancelada';
 
 
 export const sePuedenCambiarAsignaciones = (estado: string | null): boolean =>
