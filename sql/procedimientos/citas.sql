@@ -74,10 +74,10 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    INSERT INTO dbo.EstadosCitas (Nombre, Estado)
-    SELECT e.Nombre, 1
-    FROM (VALUES ('Programada'), ('Confirmada'), ('Atendida'),
-                 ('Cancelada'), ('Reprogramada'), ('Cliente ausente')) AS e(Nombre)
+    INSERT INTO dbo.EstadosCitas (Codigo, Nombre, Estado)
+    SELECT e.Codigo, e.Nombre, 1
+    FROM (VALUES ('PROGRAMADA', 'Programada'), ('CONFIRMADA', 'Confirmada'), ('ATENDIDA', 'Atendida'),
+                 ('CANCELADA', 'Cancelada'), ('REPROGRAMADA', 'Reprogramada'), ('AUSENTE', 'Cliente ausente')) AS e(Codigo, Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosCitas x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     SELECT EstadoCitaID AS Id, Nombre, Estado FROM dbo.EstadosCitas ORDER BY EstadoCitaID ASC;

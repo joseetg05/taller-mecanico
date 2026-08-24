@@ -88,9 +88,9 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    INSERT INTO dbo.EstadosPagos (Nombre, Estado)
-    SELECT e.Nombre, 1
-    FROM (VALUES ('Pendiente'), ('Pagado parcial'), ('Pagado')) AS e(Nombre)
+    INSERT INTO dbo.EstadosPagos (Codigo, Nombre, Estado)
+    SELECT e.Codigo, e.Nombre, 1
+    FROM (VALUES ('PENDIENTE', 'Pendiente'), ('PAGADO_PARCIAL', 'Pagado parcial'), ('PAGADO', 'Pagado')) AS e(Codigo, Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosPagos x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     SELECT EstadoPagoID, Nombre, Estado FROM dbo.EstadosPagos ORDER BY EstadoPagoID;

@@ -358,10 +358,10 @@ GO
    automáticos, una base sembrada en otro orden invertiría los
    signos en silencio.
 
-   **Petición de esquema abierta**: `TiposMovimientosInventario`
-   necesita una columna `Naturaleza char(1)` (`'E'`/`'S'`). El día
-   que llegue, la función de abajo la lee y los ids dejan de
-   importar.
+   La columna `Factor smallint` (-1/0/1) ya existe en el esquema
+   oficial: reemplaza la petición que este comentario pedía antes.
+   La función de abajo sigue resolviendo por id porque ya estaba
+   escrita y probada así, pero el signo real vive en `Factor`.
 
    Idempotente por nombre: la semilla se corre más de una vez.
    ------------------------------------------------------------ */
@@ -369,16 +369,16 @@ IF NOT EXISTS (SELECT 1 FROM dbo.TiposMovimientosInventario)
 BEGIN
     SET IDENTITY_INSERT dbo.TiposMovimientosInventario ON;
 
-    INSERT INTO dbo.TiposMovimientosInventario (TipoMovInventarioID, Nombre, Estado)
-    VALUES (1, 'Compra', 1),
-           (2, 'Venta', 1),
-           (3, 'Uso en orden de trabajo', 1),
-           (4, N'Devolución de cliente', 1),
-           (5, N'Devolución a proveedor', 1),
-           (6, 'Ajuste positivo', 1),
-           (7, 'Ajuste negativo', 1),
-           (8, N'Producto dañado', 1),
-           (9, 'Traslado entre bodegas', 1);
+    INSERT INTO dbo.TiposMovimientosInventario (TipoMovInventarioID, Codigo, Nombre, Factor, Estado)
+    VALUES (1, 'COMPRA', 'Compra', 1, 1),
+           (2, 'VENTA', 'Venta', -1, 1),
+           (3, 'USO_OT', 'Uso en orden de trabajo', -1, 1),
+           (4, 'DEV_CLIENTE', N'Devolución de cliente', 1, 1),
+           (5, 'DEV_PROVEEDOR', N'Devolución a proveedor', -1, 1),
+           (6, 'AJUSTE_POS', 'Ajuste positivo', 1, 1),
+           (7, 'AJUSTE_NEG', 'Ajuste negativo', -1, 1),
+           (8, 'DANADO', N'Producto dañado', -1, 1),
+           (9, 'TRASLADO', 'Traslado entre bodegas', 0, 1);
 
     SET IDENTITY_INSERT dbo.TiposMovimientosInventario OFF;
 END
@@ -388,11 +388,12 @@ BEGIN
      * Si ya había filas, se completan **por nombre** las que falten, sin tocar los ids existentes:
      * forzar `IDENTITY_INSERT` sobre una tabla que ya tiene datos podría chocar con un id ocupado.
      */
-    INSERT INTO dbo.TiposMovimientosInventario (Nombre, Estado)
-    SELECT t.Nombre, 1
-    FROM (VALUES ('Compra'), ('Venta'), ('Uso en orden de trabajo'), (N'Devolución de cliente'),
-                 (N'Devolución a proveedor'), ('Ajuste positivo'), ('Ajuste negativo'),
-                 (N'Producto dañado'), ('Traslado entre bodegas')) AS t(Nombre)
+    INSERT INTO dbo.TiposMovimientosInventario (Codigo, Nombre, Factor, Estado)
+    SELECT t.Codigo, t.Nombre, t.Factor, 1
+    FROM (VALUES ('COMPRA', 'Compra', 1), ('VENTA', 'Venta', -1), ('USO_OT', 'Uso en orden de trabajo', -1),
+                 ('DEV_CLIENTE', N'Devolución de cliente', 1), ('DEV_PROVEEDOR', N'Devolución a proveedor', -1),
+                 ('AJUSTE_POS', 'Ajuste positivo', 1), ('AJUSTE_NEG', 'Ajuste negativo', -1),
+                 ('DANADO', N'Producto dañado', -1), ('TRASLADO', 'Traslado entre bodegas', 0)) AS t(Codigo, Nombre, Factor)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposMovimientosInventario x WHERE LOWER(x.Nombre) = LOWER(t.Nombre));
 END
 GO
