@@ -40,22 +40,22 @@ BEGIN
     SET @Nombre = TRIM(ISNULL(@Nombre, ''));
 
     IF @Codigo = ''
-        THROW 51201, 'Debe ingresar el código.', 1;
+        ;THROW 51201, 'Debe ingresar el código.', 1;
 
     IF LEN(@Codigo) > 30
-        THROW 51201, 'El código es demasiado grande.', 1;
+        ;THROW 51201, 'El código es demasiado grande.', 1;
 
     IF @Codigo LIKE '% %'
-        THROW 51201, 'El código no debe contener espacios.', 1;
+        ;THROW 51201, 'El código no debe contener espacios.', 1;
 
     IF @Nombre = ''
-        THROW 51202, 'Debe ingresar el nombre.', 1;
+        ;THROW 51202, 'Debe ingresar el nombre.', 1;
 
     IF LEN(@Nombre) > 100
-        THROW 51202, 'El nombre es demasiado grande.', 1;
+        ;THROW 51202, 'El nombre es demasiado grande.', 1;
 
     IF @Nombre LIKE '%  %'
-        THROW 51202, 'El nombre no debe contener espacios dobles.', 1;
+        ;THROW 51202, 'El nombre no debe contener espacios dobles.', 1;
 
     IF EXISTS (
         SELECT 1
@@ -63,7 +63,7 @@ BEGIN
         WHERE Codigo COLLATE Latin1_General_CI_AI = @Codigo COLLATE Latin1_General_CI_AI
           AND (@PuestoEmpleadoID IS NULL OR PuestoEmpleadoID <> @PuestoEmpleadoID)
     )
-        THROW 51203, 'Ya existe un registro con ese código.', 1;
+        ;THROW 51203, 'Ya existe un registro con ese código.', 1;
 
     IF EXISTS (
         SELECT 1
@@ -71,7 +71,7 @@ BEGIN
         WHERE Nombre COLLATE Latin1_General_CI_AI = @Nombre COLLATE Latin1_General_CI_AI
           AND (@PuestoEmpleadoID IS NULL OR PuestoEmpleadoID <> @PuestoEmpleadoID)
     )
-        THROW 51204, 'Ya existe un registro con ese nombre.', 1;
+        ;THROW 51204, 'Ya existe un registro con ese nombre.', 1;
 END;
 GO
 
@@ -88,7 +88,7 @@ BEGIN
     SET XACT_ABORT ON;
 
     IF @Estado IS NULL
-        THROW 51210, 'El estado no puede ser nulo.', 1;
+        ;THROW 51210, 'El estado no puede ser nulo.', 1;
 
     EXEC dbo.sp_PuestosEmpleados_Validar @Codigo, @Nombre, NULL;
 
@@ -105,7 +105,7 @@ BEGIN
     END TRY
     BEGIN CATCH
         IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
-        THROW;
+        ;THROW;
     END CATCH;
 END;
 GO
@@ -124,10 +124,10 @@ BEGIN
     SET XACT_ABORT ON;
 
     IF NOT EXISTS (SELECT 1 FROM dbo.PuestosEmpleados WHERE PuestoEmpleadoID = @PuestoEmpleadoID)
-        THROW 51205, 'El registro no existe.', 1;
+        ;THROW 51205, 'El registro no existe.', 1;
 
     IF @Estado IS NULL
-        THROW 51210, 'El estado no puede ser nulo.', 1;
+        ;THROW 51210, 'El estado no puede ser nulo.', 1;
 
     EXEC dbo.sp_PuestosEmpleados_Validar @Codigo, @Nombre, @PuestoEmpleadoID;
 
@@ -145,7 +145,7 @@ BEGIN
     END TRY
     BEGIN CATCH
         IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
-        THROW;
+        ;THROW;
     END CATCH;
 END;
 GO
@@ -162,10 +162,10 @@ BEGIN
     SET XACT_ABORT ON;
 
     IF NOT EXISTS (SELECT 1 FROM dbo.PuestosEmpleados WHERE PuestoEmpleadoID = @PuestoEmpleadoID)
-        THROW 51206, 'El registro no existe.', 1;
+        ;THROW 51206, 'El registro no existe.', 1;
 
     IF @NuevoEstado IS NULL
-        THROW 51210, 'El estado no puede ser nulo.', 1;
+        ;THROW 51210, 'El estado no puede ser nulo.', 1;
 
     IF EXISTS (
         SELECT 1 FROM dbo.PuestosEmpleados
@@ -188,7 +188,7 @@ BEGIN
     END TRY
     BEGIN CATCH
         IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
-        THROW;
+        ;THROW;
     END CATCH;
 END;
 GO
@@ -204,7 +204,7 @@ BEGIN
     SET XACT_ABORT ON;
 
     IF NOT EXISTS (SELECT 1 FROM dbo.PuestosEmpleados WHERE PuestoEmpleadoID = @PuestoEmpleadoID)
-        THROW 51207, 'El registro no existe.', 1;
+        ;THROW 51207, 'El registro no existe.', 1;
 
     BEGIN TRY
         BEGIN TRANSACTION;
@@ -220,7 +220,7 @@ BEGIN
                 @CantidadEmpleados,
                 ' empleado(s).'
             );
-            THROW 51211, @Mensaje, 1;
+            ;;THROW 51211, @Mensaje, 1;
         END;
 
         DELETE FROM dbo.PuestosEmpleados
@@ -230,7 +230,7 @@ BEGIN
     END TRY
     BEGIN CATCH
         IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
-        THROW;
+        ;;THROW;
     END CATCH;
 END;
 GO

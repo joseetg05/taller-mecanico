@@ -28,6 +28,7 @@ import { RecepcionesModule } from './modules/recepciones/recepciones.module';
 import { VehiculosModule } from './modules/vehiculos/vehiculos.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { UsuariosModule } from './modules/usuarios/usuarios.module';
+import { PuestosEmpleadosModule } from './modules/puestos-empleados/puestos-empleados.module';
 import { Empleado } from './modules/empleados/empleado.entity';
 import { Permiso } from './modules/permisos/permiso.entity';
 import { Rol } from './modules/roles/rol.entity';
@@ -61,6 +62,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         BitacorasModule,
         HealthModule,
         EmpleadosModule,
+        PuestosEmpleadosModule,
         InventarioModule,
         ProductosModule,
         ServiciosModule,
