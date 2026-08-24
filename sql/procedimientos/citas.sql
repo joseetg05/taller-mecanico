@@ -374,7 +374,7 @@ BEGIN
     DECLARE @Impuesto INT = (SELECT TOP 1 ImpuestoID FROM dbo.Impuestos WHERE LOWER(Nombre) = 'iva' ORDER BY ImpuestoID);
 
     INSERT INTO dbo.Servicios (CodigoInterno, Nombre, Descripcion, CategoriaServicioID, PrecioBase, ImpuestoID, Estado)
-    SELECT s.Codigo, s.Nombre, s.Descripcion, cs.CatServicioID, s.Precio, @Impuesto, 1
+    SELECT s.Codigo, s.Nombre, s.Descripcion, cs.CategoriaServicioID, s.Precio, @Impuesto, 1
     FROM (VALUES
             ('SRV-001', 'Cambio de aceite y filtro', 'Aceite, filtro de aceite y revisión de niveles.', 'Mantenimiento',        25000),
             ('SRV-002', 'Alineado y balanceo',       'Alineación de dirección y balanceo de las cuatro ruedas.', 'Mantenimiento', 30000),

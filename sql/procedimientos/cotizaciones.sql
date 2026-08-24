@@ -168,7 +168,7 @@ GO
      `ventas/aplicar-descuento` **o** `diagnosticos/aprobar`, que son
      los roles de decisión.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
 SELECT c.Nombre, c.Descripcion, 'cotizaciones', 1
 FROM (VALUES
         ('cotizaciones/consultar',         'Ver y consultar cotizaciones'),
@@ -397,25 +397,25 @@ BEGIN
                  AND co.UsuarioResuelveID IS NULL
             THEN 1 ELSE 0 END AS BIT),
         Servicios = ISNULL((
-            SELECT sxc.ServicioXCotizacionID AS id, sxc.ServicioID AS servicioId,
+            SELECT sxc.ServicioID AS id, sxc.ServicioID AS servicioId,
                    sv.Nombre AS nombre, sv.CodigoInterno AS codigoInterno,
                    sxc.HorasManoObra AS horasManoObra, sxc.CostoManoObra AS costoManoObra,
                    sxc.Aprobado AS aprobado
             FROM dbo.ServiciosXCotizaciones sxc
             LEFT JOIN dbo.Servicios sv ON sv.ServicioID = sxc.ServicioID
             WHERE sxc.CotizacionID = co.CotizacionID
-            ORDER BY sxc.ServicioXCotizacionID ASC
+            ORDER BY sxc.ServicioID ASC
             FOR JSON PATH
         ), '[]'),
         Repuestos = ISNULL((
-            SELECT pxc.ProductoXCotizacionID AS id, pxc.ProductoID AS productoId,
+            SELECT pxc.ProductoID AS id, pxc.ProductoID AS productoId,
                    pr.Nombre AS nombre, pr.CodigoInterno AS codigoInterno,
                    pxc.Cantidad AS cantidad, pxc.PrecioUnitario AS precioUnitario,
                    pxc.Aprobado AS aprobado
             FROM dbo.ProductosXCotizaciones pxc
             LEFT JOIN dbo.Productos pr ON pr.ProductoID = pxc.ProductoID
             WHERE pxc.CotizacionID = co.CotizacionID
-            ORDER BY pxc.ProductoXCotizacionID ASC
+            ORDER BY pxc.ProductoID ASC
             FOR JSON PATH
         ), '[]')
     FROM dbo.Cotizaciones co
@@ -504,7 +504,7 @@ BEGIN
 
     /*
      * A diferencia del diagnóstico, acá el mismo servicio **dos veces sí tiene sentido**: la tabla
-     * tiene clave propia (`ServicioXCotizacionID`) y horas por línea, así que dos líneas del mismo
+     * tiene clave propia (`ServicioID`) y horas por línea, así que dos líneas del mismo
      * servicio con horas distintas son dos trabajos distintos. No se deduplica.
      */
     INSERT INTO dbo.ServiciosXCotizaciones (CotizacionID, ServicioID, HorasManoObra, CostoManoObra, Aprobado)
@@ -1110,7 +1110,7 @@ GO
      - `'rechazo'`  — ninguna, estado `'Rechazada'`, motivo obligatorio
 
    Las listas son **arreglos de identificadores de línea**
-   (`ServicioXCotizacionID` y `ProductoXCotizacionID`), no de
+   (`ServicioID` y `ProductoID`), no de
    servicio ni de producto: la misma cotización puede tener dos
    líneas del mismo repuesto, y aprobar «el repuesto 5» sería
    ambiguo.
@@ -1131,9 +1131,9 @@ CREATE PROCEDURE dbo.sp_Cotizaciones_RegistrarResolucion
     /** `'total'`, `'parcial'` o `'rechazo'`. */
     @Tipo             VARCHAR(20),
     @UsuarioID        INT,
-    /** `[3,4]` con los `ServicioXCotizacionID` aprobados. Sólo se lee en `'parcial'`. */
+    /** `[3,4]` con los `ServicioID` aprobados. Sólo se lee en `'parcial'`. */
     @Servicios        NVARCHAR(MAX) = NULL,
-    /** `[7]` con los `ProductoXCotizacionID` aprobados. Sólo se lee en `'parcial'`. */
+    /** `[7]` con los `ProductoID` aprobados. Sólo se lee en `'parcial'`. */
     @Repuestos        NVARCHAR(MAX) = NULL,
     /** Obligatorio en `'rechazo'` (criterio 3). */
     @Motivo           VARCHAR(500)  = NULL,
@@ -1206,11 +1206,11 @@ BEGIN
         SELECT @Aprobables =
             (SELECT COUNT(*) FROM OPENJSON(ISNULL(@Servicios, '[]')) j
              INNER JOIN dbo.ServiciosXCotizaciones sxc
-                     ON sxc.ServicioXCotizacionID = CAST(j.value AS INT)
+                     ON sxc.ServicioID = CAST(j.value AS INT)
                     AND sxc.CotizacionID = @CotizacionID) +
             (SELECT COUNT(*) FROM OPENJSON(ISNULL(@Repuestos, '[]')) j
              INNER JOIN dbo.ProductosXCotizaciones pxc
-                     ON pxc.ProductoXCotizacionID = CAST(j.value AS INT)
+                     ON pxc.ProductoID = CAST(j.value AS INT)
                     AND pxc.CotizacionID = @CotizacionID);
 
         IF @Aprobables = 0
@@ -1257,7 +1257,7 @@ BEGIN
             WHEN @Tipo = 'total' THEN 1
             WHEN @Tipo = 'rechazo' THEN 0
             WHEN EXISTS (SELECT 1 FROM OPENJSON(ISNULL(@Servicios, '[]')) j
-                         WHERE CAST(j.value AS INT) = sxc.ServicioXCotizacionID) THEN 1
+                         WHERE CAST(j.value AS INT) = sxc.ServicioID) THEN 1
             ELSE 0 END
     FROM dbo.ServiciosXCotizaciones sxc
     WHERE sxc.CotizacionID = @CotizacionID;
@@ -1267,7 +1267,7 @@ BEGIN
             WHEN @Tipo = 'total' THEN 1
             WHEN @Tipo = 'rechazo' THEN 0
             WHEN EXISTS (SELECT 1 FROM OPENJSON(ISNULL(@Repuestos, '[]')) j
-                         WHERE CAST(j.value AS INT) = pxc.ProductoXCotizacionID) THEN 1
+                         WHERE CAST(j.value AS INT) = pxc.ProductoID) THEN 1
             ELSE 0 END
     FROM dbo.ProductosXCotizaciones pxc
     WHERE pxc.CotizacionID = @CotizacionID;

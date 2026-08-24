@@ -73,7 +73,7 @@
    **Coordinar los nombres con el #82**: el `NOT EXISTS` evita filas
    repetidas, no evita dos nombres para la misma capacidad.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
 SELECT c.Nombre, c.Descripcion, 'productos', 1
 FROM (VALUES
         ('productos/consultar', 'Ver el catálogo de productos y repuestos'),
@@ -86,7 +86,7 @@ GO
 INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
 SELECT r.RolID, nuevo.PermisoID
 FROM dbo.Roles r
-CROSS JOIN (SELECT PermisoID, Nombre FROM dbo.Permisos WHERE Modulo = 'productos') AS nuevo
+CROSS JOIN (SELECT PermisoID, Nombre FROM dbo.Permisos WHERE ModuloRuta = 'productos') AS nuevo
 WHERE EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr
               INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
               WHERE pr.RolID = r.RolID
@@ -165,11 +165,11 @@ BEGIN
     FROM dbo.Productos p
     LEFT JOIN dbo.MarcasProductos mp ON mp.MarcaProductoID = p.MarcaProductoID
     /*
-     * `CategoriasProductos.CatProductoID`, no `CategoriaProductoID`: el tercer nombre desalineado de la
-     * familia —`CatVehiculoID` y `CatServicioID` son los otros dos (§11.7 de la guía)—. **No se renombra
+     * `CategoriasProductos.CategoriaProductoID`, no `CategoriaProductoID`: el tercer nombre desalineado de la
+     * familia —`CategoriaVehiculoID` y `CategoriaServicioID` son los otros dos (§11.7 de la guía)—. **No se renombra
      * nada.**
      */
-    LEFT JOIN dbo.CategoriasProductos cp ON cp.CatProductoID = p.CategoriaProductoID
+    LEFT JOIN dbo.CategoriasProductos cp ON cp.CategoriaProductoID = p.CategoriaProductoID
     WHERE (@ProductoID IS NULL OR p.ProductoID = @ProductoID)
       AND (ISNULL(@SoloCompatibles, 0) = 0 OR @VehiculoID IS NULL
            OR EXISTS (SELECT 1 FROM dbo.ProductosXVehiculosCompatibles pc

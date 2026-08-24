@@ -544,7 +544,7 @@ export class OrdenesService {
      */
     async listarHistorial(id: number): Promise<CambioDeEstadoDeOrden[]> {
         const filas: {
-            HistorialEstadoOTID: number;
+            HistorialEstadoOrdenTrabajoID: number;
             EstadoOrdenTrabajoID: number;
             Estado: string | null;
             EstadoAnterior: string | null;
@@ -555,7 +555,7 @@ export class OrdenesService {
         }[] = await this.ejecutar('EXEC sp_HistorialEstadosOrdenesTrabajo_Listar @0', [id]);
 
         return filas.map((fila) => ({
-            id: fila.HistorialEstadoOTID,
+            id: fila.HistorialEstadoOrdenTrabajoID,
             estadoOrdenId: fila.EstadoOrdenTrabajoID,
             estado: fila.Estado ?? null,
             estadoAnterior: fila.EstadoAnterior ?? null,

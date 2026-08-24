@@ -716,7 +716,7 @@ export interface HistorialDelVehiculo {
    Catálogos de vehículos (#48). Cinco catálogos con la misma forma:
    los procedimientos devuelven la PK como `Id` justamente para eso
    —cada tabla la llama distinto, y `CategoriasVehiculos` usa
-   `CatVehiculoID`—, así que el front no sabe el nombre de ninguna.
+   `CategoriaVehiculoID`—, así que el front no sabe el nombre de ninguna.
    ------------------------------------------------------------------ */
 
 /** Las cinco claves que acepta la ruta. Son de la API, no de la base. */

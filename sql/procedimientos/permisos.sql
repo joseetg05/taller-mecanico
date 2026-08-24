@@ -55,23 +55,23 @@ BEGIN
         p.PermisoID,
         p.Nombre,
         p.Descripcion,
-        p.Modulo,
+        p.ModuloRuta,
         p.Estado,
         COUNT(*) OVER () AS Total
     FROM dbo.Permisos AS p
     WHERE @Busqueda IS NULL
        OR p.Nombre LIKE '%' + @Busqueda + '%'
        OR p.Descripcion LIKE '%' + @Busqueda + '%'
-       OR p.Modulo LIKE '%' + @Busqueda + '%'
+       OR p.ModuloRuta LIKE '%' + @Busqueda + '%'
     ORDER BY
         CASE WHEN @Orden = 'nombre'      THEN p.Nombre END ASC,
         CASE WHEN @Orden = 'nombre_desc' THEN p.Nombre END DESC,
-        CASE WHEN @Orden = 'modulo'      THEN p.Modulo END ASC,
-        CASE WHEN @Orden = 'modulo_desc' THEN p.Modulo END DESC,
+        CASE WHEN @Orden = 'modulo'      THEN p.ModuloRuta END ASC,
+        CASE WHEN @Orden = 'modulo_desc' THEN p.ModuloRuta END DESC,
         CASE WHEN @Orden = 'estado'      THEN p.Estado END ASC,
         CASE WHEN @Orden = 'estado_desc' THEN p.Estado END DESC,
         CASE WHEN @Orden IS NULL OR @Orden NOT IN ('nombre','nombre_desc','modulo','modulo_desc','estado','estado_desc')
-             THEN p.Modulo END ASC,
+             THEN p.ModuloRuta END ASC,
         p.Nombre ASC
     OFFSET (@Pagina - 1) * @TamanioPagina ROWS
     FETCH NEXT @TamanioPagina ROWS ONLY;
@@ -111,10 +111,10 @@ BEGIN
         THROW 50002, 'Ya existe un permiso con ese nombre.', 1;
     END
 
-    INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+    INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
     VALUES (@Nombre, @Descripcion, @Modulo, ISNULL(@Estado, 1));
 
-    SELECT PermisoID, Nombre, Descripcion, Modulo, Estado
+    SELECT PermisoID, Nombre, Descripcion, ModuloRuta, Estado
     FROM dbo.Permisos
     WHERE PermisoID = SCOPE_IDENTITY();
 END;
@@ -158,11 +158,11 @@ BEGIN
     SET Nombre      = ISNULL(@Nombre, Nombre),
         Descripcion = CASE WHEN @Descripcion IS NULL THEN Descripcion
                            ELSE NULLIF(LTRIM(RTRIM(@Descripcion)), '') END,
-        Modulo      = ISNULL(@Modulo, Modulo),
+        ModuloRuta      = ISNULL(@Modulo, ModuloRuta),
         Estado      = ISNULL(@Estado, Estado)
     WHERE PermisoID = @PermisoID;
 
-    SELECT PermisoID, Nombre, Descripcion, Modulo, Estado
+    SELECT PermisoID, Nombre, Descripcion, ModuloRuta, Estado
     FROM dbo.Permisos
     WHERE PermisoID = @PermisoID;
 END;

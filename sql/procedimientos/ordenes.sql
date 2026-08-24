@@ -311,7 +311,7 @@ BEGIN
                                  THEN 1 ELSE 0 END AS BIT),
         /* El historial del criterio 4, para que el detalle lo muestre sin una segunda llamada. */
         Historial = ISNULL((
-            SELECT h.HistorialEstadoOTID AS id, h.EstadoOrdenTrabajoID AS estadoOrdenId,
+            SELECT h.HistorialEstadoOrdenTrabajoID AS id, h.EstadoOrdenTrabajoID AS estadoOrdenId,
                    eh.Nombre AS estado, h.UsuarioID AS usuarioId,
                    usuarioNombre = ISNULL(em.Nombre, u.NombreUsuario),
                    h.FechaHora AS fechaHora, h.Observaciones AS observaciones
@@ -320,7 +320,7 @@ BEGIN
             LEFT JOIN dbo.Usuarios u ON u.UsuarioID = h.UsuarioID
             LEFT JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
             WHERE h.OrdenTrabajoID = ot.OrdenTrabajoID
-            ORDER BY h.FechaHora ASC, h.HistorialEstadoOTID ASC
+            ORDER BY h.FechaHora ASC, h.HistorialEstadoOrdenTrabajoID ASC
             FOR JSON PATH
         ), '[]')
     FROM dbo.OrdenesTrabajo ot
@@ -1047,7 +1047,7 @@ GO
  * catálogo **sólo cuando la tabla está vacía**, así que en una base que ya tiene los 55 permisos
  * agregar la constante no crea nada. Es la misma razón por la que el #60 creó las suyas acá.
  */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
 SELECT c.Nombre, c.Descripcion, 'inventario', 1
 FROM (VALUES ('inventario/autorizar-negativo', 'Autorizar trabajo por encima de la existencia disponible')) AS c(Nombre, Descripcion)
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos p WHERE p.Nombre = c.Nombre);
@@ -1783,7 +1783,7 @@ GO
    fila previa del mismo historial, y se saca con `LAG`. Guardarlo
    duplicado permitiría que las dos versiones se contradigan.
 
-   Y el orden **desempata por `HistorialEstadoOTID`**: `FechaHora`
+   Y el orden **desempata por `HistorialEstadoOrdenTrabajoID`**: `FechaHora`
    sola no alcanza cuando un procedimiento hace dos transiciones en
    el mismo segundo, y entonces `LAG` devolvería el anterior
    equivocado.
@@ -2047,16 +2047,16 @@ BEGIN
     END
 
     SELECT
-        h.HistorialEstadoOTID,
+        h.HistorialEstadoOrdenTrabajoID,
         h.OrdenTrabajoID,
         h.EstadoOrdenTrabajoID,
         Estado = eo.Nombre,
         /*
          * §2.c: el anterior **se deriva**, no se guarda. Y el `ORDER BY` de la ventana desempata por
-         * `HistorialEstadoOTID`: con `FechaHora` sola, dos cambios del mismo segundo devolverían el
+         * `HistorialEstadoOrdenTrabajoID`: con `FechaHora` sola, dos cambios del mismo segundo devolverían el
          * anterior equivocado.
          */
-        EstadoAnterior = LAG(eo.Nombre) OVER (ORDER BY h.FechaHora ASC, h.HistorialEstadoOTID ASC),
+        EstadoAnterior = LAG(eo.Nombre) OVER (ORDER BY h.FechaHora ASC, h.HistorialEstadoOrdenTrabajoID ASC),
         h.UsuarioID,
         UsuarioNombre = ISNULL(em.Nombre, u.NombreUsuario),
         h.FechaHora,
@@ -2066,7 +2066,7 @@ BEGIN
     LEFT JOIN dbo.Usuarios u ON u.UsuarioID = h.UsuarioID
     LEFT JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
     WHERE h.OrdenTrabajoID = @OrdenTrabajoID
-    ORDER BY h.FechaHora ASC, h.HistorialEstadoOTID ASC;
+    ORDER BY h.FechaHora ASC, h.HistorialEstadoOrdenTrabajoID ASC;
 END;
 GO
 

@@ -41,7 +41,7 @@ export class Vehiculo {
     @Column({ name: 'TipoCombustibleID', type: 'int' })
     tipoCombustibleId: number;
 
-    /** La columna se llama así, pero la PK de `CategoriasVehiculos` es `CatVehiculoID`. */
+    /** La columna se llama así, pero la PK de `CategoriasVehiculos` es `CategoriaVehiculoID`. */
     @Column({ name: 'CategoriaVehiculoID', type: 'int' })
     categoriaVehiculoId: number;
 
