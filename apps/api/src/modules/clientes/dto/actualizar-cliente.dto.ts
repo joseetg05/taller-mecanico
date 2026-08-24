@@ -1,6 +1,5 @@
-import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateIf } from 'class-validator';
+import { IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min, ValidateIf } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CORREO_INVALIDO } from '../mensajes';
-import { TIPOS_DE_CLIENTE } from './crear-cliente.dto';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
 
 /**
@@ -23,8 +22,9 @@ import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorato
  */
 export class ActualizarClienteDto {
     @IsOptional()
-    @IsIn(TIPOS_DE_CLIENTE, { message: 'El tipo de cliente debe ser Físico o Jurídico.' })
-    tipoCliente?: (typeof TIPOS_DE_CLIENTE)[number];
+    @IsInt()
+    @Min(1)
+    tipoIdentificacionId?: number;
 
     /*
      * Los tres obligatorios siguen siendo obligatorios cuando viajan: mandar

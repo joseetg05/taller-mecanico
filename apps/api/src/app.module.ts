@@ -26,6 +26,7 @@ import { Empleado } from './modules/empleados/empleado.entity';
 import { Permiso } from './modules/permisos/permiso.entity';
 import { Rol } from './modules/roles/rol.entity';
 import { Usuario } from './modules/usuarios/usuario.entity';
+import { TiposIdentificacionesModule } from './modules/tiposIdentificaciones/tiposIdentificaciones.module';
 
 @Module({
     /*
@@ -67,6 +68,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
         RolesModule,
         PermisosModule,
         AuthModule,
+        TiposIdentificacionesModule,
         TypeOrmModule.forFeature([Rol, Empleado, Permiso, Usuario])
     ]
 })

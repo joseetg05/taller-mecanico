@@ -8,8 +8,7 @@ import { enIsoUtc } from '../../common/fechas';
 /** Forma que consume el front. Es la misma para todas las operaciones del módulo. */
 export interface ClienteRespuesta {
     id: number;
-    /** `'Fisico'` o `'Juridico'`, sin tilde: es el valor de la base, no la etiqueta. */
-    tipoCliente: string;
+    tipoIdentificacionId: number;
     identificacion: string;
     nombre: string;
     telefono: string | null;
@@ -105,7 +104,7 @@ export interface FacturacionDelCliente {
 /** Fila de `Clientes` tal cual la devuelven los procedimientos. */
 interface FilaCliente {
     ClienteID: number;
-    TipoCliente: string;
+    TipoIdentificacionID: number;
     Identificacion: string;
     Nombre: string;
     Telefono: string | null;
@@ -216,7 +215,7 @@ export class ClientesService {
     private deFila(fila: FilaCliente): ClienteRespuesta {
         return {
             id: fila.ClienteID,
-            tipoCliente: fila.TipoCliente,
+            tipoIdentificacionId: fila.TipoIdentificacionID,
             identificacion: fila.Identificacion,
             nombre: fila.Nombre,
             telefono: fila.Telefono,
@@ -274,7 +273,7 @@ export class ClientesService {
      */
     async crear(datos: CrearClienteDto): Promise<ClienteRespuesta> {
         const filas: FilaCliente[] = await this.ejecutar('EXEC sp_Clientes_Insertar @0, @1, @2, @3, @4, @5, @6', [
-            datos.tipoCliente,
+            datos.tipoIdentificacionId,
             datos.identificacion.trim(),
             datos.nombre.trim(),
             datos.telefono?.trim() || null,
@@ -301,7 +300,7 @@ export class ClientesService {
 
         const filas: FilaCliente[] = await this.ejecutar('EXEC sp_Clientes_Actualizar @0, @1, @2, @3, @4, @5, @6', [
             id,
-            cambios.tipoCliente ?? null,
+            cambios.tipoIdentificacionId ?? null,
             cambios.identificacion?.trim() ?? null,
             cambios.nombre?.trim() ?? null,
             opcional(cambios.telefono),
