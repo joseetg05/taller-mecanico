@@ -38,15 +38,15 @@ export class EmpleadosController {
     @ApiOperation({ summary: 'Obtener un empleado' })
 
     /**
-     * §2.d: las sugerencias de puesto y especialidad.
+     * El catálogo de puestos (`PuestosEmpleados`, esquema oficial del hosting).
      *
-     * **`catalogos/sugerencias` y no `sugerencias`**: una ruta de un solo segmento competiría con
+     * **`catalogos/puestos` y no `puestos`**: una ruta de un solo segmento competiría con
      * `GET /empleados/:id` y `ParseIntPipe` rebotaría con un 400 según el orden de declaración.
      */
     @RequierePermiso('empleados/consultar')
-    @Get('catalogos/sugerencias')
-    listarSugerencias() {
-        return this.empleadosService.listarSugerencias();
+    @Get('catalogos/puestos')
+    listarPuestos() {
+        return this.empleadosService.listarPuestos();
     }
 
     @RequierePermiso('empleados/consultar')

@@ -237,21 +237,24 @@ BEGIN
          * otras dos listas: el detalle los tiene que mostrar sin una segunda llamada, y el criterio 5
          * del #67 pide que el cambio se refleje.
          *
-         * **Incluye las filas retiradas** (`EstadoActividad = 'Retirado'`), con su marca: son las que
-         * ya tenían horas cuando se quitó al mecánico y **el #69 les suma el costo al total de la
-         * orden**. Borrarlas habría perdido plata (§2.c del #67).
+         * **Incluye las filas retiradas** (`EstadoActividadOrdenTrabajoID = Cancelada`, ver el
+         * encabezado del bloque de mecánicos): son las que ya tenían horas cuando se quitó al mecánico
+         * y **el #69 les suma el costo al total de la orden**. Borrarlas habría perdido plata (§2.c del
+         * #67).
          */
         Mecanicos = ISNULL((
             SELECT exo.EmpleadoXOrdenTrabajoID AS id, exo.EmpleadoID AS empleadoId,
-                   em.Nombre AS nombre, em.Especialidad AS especialidad,
+                   em.Nombre AS nombre, pe.Nombre AS puesto,
                    exo.ActividadRealizada AS actividad, exo.FechaInicio AS fechaInicio,
                    exo.FechaFin AS fechaFin, exo.HorasTrabajadas AS horasTrabajadas,
-                   exo.CostoHora AS costoHora, exo.EstadoActividad AS estadoActividad,
+                   exo.CostoHora AS costoHora, ea.Nombre AS estadoActividad,
                    exo.Observaciones AS observaciones,
                    /* #69: el costo ya resuelto, para no recalcularlo en el front. */
                    costoManoObra = ISNULL(exo.HorasTrabajadas, 0) * ISNULL(exo.CostoHora, 0)
             FROM dbo.EmpleadosXOrdenesTrabajo exo
             INNER JOIN dbo.Empleados em ON em.EmpleadoID = exo.EmpleadoID
+            INNER JOIN dbo.PuestosEmpleados pe ON pe.PuestoEmpleadoID = em.PuestoEmpleadoID
+            INNER JOIN dbo.EstadosActividadesOrdenesTrabajo ea ON ea.EstadoActividadOrdenTrabajoID = exo.EstadoActividadOrdenTrabajoID
             WHERE exo.OrdenTrabajoID = ot.OrdenTrabajoID
             ORDER BY exo.EmpleadoXOrdenTrabajoID ASC
             FOR JSON PATH
@@ -546,15 +549,14 @@ GO
    ------------------------------------------------------------
 
    **1. «Mecánico» no es un dato, es una convención** (§2.a del
-   #67). `Empleados.Especialidad` es `varchar(100) NULL` sin CHECK
-   y sin catálogo, así que hoy «es mecánico» significa **«tiene
-   especialidad y está activo»**. Es exactamente el filtro que usa
-   `sp_Citas_ListarCatalogos` (#49), y se reusa tal cual —con su
-   cláusula de respaldo incluida— para que los dos desplegables del
-   sistema no muestren gente distinta.
-
-   Si el negocio quiere especialidades de verdad, es un tiquete
-   propio y toca el DDL.
+   #67). Al alinear el esquema local con el oficial del hosting
+   (fase 2), `Empleados.Especialidad` se eliminó y `Puesto` pasó a
+   `PuestoEmpleadoID`, FK contra el catálogo `PuestosEmpleados`. Hoy
+   «es mecánico» significa **«su puesto es `MECANICO_GENERAL`,
+   `MECANICO_ESPECIALISTA` o `TECNICO_ELECTRICO`»**. Es el mismo
+   filtro que usa `sp_Citas_ListarCatalogos` (#49) —con su cláusula
+   de respaldo incluida—, para que los dos desplegables del sistema
+   no muestren gente distinta.
 
    **2. `EstadoLaboral` es `bit` y el criterio 2 nombra tres
    estados** (§2.b). Con dos valores no hay «suspendido»: se trata
@@ -569,13 +571,21 @@ GO
 
      - una asignación **sin actividad** se **borra**;
      - una asignación **con actividad** no se borra nunca: se marca
-       `EstadoActividad = 'Retirado'`, y sólo si el llamador
+       con el estado **`Cancelada`** del catálogo
+       `EstadosActividadesOrdenesTrabajo`, y sólo si el llamador
        confirma.
 
    Así el mecánico deja de estar asignado, el criterio 3 se cumple
    —advertir y permitir continuar— y **las horas trabajadas no se
-   pierden**. El #69 y el #72 tienen que **excluir las retiradas al
+   pierden**. El #69 y el #72 tienen que **excluir las canceladas al
    listar asignaciones e incluirlas al sumar costos**.
+
+   **4. `FechaInicio` y `ActividadRealizada` son `NOT NULL` en el
+   esquema oficial**, sin default (medido). Al asignar un mecánico
+   —sin actividad todavía— se completan con **`SYSDATETIME()`** y
+   **`'Por definir'`**: el #69 los sobrescribe cuando registra la
+   actividad real. La pantalla no cambia; sólo cambia qué guarda la
+   fila mientras tanto.
    ============================================================ */
 
 /* ------------------------------------------------------------
@@ -597,25 +607,31 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
+    DECLARE @Cancelada INT = (SELECT EstadoActividadOrdenTrabajoID FROM dbo.EstadosActividadesOrdenesTrabajo WHERE Codigo = 'CANCELADA');
+
     SELECT
         em.EmpleadoID,
         em.Nombre,
-        em.Puesto,
-        em.Especialidad,
+        pe.Nombre AS Puesto,
         em.EstadoLaboral,
         Asignado = CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenesTrabajo x
                                           WHERE x.OrdenTrabajoID = @OrdenTrabajoID
                                             AND x.EmpleadoID = em.EmpleadoID
-                                            AND ISNULL(x.EstadoActividad, '') <> 'Retirado')
+                                            AND x.EstadoActividadOrdenTrabajoID <> @Cancelada)
                              THEN 1 ELSE 0 END AS BIT)
     FROM dbo.Empleados em
+    INNER JOIN dbo.PuestosEmpleados pe ON pe.PuestoEmpleadoID = em.PuestoEmpleadoID
     /*
-     * La cláusula de respaldo es la del #49: si **nadie** tiene especialidad, el desplegable no puede
-     * quedar vacío o la pantalla sería inusable en una base recién sembrada.
+     * La cláusula de respaldo es la del #49: si **nadie** tiene un puesto de mecánico, el desplegable
+     * no puede quedar vacío o la pantalla sería inusable en una base recién sembrada.
      */
     WHERE em.EstadoLaboral = 1
-      AND (em.Especialidad IS NOT NULL
-           OR NOT EXISTS (SELECT 1 FROM dbo.Empleados WHERE Especialidad IS NOT NULL AND EstadoLaboral = 1))
+      AND (pe.Codigo IN ('MECANICO_GENERAL', 'MECANICO_ESPECIALISTA', 'TECNICO_ELECTRICO')
+           OR NOT EXISTS (
+               SELECT 1 FROM dbo.Empleados x
+               INNER JOIN dbo.PuestosEmpleados px ON px.PuestoEmpleadoID = x.PuestoEmpleadoID
+               WHERE px.Codigo IN ('MECANICO_GENERAL', 'MECANICO_ESPECIALISTA', 'TECNICO_ELECTRICO') AND x.EstadoLaboral = 1
+           ))
     ORDER BY em.Nombre ASC;
 END;
 GO
@@ -722,20 +738,30 @@ BEGIN
         THROW 51008, 'No se puede asignar un empleado inactivo.', 1;
     END
 
+    DECLARE @Pendiente INT = (SELECT EstadoActividadOrdenTrabajoID FROM dbo.EstadosActividadesOrdenesTrabajo WHERE Codigo = 'PENDIENTE');
+    DECLARE @Cancelada INT = (SELECT EstadoActividadOrdenTrabajoID FROM dbo.EstadosActividadesOrdenesTrabajo WHERE Codigo = 'CANCELADA');
+
     BEGIN TRANSACTION;
 
     /*
-     * Reactivar en vez de insertar cuando la fila existe pero está retirada: si se insertara otra, la
-     * orden tendría dos filas del mismo mecánico y el #69 sumaría su costo dos veces.
+     * Reactivar en vez de insertar cuando la fila existe pero está cancelada: si se insertara otra, la
+     * orden tendría dos filas del mismo mecánico y el #69 sumaría su costo dos veces. Vuelve a
+     * `Pendiente`; no se tocan `FechaInicio`/`HorasTrabajadas`, que ya traían valor de antes de
+     * retirarlo.
      */
     UPDATE exo
-    SET EstadoActividad = NULL
+    SET EstadoActividadOrdenTrabajoID = @Pendiente
     FROM dbo.EmpleadosXOrdenesTrabajo exo
     INNER JOIN @Pedidos p ON p.EmpleadoID = exo.EmpleadoID
-    WHERE exo.OrdenTrabajoID = @OrdenTrabajoID AND ISNULL(exo.EstadoActividad, '') = 'Retirado';
+    WHERE exo.OrdenTrabajoID = @OrdenTrabajoID AND exo.EstadoActividadOrdenTrabajoID = @Cancelada;
 
-    INSERT INTO dbo.EmpleadosXOrdenesTrabajo (OrdenTrabajoID, EmpleadoID)
-    SELECT @OrdenTrabajoID, p.EmpleadoID
+    /*
+     * `FechaInicio` y `ActividadRealizada` son `NOT NULL` en el esquema oficial, sin default (§2.c del
+     * encabezado): se completan con el momento de la asignación y un texto neutro; el #69 los
+     * sobrescribe cuando registra la actividad real.
+     */
+    INSERT INTO dbo.EmpleadosXOrdenesTrabajo (OrdenTrabajoID, EmpleadoID, ActividadRealizada, FechaInicio, EstadoActividadOrdenTrabajoID)
+    SELECT @OrdenTrabajoID, p.EmpleadoID, 'Por definir', SYSDATETIME(), @Pendiente
     FROM @Pedidos p
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenesTrabajo x
                       WHERE x.OrdenTrabajoID = @OrdenTrabajoID AND x.EmpleadoID = p.EmpleadoID);
@@ -777,21 +803,28 @@ BEGIN
 
     DECLARE @AsignacionID INT, @ConActividad BIT;
 
+    DECLARE @Cancelada INT = (SELECT EstadoActividadOrdenTrabajoID FROM dbo.EstadosActividadesOrdenesTrabajo WHERE Codigo = 'CANCELADA');
+
     SELECT TOP 1
         @AsignacionID = exo.EmpleadoXOrdenTrabajoID,
         /*
-         * «Ya registró actividad» es más que horas: una actividad descrita o una fecha de inicio
-         * también son trabajo hecho, y el #69 los escribe juntos. Preguntar sólo por
-         * `HorasTrabajadas` dejaría pasar el caso «empezó y no cerró».
+         * «Ya registró actividad» es más que horas: una actividad descrita o una fecha de fin también
+         * son trabajo hecho, y el #69 los escribe juntos. Preguntar sólo por `HorasTrabajadas` dejaría
+         * pasar el caso «empezó y no cerró».
+         *
+         * **`FechaInicio` ya no sirve como señal**: es `NOT NULL` desde la asignación (§2.c del
+         * encabezado), así que toda fila la tiene. `ActividadRealizada` tampoco: nace en `'Por
+         * definir'`. Lo que distingue «con actividad real» de «recién asignado» es que ese texto haya
+         * cambiado, o que haya horas, o que se haya cerrado.
          */
         @ConActividad = CAST(CASE WHEN ISNULL(exo.HorasTrabajadas, 0) > 0
-                                    OR exo.FechaInicio IS NOT NULL
-                                    OR exo.ActividadRealizada IS NOT NULL
+                                    OR exo.ActividadRealizada <> 'Por definir'
+                                    OR exo.FechaFin IS NOT NULL
                                   THEN 1 ELSE 0 END AS BIT)
     FROM dbo.EmpleadosXOrdenesTrabajo exo
     WHERE exo.OrdenTrabajoID = @OrdenTrabajoID
       AND exo.EmpleadoID = @EmpleadoID
-      AND ISNULL(exo.EstadoActividad, '') <> 'Retirado'
+      AND exo.EstadoActividadOrdenTrabajoID <> @Cancelada
     ORDER BY exo.EmpleadoXOrdenTrabajoID ASC;
 
     IF @AsignacionID IS NULL
@@ -811,7 +844,7 @@ BEGIN
     BEGIN
         /* Se marca, no se borra: las horas y su costo son plata que el #69 suma (§2.c). */
         UPDATE dbo.EmpleadosXOrdenesTrabajo
-        SET EstadoActividad = 'Retirado'
+        SET EstadoActividadOrdenTrabajoID = @Cancelada
         WHERE EmpleadoXOrdenTrabajoID = @AsignacionID;
     END
     ELSE
@@ -1364,8 +1397,12 @@ CREATE PROCEDURE dbo.sp_EmpleadosXOrdenTrabajo_RegistrarActividad
     @FechaFin           DATETIME2      = NULL,
     @HorasTrabajadas    DECIMAL(18, 2) = NULL,
     @CostoHora          DECIMAL(18, 2) = NULL,
-    /** `varchar(20)` en la columna: `'Pendiente'`, `'En proceso'` o `'Finalizada'`. */
-    @EstadoActividad    VARCHAR(20)    = NULL,
+    /**
+     * El **nombre** viaja, no el id —mismo patrón que `@EstadoForzado` en
+     * `sp_Facturas_ActualizarEstadoYSaldo` (#107)—: el id depende de la semilla y el DTO/front ya
+     * mandan el nombre (`'Pendiente'`, `'En proceso'`, `'Finalizada'`). Se resuelve acá adentro.
+     */
+    @EstadoActividad    VARCHAR(50)    = NULL,
     @Observaciones      VARCHAR(300)   = NULL,
     /** `1` cuando el usuario tiene `ordenes/aprobar`: entonces la pertenencia no se exige (§2.c). */
     @EsSupervisor       BIT            = 0
@@ -1377,6 +1414,12 @@ BEGIN
     SET @ActividadRealizada = NULLIF(LTRIM(RTRIM(ISNULL(@ActividadRealizada, ''))), '');
     SET @EstadoActividad    = NULLIF(LTRIM(RTRIM(ISNULL(@EstadoActividad, ''))), '');
     SET @Observaciones      = NULLIF(LTRIM(RTRIM(ISNULL(@Observaciones, ''))), '');
+
+    /* `Cancelada` es interno —lo pone `_Quitar`—; nunca llega por nombre desde esta puerta. */
+    DECLARE @EstadoActividadOrdenTrabajoID INT = (
+        SELECT EstadoActividadOrdenTrabajoID FROM dbo.EstadosActividadesOrdenesTrabajo
+        WHERE Nombre = @EstadoActividad AND Codigo <> 'CANCELADA' AND Estado = 1
+    );
 
     IF NOT EXISTS (SELECT 1 FROM dbo.OrdenesTrabajo WHERE OrdenTrabajoID = @OrdenTrabajoID)
     BEGIN
@@ -1438,7 +1481,19 @@ BEGIN
      * Se valida acá, donde se escribe el dato, y no relajando la regla del #77: una actividad terminada
      * sin cuándo no sirve para liquidar mano de obra ni para reconstruir una jornada.
      */
-    IF @EstadoActividad = 'Finalizada' AND @FechaFin IS NULL
+    /*
+     * §2.d: `@EstadoActividad` viaja como nombre; si vino algo y no resolvió a un id válido y **no**
+     * cancelado —`Cancelada` es el estado reservado para «retirado» por `_Quitar`, nunca llega por
+     * esta puerta—, es que el nombre no es de los tres que el DTO permite.
+     */
+    IF @EstadoActividad IS NOT NULL AND @EstadoActividadOrdenTrabajoID IS NULL
+    BEGIN
+        THROW 51018, 'El estado de la actividad debe ser Pendiente, En proceso o Finalizada.', 1;
+    END
+
+    DECLARE @Finalizada INT = (SELECT EstadoActividadOrdenTrabajoID FROM dbo.EstadosActividadesOrdenesTrabajo WHERE Codigo = 'FINALIZADA');
+
+    IF @EstadoActividadOrdenTrabajoID = @Finalizada AND @FechaFin IS NULL
        AND NOT EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenesTrabajo
                        WHERE EmpleadoXOrdenTrabajoID = @AsignacionID AND FechaFin IS NOT NULL)
     BEGIN
@@ -1453,16 +1508,6 @@ BEGIN
     IF ISNULL(@CostoHora, -1) < 0
     BEGIN
         THROW 51016, 'El costo de la hora no puede ser negativo.', 1;
-    END
-
-    /*
-     * §2.d: `EstadoActividad` es `varchar(20)` **sin CHECK y sin catálogo**, así que la lista la
-     * sostiene el código —acá y en el DTO— igual que hizo el #65 con `Prioridad`. Sin esto, un `curl`
-     * dejaría cualquier texto de 20 caracteres en la columna.
-     */
-    IF @EstadoActividad IS NOT NULL AND @EstadoActividad NOT IN ('Pendiente', 'En proceso', 'Finalizada')
-    BEGIN
-        THROW 51018, 'El estado de la actividad debe ser Pendiente, En proceso o Finalizada.', 1;
     END
 
     /*
@@ -1503,7 +1548,7 @@ BEGIN
                              END,
         HorasTrabajadas    = ISNULL(HorasTrabajadas, 0) + @HorasTrabajadas,
         CostoHora          = @CostoHora,
-        EstadoActividad    = ISNULL(@EstadoActividad, EstadoActividad),
+        EstadoActividadOrdenTrabajoID = ISNULL(@EstadoActividadOrdenTrabajoID, EstadoActividadOrdenTrabajoID),
         Observaciones      = ISNULL(@Observaciones, Observaciones)
     WHERE EmpleadoXOrdenTrabajoID = @AsignacionID;
 

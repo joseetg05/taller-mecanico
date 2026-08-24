@@ -300,18 +300,22 @@ BEGIN
     /*
      * 2. Actividades sin cerrar. Se cuenta como pendiente el mecánico que **empezó y no cerró** o el
      * que tiene un estado de actividad que no es `'Finalizada'`. Las asignaciones **sin ninguna
-     * actividad** no cuentan: asignar un mecánico que no llegó a trabajar no impide entregar.
+     * actividad real** no cuentan: asignar un mecánico que no llegó a trabajar no impide entregar.
      *
-     * Las retiradas del #67 (`EstadoActividad = 'Retirado'`) tampoco: ya no están en la orden.
+     * Las canceladas del #67 tampoco: ya no están en la orden. Y desde la alineación con el esquema
+     * oficial (fase 2), `FechaInicio` y `ActividadRealizada` son `NOT NULL` desde la asignación —nacen
+     * en `SYSDATETIME()` y `'Por definir'`—, así que **«sin actividad real» ya no es «campos en
+     * NULL»**: es que `ActividadRealizada` siga en el valor por defecto y no haya ni horas ni cierre.
      */
     SELECT Clave = 'actividad',
            Detalle = CONCAT(em.Nombre, ': la actividad no está finalizada.')
     FROM dbo.EmpleadosXOrdenesTrabajo exo
     INNER JOIN dbo.Empleados em ON em.EmpleadoID = exo.EmpleadoID
+    INNER JOIN dbo.EstadosActividadesOrdenesTrabajo ea ON ea.EstadoActividadOrdenTrabajoID = exo.EstadoActividadOrdenTrabajoID
     WHERE exo.OrdenTrabajoID = @OrdenTrabajoID
-      AND ISNULL(exo.EstadoActividad, '') <> 'Retirado'
-      AND (exo.ActividadRealizada IS NOT NULL OR exo.FechaInicio IS NOT NULL)
-      AND (exo.FechaFin IS NULL OR ISNULL(exo.EstadoActividad, '') <> 'Finalizada')
+      AND ea.Codigo <> 'CANCELADA'
+      AND (exo.ActividadRealizada <> 'Por definir' OR exo.FechaFin IS NOT NULL OR ISNULL(exo.HorasTrabajadas, 0) > 0)
+      AND (exo.FechaFin IS NULL OR ea.Codigo <> 'FINALIZADA')
 
     UNION ALL
 

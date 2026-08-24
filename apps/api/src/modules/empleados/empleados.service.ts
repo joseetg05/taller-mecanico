@@ -31,8 +31,8 @@ export interface EmpleadoRespuesta {
     correo: string | null;
     direccion: string | null;
     fechaContratacion: string | null;
-    puesto: string | null;
-    especialidad: string | null;
+    puestoEmpleadoId: number;
+    puesto: string;
     activo: boolean;
     usuarioId: number | null;
     nombreUsuario: string | null;
@@ -51,10 +51,10 @@ export interface CambioDeEstadoLaboral {
     nombreUsuario: string | null;
 }
 
-/** Los valores ya usados de puesto y especialidad, como sugerencia (§2.d del #73). */
-export interface SugerenciasDeEmpleado {
-    puestos: string[];
-    especialidades: string[];
+/** El catálogo de puestos (`PuestosEmpleados`, alineado con el esquema oficial del hosting). */
+export interface PuestoDeEmpleado {
+    id: number;
+    nombre: string;
 }
 
 interface FilaEmpleado {
@@ -65,8 +65,8 @@ interface FilaEmpleado {
     Correo: string | null;
     Direccion: string | null;
     FechaContratacion: Date | null;
-    Puesto: string | null;
-    Especialidad: string | null;
+    PuestoEmpleadoID: number;
+    Puesto: string;
     EstadoLaboral: boolean;
     UsuarioID: number | null;
     NombreUsuario: string | null;
@@ -101,8 +101,8 @@ export class EmpleadosService {
             direccion: fila.Direccion ?? null,
             /* Toda fecha que sale de la base pasa por `enIsoUtc` (§11.3 de la guía). */
             fechaContratacion: enIsoUtc(fila.FechaContratacion),
-            puesto: fila.Puesto ?? null,
-            especialidad: fila.Especialidad ?? null,
+            puestoEmpleadoId: fila.PuestoEmpleadoID,
+            puesto: fila.Puesto,
             activo: Boolean(fila.EstadoLaboral),
             usuarioId: fila.UsuarioID ?? null,
             nombreUsuario: fila.NombreUsuario ?? null
@@ -126,19 +126,15 @@ export class EmpleadosService {
     }
 
     /**
-     * Las sugerencias de puesto y especialidad (§2.d).
+     * El catálogo de puestos, alineado con el esquema oficial del hosting (`PuestosEmpleados`).
      *
-     * No es un catálogo: las dos columnas son texto libre. Pero sin la sugerencia terminan conviviendo
-     * `'Mecanico'`, `'Mecánico'` y `'mecanico'` como tres puestos distintos, y cualquier reporte por
-     * puesto miente.
+     * Ya no son valores «ya usados» de texto libre (§2.d del #73, superado): es un catálogo real con
+     * FK, así que los ids **salen de acá** (§11.5 de la guía), no de una lista hardcodeada en el front.
      */
-    async listarSugerencias(): Promise<SugerenciasDeEmpleado> {
-        const filas: { Puestos: string; Especialidades: string }[] = await this.ejecutar('EXEC sp_Empleados_ListarPuestos', []);
-        const fila = filas[0] ?? { Puestos: '[]', Especialidades: '[]' };
+    async listarPuestos(): Promise<PuestoDeEmpleado[]> {
+        const filas: { PuestoEmpleadoID: number; Nombre: string }[] = await this.ejecutar('EXEC sp_Empleados_ListarPuestos', []);
 
-        const valores = (json: string): string[] => (JSON.parse(json ?? '[]') as { valor: string }[]).map((item) => item.valor).sort((a, b) => a.localeCompare(b));
-
-        return { puestos: valores(fila.Puestos), especialidades: valores(fila.Especialidades) };
+        return filas.map((fila) => ({ id: fila.PuestoEmpleadoID, nombre: fila.Nombre }));
     }
 
     /**
@@ -149,15 +145,14 @@ export class EmpleadosService {
      * nadie se acordaría.
      */
     async crear(datos: CrearEmpleadoDto, usuarioId: number, direccionIp: string | null): Promise<EmpleadoRespuesta> {
-        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Insertar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9', [
+        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Insertar @0, @1, @2, @3, @4, @5, @6, @7, @8', [
             datos.identificacion.trim(),
             datos.nombre.trim(),
-            datos.puesto.trim(),
+            datos.puestoEmpleadoId,
             datos.telefono?.trim() || null,
             datos.correo?.trim() || null,
             datos.direccion?.trim() || null,
             datos.fechaContratacion ?? null,
-            datos.especialidad?.trim() || null,
             datos.activo === undefined ? 1 : datos.activo ? 1 : 0,
             datos.usuarioId ?? null
         ]);
@@ -200,21 +195,19 @@ export class EmpleadosService {
         const limpia = (valor: string | null | undefined): boolean => valor === null || valor === '';
         const valor = (texto: string | null | undefined): string | null => (typeof texto === 'string' && texto.trim() !== '' ? texto.trim() : null);
 
-        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Actualizar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11, @12, @13', [
+        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Actualizar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11', [
             id,
             valor(cambios.identificacion),
             valor(cambios.nombre),
-            valor(cambios.puesto),
+            cambios.puestoEmpleadoId ?? null,
             valor(cambios.telefono),
             valor(cambios.correo),
             valor(cambios.direccion),
             cambios.fechaContratacion ?? null,
-            valor(cambios.especialidad),
             limpia(cambios.telefono) ? 1 : 0,
             limpia(cambios.correo) ? 1 : 0,
             limpia(cambios.direccion) ? 1 : 0,
-            limpia(cambios.fechaContratacion) ? 1 : 0,
-            limpia(cambios.especialidad) ? 1 : 0
+            limpia(cambios.fechaContratacion) ? 1 : 0
         ]);
 
         const actualizado = this.deFila(filas[0]);
@@ -227,12 +220,11 @@ export class EmpleadosService {
             tipoOperacion: 'UPDATE',
             tablaAfectada: 'Empleados',
             registroAfectadoId: id,
-            valoresAnteriores: JSON.stringify({ identificacion: anterior.identificacion, nombre: anterior.nombre, puesto: anterior.puesto, especialidad: anterior.especialidad }),
+            valoresAnteriores: JSON.stringify({ identificacion: anterior.identificacion, nombre: anterior.nombre, puesto: anterior.puesto }),
             valoresNuevos: JSON.stringify({
                 identificacion: actualizado.identificacion,
                 nombre: actualizado.nombre,
-                puesto: actualizado.puesto,
-                especialidad: actualizado.especialidad
+                puesto: actualizado.puesto
             }),
             descripcion: `Empleado ${actualizado.nombre} modificado.`
         });

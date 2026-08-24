@@ -111,7 +111,6 @@ export interface MecanicoDisponible {
     empleadoId: number;
     nombre: string;
     puesto: string | null;
-    especialidad: string | null;
     asignado: boolean;
 }
 
@@ -123,7 +122,7 @@ export interface MecanicoDeOrden {
     id: number;
     empleadoId: number;
     nombre: string;
-    especialidad: string | null;
+    puesto: string | null;
     actividad: string | null;
     fechaInicio: string | null;
     fechaFin: string | null;
@@ -240,7 +239,7 @@ export interface FiltrosDeOrdenes {
 export interface MecanicoAsignadoALaOrden {
     empleadoId: number;
     nombre: string;
-    especialidad: string | null;
+    puesto: string | null;
 }
 
 interface FilaOrden {
@@ -365,7 +364,7 @@ export class OrdenesService {
                 id: item.id,
                 empleadoId: item.empleadoId,
                 nombre: item.nombre,
-                especialidad: item.especialidad ?? null,
+                puesto: item.puesto ?? null,
                 actividad: item.actividad ?? null,
                 fechaInicio: enIso(item.fechaInicio),
                 fechaFin: enIso(item.fechaFin),
@@ -505,12 +504,13 @@ export class OrdenesService {
     /**
      * El desplegable del criterio 1 (#67).
      *
-     * **El mismo filtro que el #49** —activo y con especialidad—, y no uno nuevo: si esta pantalla
-     * filtrara por `Puesto` y la de citas por especialidad, los dos desplegables mostrarían gente
-     * distinta y nadie entendería por qué (§2.a).
+     * **El mismo filtro que el #49** —puesto de mecánico—, y no uno nuevo: si esta pantalla filtrara
+     * distinto que la de citas, los dos desplegables mostrarían gente distinta y nadie entendería por
+     * qué (§2.a). Desde la alineación con el esquema oficial (fase 2), el filtro es por
+     * `PuestoEmpleadoID`, no por `Especialidad` (columna eliminada).
      */
     async listarMecanicos(ordenTrabajoId?: number): Promise<MecanicoDisponible[]> {
-        const filas: { EmpleadoID: number; Nombre: string; Puesto: string | null; Especialidad: string | null; Asignado: boolean }[] = await this.ejecutar(
+        const filas: { EmpleadoID: number; Nombre: string; Puesto: string | null; Asignado: boolean }[] = await this.ejecutar(
             'EXEC sp_EmpleadosXOrdenTrabajo_ListarMecanicos @0',
             [ordenTrabajoId ?? null]
         );
@@ -519,7 +519,6 @@ export class OrdenesService {
             empleadoId: fila.EmpleadoID,
             nombre: fila.Nombre,
             puesto: fila.Puesto ?? null,
-            especialidad: fila.Especialidad ?? null,
             asignado: Boolean(fila.Asignado)
         }));
     }
