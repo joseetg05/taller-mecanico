@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsBoolean, IsDefined, IsEmail, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import {
     LARGO_CONDICIONES_PAGO,
@@ -12,6 +13,16 @@ import {
     LARGO_TIPO_IDENTIFICACION,
     MENSAJE_CAMPOS_OBLIGATORIOS
 } from '../mensajes';
+
+/**
+ * Cadena vacía = campo ausente, el mismo helper que ya usan clientes, empleados y vehículos.
+ *
+ * Sin esto un correo opcional **en blanco** no se puede guardar: la pantalla manda `''`, `@IsEmail`
+ * lo rechaza con «no tiene un formato válido» y el 400 llega aunque el usuario no haya escrito nada.
+ * Sólo hace falta en los correos: el servicio ya traduce `''` a `NULL` con `?.trim() || null`, y
+ * `@IsString` acepta la cadena vacía sin quejarse.
+ */
+const VacioEsAusente = () => Transform(({ value }) => (typeof value === 'string' && value.trim() === '' ? undefined : value));
 
 /**
  * Los datos del contacto principal (#94, criterio 1).
@@ -39,6 +50,7 @@ class ContactoPrincipalDto {
     @ApiPropertyOptional({ type: String, maxLength: LARGO_TELEFONO })
     contactoTelefono?: string;
 
+    @VacioEsAusente()
     @IsOptional()
     @IsEmail({}, { message: 'El correo del contacto no tiene un formato válido.' })
     @MaxLength(LARGO_CORREO)
@@ -88,6 +100,7 @@ export class CrearProveedorDto extends ContactoPrincipalDto {
     @ApiPropertyOptional({ type: String, maxLength: LARGO_TELEFONO })
     telefono?: string;
 
+    @VacioEsAusente()
     @IsOptional()
     @IsEmail({}, { message: 'El correo no tiene un formato válido.' })
     @MaxLength(LARGO_CORREO)
