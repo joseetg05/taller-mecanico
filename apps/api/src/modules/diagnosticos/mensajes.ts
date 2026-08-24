@@ -34,7 +34,7 @@ export const MENSAJE_ACTUALIZACION_FALLIDA = 'No se pudo actualizar el diagnóst
 /**
  * El módulo y las acciones que se registran en `Bitacoras`.
  *
- * **`Diagnosticos` no tiene columnas de «quién cambió el estado» ni «cuándo»** —`Cotizacion` sí las
+ * **`Diagnosticos` no tiene columnas de «quién cambió el estado» ni «cuándo»** —`Cotizaciones` sí las
  * tiene, así que el esquema lo previó para una y no para la otra— y el criterio 4 del #56 las pide.
  * La bitácora es la salida, y `sp_Diagnosticos_ListarHistorialDeEstados` la lee para que el detalle
  * lo pueda mostrar.

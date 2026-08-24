@@ -30,9 +30,9 @@ export const CATALOGOS_DE_DIAGNOSTICOS = {
         { id: 8, nombre: 'Amortiguador delantero', codigoInterno: 'PRD-0008', precioVenta: 58000, existenciaDisponible: 10 }
     ],
     mecanicos: [
-        { id: 1, nombre: 'Luis Mora', especialidad: 'Motor y transmisión' as string | null },
-        { id: 2, nombre: 'Ana Solís', especialidad: 'Frenos y suspensión' as string | null },
-        { id: 3, nombre: 'Carlos Jiménez', especialidad: 'Electricidad automotriz' as string | null }
+        { id: 1, nombre: 'Luis Mora', puesto: 'Mecánico general' as string | null },
+        { id: 2, nombre: 'Ana Solís', puesto: 'Mecánico general' as string | null },
+        { id: 3, nombre: 'Carlos Jiménez', puesto: 'Técnico electricista' as string | null }
     ],
     /** Los cinco del módulo, en el orden en que los siembra el procedimiento. */
     estados: ['Pendiente', 'En revisión', 'Finalizado', 'Aprobado', 'Rechazado por el cliente'].map((nombre, indice) => ({

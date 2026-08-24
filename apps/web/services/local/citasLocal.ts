@@ -123,7 +123,7 @@ export const citasLocal: CitasService = {
             servicio: servicio?.nombre ?? null,
             empleadoAsignadoId: datos.empleadoAsignadoId,
             empleadoNombre: mecanico?.nombre ?? null,
-            especialidad: mecanico?.especialidad ?? null,
+            puesto: mecanico?.puesto ?? null,
             fechaHora: datos.fechaHora,
             duracionEstimadaMin: datos.duracionEstimadaMin,
             estadoCitaId: estadoInicial?.id ?? 1,
@@ -187,7 +187,7 @@ export const citasLocal: CitasService = {
             servicio: servicio?.nombre ?? actual.servicio,
             empleadoAsignadoId,
             empleadoNombre: mecanico?.nombre ?? actual.empleadoNombre,
-            especialidad: mecanico?.especialidad ?? actual.especialidad,
+            puesto: mecanico?.puesto ?? actual.puesto,
             fechaHora,
             duracionEstimadaMin: duracion,
             observaciones: cambios.observaciones === undefined ? actual.observaciones : cambios.observaciones.trim() || null

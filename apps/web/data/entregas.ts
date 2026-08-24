@@ -40,6 +40,15 @@ export const avisoDeGarantia = (dias: number | null): string =>
         ? `Los trabajos quedan con ${dias} días de garantía por configuración. El registro formal de la garantía se hace en su propio módulo.`
         : 'El registro formal de la garantía se hace en su propio módulo.';
 
+/**
+ * §2.d del #114 — **la decisión que quedó pendiente del #76**.
+ *
+ * El alta de garantías ya existe, así que la entrega ofrece el enlace con la orden ya elegida. Sigue sin
+ * crear la garantía: un solo camino al registro, el del módulo de garantías.
+ */
+export const ETIQUETA_REGISTRAR_GARANTIA = 'Registrar la garantía';
+export const rutaDeGarantiaDeLaOrden = (ordenTrabajoId: number): string => `/garantias?ordenTrabajoId=${ordenTrabajoId}`;
+
 /** El plazo del mock: el mismo valor que `ConfiguracionesGenerales.PlazoGarantiasDefault` en la base. */
 export const PLAZO_GARANTIA_POR_OMISION = 90;
 

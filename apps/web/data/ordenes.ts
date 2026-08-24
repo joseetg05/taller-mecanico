@@ -99,8 +99,14 @@ export const ESTADOS_SIN_CAMBIO_DE_ASIGNACION = ['Finalizada', 'Facturada', 'Ent
 
 export const MENSAJE_ORDEN_NO_ASIGNABLE = 'No se pueden cambiar las asignaciones de una orden finalizada, facturada, entregada o cancelada.';
 
-/** §2.c: la marca de la asignación retirada. No es una asignación vigente, pero su costo es de la orden. */
-export const ESTADO_ACTIVIDAD_RETIRADO = 'Retirado';
+/**
+ * §2.c: la marca de la asignación retirada. No es una asignación vigente, pero su costo es de la orden.
+ *
+ * `'Cancelada'`, no `'Retirado'`: desde la alineación con el esquema oficial del hosting (fase 2), el
+ * estado de la actividad es una FK contra `EstadosActividadesOrdenesTrabajo`, y ese catálogo no tiene
+ * un valor `'Retirado'` — se reusa `Cancelada`, que sí trae.
+ */
+export const ESTADO_ACTIVIDAD_RETIRADO = 'Cancelada';
 
 
 export const sePuedenCambiarAsignaciones = (estado: string | null): boolean =>
@@ -143,7 +149,7 @@ export const CONFIRMAR_QUITAR_LINEA = '¿Desea quitar esta línea de la orden?';
 /**
  * §2.a del #68 — **el descuento del criterio 1 no se implementa por línea.**
  *
- * `ServiciosXOrdenTrabajo` tiene exactamente `Cantidad` y `PrecioUnitario`: **no hay columna de
+ * `ServiciosXOrdenesTrabajo` tiene exactamente `Cantidad` y `PrecioUnitario`: **no hay columna de
  * descuento**. Meterlo en el precio unitario haría que el historial del vehículo (#47) mintiera sobre
  * lo que costó el trabajo, así que el descuento se queda donde el esquema lo puso: en la cotización,
  * a nivel documento. La pantalla lo dice en vez de callarlo.
@@ -473,7 +479,7 @@ export function siguienteCodigo(codigos: string[], anio = new Date().getFullYear
  * El mapeo de una línea de cotización a una línea de orden (decisión T3, y lo que el #63 usa).
  *
  * `ServiciosXCotizaciones` guarda `HorasManoObra` y `CostoManoObra` **total**;
- * `ServiciosXOrdenTrabajo` guarda `Cantidad` y `PrecioUnitario`. No hay correspondencia 1 a 1, así
+ * `ServiciosXOrdenesTrabajo` guarda `Cantidad` y `PrecioUnitario`. No hay correspondencia 1 a 1, así
  * que: **cantidad ← horas**, y **precio unitario ← costo / horas**.
  *
  * Con horas nulas o en cero la división no existe: entonces la línea va con **cantidad 1 y el costo

@@ -122,7 +122,7 @@ export const diagnosticosLocal: DiagnosticosService = {
         const mecanicos = idsDeMecanicos
             .map((id) => CATALOGOS_DE_DIAGNOSTICOS.mecanicos.find((mecanico) => mecanico.id === id))
             .filter((mecanico): mecanico is (typeof CATALOGOS_DE_DIAGNOSTICOS.mecanicos)[number] => Boolean(mecanico))
-            .map((mecanico) => ({ id: mecanico.id, nombre: mecanico.nombre, especialidad: mecanico.especialidad }));
+            .map((mecanico) => ({ id: mecanico.id, nombre: mecanico.nombre, puesto: mecanico.puesto }));
 
         const nuevo: Diagnostico = {
             id: diagnosticos.reduce((max, item) => Math.max(max, item.id), 0) + 1,
@@ -222,7 +222,7 @@ export const diagnosticosLocal: DiagnosticosService = {
                 : Array.from(new Set([responsableId, ...cambios.mecanicos.map((item) => item.empleadoId)]))
                       .map((empleadoId) => CATALOGOS_DE_DIAGNOSTICOS.mecanicos.find((mecanico) => mecanico.id === empleadoId))
                       .filter((mecanico): mecanico is (typeof CATALOGOS_DE_DIAGNOSTICOS.mecanicos)[number] => Boolean(mecanico))
-                      .map((mecanico) => ({ id: mecanico.id, nombre: mecanico.nombre, especialidad: mecanico.especialidad }));
+                      .map((mecanico) => ({ id: mecanico.id, nombre: mecanico.nombre, puesto: mecanico.puesto }));
 
         const fusionado: Diagnostico = {
             ...actual,

@@ -12,8 +12,9 @@ const VacioEsAusente = () => Transform(({ value }) => (typeof value === 'string'
  * redondo: un DTO más ancho que la columna convierte un mensaje de validación en un 500, que es el
  * defecto que el #53 pagó tres veces.
  *
- * **`puesto` es obligatorio acá y nullable en la tabla** (§2.b). Es una regla de aplicación: el
- * criterio 2 dice qué tiene que fallar, no qué tiene permitido pasar.
+ * **`puestoEmpleadoId` es una FK contra `PuestosEmpleados`** (alineación con el esquema oficial del
+ * hosting, fase 2): el puesto dejó de ser texto libre. `Especialidad` se eliminó -- el esquema oficial
+ * no la tiene; si el negocio la necesita es una petición al dueño del esquema (ticket #220).
  *
  * **`usuarioId` es el «usuario asociado» del criterio 1**, y no es una columna de `Empleados`: el
  * procedimiento escribe `Usuarios.EmpleadoID` en la misma transacción (§2.a).
@@ -33,13 +34,11 @@ export class CrearEmpleadoDto {
     @SinEtiquetas()
     nombre: string;
 
-    /** Obligatorio por el criterio 2 aunque la columna admita nulos. Tope **50**, el real. */
+    /** FK contra `PuestosEmpleados`, obligatoria: el catálogo sale de `GET /empleados/catalogos`. */
     @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
-    @IsString({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
-    @MinLength(1, { message: MENSAJE_CAMPOS_OBLIGATORIOS })
-    @MaxLength(50)
-    @SinEtiquetas()
-    puesto: string;
+    @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    puestoEmpleadoId: number;
 
     @VacioEsAusente()
     @IsOptional()
@@ -61,22 +60,10 @@ export class CrearEmpleadoDto {
     @SinEtiquetas()
     direccion?: string;
 
-    @VacioEsAusente()
-    @IsOptional()
-    @IsDateString()
-    fechaContratacion?: string;
-
-    /**
-     * Texto libre a propósito (§2.d): **de acá sale «quién es mecánico»** —el desplegable de citas y el
-     * del #67 filtran por «tiene especialidad»—, así que un catálogo cerrado acá cambiaría esa regla
-     * sin que nadie lo pidiera.
-     */
-    @VacioEsAusente()
-    @IsOptional()
-    @IsString()
-    @MaxLength(100)
-    @SinEtiquetas()
-    especialidad?: string;
+    /** NOT NULL en el esquema oficial (`CH_Empleados_FechaContratacion`: no puede ser futura). */
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsDateString({}, { message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    fechaContratacion: string;
 
     /** `EstadoLaboral` es `bit`: Activo o Inactivo. «Suspendido» es del #74 y necesita otra columna. */
     @IsOptional()

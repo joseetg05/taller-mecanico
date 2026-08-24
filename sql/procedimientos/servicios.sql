@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene índices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesión ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con índice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Servicios — procedimientos del #79
    ============================================================
@@ -30,7 +37,7 @@
    ------------------------------------------------------------
 
    *«Los documentos ya emitidos deben conservar el precio que
-   tenían.»* Medido: `ServiciosXOrdenTrabajo.PrecioUnitario` y
+   tenían.»* Medido: `ServiciosXOrdenesTrabajo.PrecioUnitario` y
    `DetalleServiciosXFacturas.PrecioUnitario` guardan **una copia**
    del precio, no una referencia a `Servicios.PrecioBase`.
 
@@ -64,8 +71,8 @@
    dos siembran, el `NOT EXISTS` evita duplicar filas, pero **no
    evita dos nombres distintos para la misma clave**.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
-SELECT c.Nombre, c.Descripcion, 'servicios', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'servicios', 1
 FROM (VALUES
         ('servicios/consultar',       'Ver el catálogo de servicios y sus tarifas'),
         ('servicios/modificar-precio', 'Modificar el precio base de un servicio')
@@ -126,14 +133,14 @@ BEGIN
         PorcentajeImpuesto = i.Porcentaje,
         s.Estado,
         /* Lo que el criterio 4 protege: documentos que ya congelaron su copia del precio. */
-        UsosEnOrdenes = (SELECT COUNT(*) FROM dbo.ServiciosXOrdenTrabajo x WHERE x.ServicioID = s.ServicioID),
+        UsosEnOrdenes = (SELECT COUNT(*) FROM dbo.ServiciosXOrdenesTrabajo x WHERE x.ServicioID = s.ServicioID),
         UsosEnCotizaciones = (SELECT COUNT(*) FROM dbo.ServiciosXCotizaciones x WHERE x.ServicioID = s.ServicioID)
     FROM dbo.Servicios s
     /*
-     * `CategoriasServicios.CatServicioID`, no `CategoriaServicioID`: otro nombre desalineado del
-     * esquema, como `CategoriasVehiculos.CatVehiculoID` (§11.7 de la guía). **No se renombra nada.**
+     * `CategoriasServicios.CategoriaServicioID`, no `CategoriaServicioID`: otro nombre desalineado del
+     * esquema, como `CategoriasVehiculos.CategoriaVehiculoID` (§11.7 de la guía). **No se renombra nada.**
      */
-    LEFT JOIN dbo.CategoriasServicios cs ON cs.CatServicioID = s.CategoriaServicioID
+    LEFT JOIN dbo.CategoriasServicios cs ON cs.CategoriaServicioID = s.CategoriaServicioID
     LEFT JOIN dbo.Impuestos i ON i.ImpuestoID = s.ImpuestoID
     WHERE (@ServicioID IS NULL OR s.ServicioID = @ServicioID)
     ORDER BY s.Nombre ASC;

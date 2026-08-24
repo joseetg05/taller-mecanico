@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsDateString, IsDefined, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { IsBoolean, IsDateString, IsDefined, IsEmail, IsIn, IsInt, IsOptional, IsPositive, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_MOTIVO_LARGO, MENSAJE_SITUACION_INVALIDA, SITUACIONES_LABORALES } from '../mensajes';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
@@ -31,12 +31,11 @@ export class ActualizarEmpleadoDto {
     @SinEtiquetas()
     nombre?: string;
 
+    /** FK contra `PuestosEmpleados`, obligatoria si viaja. */
     @IsOptional()
-    @IsString({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
-    @MinLength(1, { message: MENSAJE_CAMPOS_OBLIGATORIOS })
-    @MaxLength(50)
-    @SinEtiquetas()
-    puesto?: string;
+    @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    puestoEmpleadoId?: number;
 
     /**
      * Los opcionales aceptan `null` **y** cadena vacía como «borrar»: la pantalla manda lo segundo
@@ -62,18 +61,14 @@ export class ActualizarEmpleadoDto {
     @SinEtiquetas()
     direccion?: string | null;
 
-    /** `date` y nullable: para borrarla hace falta `null` explícito, como el año del vehículo (#45). */
+    /**
+     * NOT NULL en el esquema oficial: a diferencia de los opcionales de arriba, no admite `null` ni
+     * `''` para «borrar» — es obligatoria igual que `identificacion`, `nombre` y `puestoEmpleadoId`.
+     */
     @IsOptional()
-    @ValidateIf((_objeto, valor) => valor !== null && valor !== '')
-    @IsDateString()
-    fechaContratacion?: string | null;
+    @IsDateString({}, { message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    fechaContratacion?: string;
 
-    @IsOptional()
-    @ValidateIf((_objeto, valor) => valor !== null && valor !== '')
-    @IsString()
-    @MaxLength(100)
-    @SinEtiquetas()
-    especialidad?: string | null;
 }
 
 /**

@@ -37,6 +37,12 @@ export interface ProductoRespuesta {
      * producto sin datos. La pantalla advierte, no bloquea.
      */
     esCompatible: boolean | null;
+    /**
+     * #95, criterio 4 — el costo de referencia **del proveedor consultado**.
+     *
+     * `null` cuando no se preguntó por proveedor, o cuando ese proveedor no suministra el producto.
+     */
+    precioCompraProveedor: number | null;
     activo: boolean;
 }
 
@@ -65,6 +71,7 @@ interface FilaProducto {
     Existencia: number | string | null;
     Compatibilidades: number;
     EsCompatible: boolean | null;
+    PrecioCompraProveedor: number | string | null;
     Estado: boolean;
 }
 
@@ -115,6 +122,8 @@ export class ProductosService {
             existencia: numero(fila.Existencia),
             compatibilidades: Number(fila.Compatibilidades ?? 0),
             esCompatible: fila.EsCompatible === null || fila.EsCompatible === undefined ? null : Boolean(fila.EsCompatible),
+            precioCompraProveedor:
+                fila.PrecioCompraProveedor === null || fila.PrecioCompraProveedor === undefined ? null : Number(fila.PrecioCompraProveedor),
             activo: Boolean(fila.Estado)
         };
     }
@@ -138,8 +147,14 @@ export class ProductosService {
      * compatibilidades está **vacía**, así que filtrar siempre no devolvería ningún producto y la
      * búsqueda de repuestos de la orden (#68) parecería rota.
      */
-    async listar(vehiculoId?: number, soloCompatibles = false): Promise<ProductoRespuesta[]> {
-        const filas: FilaProducto[] = await this.ejecutar('EXEC sp_Productos_Listar @0, @1, @2', [null, vehiculoId ?? null, soloCompatibles ? 1 : 0]);
+    async listar(vehiculoId?: number, soloCompatibles = false, proveedorId?: number): Promise<ProductoRespuesta[]> {
+        const filas: FilaProducto[] = await this.ejecutar('EXEC sp_Productos_Listar @0, @1, @2, @3', [
+            null,
+            vehiculoId ?? null,
+            soloCompatibles ? 1 : 0,
+            /* #95, criterio 4. `null` = no filtra: la asociación está vacía hasta que se cargue. */
+            proveedorId ?? null
+        ]);
 
         return filas.map((fila) => this.deFila(fila));
     }

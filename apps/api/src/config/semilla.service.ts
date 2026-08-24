@@ -97,13 +97,33 @@ export class SemillaService implements OnApplicationBootstrap {
             return;
         }
 
+        /*
+         * `PuestoEmpleadoID` es FK obligatoria contra `PuestosEmpleados` (fase 2 de la alineación con
+         * el esquema oficial del hosting): ya no es el texto libre `'Administración'`. `ASISTENTE_ADMIN`
+         * es el código que ese catálogo trae sembrado desde el mismo esquema oficial.
+         */
+        const puesto: { PuestoEmpleadoID: number }[] = await this.empleados.manager.query(
+            "SELECT PuestoEmpleadoID FROM dbo.PuestosEmpleados WHERE Codigo = 'ASISTENTE_ADMIN' AND Estado = 1"
+        );
+
+        if (puesto.length === 0) {
+            this.logger.warn('No se pudo sembrar el usuario admin: no existe el puesto ASISTENTE_ADMIN.');
+            return;
+        }
+
         // `Usuarios.EmpleadoID` es NOT NULL: primero la persona, después la cuenta.
         const empleado = await this.empleados.save(
             this.empleados.create({
                 identificacion: '000000000',
                 nombre: 'Administrador',
                 correo: 'admin@taller.local',
-                puesto: 'Administración',
+                puestoEmpleadoId: puesto[0].PuestoEmpleadoID,
+                /*
+                 * NOT NULL en el esquema oficial (`CH_Empleados_FechaContratacion`: no puede ser
+                 * futura). Un día antes de hoy, no la fecha exacta: el servidor de base puede tener
+                 * una zona horaria adelantada a la del proceso que corre esta semilla.
+                 */
+                fechaContratacion: new Date(Date.now() - 24 * 60 * 60 * 1000),
                 activo: true
             })
         );

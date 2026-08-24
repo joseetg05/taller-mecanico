@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene índices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesión ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con índice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Productos — compatibilidad con vehículos (#83)
    ============================================================
@@ -73,8 +80,8 @@
    **Coordinar los nombres con el #82**: el `NOT EXISTS` evita filas
    repetidas, no evita dos nombres para la misma capacidad.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
-SELECT c.Nombre, c.Descripcion, 'productos', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'productos', 1
 FROM (VALUES
         ('productos/consultar', 'Ver el catálogo de productos y repuestos'),
         ('productos/modificar', 'Modificar productos y su compatibilidad con vehículos')
@@ -86,7 +93,7 @@ GO
 INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
 SELECT r.RolID, nuevo.PermisoID
 FROM dbo.Roles r
-CROSS JOIN (SELECT PermisoID, Nombre FROM dbo.Permisos WHERE Modulo = 'productos') AS nuevo
+CROSS JOIN (SELECT PermisoID, Nombre FROM dbo.Permisos WHERE ModuloRuta = 'productos') AS nuevo
 WHERE EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr
               INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
               WHERE pr.RolID = r.RolID
@@ -121,7 +128,16 @@ CREATE PROCEDURE dbo.sp_Productos_Listar
     /** Para marcar y, si se pide, filtrar por compatibilidad. `NULL` = no se evalúa. */
     @VehiculoID INT = NULL,
     /** `1` = **sólo** los compatibles. Apagado por omisión, y a propósito (arriba). */
-    @SoloCompatibles BIT = 0
+    @SoloCompatibles BIT = 0,
+    /**
+     * #95, criterio 4 — **filtra por el proveedor que los suministra.** Lo consume la compra del #97.
+     *
+     * `NULL` = no filtra, y es la misma advertencia del filtro de compatibilidad de arriba:
+     * `ProductosXProveedores` está **vacía** hasta que se carguen asociaciones, así que filtrar
+     * siempre dejaría la compra sin productos que elegir y parecería rota. Y **un producto sin
+     * proveedor asociado no es un producto que no se pueda comprar**.
+     */
+    @ProveedorID INT = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -148,6 +164,15 @@ BEGIN
         Existencia = ISNULL((SELECT SUM(ex.ExistenciaActual) FROM dbo.ExistenciasProductos ex WHERE ex.ProductoID = p.ProductoID), 0),
         Compatibilidades = (SELECT COUNT(*) FROM dbo.ProductosXVehiculosCompatibles pc WHERE pc.ProductoID = p.ProductoID),
         /*
+         * #95. El costo de referencia **del proveedor consultado**, para que la compra del #97 no
+         * tenga que pedirlo aparte. `NULL` cuando no se preguntó por proveedor.
+         */
+        PrecioCompraProveedor = CASE
+            WHEN @ProveedorID IS NULL THEN NULL
+            ELSE (SELECT pv.PrecioCompra FROM dbo.ProductosXProveedores pv
+                  WHERE pv.ProductoID = p.ProductoID AND pv.ProveedorID = @ProveedorID)
+        END,
+        /*
          * `NULL` cuando no se pasó vehículo: **es distinto de `0`**. `0` significa «este producto no
          * sirve para ese vehículo»; `NULL`, «no se preguntó».
          */
@@ -165,12 +190,16 @@ BEGIN
     FROM dbo.Productos p
     LEFT JOIN dbo.MarcasProductos mp ON mp.MarcaProductoID = p.MarcaProductoID
     /*
-     * `CategoriasProductos.CatProductoID`, no `CategoriaProductoID`: el tercer nombre desalineado de la
-     * familia —`CatVehiculoID` y `CatServicioID` son los otros dos (§11.7 de la guía)—. **No se renombra
+     * `CategoriasProductos.CategoriaProductoID`, no `CategoriaProductoID`: el tercer nombre desalineado de la
+     * familia —`CategoriaVehiculoID` y `CategoriaServicioID` son los otros dos (§11.7 de la guía)—. **No se renombra
      * nada.**
      */
-    LEFT JOIN dbo.CategoriasProductos cp ON cp.CatProductoID = p.CategoriaProductoID
+    LEFT JOIN dbo.CategoriasProductos cp ON cp.CategoriaProductoID = p.CategoriaProductoID
     WHERE (@ProductoID IS NULL OR p.ProductoID = @ProductoID)
+      /* #95, criterio 4. Opcional: con `NULL` no filtra nada. */
+      AND (@ProveedorID IS NULL
+           OR EXISTS (SELECT 1 FROM dbo.ProductosXProveedores pv
+                      WHERE pv.ProductoID = p.ProductoID AND pv.ProveedorID = @ProveedorID))
       AND (ISNULL(@SoloCompatibles, 0) = 0 OR @VehiculoID IS NULL
            OR EXISTS (SELECT 1 FROM dbo.ProductosXVehiculosCompatibles pc
                       WHERE pc.ProductoID = p.ProductoID

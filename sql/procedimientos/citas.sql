@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene índices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesión ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con índice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Procedimientos almacenados de `Citas` (#49 a #52)
 
@@ -28,7 +35,7 @@
    `Citas.CodigoCita` es `varchar(20) NOT NULL` y **nadie lo
    generaba**: hasta este tiquete todo se identificaba por
    `IDENTITY`. Y no es sólo de acá —`OrdenesTrabajo.CodigoOrdenTrabajo`,
-   `Facturas.CodigoFactura` y `Cotizacion.CodigoCotizacion` tienen lo
+   `Facturas.CodigoFactura` y `Cotizaciones.CodigoCotizacion` tienen lo
    mismo—, así que **esta decisión se repite cinco veces** y conviene
    que las cinco la copien igual.
 
@@ -74,10 +81,10 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    INSERT INTO dbo.EstadosCitas (Nombre, Estado)
-    SELECT e.Nombre, 1
-    FROM (VALUES ('Programada'), ('Confirmada'), ('Atendida'),
-                 ('Cancelada'), ('Reprogramada'), ('Cliente ausente')) AS e(Nombre)
+    INSERT INTO dbo.EstadosCitas (Codigo, Nombre, Estado)
+    SELECT e.Codigo, e.Nombre, 1
+    FROM (VALUES ('PROGRAMADA', 'Programada'), ('CONFIRMADA', 'Confirmada'), ('ATENDIDA', 'Atendida'),
+                 ('CANCELADA', 'Cancelada'), ('REPROGRAMADA', 'Reprogramada'), ('AUSENTE', 'Cliente ausente')) AS e(Codigo, Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosCitas x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     SELECT EstadoCitaID AS Id, Nombre, Estado FROM dbo.EstadosCitas ORDER BY EstadoCitaID ASC;
@@ -200,7 +207,11 @@ BEGIN
         sv.Nombre AS Servicio,
         ci.EmpleadoAsignadoID,
         em.Nombre AS EmpleadoNombre,
-        em.Especialidad,
+        /*
+         * Ya no es `Especialidad` (columna eliminada, fase 2 de la alineación con el esquema oficial):
+         * el puesto del empleado, que ahora es un catálogo real (`PuestosEmpleados`).
+         */
+        pe.Nombre AS Puesto,
         ci.FechaHora,
         ci.DuracionEstimadaMin,
         ci.EstadoCitaID,
@@ -213,6 +224,7 @@ BEGIN
     LEFT  JOIN dbo.ModelosVehiculos   mo ON mo.ModeloVehiculoID = v.ModeloID
     LEFT  JOIN dbo.Servicios          sv ON sv.ServicioID       = ci.ServicioID
     LEFT  JOIN dbo.Empleados          em ON em.EmpleadoID       = ci.EmpleadoAsignadoID
+    LEFT  JOIN dbo.PuestosEmpleados   pe ON pe.PuestoEmpleadoID = em.PuestoEmpleadoID
     LEFT  JOIN dbo.EstadosCitas       ec ON ec.EstadoCitaID     = ci.EstadoCitaID
     WHERE (@CitaID       IS NULL OR ci.CitaID             = @CitaID)
       AND (@Desde        IS NULL OR ci.FechaHora          >= @Desde)
@@ -369,7 +381,7 @@ BEGIN
     DECLARE @Impuesto INT = (SELECT TOP 1 ImpuestoID FROM dbo.Impuestos WHERE LOWER(Nombre) = 'iva' ORDER BY ImpuestoID);
 
     INSERT INTO dbo.Servicios (CodigoInterno, Nombre, Descripcion, CategoriaServicioID, PrecioBase, ImpuestoID, Estado)
-    SELECT s.Codigo, s.Nombre, s.Descripcion, cs.CatServicioID, s.Precio, @Impuesto, 1
+    SELECT s.Codigo, s.Nombre, s.Descripcion, cs.CategoriaServicioID, s.Precio, @Impuesto, 1
     FROM (VALUES
             ('SRV-001', 'Cambio de aceite y filtro', 'Aceite, filtro de aceite y revisión de niveles.', 'Mantenimiento',        25000),
             ('SRV-002', 'Alineado y balanceo',       'Alineación de dirección y balanceo de las cuatro ruedas.', 'Mantenimiento', 30000),
@@ -385,21 +397,28 @@ BEGIN
      * Los mecánicos. `Empleados` usa **`EstadoLaboral`** y no `Estado`: es la trampa que el
      * #32 ya encontró, y el nombre no sigue la convención del resto del esquema.
      *
-     * `Especialidad` va poblada a propósito: el criterio 1 pide «mecánico o área asignada» y
-     * el #51 la necesita para poder ofrecer al mecánico que corresponde.
+     * `PuestoEmpleadoID` reemplaza a `Especialidad` (columna eliminada, fase 2 de la alineación con el
+     * esquema oficial): «es mecánico» ahora significa «su puesto es uno de los tres códigos de
+     * mecánico del catálogo `PuestosEmpleados`», no «tiene un texto libre en Especialidad».
      */
-    INSERT INTO dbo.Empleados (Identificacion, Nombre, Telefono, Correo, FechaContratacion, Puesto, Especialidad, EstadoLaboral)
-    SELECT e.Identificacion, e.Nombre, e.Telefono, e.Correo, e.Ingreso, 'Mecánico', e.Especialidad, 1
+    DECLARE @PuestoMecanicoGeneral INT = (SELECT PuestoEmpleadoID FROM dbo.PuestosEmpleados WHERE Codigo = 'MECANICO_GENERAL');
+    DECLARE @PuestoTecnicoElectrico INT = (SELECT PuestoEmpleadoID FROM dbo.PuestosEmpleados WHERE Codigo = 'TECNICO_ELECTRICO');
+
+    INSERT INTO dbo.Empleados (Identificacion, Nombre, Telefono, Correo, FechaContratacion, PuestoEmpleadoID, EstadoLaboral)
+    SELECT e.Identificacion, e.Nombre, e.Telefono, e.Correo, e.Ingreso, e.PuestoEmpleadoID, 1
     FROM (VALUES
-            ('301110111', 'Luis Mora',      '88110011', 'luis.mora@taller.cr',      CAST('2024-02-01' AS DATE), 'Motor y transmisión'),
-            ('302220222', 'Ana Solís',      '88220022', 'ana.solis@taller.cr',      CAST('2024-06-15' AS DATE), 'Frenos y suspensión'),
-            ('303330333', 'Carlos Jiménez', '88330033', 'carlos.jimenez@taller.cr', CAST('2025-01-20' AS DATE), 'Electricidad automotriz')
-         ) AS e(Identificacion, Nombre, Telefono, Correo, Ingreso, Especialidad)
+            ('301110111', 'Luis Mora',      '88110011', 'luis.mora@taller.cr',      CAST('2024-02-01' AS DATE), @PuestoMecanicoGeneral),
+            ('302220222', 'Ana Solís',      '88220022', 'ana.solis@taller.cr',      CAST('2024-06-15' AS DATE), @PuestoMecanicoGeneral),
+            ('303330333', 'Carlos Jiménez', '88330033', 'carlos.jimenez@taller.cr', CAST('2025-01-20' AS DATE), @PuestoTecnicoElectrico)
+         ) AS e(Identificacion, Nombre, Telefono, Correo, Ingreso, PuestoEmpleadoID)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.Empleados x WHERE x.Identificacion = e.Identificacion);
 
     SELECT
         Servicios = (SELECT COUNT(*) FROM dbo.Servicios),
-        Mecanicos = (SELECT COUNT(*) FROM dbo.Empleados WHERE Especialidad IS NOT NULL AND EstadoLaboral = 1),
+        Mecanicos = (SELECT COUNT(*) FROM dbo.Empleados e
+                     INNER JOIN dbo.PuestosEmpleados pe ON pe.PuestoEmpleadoID = e.PuestoEmpleadoID
+                     WHERE pe.Codigo IN ('MECANICO_GENERAL', 'MECANICO_ESPECIALISTA', 'TECNICO_ELECTRICO')
+                       AND e.EstadoLaboral = 1),
         Estados   = (SELECT COUNT(*) FROM dbo.EstadosCitas);
 END;
 GO
@@ -445,16 +464,23 @@ BEGIN
             FOR JSON PATH
         ), '[]'),
         /*
-         * «Mecánico o área asignada» (criterio 1). Se ofrecen los empleados **con
-         * especialidad**: un cajero no es a quien se le asigna una cita. Si no hubiera
-         * ninguno, se ofrecen todos los activos antes que dejar el desplegable vacío.
+         * «Mecánico o área asignada» (criterio 1). Se ofrecen los empleados cuyo **puesto** es uno de
+         * los tres códigos de mecánico del catálogo oficial (`PuestosEmpleados`): un cajero no es a
+         * quien se le asigna una cita. Ya no se mira `Especialidad` (columna eliminada, fase 2 de la
+         * alineación con el esquema oficial). Si no hubiera ninguno, se ofrecen todos los activos antes
+         * que dejar el desplegable vacío.
          */
         Mecanicos = ISNULL((
-            SELECT em.EmpleadoID AS id, em.Nombre AS nombre, em.Especialidad AS especialidad,
+            SELECT em.EmpleadoID AS id, em.Nombre AS nombre, pe.Nombre AS puesto,
                    em.EstadoLaboral AS activo
             FROM dbo.Empleados em
-            WHERE (em.EstadoLaboral = 1 AND (em.Especialidad IS NOT NULL
-                   OR NOT EXISTS (SELECT 1 FROM dbo.Empleados WHERE Especialidad IS NOT NULL AND EstadoLaboral = 1)))
+            INNER JOIN dbo.PuestosEmpleados pe ON pe.PuestoEmpleadoID = em.PuestoEmpleadoID
+            WHERE (em.EstadoLaboral = 1 AND (pe.Codigo IN ('MECANICO_GENERAL', 'MECANICO_ESPECIALISTA', 'TECNICO_ELECTRICO')
+                   OR NOT EXISTS (
+                       SELECT 1 FROM dbo.Empleados x
+                       INNER JOIN dbo.PuestosEmpleados px ON px.PuestoEmpleadoID = x.PuestoEmpleadoID
+                       WHERE px.Codigo IN ('MECANICO_GENERAL', 'MECANICO_ESPECIALISTA', 'TECNICO_ELECTRICO') AND x.EstadoLaboral = 1
+                   )))
                OR em.EmpleadoID = @Empleado
             ORDER BY em.Nombre ASC
             FOR JSON PATH

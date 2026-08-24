@@ -71,7 +71,18 @@ export const MODULOS: Modulo[] = [
      * El módulo lo estrena el #86. Las claves `inventario/consultar` y `inventario/ajustar` **ya
      * existían** desde el #22; `inventario/bodegas` la agrega ese tiquete.
      */
-    { modulo: 'inventario', etiqueta: 'Inventario', ruta: '/inventario/bodegas' }
+    { modulo: 'inventario', etiqueta: 'Inventario', ruta: '/inventario/bodegas' },
+    /*
+     * El módulo de pantalla lo estrena el #113, y con él la clave `pagos/consultar`: hasta ahora la
+     * única clave de pagos era `pagos/registrar`. Estar acá es lo que oculta la opción del menú **y**
+     * cierra la ruta (criterio 4); el 403 de la API es la otra mitad.
+     */
+    { modulo: 'pagos', etiqueta: 'Pagos', ruta: '/pagos' },
+    /*
+     * El módulo y sus **tres claves** los estrena el #114: el catálogo no tenía ninguna clave del
+     * módulo de garantías. `garantias/resolver` la usa el #117.
+     */
+    { modulo: 'garantias', etiqueta: 'Garantías', ruta: '/garantias' }
 ];
 
 /**
@@ -103,6 +114,7 @@ const ETIQUETAS_DE_MODULO: Record<string, string> = {
     ventas: 'Ventas',
     facturas: 'Facturas',
     pagos: 'Pagos',
+    garantias: 'Garantías',
     reportes: 'Reportes'
 };
 

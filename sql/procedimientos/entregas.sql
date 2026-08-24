@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene índices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesión ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con índice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Entrega del vehículo — procedimientos del #76 (y base del #77)
    ============================================================
@@ -25,7 +32,7 @@
    Y de dónde sale el kilometraje de ingreso: la base **no lo da
    directo** —`OrdenesTrabajo` no apunta a `Recepciones`—, así que
    el camino es
-   `OrdenesTrabajo → Cotizacion → Diagnosticos → Recepciones`,
+   `OrdenesTrabajo → Cotizaciones → Diagnosticos → Recepciones`,
    medido y funcionando. Los tres saltos son por columnas
    nullables, así que si alguno falta se cae a
    `Vehiculos.KilometrajeActual`, que el #53 mantiene al día.
@@ -70,7 +77,7 @@
    `EstadosPagos`, y esa tabla tiene **cero filas**: sin sembrarla,
    el `INSERT` de la entrega **no puede funcionar**. Es la misma
    situación que el #49 con `EstadosCitas` y el #65 con
-   `EstadosOrdenTrabajo`.
+   `EstadosOrdenesTrabajo`.
 
    Tres estados, los mínimos que la entrega necesita. **Los nombres
    hay que coordinarlos con el módulo de pagos (#111–#113)**, que va
@@ -88,9 +95,9 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    INSERT INTO dbo.EstadosPagos (Nombre, Estado)
-    SELECT e.Nombre, 1
-    FROM (VALUES ('Pendiente'), ('Pagado parcial'), ('Pagado')) AS e(Nombre)
+    INSERT INTO dbo.EstadosPagos (Codigo, Nombre, Estado)
+    SELECT e.Codigo, e.Nombre, 1
+    FROM (VALUES ('PENDIENTE', 'Pendiente'), ('PAGADO_PARCIAL', 'Pagado parcial'), ('PAGADO', 'Pagado')) AS e(Codigo, Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosPagos x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     SELECT EstadoPagoID, Nombre, Estado FROM dbo.EstadosPagos ORDER BY EstadoPagoID;
@@ -130,7 +137,7 @@ BEGIN
         v.Placa,
         /*
          * §2.b: el kilometraje de ingreso sale de la **recepción** de esa orden, por el camino
-         * `Cotizacion → Diagnosticos → Recepciones`. Los `LEFT JOIN` son a propósito: los tres saltos
+         * `Cotizaciones → Diagnosticos → Recepciones`. Los `LEFT JOIN` son a propósito: los tres saltos
          * son por columnas nullables, y si alguno falta se usa el del vehículo, que el #53 mantiene.
          */
         KilometrajeIngreso = ISNULL(r.KilometrajeActual, v.KilometrajeActual),
@@ -148,8 +155,8 @@ BEGIN
         ), '[]')
     FROM dbo.OrdenesTrabajo ot
     INNER JOIN dbo.Vehiculos v ON v.VehiculoID = ot.VehiculoID
-    LEFT  JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenID
-    LEFT  JOIN dbo.Cotizacion co ON co.CotizacionID = ot.CotizacionID
+    LEFT  JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenTrabajoID
+    LEFT  JOIN dbo.Cotizaciones co ON co.CotizacionID = ot.CotizacionID
     LEFT  JOIN dbo.Diagnosticos d ON d.DiagnosticoID = co.DiagnosticoID
     LEFT  JOIN dbo.Recepciones r ON r.RecepcionID = d.RecepcionID
     WHERE ot.OrdenTrabajoID = @OrdenTrabajoID;
@@ -230,7 +237,7 @@ GO
         sin `FechaFin`, o con `EstadoActividad` distinto de
         `'Finalizada'`. Ojo: el documento habla de una tabla
         `ActividadesOrdenesTrabajo` que **no existe** —medido—; la
-        actividad vive en `EmpleadosXOrdenTrabajo` (#67 y #69);
+        actividad vive en `EmpleadosXOrdenesTrabajo` (#67 y #69);
      3. **la factura con saldo** (§2.d), que hoy **no encuentra
         nada** porque `Facturas` está vacía y la facturación es el
         #105 en adelante. Está escrito para que el día que exista
@@ -291,7 +298,7 @@ BEGIN
     SELECT Clave = 'estado',
            Detalle = CONCAT('La orden está en estado ', eo.Nombre, ': todavía no está terminada.')
     FROM dbo.OrdenesTrabajo ot
-    INNER JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenID
+    INNER JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenTrabajoID
     WHERE ot.OrdenTrabajoID = @OrdenTrabajoID
       AND LOWER(eo.Nombre) NOT IN ('finalizada', 'facturada')
 
@@ -300,18 +307,22 @@ BEGIN
     /*
      * 2. Actividades sin cerrar. Se cuenta como pendiente el mecánico que **empezó y no cerró** o el
      * que tiene un estado de actividad que no es `'Finalizada'`. Las asignaciones **sin ninguna
-     * actividad** no cuentan: asignar un mecánico que no llegó a trabajar no impide entregar.
+     * actividad real** no cuentan: asignar un mecánico que no llegó a trabajar no impide entregar.
      *
-     * Las retiradas del #67 (`EstadoActividad = 'Retirado'`) tampoco: ya no están en la orden.
+     * Las canceladas del #67 tampoco: ya no están en la orden. Y desde la alineación con el esquema
+     * oficial (fase 2), `FechaInicio` y `ActividadRealizada` son `NOT NULL` desde la asignación —nacen
+     * en `SYSDATETIME()` y `'Por definir'`—, así que **«sin actividad real» ya no es «campos en
+     * NULL»**: es que `ActividadRealizada` siga en el valor por defecto y no haya ni horas ni cierre.
      */
     SELECT Clave = 'actividad',
            Detalle = CONCAT(em.Nombre, ': la actividad no está finalizada.')
-    FROM dbo.EmpleadosXOrdenTrabajo exo
+    FROM dbo.EmpleadosXOrdenesTrabajo exo
     INNER JOIN dbo.Empleados em ON em.EmpleadoID = exo.EmpleadoID
+    INNER JOIN dbo.EstadosActividadesOrdenesTrabajo ea ON ea.EstadoActividadOrdenTrabajoID = exo.EstadoActividadOrdenTrabajoID
     WHERE exo.OrdenTrabajoID = @OrdenTrabajoID
-      AND ISNULL(exo.EstadoActividad, '') <> 'Retirado'
-      AND (exo.ActividadRealizada IS NOT NULL OR exo.FechaInicio IS NOT NULL)
-      AND (exo.FechaFin IS NULL OR ISNULL(exo.EstadoActividad, '') <> 'Finalizada')
+      AND ea.Codigo <> 'CANCELADA'
+      AND (exo.ActividadRealizada <> 'Por definir' OR exo.FechaFin IS NOT NULL OR ISNULL(exo.HorasTrabajadas, 0) > 0)
+      AND (exo.FechaFin IS NULL OR ea.Codigo <> 'FINALIZADA')
 
     UNION ALL
 
@@ -422,7 +433,7 @@ BEGIN
     SELECT @KilometrajeIngreso = ISNULL(r.KilometrajeActual, v.KilometrajeActual)
     FROM dbo.OrdenesTrabajo ot
     INNER JOIN dbo.Vehiculos v ON v.VehiculoID = ot.VehiculoID
-    LEFT  JOIN dbo.Cotizacion co ON co.CotizacionID = ot.CotizacionID
+    LEFT  JOIN dbo.Cotizaciones co ON co.CotizacionID = ot.CotizacionID
     LEFT  JOIN dbo.Diagnosticos d ON d.DiagnosticoID = co.DiagnosticoID
     LEFT  JOIN dbo.Recepciones r ON r.RecepcionID = d.RecepcionID
     WHERE ot.OrdenTrabajoID = @OrdenTrabajoID;
@@ -434,7 +445,7 @@ BEGIN
     END
 
     DECLARE @Entregada INT =
-        (SELECT TOP 1 EstadoOrdenTrabajoID FROM dbo.EstadosOrdenTrabajo WHERE LOWER(Nombre) = 'entregada' ORDER BY EstadoOrdenTrabajoID);
+        (SELECT TOP 1 EstadoOrdenTrabajoID FROM dbo.EstadosOrdenesTrabajo WHERE LOWER(Nombre) = 'entregada' ORDER BY EstadoOrdenTrabajoID);
 
     IF @Entregada IS NULL
     BEGIN
@@ -471,7 +482,7 @@ BEGIN
         DECLARE @EntregaVehiculoID INT = CAST(SCOPE_IDENTITY() AS INT);
 
         UPDATE dbo.OrdenesTrabajo
-        SET EstadoOrdenID = @Entregada
+        SET EstadoOrdenTrabajoID = @Entregada
         WHERE OrdenTrabajoID = @OrdenTrabajoID;
 
         INSERT INTO dbo.HistorialEstadosOrdenesTrabajo
@@ -573,7 +584,7 @@ BEGIN
      */
     INSERT INTO dbo.HistorialEstadosOrdenesTrabajo
         (OrdenTrabajoID, EstadoOrdenTrabajoID, UsuarioID, FechaHora, Observaciones)
-    SELECT TOP 1 @OrdenTrabajoID, ot.EstadoOrdenID, @UsuarioID, SYSDATETIME(),
+    SELECT TOP 1 @OrdenTrabajoID, ot.EstadoOrdenTrabajoID, @UsuarioID, SYSDATETIME(),
            LEFT(CONCAT('Entrega autorizada con pendientes. Motivo: ', @MotivoAutorizacion), 300)
     FROM dbo.OrdenesTrabajo ot
     WHERE ot.OrdenTrabajoID = @OrdenTrabajoID;
@@ -599,8 +610,8 @@ GO
    validar por nombre repetiría el acoplamiento que el #69 dejó
    anotado.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
-SELECT c.Nombre, c.Descripcion, 'ordenes', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'ordenes', 1
 FROM (VALUES ('ordenes/autorizar-entrega', 'Autorizar la entrega de un vehículo con requisitos pendientes')) AS c(Nombre, Descripcion)
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos p WHERE p.Nombre = c.Nombre);
 GO

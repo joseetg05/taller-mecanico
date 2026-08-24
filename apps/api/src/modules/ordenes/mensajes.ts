@@ -71,8 +71,11 @@ export const MENSAJE_MECANICOS_ASIGNADOS = 'Mecánicos asignados correctamente.'
 /**
  * §2.c del #67: la asignación con actividad **no se borra**, se marca. El #69 y el #72 tienen que
  * excluir las retiradas al listar y **sumarlas al calcular costos**.
+ *
+ * `'Cancelada'`, no `'Retirado'`: desde la fase 2 de la alineación con el esquema oficial, es una FK
+ * contra `EstadosActividadesOrdenesTrabajo`, que no tiene ese valor — se reusa `Cancelada`.
  */
-export const ESTADO_ACTIVIDAD_RETIRADO = 'Retirado';
+export const ESTADO_ACTIVIDAD_RETIRADO = 'Cancelada';
 
 export const ACCION_ASIGNACION_MECANICOS = 'Asignación de mecánicos a la orden';
 export const ACCION_RETIRO_MECANICO = 'Retiro de un mecánico de la orden';

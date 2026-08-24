@@ -22,7 +22,7 @@ import { Timeline } from 'primereact/timeline';
 import { Toast } from 'primereact/toast';
 import {
     CatalogoDeLineasDeOrden,
-    Cotizacion,
+    Cotizaciones,
     OpcionDeProductoDeOrden,
     OpcionDeServicioDeOrden,
     OrdenDeTrabajo,
@@ -145,7 +145,9 @@ import {
     MENSAJE_FALTAN_CONFIRMACIONES,
     MENSAJE_KILOMETRAJE_MENOR,
     SIN_ENTREGA,
-    avisoDeGarantia
+    avisoDeGarantia,
+    ETIQUETA_REGISTRAR_GARANTIA,
+    rutaDeGarantiaDeLaOrden
 } from '../../../data/entregas';
 import { usePermisos } from '../../../hooks/usePermisos';
 import { useSesion } from '../../../layout/context/sesioncontext';
@@ -162,7 +164,7 @@ const enFecha = (iso: string | null): string => (iso ? new Date(iso).toLocaleDat
 const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleString('es-CR') : '—');
 
 /** Las líneas aprobadas de una cotización, ya mapeadas a la forma que la orden guarda. */
-const lineasAprobadasDe = (cotizacion: Cotizacion) => ({
+const lineasAprobadasDe = (cotizacion: Cotizaciones) => ({
     servicios: cotizacion.servicios
         .filter((linea) => linea.aprobado)
         .map((linea) => ({ servicioId: linea.servicioId, nombre: linea.nombre, ...lineaDeServicioParaOrden(linea.horasManoObra, linea.costoManoObra) })),
@@ -197,7 +199,7 @@ const OrdenesPage = () => {
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
 
     /** Las cotizaciones que se pueden convertir: aprobadas —total o parcialmente— y sin orden. */
-    const [aprobadas, setAprobadas] = useState<Cotizacion[]>([]);
+    const [aprobadas, setAprobadas] = useState<Cotizaciones[]>([]);
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
     const [cotizacionId, setCotizacionId] = useState<number | null>(null);
@@ -1612,7 +1614,7 @@ const OrdenesPage = () => {
                             options={aprobadas}
                             optionValue="id"
                             optionLabel="codigo"
-                            itemTemplate={(item: Cotizacion) => (
+                            itemTemplate={(item: Cotizaciones) => (
                                 <div className="flex flex-column">
                                     <span>
                                         {item.codigo} · {item.estado}
@@ -1946,7 +1948,7 @@ const OrdenesPage = () => {
                                     itemTemplate={(item: MecanicoAsignable) => (
                                         <div className="flex flex-column">
                                             <span>{item.nombre}</span>
-                                            {item.especialidad && <small className="text-500">{item.especialidad}</small>}
+                                            {item.puesto && <small className="text-500">{item.puesto}</small>}
                                         </div>
                                     )}
                                     onChange={(evento) => setSeleccionados((evento.value as number[]) ?? [])}
@@ -1964,7 +1966,7 @@ const OrdenesPage = () => {
                         ) : (
                             <DataTable value={asignadosVigentes} dataKey="id" responsiveLayout="scroll">
                                 <Column field="nombre" header="Mecánico" />
-                                <Column field="especialidad" header="Especialidad" body={(fila: MecanicoDeOrden) => fila.especialidad ?? '—'} />
+                                <Column field="puesto" header="Puesto" body={(fila: MecanicoDeOrden) => fila.puesto ?? '—'} />
                                 {/* Las horas las llena el #69; acá se muestran porque deciden si el retiro pide confirmación. */}
                                 <Column field="horasTrabajadas" header="Horas" body={(fila: MecanicoDeOrden) => fila.horasTrabajadas ?? '—'} />
                                 <Column
@@ -2400,7 +2402,29 @@ const OrdenesPage = () => {
                       * registro.
                       */}
                     <div className="col-12">
-                        <Message severity="info" className="w-full" text={avisoDeGarantia(contextoEntrega?.plazoGarantiaDias ?? null)} />
+                        <Message
+                            severity="info"
+                            className="w-full justify-content-start"
+                            content={
+                                <div className="flex flex-wrap align-items-center gap-3">
+                                    <span>{avisoDeGarantia(contextoEntrega?.plazoGarantiaDias ?? null)}</span>
+                                    {/*
+                                      * §2.d del #114 — la decisión que quedó pendiente del #76: la entrega
+                                      * **ofrece** registrar la garantía con la orden ya elegida, y sigue sin
+                                      * crearla acá. Un solo camino al registro.
+                                      */}
+                                    {detalleDe && (
+                                        <Button
+                                            label={ETIQUETA_REGISTRAR_GARANTIA}
+                                            icon="pi pi-verified"
+                                            size="small"
+                                            outlined
+                                            onClick={() => window.open(rutaDeGarantiaDeLaOrden(detalleDe.id), '_blank')}
+                                        />
+                                    )}
+                                </div>
+                            }
+                        />
                     </div>
 
                     <div className="field col-12 md:col-6">

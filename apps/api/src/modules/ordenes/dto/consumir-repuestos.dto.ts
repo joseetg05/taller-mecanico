@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsInt, IsOptional, IsPositive } from 'class-validator';
+import { IsInt, IsOptional, IsPositive, IsString, MaxLength, MinLength } from 'class-validator';
 
 /**
  * El cuerpo del consumo de repuestos (#70, criterio 1).
@@ -20,4 +20,20 @@ export class ConsumirRepuestosDto {
     @IsPositive()
     @ApiPropertyOptional({ type: Number, description: 'La bodega de la que sale **todo** el consumo. Omitida, cada línea usa la bodega por omisión de su producto.' })
     bodegaId?: number;
+
+    /**
+     * #93 — el motivo de la excepción, **obligatorio sólo si el consumo llega a dejar una existencia en
+     * negativo** y el usuario tiene `inventario/autorizar-negativo`.
+     *
+     * No se puede exigir acá con `@IsNotEmpty`: en el consumo normal —el que no toca el negativo— no
+     * aplica, y pedirlo siempre obligaría a inventar un motivo en cada consumo. Quien lo exige es
+     * `sp_MovimientosInventario_Insertar`, que es el único que sabe si la existencia quedó bajo cero.
+     */
+    @IsOptional()
+    @IsString()
+    @MinLength(1)
+    /* El largo tiene que coincidir con la columna, que es `varchar(300)` (§11.7). */
+    @MaxLength(300)
+    @ApiPropertyOptional({ type: String, maxLength: 300, description: 'Motivo de la autorización de existencia negativa. Obligatorio **sólo** si alguna línea deja la existencia bajo cero.' })
+    motivoAutorizacion?: string;
 }

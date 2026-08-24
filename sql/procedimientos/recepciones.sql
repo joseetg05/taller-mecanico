@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene índices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesión ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con índice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Procedimientos almacenados de `Recepciones` (#53 y #54)
 
@@ -88,8 +95,8 @@
    Asignación: a los roles que ya tienen `citas/registrar`, que son
    los que atienden el mostrador. Medido, no supuesto.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
-SELECT c.Nombre, c.Descripcion, 'recepciones', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'recepciones', 1
 FROM (VALUES
         ('recepciones/consultar', 'Ver las recepciones de vehículos'),
         ('recepciones/registrar', 'Registrar la recepción de un vehículo')

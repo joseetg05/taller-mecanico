@@ -14,7 +14,7 @@ export class MecanicoAsignadoDto {
 /**
  * Cuerpo de `PATCH /ordenes/:id/mecanicos` (#67).
  *
- * **La lista es aditiva, no un reemplazo**: `EmpleadosXOrdenTrabajo` guarda también las horas
+ * **La lista es aditiva, no un reemplazo**: `EmpleadosXOrdenesTrabajo` guarda también las horas
  * trabajadas, así que interpretar «la lista completa» borraría actividad que nadie pidió borrar.
  * Quitar es la otra operación —`DELETE /ordenes/:id/mecanicos/:empleadoId`— y tiene su propia
  * confirmación (criterio 3).

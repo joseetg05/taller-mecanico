@@ -53,7 +53,7 @@ export const ACCION_MODIFICACION = 'Modificación de cotización';
 /**
  * La acción del envío en `Bitacoras`.
  *
- * **No es best-effort.** `Cotizacion` **no tiene columna `FechaEnvio`** —tiene `FechaEmision`,
+ * **No es best-effort.** `Cotizaciones` **no tiene columna `FechaEnvio`** —tiene `FechaEmision`,
  * `FechaVencimiento` y `FechaResolucion`—, así que la fecha que el criterio 3 pide registrar **sólo
  * existe acá**. Se escribe con `registrarObligatorio` dentro de la misma transacción que el cambio
  * de estado: es la misma decisión que el #57 con la aprobación del diagnóstico.
@@ -88,7 +88,7 @@ export const MENSAJE_VENCIDA = 'La cotización está vencida. ¿Desea registrar 
 /**
  * La acción de la resolución en `Bitacoras` (criterio 5, AUD-01).
  *
- * **Acá la bitácora es auditoría además del dato, no en lugar del dato**: `Cotizacion` tiene
+ * **Acá la bitácora es auditoría además del dato, no en lugar del dato**: `Cotizaciones` tiene
  * `UsuarioResuelveID` y `FechaResolucion`, así que el criterio 2 se cumple en la tabla. Es lo
  * contrario del #57, donde `Diagnosticos` no tenía esas columnas y la bitácora era el único lugar
  * donde el «quién y cuándo» existía — una inconsistencia del esquema, no una decisión nuestra.

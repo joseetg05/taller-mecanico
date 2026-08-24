@@ -26,8 +26,17 @@ export class ProductosController {
      */
     @RequierePermiso('productos/consultar')
     @Get()
-    listar(@Query('compatibleConVehiculo') compatibleConVehiculo?: string, @Query('soloCompatibles') soloCompatibles?: string) {
-        return this.productosService.listar(compatibleConVehiculo ? Number(compatibleConVehiculo) : undefined, soloCompatibles === 'true');
+    listar(
+        @Query('compatibleConVehiculo') compatibleConVehiculo?: string,
+        @Query('soloCompatibles') soloCompatibles?: string,
+        /* #95, criterio 4: **opcional**. Sin él la compra del #97 se quedaría sin productos. */
+        @Query('proveedorId') proveedorId?: string
+    ) {
+        return this.productosService.listar(
+            compatibleConVehiculo ? Number(compatibleConVehiculo) : undefined,
+            soloCompatibles === 'true',
+            proveedorId ? Number(proveedorId) : undefined
+        );
     }
 
     @RequierePermiso('productos/consultar')

@@ -197,8 +197,9 @@ export class OrdenesController {
      * asignación con actividad responde 409 con el literal en vez de tocar la fila. Una advertencia
      * que sólo vive en la pantalla la evade un `curl`.
      *
-     * Con la confirmación la fila **no se borra**: se marca `'Retirado'` y conserva las horas, que el
-     * #69 suma al costo de la orden.
+     * Con la confirmación la fila **no se borra**: se marca `Cancelada` (catálogo
+     * `EstadosActividadesOrdenesTrabajo`, alineado con el esquema oficial en la fase 2) y conserva las
+     * horas, que el #69 suma al costo de la orden.
      */
     @RequierePermiso('ordenes/registrar')
     @ApiOperation({

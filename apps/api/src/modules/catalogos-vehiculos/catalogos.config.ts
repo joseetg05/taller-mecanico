@@ -36,7 +36,7 @@ export const CATALOGOS = {
         largoNombre: 50
     },
     combustibles: {
-        entidad: 'TiposCombustible',
+        entidad: 'TiposCombustibles',
         etiqueta: 'Tipo de combustible',
         titulo: 'Tipos de combustible',
         exigeMarca: false,

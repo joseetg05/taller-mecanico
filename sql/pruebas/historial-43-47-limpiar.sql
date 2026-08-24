@@ -29,11 +29,11 @@ DELETE h FROM dbo.HistorialEstadosOrdenesTrabajo h
 DELETE r FROM dbo.RepuestosXOrdenTrabajo r
     INNER JOIN dbo.OrdenesTrabajo o ON o.OrdenTrabajoID = r.OrdenTrabajoID
     WHERE o.CodigoOrdenTrabajo LIKE 'QA43%';
-DELETE s FROM dbo.ServiciosXOrdenTrabajo s
+DELETE s FROM dbo.ServiciosXOrdenesTrabajo s
     INNER JOIN dbo.OrdenesTrabajo o ON o.OrdenTrabajoID = s.OrdenTrabajoID
     WHERE o.CodigoOrdenTrabajo LIKE 'QA43%';
 DELETE FROM dbo.OrdenesTrabajo WHERE CodigoOrdenTrabajo LIKE 'QA43%';
-DELETE FROM dbo.Cotizacion     WHERE CodigoCotizacion   LIKE 'QA43%';
+DELETE FROM dbo.Cotizaciones     WHERE CodigoCotizacion   LIKE 'QA43%';
 DELETE d FROM dbo.Diagnosticos d
     INNER JOIN dbo.Recepciones re ON re.RecepcionID = d.RecepcionID
     WHERE re.CodigoRecepcion LIKE 'QA43%';
@@ -43,13 +43,13 @@ DELETE FROM dbo.Clientes       WHERE Identificacion     LIKE 'QA43%';
 
 /*
  * Los catálogos también: estaban vacíos, así que las filas 'QA43'
- * son nuestras. Ojo con `EstadosOrdenTrabajo`: su semilla de
+ * son nuestras. Ojo con `EstadosOrdenesTrabajo`: su semilla de
  * verdad la hace el #65, y este fixture NO se la adelanta — mete
  * la suya con nombre 'QA43 ...' y se la lleva.
  */
-DELETE FROM dbo.EstadosFactura      WHERE Nombre LIKE 'QA43%';
+DELETE FROM dbo.EstadosFacturas      WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.EstadosVentas       WHERE Nombre LIKE 'QA43%';
-DELETE FROM dbo.EstadosOrdenTrabajo WHERE Nombre LIKE 'QA43%';
+DELETE FROM dbo.EstadosOrdenesTrabajo WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.EstadosCotizaciones WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.EstadosDiagnosticos WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.FormasPago          WHERE Nombre LIKE 'QA43%';
@@ -65,7 +65,7 @@ DELETE FROM dbo.Impuestos           WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.ModelosVehiculos    WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.MarcasVehiculos     WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.TiposVehiculos      WHERE Nombre LIKE 'QA43%';
-DELETE FROM dbo.TiposCombustible    WHERE Nombre LIKE 'QA43%';
+DELETE FROM dbo.TiposCombustibles    WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.CategoriasVehiculos WHERE Nombre LIKE 'QA43%';
 GO
 

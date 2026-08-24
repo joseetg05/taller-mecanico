@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene índices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesión ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con índice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Órdenes de trabajo — procedimientos del #65 (y base del #63)
    ============================================================
@@ -54,16 +61,17 @@
    de obligatorios del criterio 3, y pedirlo permitiría registrar una
    orden cuyo cliente no es el dueño del carro.
 
-   Y un detalle de nombres: la columna de la cabecera es
-   **`EstadoOrdenID`**, la llave del catálogo es
-   **`EstadoOrdenTrabajoID`**. Están desalineados en el esquema
-   oficial, como `CategoriasVehiculos` en el #44.
+   La columna de la cabecera y la llave del catálogo se llaman las dos
+   **`EstadoOrdenTrabajoID`** — alineado con el esquema oficial del
+   hosting. El Docker local tenía `OrdenesTrabajo.EstadoOrdenID` (sin
+   `TrabajoID`), desalineado con la PK de `EstadosOrdenesTrabajo`
+   como `CategoriasVehiculos` en el #44; se corrigió al alinear.
    ============================================================ */
 
 /* ------------------------------------------------------------
    sp_OrdenesTrabajo_SembrarEstados  (#65, criterio 4)
 
-   `EstadosOrdenTrabajo` estaba **vacía** y el criterio 4 exige dejar
+   `EstadosOrdenesTrabajo` estaba **vacía** y el criterio 4 exige dejar
    la orden en `'Registrada'`. Se siembra el ciclo completo que la
    fase necesita, no sólo el primer estado: el #63 consume la misma
    tabla y los tiquetes de seguimiento van a necesitar el resto.
@@ -88,14 +96,14 @@ BEGIN
      * El `NOT EXISTS` por nombre mantiene la semilla idempotente, así que aplicar este archivo
      * sobre una base que ya tenía los seis **no duplica nada**.
      */
-    INSERT INTO dbo.EstadosOrdenTrabajo (Nombre, Estado)
-    SELECT e.Nombre, 1
-    FROM (VALUES ('Registrada'), ('En proceso'), ('En espera de repuestos'),
-                 ('Finalizada'), ('Entregada'), ('Cancelada'),
-                 (N'Pendiente de aprobación'), ('Aprobada'), ('Suspendida'), ('Facturada')) AS e(Nombre)
-    WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosOrdenTrabajo x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
+    INSERT INTO dbo.EstadosOrdenesTrabajo (Codigo, Nombre, Estado)
+    SELECT e.Codigo, e.Nombre, 1
+    FROM (VALUES ('REGISTRADA', 'Registrada'), ('EN_PROCESO', 'En proceso'), ('ESPERA_REPUESTOS', 'En espera de repuestos'),
+                 ('FINALIZADA', 'Finalizada'), ('ENTREGADA', 'Entregada'), ('CANCELADA', 'Cancelada'),
+                 ('PENDIENTE_APROBACION', N'Pendiente de aprobación'), ('APROBADA', 'Aprobada'), ('SUSPENDIDA', 'Suspendida'), ('FACTURADA', 'Facturada')) AS e(Codigo, Nombre)
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosOrdenesTrabajo x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
-    SELECT EstadoOrdenTrabajoID, Nombre, Estado FROM dbo.EstadosOrdenTrabajo ORDER BY EstadoOrdenTrabajoID;
+    SELECT EstadoOrdenTrabajoID, Nombre, Estado FROM dbo.EstadosOrdenesTrabajo ORDER BY EstadoOrdenTrabajoID;
 END;
 GO
 
@@ -143,13 +151,13 @@ CREATE PROCEDURE dbo.sp_OrdenesTrabajo_Listar
     @ClienteID      INT       = NULL,
     @VehiculoID     INT       = NULL,
     @CotizacionID   INT       = NULL,
-    @EstadoOrdenID  INT       = NULL,
+    @EstadoOrdenTrabajoID  INT       = NULL,
     @Prioridad      VARCHAR(15) = NULL,
     @Desde          DATETIME2 = NULL,
     @Hasta          DATETIME2 = NULL,
     /**
      * #72, §2.b. **La orden no tiene mecánico responsable**: el filtro va por
-     * `EmpleadosXOrdenTrabajo`. Filtrar por un responsable inexistente dejaría afuera a todos los
+     * `EmpleadosXOrdenesTrabajo`. Filtrar por un responsable inexistente dejaría afuera a todos los
      * asignados — es el caso que el #59 resolvió igual con los diagnósticos.
      */
     @EmpleadoID     INT       = NULL
@@ -192,14 +200,14 @@ BEGIN
         ot.FechaApertura,
         ot.FechaEstimadaEntrega,
         ot.Prioridad,
-        ot.EstadoOrdenID,
+        ot.EstadoOrdenTrabajoID,
         eo.Nombre AS Estado,
         ot.Observaciones,
         Servicios = ISNULL((
             SELECT sxo.ServicioXOrdenTrabajoID AS id, sxo.ServicioID AS servicioId,
                    sv.Nombre AS nombre, sv.CodigoInterno AS codigoInterno,
                    sxo.Cantidad AS cantidad, sxo.PrecioUnitario AS precioUnitario
-            FROM dbo.ServiciosXOrdenTrabajo sxo
+            FROM dbo.ServiciosXOrdenesTrabajo sxo
             LEFT JOIN dbo.Servicios sv ON sv.ServicioID = sxo.ServicioID
             WHERE sxo.OrdenTrabajoID = ot.OrdenTrabajoID
             ORDER BY sxo.ServicioXOrdenTrabajoID ASC
@@ -237,21 +245,24 @@ BEGIN
          * otras dos listas: el detalle los tiene que mostrar sin una segunda llamada, y el criterio 5
          * del #67 pide que el cambio se refleje.
          *
-         * **Incluye las filas retiradas** (`EstadoActividad = 'Retirado'`), con su marca: son las que
-         * ya tenían horas cuando se quitó al mecánico y **el #69 les suma el costo al total de la
-         * orden**. Borrarlas habría perdido plata (§2.c del #67).
+         * **Incluye las filas retiradas** (`EstadoActividadOrdenTrabajoID = Cancelada`, ver el
+         * encabezado del bloque de mecánicos): son las que ya tenían horas cuando se quitó al mecánico
+         * y **el #69 les suma el costo al total de la orden**. Borrarlas habría perdido plata (§2.c del
+         * #67).
          */
         Mecanicos = ISNULL((
             SELECT exo.EmpleadoXOrdenTrabajoID AS id, exo.EmpleadoID AS empleadoId,
-                   em.Nombre AS nombre, em.Especialidad AS especialidad,
+                   em.Nombre AS nombre, pe.Nombre AS puesto,
                    exo.ActividadRealizada AS actividad, exo.FechaInicio AS fechaInicio,
                    exo.FechaFin AS fechaFin, exo.HorasTrabajadas AS horasTrabajadas,
-                   exo.CostoHora AS costoHora, exo.EstadoActividad AS estadoActividad,
+                   exo.CostoHora AS costoHora, ea.Nombre AS estadoActividad,
                    exo.Observaciones AS observaciones,
                    /* #69: el costo ya resuelto, para no recalcularlo en el front. */
                    costoManoObra = ISNULL(exo.HorasTrabajadas, 0) * ISNULL(exo.CostoHora, 0)
-            FROM dbo.EmpleadosXOrdenTrabajo exo
+            FROM dbo.EmpleadosXOrdenesTrabajo exo
             INNER JOIN dbo.Empleados em ON em.EmpleadoID = exo.EmpleadoID
+            INNER JOIN dbo.PuestosEmpleados pe ON pe.PuestoEmpleadoID = em.PuestoEmpleadoID
+            INNER JOIN dbo.EstadosActividadesOrdenesTrabajo ea ON ea.EstadoActividadOrdenTrabajoID = exo.EstadoActividadOrdenTrabajoID
             WHERE exo.OrdenTrabajoID = ot.OrdenTrabajoID
             ORDER BY exo.EmpleadoXOrdenTrabajoID ASC
             FOR JSON PATH
@@ -281,11 +292,11 @@ BEGIN
                              THEN NULL ELSE ISNULL(t.Repuestos, 0) + ISNULL(t.Servicios, 0) + ISNULL(t.ManoObra, 0) END
                  FROM (SELECT
                           (SELECT SUM(r.Cantidad * r.PrecioUnitario) FROM dbo.RepuestosXOrdenTrabajo r WHERE r.OrdenTrabajoID = ot.OrdenTrabajoID) AS Repuestos,
-                          (SELECT SUM(sx.Cantidad * sx.PrecioUnitario) FROM dbo.ServiciosXOrdenTrabajo sx WHERE sx.OrdenTrabajoID = ot.OrdenTrabajoID) AS Servicios,
-                          (SELECT SUM(e.HorasTrabajadas * e.CostoHora) FROM dbo.EmpleadosXOrdenTrabajo e WHERE e.OrdenTrabajoID = ot.OrdenTrabajoID) AS ManoObra) t),
+                          (SELECT SUM(sx.Cantidad * sx.PrecioUnitario) FROM dbo.ServiciosXOrdenesTrabajo sx WHERE sx.OrdenTrabajoID = ot.OrdenTrabajoID) AS Servicios,
+                          (SELECT SUM(e.HorasTrabajadas * e.CostoHora) FROM dbo.EmpleadosXOrdenesTrabajo e WHERE e.OrdenTrabajoID = ot.OrdenTrabajoID) AS ManoObra) t),
         /* Desglosado, además del total: es lo que hace revisable el número de arriba. */
         TotalManoObra = (SELECT SUM(e.HorasTrabajadas * e.CostoHora)
-                         FROM dbo.EmpleadosXOrdenTrabajo e WHERE e.OrdenTrabajoID = ot.OrdenTrabajoID),
+                         FROM dbo.EmpleadosXOrdenesTrabajo e WHERE e.OrdenTrabajoID = ot.OrdenTrabajoID),
 
         /*
          * #72, criterio 3 — **la marca de atrasada, calculada.**
@@ -308,16 +319,16 @@ BEGIN
                                  THEN 1 ELSE 0 END AS BIT),
         /* El historial del criterio 4, para que el detalle lo muestre sin una segunda llamada. */
         Historial = ISNULL((
-            SELECT h.HistorialEstadoOTID AS id, h.EstadoOrdenTrabajoID AS estadoOrdenId,
+            SELECT h.HistorialEstadoOrdenTrabajoID AS id, h.EstadoOrdenTrabajoID AS estadoOrdenId,
                    eh.Nombre AS estado, h.UsuarioID AS usuarioId,
                    usuarioNombre = ISNULL(em.Nombre, u.NombreUsuario),
                    h.FechaHora AS fechaHora, h.Observaciones AS observaciones
             FROM dbo.HistorialEstadosOrdenesTrabajo h
-            LEFT JOIN dbo.EstadosOrdenTrabajo eh ON eh.EstadoOrdenTrabajoID = h.EstadoOrdenTrabajoID
+            LEFT JOIN dbo.EstadosOrdenesTrabajo eh ON eh.EstadoOrdenTrabajoID = h.EstadoOrdenTrabajoID
             LEFT JOIN dbo.Usuarios u ON u.UsuarioID = h.UsuarioID
             LEFT JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
             WHERE h.OrdenTrabajoID = ot.OrdenTrabajoID
-            ORDER BY h.FechaHora ASC, h.HistorialEstadoOTID ASC
+            ORDER BY h.FechaHora ASC, h.HistorialEstadoOrdenTrabajoID ASC
             FOR JSON PATH
         ), '[]')
     FROM dbo.OrdenesTrabajo ot
@@ -325,18 +336,18 @@ BEGIN
     INNER JOIN dbo.Vehiculos           v  ON v.VehiculoID          = ot.VehiculoID
     LEFT  JOIN dbo.MarcasVehiculos     ma ON ma.MarcaVehiculoID    = v.MarcaID
     LEFT  JOIN dbo.ModelosVehiculos    mo ON mo.ModeloVehiculoID   = v.ModeloID
-    LEFT  JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenID
-    LEFT  JOIN dbo.Cotizacion          co ON co.CotizacionID       = ot.CotizacionID
+    LEFT  JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenTrabajoID
+    LEFT  JOIN dbo.Cotizaciones          co ON co.CotizacionID       = ot.CotizacionID
     WHERE (@OrdenTrabajoID IS NULL OR ot.OrdenTrabajoID = @OrdenTrabajoID)
       AND (@ClienteID      IS NULL OR ot.ClienteID      = @ClienteID)
       AND (@VehiculoID     IS NULL OR ot.VehiculoID     = @VehiculoID)
       AND (@CotizacionID   IS NULL OR ot.CotizacionID   = @CotizacionID)
-      AND (@EstadoOrdenID  IS NULL OR ot.EstadoOrdenID  = @EstadoOrdenID)
+      AND (@EstadoOrdenTrabajoID  IS NULL OR ot.EstadoOrdenTrabajoID  = @EstadoOrdenTrabajoID)
       AND (@Prioridad      IS NULL OR ot.Prioridad      = @Prioridad)
       AND (@DesdeUtc       IS NULL OR ot.FechaApertura >= @DesdeUtc)
       AND (@HastaUtc       IS NULL OR ot.FechaApertura <  @HastaUtc)
       /* §2.b del #72: por asignación, no por un responsable que la tabla no tiene. */
-      AND (@EmpleadoID     IS NULL OR EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenTrabajo exo
+      AND (@EmpleadoID     IS NULL OR EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenesTrabajo exo
                                               WHERE exo.OrdenTrabajoID = ot.OrdenTrabajoID
                                                 AND exo.EmpleadoID = @EmpleadoID))
     ORDER BY ot.FechaApertura DESC, ot.OrdenTrabajoID DESC;
@@ -448,19 +459,19 @@ BEGIN
         THROW 51003, 'Hoy toda orden de trabajo debe partir de una cotización: la columna OrdenesTrabajo.CotizacionID no admite nulos. Genere la cotización primero.', 1;
     END
 
-    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID)
+    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizaciones WHERE CotizacionID = @CotizacionID)
     BEGIN
         THROW 51003, 'La cotización indicada no existe.', 1;
     END
 
     /* El vehículo de la orden y el de la cotización tienen que ser el mismo. */
-    IF EXISTS (SELECT 1 FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID AND VehiculoID <> @VehiculoID)
+    IF EXISTS (SELECT 1 FROM dbo.Cotizaciones WHERE CotizacionID = @CotizacionID AND VehiculoID <> @VehiculoID)
     BEGIN
         THROW 51003, 'La cotización corresponde a otro vehículo.', 1;
     END
 
     DECLARE @Registrada INT =
-        (SELECT TOP 1 EstadoOrdenTrabajoID FROM dbo.EstadosOrdenTrabajo WHERE LOWER(Nombre) = 'registrada' ORDER BY EstadoOrdenTrabajoID);
+        (SELECT TOP 1 EstadoOrdenTrabajoID FROM dbo.EstadosOrdenesTrabajo WHERE LOWER(Nombre) = 'registrada' ORDER BY EstadoOrdenTrabajoID);
 
     IF @Registrada IS NULL
     BEGIN
@@ -482,7 +493,7 @@ BEGIN
 
     INSERT INTO dbo.OrdenesTrabajo
         (CodigoOrdenTrabajo, CotizacionID, ClienteID, VehiculoID, FechaApertura,
-         FechaEstimadaEntrega, Prioridad, EstadoOrdenID, Observaciones)
+         FechaEstimadaEntrega, Prioridad, EstadoOrdenTrabajoID, Observaciones)
     VALUES
         (@Codigo, @CotizacionID, @ClienteID, @VehiculoID, SYSDATETIME(),
          @FechaEstimadaEntrega, @Prioridad, @Registrada, @Observaciones);
@@ -496,7 +507,7 @@ BEGIN
      */
     IF @Servicios IS NOT NULL
     BEGIN
-        INSERT INTO dbo.ServiciosXOrdenTrabajo (OrdenTrabajoID, ServicioID, Cantidad, PrecioUnitario)
+        INSERT INTO dbo.ServiciosXOrdenesTrabajo (OrdenTrabajoID, ServicioID, Cantidad, PrecioUnitario)
         SELECT @OrdenTrabajoID, j.servicioId, j.cantidad, j.precioUnitario
         FROM OPENJSON(@Servicios) WITH (
                 servicioId     INT            '$.servicioId',
@@ -522,7 +533,7 @@ BEGIN
      * Criterio 4: **el primer registro del historial**, en la misma transacción. `UsuarioID` es
      * `NOT NULL` en esa tabla, así que el procedimiento necesita el usuario — igual que el #57.
      *
-     * Esta es la diferencia con `Diagnosticos` y `Cotizacion`: acá el historial de estados **tiene su
+     * Esta es la diferencia con `Diagnosticos` y `Cotizaciones`: acá el historial de estados **tiene su
      * propia tabla**, no hay que leerlo de `Bitacoras`.
      */
     INSERT INTO dbo.HistorialEstadosOrdenesTrabajo
@@ -546,15 +557,14 @@ GO
    ------------------------------------------------------------
 
    **1. «Mecánico» no es un dato, es una convención** (§2.a del
-   #67). `Empleados.Especialidad` es `varchar(100) NULL` sin CHECK
-   y sin catálogo, así que hoy «es mecánico» significa **«tiene
-   especialidad y está activo»**. Es exactamente el filtro que usa
-   `sp_Citas_ListarCatalogos` (#49), y se reusa tal cual —con su
-   cláusula de respaldo incluida— para que los dos desplegables del
-   sistema no muestren gente distinta.
-
-   Si el negocio quiere especialidades de verdad, es un tiquete
-   propio y toca el DDL.
+   #67). Al alinear el esquema local con el oficial del hosting
+   (fase 2), `Empleados.Especialidad` se eliminó y `Puesto` pasó a
+   `PuestoEmpleadoID`, FK contra el catálogo `PuestosEmpleados`. Hoy
+   «es mecánico» significa **«su puesto es `MECANICO_GENERAL`,
+   `MECANICO_ESPECIALISTA` o `TECNICO_ELECTRICO`»**. Es el mismo
+   filtro que usa `sp_Citas_ListarCatalogos` (#49) —con su cláusula
+   de respaldo incluida—, para que los dos desplegables del sistema
+   no muestren gente distinta.
 
    **2. `EstadoLaboral` es `bit` y el criterio 2 nombra tres
    estados** (§2.b). Con dos valores no hay «suspendido»: se trata
@@ -569,13 +579,21 @@ GO
 
      - una asignación **sin actividad** se **borra**;
      - una asignación **con actividad** no se borra nunca: se marca
-       `EstadoActividad = 'Retirado'`, y sólo si el llamador
+       con el estado **`Cancelada`** del catálogo
+       `EstadosActividadesOrdenesTrabajo`, y sólo si el llamador
        confirma.
 
    Así el mecánico deja de estar asignado, el criterio 3 se cumple
    —advertir y permitir continuar— y **las horas trabajadas no se
-   pierden**. El #69 y el #72 tienen que **excluir las retiradas al
+   pierden**. El #69 y el #72 tienen que **excluir las canceladas al
    listar asignaciones e incluirlas al sumar costos**.
+
+   **4. `FechaInicio` y `ActividadRealizada` son `NOT NULL` en el
+   esquema oficial**, sin default (medido). Al asignar un mecánico
+   —sin actividad todavía— se completan con **`SYSDATETIME()`** y
+   **`'Por definir'`**: el #69 los sobrescribe cuando registra la
+   actividad real. La pantalla no cambia; sólo cambia qué guarda la
+   fila mientras tanto.
    ============================================================ */
 
 /* ------------------------------------------------------------
@@ -597,25 +615,31 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
+    DECLARE @Cancelada INT = (SELECT EstadoActividadOrdenTrabajoID FROM dbo.EstadosActividadesOrdenesTrabajo WHERE Codigo = 'CANCELADA');
+
     SELECT
         em.EmpleadoID,
         em.Nombre,
-        em.Puesto,
-        em.Especialidad,
+        pe.Nombre AS Puesto,
         em.EstadoLaboral,
-        Asignado = CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenTrabajo x
+        Asignado = CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenesTrabajo x
                                           WHERE x.OrdenTrabajoID = @OrdenTrabajoID
                                             AND x.EmpleadoID = em.EmpleadoID
-                                            AND ISNULL(x.EstadoActividad, '') <> 'Retirado')
+                                            AND x.EstadoActividadOrdenTrabajoID <> @Cancelada)
                              THEN 1 ELSE 0 END AS BIT)
     FROM dbo.Empleados em
+    INNER JOIN dbo.PuestosEmpleados pe ON pe.PuestoEmpleadoID = em.PuestoEmpleadoID
     /*
-     * La cláusula de respaldo es la del #49: si **nadie** tiene especialidad, el desplegable no puede
-     * quedar vacío o la pantalla sería inusable en una base recién sembrada.
+     * La cláusula de respaldo es la del #49: si **nadie** tiene un puesto de mecánico, el desplegable
+     * no puede quedar vacío o la pantalla sería inusable en una base recién sembrada.
      */
     WHERE em.EstadoLaboral = 1
-      AND (em.Especialidad IS NOT NULL
-           OR NOT EXISTS (SELECT 1 FROM dbo.Empleados WHERE Especialidad IS NOT NULL AND EstadoLaboral = 1))
+      AND (pe.Codigo IN ('MECANICO_GENERAL', 'MECANICO_ESPECIALISTA', 'TECNICO_ELECTRICO')
+           OR NOT EXISTS (
+               SELECT 1 FROM dbo.Empleados x
+               INNER JOIN dbo.PuestosEmpleados px ON px.PuestoEmpleadoID = x.PuestoEmpleadoID
+               WHERE px.Codigo IN ('MECANICO_GENERAL', 'MECANICO_ESPECIALISTA', 'TECNICO_ELECTRICO') AND x.EstadoLaboral = 1
+           ))
     ORDER BY em.Nombre ASC;
 END;
 GO
@@ -646,7 +670,7 @@ BEGIN
 
     SELECT @Estado = eo.Nombre
     FROM dbo.OrdenesTrabajo ot
-    LEFT JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenID
+    LEFT JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenTrabajoID
     WHERE ot.OrdenTrabajoID = @OrdenTrabajoID;
 
     IF NOT EXISTS (SELECT 1 FROM dbo.OrdenesTrabajo WHERE OrdenTrabajoID = @OrdenTrabajoID)
@@ -669,7 +693,7 @@ GO
    sin que nadie lo pidiera. Quitar es la otra operación, y tiene
    su propia confirmación.
 
-   `EmpleadosXOrdenTrabajo` **no tiene clave única sobre el par**
+   `EmpleadosXOrdenesTrabajo` **no tiene clave única sobre el par**
    (OrdenTrabajoID, EmpleadoID) — medido—, así que la duplicación
    la evita este procedimiento con un `NOT EXISTS`. Es la misma
    situación que los consecutivos: la garantía es el código, no el
@@ -722,22 +746,32 @@ BEGIN
         THROW 51008, 'No se puede asignar un empleado inactivo.', 1;
     END
 
+    DECLARE @Pendiente INT = (SELECT EstadoActividadOrdenTrabajoID FROM dbo.EstadosActividadesOrdenesTrabajo WHERE Codigo = 'PENDIENTE');
+    DECLARE @Cancelada INT = (SELECT EstadoActividadOrdenTrabajoID FROM dbo.EstadosActividadesOrdenesTrabajo WHERE Codigo = 'CANCELADA');
+
     BEGIN TRANSACTION;
 
     /*
-     * Reactivar en vez de insertar cuando la fila existe pero está retirada: si se insertara otra, la
-     * orden tendría dos filas del mismo mecánico y el #69 sumaría su costo dos veces.
+     * Reactivar en vez de insertar cuando la fila existe pero está cancelada: si se insertara otra, la
+     * orden tendría dos filas del mismo mecánico y el #69 sumaría su costo dos veces. Vuelve a
+     * `Pendiente`; no se tocan `FechaInicio`/`HorasTrabajadas`, que ya traían valor de antes de
+     * retirarlo.
      */
     UPDATE exo
-    SET EstadoActividad = NULL
-    FROM dbo.EmpleadosXOrdenTrabajo exo
+    SET EstadoActividadOrdenTrabajoID = @Pendiente
+    FROM dbo.EmpleadosXOrdenesTrabajo exo
     INNER JOIN @Pedidos p ON p.EmpleadoID = exo.EmpleadoID
-    WHERE exo.OrdenTrabajoID = @OrdenTrabajoID AND ISNULL(exo.EstadoActividad, '') = 'Retirado';
+    WHERE exo.OrdenTrabajoID = @OrdenTrabajoID AND exo.EstadoActividadOrdenTrabajoID = @Cancelada;
 
-    INSERT INTO dbo.EmpleadosXOrdenTrabajo (OrdenTrabajoID, EmpleadoID)
-    SELECT @OrdenTrabajoID, p.EmpleadoID
+    /*
+     * `FechaInicio` y `ActividadRealizada` son `NOT NULL` en el esquema oficial, sin default (§2.c del
+     * encabezado): se completan con el momento de la asignación y un texto neutro; el #69 los
+     * sobrescribe cuando registra la actividad real.
+     */
+    INSERT INTO dbo.EmpleadosXOrdenesTrabajo (OrdenTrabajoID, EmpleadoID, ActividadRealizada, FechaInicio, EstadoActividadOrdenTrabajoID)
+    SELECT @OrdenTrabajoID, p.EmpleadoID, 'Por definir', SYSDATETIME(), @Pendiente
     FROM @Pedidos p
-    WHERE NOT EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenTrabajo x
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenesTrabajo x
                       WHERE x.OrdenTrabajoID = @OrdenTrabajoID AND x.EmpleadoID = p.EmpleadoID);
 
     COMMIT TRANSACTION;
@@ -777,21 +811,28 @@ BEGIN
 
     DECLARE @AsignacionID INT, @ConActividad BIT;
 
+    DECLARE @Cancelada INT = (SELECT EstadoActividadOrdenTrabajoID FROM dbo.EstadosActividadesOrdenesTrabajo WHERE Codigo = 'CANCELADA');
+
     SELECT TOP 1
         @AsignacionID = exo.EmpleadoXOrdenTrabajoID,
         /*
-         * «Ya registró actividad» es más que horas: una actividad descrita o una fecha de inicio
-         * también son trabajo hecho, y el #69 los escribe juntos. Preguntar sólo por
-         * `HorasTrabajadas` dejaría pasar el caso «empezó y no cerró».
+         * «Ya registró actividad» es más que horas: una actividad descrita o una fecha de fin también
+         * son trabajo hecho, y el #69 los escribe juntos. Preguntar sólo por `HorasTrabajadas` dejaría
+         * pasar el caso «empezó y no cerró».
+         *
+         * **`FechaInicio` ya no sirve como señal**: es `NOT NULL` desde la asignación (§2.c del
+         * encabezado), así que toda fila la tiene. `ActividadRealizada` tampoco: nace en `'Por
+         * definir'`. Lo que distingue «con actividad real» de «recién asignado» es que ese texto haya
+         * cambiado, o que haya horas, o que se haya cerrado.
          */
         @ConActividad = CAST(CASE WHEN ISNULL(exo.HorasTrabajadas, 0) > 0
-                                    OR exo.FechaInicio IS NOT NULL
-                                    OR exo.ActividadRealizada IS NOT NULL
+                                    OR exo.ActividadRealizada <> 'Por definir'
+                                    OR exo.FechaFin IS NOT NULL
                                   THEN 1 ELSE 0 END AS BIT)
-    FROM dbo.EmpleadosXOrdenTrabajo exo
+    FROM dbo.EmpleadosXOrdenesTrabajo exo
     WHERE exo.OrdenTrabajoID = @OrdenTrabajoID
       AND exo.EmpleadoID = @EmpleadoID
-      AND ISNULL(exo.EstadoActividad, '') <> 'Retirado'
+      AND exo.EstadoActividadOrdenTrabajoID <> @Cancelada
     ORDER BY exo.EmpleadoXOrdenTrabajoID ASC;
 
     IF @AsignacionID IS NULL
@@ -810,14 +851,14 @@ BEGIN
     IF @ConActividad = 1
     BEGIN
         /* Se marca, no se borra: las horas y su costo son plata que el #69 suma (§2.c). */
-        UPDATE dbo.EmpleadosXOrdenTrabajo
-        SET EstadoActividad = 'Retirado'
+        UPDATE dbo.EmpleadosXOrdenesTrabajo
+        SET EstadoActividadOrdenTrabajoID = @Cancelada
         WHERE EmpleadoXOrdenTrabajoID = @AsignacionID;
     END
     ELSE
     BEGIN
         /* Sin actividad no hay nada que conservar: la fila se va y la orden queda limpia. */
-        DELETE FROM dbo.EmpleadosXOrdenTrabajo
+        DELETE FROM dbo.EmpleadosXOrdenesTrabajo
         WHERE EmpleadoXOrdenTrabajoID = @AsignacionID;
     END
 
@@ -887,9 +928,9 @@ BEGIN
 
     DECLARE @EstadoActual INT, @NombreActual VARCHAR(50);
 
-    SELECT @EstadoActual = ot.EstadoOrdenID, @NombreActual = eo.Nombre
+    SELECT @EstadoActual = ot.EstadoOrdenTrabajoID, @NombreActual = eo.Nombre
     FROM dbo.OrdenesTrabajo ot
-    LEFT JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenID
+    LEFT JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenTrabajoID
     WHERE ot.OrdenTrabajoID = @OrdenTrabajoID;
 
     IF @EstadoActual IS NULL
@@ -915,7 +956,7 @@ BEGIN
     END
 
     DECLARE @Aprobada INT =
-        (SELECT TOP 1 EstadoOrdenTrabajoID FROM dbo.EstadosOrdenTrabajo WHERE LOWER(Nombre) = 'aprobada' ORDER BY EstadoOrdenTrabajoID);
+        (SELECT TOP 1 EstadoOrdenTrabajoID FROM dbo.EstadosOrdenesTrabajo WHERE LOWER(Nombre) = 'aprobada' ORDER BY EstadoOrdenTrabajoID);
 
     IF @Aprobada IS NULL
     BEGIN
@@ -925,13 +966,13 @@ BEGIN
     BEGIN TRANSACTION;
 
     /*
-     * El `AND EstadoOrdenID = @EstadoActual` no es decorativo: si dos usuarios aprueban a la vez, el
+     * El `AND EstadoOrdenTrabajoID = @EstadoActual` no es decorativo: si dos usuarios aprueban a la vez, el
      * segundo `UPDATE` afecta cero filas y el `ROLLBACK` evita un segundo registro de historial para
      * un cambio que no ocurrió. Es el mismo candado optimista del #62.
      */
     UPDATE dbo.OrdenesTrabajo
-    SET EstadoOrdenID = @Aprobada
-    WHERE OrdenTrabajoID = @OrdenTrabajoID AND EstadoOrdenID = @EstadoActual;
+    SET EstadoOrdenTrabajoID = @Aprobada
+    WHERE OrdenTrabajoID = @OrdenTrabajoID AND EstadoOrdenTrabajoID = @EstadoActual;
 
     IF @@ROWCOUNT = 0
     BEGIN
@@ -974,7 +1015,7 @@ GO
    código**.
 
    **2. El descuento del criterio 1 no se implementa por línea.**
-   `ServiciosXOrdenTrabajo` tiene exactamente `Cantidad` y
+   `ServiciosXOrdenesTrabajo` tiene exactamente `Cantidad` y
    `PrecioUnitario`: **no hay columna de descuento**. Lo que **no**
    se hizo es meterlo en el precio unitario, porque eso haría que el
    historial del vehículo (#47) mintiera sobre lo que costó el
@@ -1014,8 +1055,8 @@ GO
  * catálogo **sólo cuando la tabla está vacía**, así que en una base que ya tiene los 55 permisos
  * agregar la constante no crea nada. Es la misma razón por la que el #60 creó las suyas acá.
  */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
-SELECT c.Nombre, c.Descripcion, 'inventario', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'inventario', 1
 FROM (VALUES ('inventario/autorizar-negativo', 'Autorizar trabajo por encima de la existencia disponible')) AS c(Nombre, Descripcion)
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos p WHERE p.Nombre = c.Nombre);
 GO
@@ -1079,16 +1120,16 @@ BEGIN
 
     BEGIN TRANSACTION;
 
-    IF EXISTS (SELECT 1 FROM dbo.ServiciosXOrdenTrabajo WHERE OrdenTrabajoID = @OrdenTrabajoID AND ServicioID = @ServicioID)
+    IF EXISTS (SELECT 1 FROM dbo.ServiciosXOrdenesTrabajo WHERE OrdenTrabajoID = @OrdenTrabajoID AND ServicioID = @ServicioID)
     BEGIN
         /* Se suma la cantidad y **no se toca el precio**: el de la línea es el del momento del alta. */
-        UPDATE dbo.ServiciosXOrdenTrabajo
+        UPDATE dbo.ServiciosXOrdenesTrabajo
         SET Cantidad = ISNULL(Cantidad, 0) + @Cantidad
         WHERE OrdenTrabajoID = @OrdenTrabajoID AND ServicioID = @ServicioID;
     END
     ELSE
     BEGIN
-        INSERT INTO dbo.ServiciosXOrdenTrabajo (OrdenTrabajoID, ServicioID, Cantidad, PrecioUnitario)
+        INSERT INTO dbo.ServiciosXOrdenesTrabajo (OrdenTrabajoID, ServicioID, Cantidad, PrecioUnitario)
         VALUES (@OrdenTrabajoID, @ServicioID, @Cantidad, @Precio);
     END
 
@@ -1213,13 +1254,13 @@ BEGIN
     EXEC dbo.sp_OrdenesTrabajo_ValidarEditable @OrdenTrabajoID = @OrdenTrabajoID, @PermiteEdicion = @PermiteEdicion;
 
     /* El `AND OrdenTrabajoID` evita que un id de línea de otra orden borre lo que no le toca. */
-    IF NOT EXISTS (SELECT 1 FROM dbo.ServiciosXOrdenTrabajo
+    IF NOT EXISTS (SELECT 1 FROM dbo.ServiciosXOrdenesTrabajo
                    WHERE ServicioXOrdenTrabajoID = @ServicioXOrdenTrabajoID AND OrdenTrabajoID = @OrdenTrabajoID)
     BEGIN
         THROW 51014, 'La línea indicada no pertenece a esta orden.', 1;
     END
 
-    DELETE FROM dbo.ServiciosXOrdenTrabajo
+    DELETE FROM dbo.ServiciosXOrdenesTrabajo
     WHERE ServicioXOrdenTrabajoID = @ServicioXOrdenTrabajoID AND OrdenTrabajoID = @OrdenTrabajoID;
 
     EXEC dbo.sp_OrdenesTrabajo_Listar @OrdenTrabajoID = @OrdenTrabajoID;
@@ -1307,7 +1348,7 @@ GO
    Actividad y horas del empleado — #69
    ============================================================
 
-   La **segunda mitad de `EmpleadosXOrdenTrabajo`**: el #67 pone
+   La **segunda mitad de `EmpleadosXOrdenesTrabajo`**: el #67 pone
    quién trabaja en la orden; este tiquete pone qué hizo y cuántas
    horas. Las dos mitades **viven en la misma fila**, así que
    registrar actividad **actualiza** la asignación (§2.a):
@@ -1364,8 +1405,12 @@ CREATE PROCEDURE dbo.sp_EmpleadosXOrdenTrabajo_RegistrarActividad
     @FechaFin           DATETIME2      = NULL,
     @HorasTrabajadas    DECIMAL(18, 2) = NULL,
     @CostoHora          DECIMAL(18, 2) = NULL,
-    /** `varchar(20)` en la columna: `'Pendiente'`, `'En proceso'` o `'Finalizada'`. */
-    @EstadoActividad    VARCHAR(20)    = NULL,
+    /**
+     * El **nombre** viaja, no el id —mismo patrón que `@EstadoForzado` en
+     * `sp_Facturas_ActualizarEstadoYSaldo` (#107)—: el id depende de la semilla y el DTO/front ya
+     * mandan el nombre (`'Pendiente'`, `'En proceso'`, `'Finalizada'`). Se resuelve acá adentro.
+     */
+    @EstadoActividad    VARCHAR(50)    = NULL,
     @Observaciones      VARCHAR(300)   = NULL,
     /** `1` cuando el usuario tiene `ordenes/aprobar`: entonces la pertenencia no se exige (§2.c). */
     @EsSupervisor       BIT            = 0
@@ -1377,6 +1422,12 @@ BEGIN
     SET @ActividadRealizada = NULLIF(LTRIM(RTRIM(ISNULL(@ActividadRealizada, ''))), '');
     SET @EstadoActividad    = NULLIF(LTRIM(RTRIM(ISNULL(@EstadoActividad, ''))), '');
     SET @Observaciones      = NULLIF(LTRIM(RTRIM(ISNULL(@Observaciones, ''))), '');
+
+    /* `Cancelada` es interno —lo pone `_Quitar`—; nunca llega por nombre desde esta puerta. */
+    DECLARE @EstadoActividadOrdenTrabajoID INT = (
+        SELECT EstadoActividadOrdenTrabajoID FROM dbo.EstadosActividadesOrdenesTrabajo
+        WHERE Nombre = @EstadoActividad AND Codigo <> 'CANCELADA' AND Estado = 1
+    );
 
     IF NOT EXISTS (SELECT 1 FROM dbo.OrdenesTrabajo WHERE OrdenTrabajoID = @OrdenTrabajoID)
     BEGIN
@@ -1407,7 +1458,7 @@ BEGIN
 
     DECLARE @AsignacionID INT =
         (SELECT TOP 1 exo.EmpleadoXOrdenTrabajoID
-         FROM dbo.EmpleadosXOrdenTrabajo exo
+         FROM dbo.EmpleadosXOrdenesTrabajo exo
          WHERE exo.OrdenTrabajoID = @OrdenTrabajoID AND exo.EmpleadoID = @EmpleadoID
          ORDER BY exo.EmpleadoXOrdenTrabajoID ASC);
 
@@ -1438,8 +1489,20 @@ BEGIN
      * Se valida acá, donde se escribe el dato, y no relajando la regla del #77: una actividad terminada
      * sin cuándo no sirve para liquidar mano de obra ni para reconstruir una jornada.
      */
-    IF @EstadoActividad = 'Finalizada' AND @FechaFin IS NULL
-       AND NOT EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenTrabajo
+    /*
+     * §2.d: `@EstadoActividad` viaja como nombre; si vino algo y no resolvió a un id válido y **no**
+     * cancelado —`Cancelada` es el estado reservado para «retirado» por `_Quitar`, nunca llega por
+     * esta puerta—, es que el nombre no es de los tres que el DTO permite.
+     */
+    IF @EstadoActividad IS NOT NULL AND @EstadoActividadOrdenTrabajoID IS NULL
+    BEGIN
+        THROW 51018, 'El estado de la actividad debe ser Pendiente, En proceso o Finalizada.', 1;
+    END
+
+    DECLARE @Finalizada INT = (SELECT EstadoActividadOrdenTrabajoID FROM dbo.EstadosActividadesOrdenesTrabajo WHERE Codigo = 'FINALIZADA');
+
+    IF @EstadoActividadOrdenTrabajoID = @Finalizada AND @FechaFin IS NULL
+       AND NOT EXISTS (SELECT 1 FROM dbo.EmpleadosXOrdenesTrabajo
                        WHERE EmpleadoXOrdenTrabajoID = @AsignacionID AND FechaFin IS NOT NULL)
     BEGIN
         THROW 51019, 'Para marcar la actividad como finalizada debe indicar la fecha de finalización.', 1;
@@ -1453,16 +1516,6 @@ BEGIN
     IF ISNULL(@CostoHora, -1) < 0
     BEGIN
         THROW 51016, 'El costo de la hora no puede ser negativo.', 1;
-    END
-
-    /*
-     * §2.d: `EstadoActividad` es `varchar(20)` **sin CHECK y sin catálogo**, así que la lista la
-     * sostiene el código —acá y en el DTO— igual que hizo el #65 con `Prioridad`. Sin esto, un `curl`
-     * dejaría cualquier texto de 20 caracteres en la columna.
-     */
-    IF @EstadoActividad IS NOT NULL AND @EstadoActividad NOT IN ('Pendiente', 'En proceso', 'Finalizada')
-    BEGIN
-        THROW 51018, 'El estado de la actividad debe ser Pendiente, En proceso o Finalizada.', 1;
     END
 
     /*
@@ -1487,7 +1540,7 @@ BEGIN
      * Lo que se pierde es el detalle por jornada: para eso hace falta la tabla que el documento de
      * dudas pide como petición de esquema 5.
      */
-    UPDATE dbo.EmpleadosXOrdenTrabajo
+    UPDATE dbo.EmpleadosXOrdenesTrabajo
     SET ActividadRealizada = @ActividadRealizada,
         FechaInicio        = CASE
                                  WHEN @FechaInicio IS NULL THEN FechaInicio
@@ -1503,7 +1556,7 @@ BEGIN
                              END,
         HorasTrabajadas    = ISNULL(HorasTrabajadas, 0) + @HorasTrabajadas,
         CostoHora          = @CostoHora,
-        EstadoActividad    = ISNULL(@EstadoActividad, EstadoActividad),
+        EstadoActividadOrdenTrabajoID = ISNULL(@EstadoActividadOrdenTrabajoID, EstadoActividadOrdenTrabajoID),
         Observaciones      = ISNULL(@Observaciones, Observaciones)
     WHERE EmpleadoXOrdenTrabajoID = @AsignacionID;
 
@@ -1583,7 +1636,19 @@ CREATE PROCEDURE dbo.sp_OrdenesTrabajo_ConsumirRepuestos
     /** Opcional (§2.b): con `NULL` cada línea sale de la bodega propia de su producto. */
     @BodegaID        INT = NULL,
     /** `1` **sólo** si la API comprobó `inventario/autorizar-negativo` (§2.c). */
-    @PermiteNegativo BIT = 0
+    @PermiteNegativo BIT = 0,
+    /**
+     * #93 — **el motivo de la excepción.**
+     *
+     * Hasta el #93 este camino autorizaba en silencio: quien tenía el permiso consumía repuestos que no
+     * existían y en la bitácora se veía un consumo normal. Ahora el motivo viaja hasta `_Insertar`, que
+     * lo exige **si alguna línea deja la existencia realmente negativa** y lo deja escrito en la
+     * observación del movimiento.
+     *
+     * Sigue siendo opcional en la firma: el consumo normal —el que no toca el negativo— no tiene por
+     * qué pedir un motivo que no aplica.
+     */
+    @MotivoAutorizacion VARCHAR(300) = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -1682,6 +1747,8 @@ BEGIN
                 @DocumentoReferencia = @Codigo,
                 @Observaciones       = 'Consumo de repuestos de la orden de trabajo.',
                 @PermiteNegativo     = @PermiteNegativo,
+                /* #93: si esta línea deja la existencia en negativo, `_Insertar` exige este motivo. */
+                @MotivoAutorizacion  = @MotivoAutorizacion,
                 /*
                  * §2.d del #88: **el literal del negativo lo elige quien llama.** El procedimiento
                  * general diría «dejaría la existencia en negativo»; el criterio 2 del #70 pide «La
@@ -1738,7 +1805,7 @@ GO
    fila previa del mismo historial, y se saca con `LAG`. Guardarlo
    duplicado permitiría que las dos versiones se contradigan.
 
-   Y el orden **desempata por `HistorialEstadoOTID`**: `FechaHora`
+   Y el orden **desempata por `HistorialEstadoOrdenTrabajoID`**: `FechaHora`
    sola no alcanza cuando un procedimiento hace dos transiciones en
    el mismo segundo, y entonces `LAG` devolvería el anterior
    equivocado.
@@ -1865,7 +1932,7 @@ BEGIN
 
     SELECT @Estado = LOWER(eo.Nombre)
     FROM dbo.OrdenesTrabajo ot
-    LEFT JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenID
+    LEFT JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenTrabajoID
     WHERE ot.OrdenTrabajoID = @OrdenTrabajoID;
 
     IF NOT EXISTS (SELECT 1 FROM dbo.OrdenesTrabajo WHERE OrdenTrabajoID = @OrdenTrabajoID)
@@ -1901,7 +1968,7 @@ GO
 
 CREATE PROCEDURE dbo.sp_OrdenesTrabajo_CambiarEstado
     @OrdenTrabajoID INT,
-    @EstadoOrdenID  INT,
+    @EstadoOrdenTrabajoID  INT,
     @UsuarioID      INT,
     /** Criterio 2: **obligatoria por criterio, no por columna** —`Observaciones` admite `NULL`—. */
     @Observaciones  VARCHAR(300)
@@ -1914,9 +1981,9 @@ BEGIN
 
     DECLARE @EstadoActual INT, @NombreActual VARCHAR(50);
 
-    SELECT @EstadoActual = ot.EstadoOrdenID, @NombreActual = eo.Nombre
+    SELECT @EstadoActual = ot.EstadoOrdenTrabajoID, @NombreActual = eo.Nombre
     FROM dbo.OrdenesTrabajo ot
-    LEFT JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenID
+    LEFT JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenTrabajoID
     WHERE ot.OrdenTrabajoID = @OrdenTrabajoID;
 
     IF @EstadoActual IS NULL
@@ -1940,7 +2007,7 @@ BEGIN
     END
 
     DECLARE @NombreDestino VARCHAR(50) =
-        (SELECT Nombre FROM dbo.EstadosOrdenTrabajo WHERE EstadoOrdenTrabajoID = @EstadoOrdenID AND Estado = 1);
+        (SELECT Nombre FROM dbo.EstadosOrdenesTrabajo WHERE EstadoOrdenTrabajoID = @EstadoOrdenTrabajoID AND Estado = 1);
 
     IF @NombreDestino IS NULL
     BEGIN
@@ -1953,13 +2020,13 @@ BEGIN
     BEGIN TRANSACTION;
 
     /*
-     * El `AND EstadoOrdenID = @EstadoActual` es el candado optimista del #62 y del #66: si dos usuarios
+     * El `AND EstadoOrdenTrabajoID = @EstadoActual` es el candado optimista del #62 y del #66: si dos usuarios
      * cambian el estado a la vez, el segundo afecta cero filas y el `ROLLBACK` evita un registro de
      * historial para un cambio que no ocurrió.
      */
     UPDATE dbo.OrdenesTrabajo
-    SET EstadoOrdenID = @EstadoOrdenID
-    WHERE OrdenTrabajoID = @OrdenTrabajoID AND EstadoOrdenID = @EstadoActual;
+    SET EstadoOrdenTrabajoID = @EstadoOrdenTrabajoID
+    WHERE OrdenTrabajoID = @OrdenTrabajoID AND EstadoOrdenTrabajoID = @EstadoActual;
 
     IF @@ROWCOUNT = 0
     BEGIN
@@ -1971,7 +2038,7 @@ BEGIN
     INSERT INTO dbo.HistorialEstadosOrdenesTrabajo
         (OrdenTrabajoID, EstadoOrdenTrabajoID, UsuarioID, FechaHora, Observaciones)
     VALUES
-        (@OrdenTrabajoID, @EstadoOrdenID, @UsuarioID, SYSDATETIME(), @Observaciones);
+        (@OrdenTrabajoID, @EstadoOrdenTrabajoID, @UsuarioID, SYSDATETIME(), @Observaciones);
 
     COMMIT TRANSACTION;
 
@@ -2002,26 +2069,26 @@ BEGIN
     END
 
     SELECT
-        h.HistorialEstadoOTID,
+        h.HistorialEstadoOrdenTrabajoID,
         h.OrdenTrabajoID,
         h.EstadoOrdenTrabajoID,
         Estado = eo.Nombre,
         /*
          * §2.c: el anterior **se deriva**, no se guarda. Y el `ORDER BY` de la ventana desempata por
-         * `HistorialEstadoOTID`: con `FechaHora` sola, dos cambios del mismo segundo devolverían el
+         * `HistorialEstadoOrdenTrabajoID`: con `FechaHora` sola, dos cambios del mismo segundo devolverían el
          * anterior equivocado.
          */
-        EstadoAnterior = LAG(eo.Nombre) OVER (ORDER BY h.FechaHora ASC, h.HistorialEstadoOTID ASC),
+        EstadoAnterior = LAG(eo.Nombre) OVER (ORDER BY h.FechaHora ASC, h.HistorialEstadoOrdenTrabajoID ASC),
         h.UsuarioID,
         UsuarioNombre = ISNULL(em.Nombre, u.NombreUsuario),
         h.FechaHora,
         h.Observaciones
     FROM dbo.HistorialEstadosOrdenesTrabajo h
-    LEFT JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = h.EstadoOrdenTrabajoID
+    LEFT JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = h.EstadoOrdenTrabajoID
     LEFT JOIN dbo.Usuarios u ON u.UsuarioID = h.UsuarioID
     LEFT JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
     WHERE h.OrdenTrabajoID = @OrdenTrabajoID
-    ORDER BY h.FechaHora ASC, h.HistorialEstadoOTID ASC;
+    ORDER BY h.FechaHora ASC, h.HistorialEstadoOrdenTrabajoID ASC;
 END;
 GO
 
@@ -2043,7 +2110,7 @@ BEGIN
     SET NOCOUNT ON;
 
     SELECT EstadoOrdenTrabajoID, Nombre, Estado
-    FROM dbo.EstadosOrdenTrabajo
+    FROM dbo.EstadosOrdenesTrabajo
     WHERE Estado = 1
     ORDER BY EstadoOrdenTrabajoID ASC;
 END;

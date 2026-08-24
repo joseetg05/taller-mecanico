@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene índices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesión ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con índice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Empleados — procedimientos del #73 (y base del #74 y el #75)
    ============================================================
@@ -73,21 +80,27 @@
    espacios**: sin eso, `'1-1111-1111'` y `'1-1111-1111 '` entran
    las dos y el criterio 3 queda decorativo.
 
-   **`Puesto` es nullable** y el criterio 2 lo pide obligatorio. Es
-   una regla de aplicación, no de base: se exige en el DTO **y**
-   acá, porque un `curl` no pasa por el DTO. Ser más restrictivo que
-   la columna no contradice el criterio — el criterio dice qué tiene
-   que fallar, no qué tiene permitido pasar.
+   **`Puesto` y `Especialidad` eran texto libre; ya no.** Al alinear
+   el esquema local con el oficial del hosting (fase 2 de esa
+   alineación), `Puesto` pasó a `PuestoEmpleadoID`, FK obligatoria
+   contra el catálogo `PuestosEmpleados` —10 puestos, sembrados con
+   los mismos códigos y nombres del hosting—, y **`Especialidad` se
+   eliminó**: el esquema oficial no tiene esa columna. Si el negocio
+   la necesita, es una petición al dueño del esquema, no una columna
+   que se reinventa en local (ticket #220).
 
    ------------------------------------------------------------
-   LO QUE ESTE ARCHIVO NO CAMBIA
+   LO QUE CAMBIA RESPECTO A LA VERSIÓN ANTERIOR DE ESTE ARCHIVO
    ------------------------------------------------------------
 
-   **La convención de «quién es mecánico».** `Especialidad` es texto
-   libre sin catálogo, y hoy «es mecánico» significa «tiene
-   especialidad y está activo»: así lo filtra
-   `sp_Citas_ListarCatalogos` (#49) y así lo hace el #67. Cambiarlo
-   acá dejaría dos desplegables mostrando gente distinta.
+   **La convención de «quién es mecánico» ya no puede mirar
+   `Especialidad`.** Antes, «es mecánico» significaba «tiene
+   especialidad y está activo» (`sp_Citas_ListarCatalogos` del #49,
+   y el #67). Ahora se filtra por **`PuestoEmpleadoID`** contra los
+   códigos `MECANICO_GENERAL`, `MECANICO_ESPECIALISTA` y
+   `TECNICO_ELECTRICO` del catálogo oficial. Si `citas.sql` u
+   `ordenes.sql` siguen mirando `Especialidad`, van a fallar con
+   `Msg 207` hasta que se actualicen — está hecho en el mismo lote.
 
    **El estado laboral con tres valores.** `EstadoLaboral` es `bit`:
    Activo / Inactivo. «Suspendido» es del #74, y necesita un cambio
@@ -112,8 +125,8 @@
    del #44): una clave en `Permisos` sin fila en `PermisosXRoles` da
    403 hasta al administrador.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
-SELECT c.Nombre, c.Descripcion, 'empleados', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'empleados', 1
 FROM (VALUES
         ('empleados/consultar',  'Ver y consultar empleados'),
         ('empleados/registrar',  'Registrar empleados'),
@@ -127,7 +140,7 @@ GO
 INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
 SELECT r.RolID, nuevo.PermisoID
 FROM dbo.Roles r
-CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Modulo = 'empleados') AS nuevo
+CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE ModuloRuta = 'empleados') AS nuevo
 WHERE EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr
               INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
               WHERE pr.RolID = r.RolID AND p.Nombre = 'usuarios/registrar')
@@ -170,8 +183,8 @@ BEGIN
         e.Correo,
         e.Direccion,
         e.FechaContratacion,
-        e.Puesto,
-        e.Especialidad,
+        e.PuestoEmpleadoID,
+        Puesto = pe.Nombre,
         e.EstadoLaboral,
         /*
          * El usuario vinculado. `TOP 1` **y no un `JOIN`**: `Usuarios.EmpleadoID` no es único, así que
@@ -181,6 +194,7 @@ BEGIN
         UsuarioID = (SELECT TOP 1 u.UsuarioID FROM dbo.Usuarios u WHERE u.EmpleadoID = e.EmpleadoID ORDER BY u.UsuarioID),
         NombreUsuario = (SELECT TOP 1 u.NombreUsuario FROM dbo.Usuarios u WHERE u.EmpleadoID = e.EmpleadoID ORDER BY u.UsuarioID)
     FROM dbo.Empleados e
+    INNER JOIN dbo.PuestosEmpleados pe ON pe.PuestoEmpleadoID = e.PuestoEmpleadoID
     WHERE (@EmpleadoID IS NULL OR e.EmpleadoID = @EmpleadoID)
     ORDER BY e.Nombre ASC;
 END;
@@ -207,16 +221,12 @@ END;
 GO
 
 /* ------------------------------------------------------------
-   sp_Empleados_ListarPuestos  (#73, §2.d)
+   sp_Empleados_ListarPuestos
 
-   Los valores **ya usados** de `Puesto` y `Especialidad`, para
-   ofrecerlos como sugerencia en el formulario.
-
-   No es un catálogo —las dos columnas son texto libre sin CHECK—
-   pero sin la sugerencia terminan conviviendo `'Mecanico'`,
-   `'Mecánico'` y `'mecanico'` como tres puestos distintos, y
-   entonces cualquier reporte por puesto miente. Es lo que el #53
-   hizo con las zonas del vehículo.
+   `Puesto` dejó de ser texto libre (fase 2 de la alineación con el esquema oficial del hosting):
+   ahora es un catálogo real, `PuestosEmpleados`, con FK obligatoria desde `Empleados`. Este
+   procedimiento pasó de «valores ya usados» a listar el catálogo, como cualquier `_ListarCatalogos`
+   del proyecto. `Especialidad` se eliminó: el esquema oficial no la tiene.
    ------------------------------------------------------------ */
 IF OBJECT_ID('dbo.sp_Empleados_ListarPuestos', 'P') IS NOT NULL
     DROP PROCEDURE dbo.sp_Empleados_ListarPuestos;
@@ -227,19 +237,10 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    SELECT
-        Puestos = ISNULL((
-            SELECT DISTINCT valor = e.Puesto
-            FROM dbo.Empleados e
-            WHERE e.Puesto IS NOT NULL AND LTRIM(RTRIM(e.Puesto)) <> ''
-            FOR JSON PATH
-        ), '[]'),
-        Especialidades = ISNULL((
-            SELECT DISTINCT valor = e.Especialidad
-            FROM dbo.Empleados e
-            WHERE e.Especialidad IS NOT NULL AND LTRIM(RTRIM(e.Especialidad)) <> ''
-            FOR JSON PATH
-        ), '[]');
+    SELECT PuestoEmpleadoID, Nombre
+    FROM dbo.PuestosEmpleados
+    WHERE Estado = 1
+    ORDER BY Nombre;
 END;
 GO
 
@@ -286,12 +287,12 @@ GO
 CREATE PROCEDURE dbo.sp_Empleados_Insertar
     @Identificacion     VARCHAR(20),
     @Nombre             VARCHAR(150),
-    @Puesto             VARCHAR(50),
+    @PuestoEmpleadoID   INT,
     @Telefono           VARCHAR(20)  = NULL,
     @Correo             VARCHAR(100) = NULL,
     @Direccion          VARCHAR(200) = NULL,
-    @FechaContratacion  DATE         = NULL,
-    @Especialidad       VARCHAR(100) = NULL,
+    /* NOT NULL en el esquema oficial (CH_Empleados_FechaContratacion: <= la fecha de hoy). */
+    @FechaContratacion  DATE,
     @EstadoLaboral      BIT          = 1,
     /** Criterio 4: **opcional**. Vincularlo escribe en `Usuarios`, no en `Empleados`. */
     @UsuarioID          INT          = NULL
@@ -302,16 +303,25 @@ BEGIN
 
     SET @Identificacion = NULLIF(LTRIM(RTRIM(ISNULL(@Identificacion, ''))), '');
     SET @Nombre         = NULLIF(LTRIM(RTRIM(ISNULL(@Nombre, ''))), '');
-    SET @Puesto         = NULLIF(LTRIM(RTRIM(ISNULL(@Puesto, ''))), '');
     SET @Telefono       = NULLIF(LTRIM(RTRIM(ISNULL(@Telefono, ''))), '');
     SET @Correo         = NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), '');
     SET @Direccion      = NULLIF(LTRIM(RTRIM(ISNULL(@Direccion, ''))), '');
-    SET @Especialidad   = NULLIF(LTRIM(RTRIM(ISNULL(@Especialidad, ''))), '');
 
-    /* Criterio 2, con el literal de todo el proyecto. `Puesto` entra acá **por regla de aplicación**. */
-    IF @Identificacion IS NULL OR @Nombre IS NULL OR @Puesto IS NULL
+    /* Criterio 2, con el literal de todo el proyecto. `PuestoEmpleadoID` (FK) y `FechaContratacion`
+       (NOT NULL directo en el esquema oficial) entran acá como obligatorios. */
+    IF @Identificacion IS NULL OR @Nombre IS NULL OR @PuestoEmpleadoID IS NULL OR @FechaContratacion IS NULL
     BEGIN
         THROW 51101, 'Debe completar los campos obligatorios.', 1;
+    END
+
+    IF @FechaContratacion > CAST(SYSDATETIME() AS DATE)
+    BEGIN
+        THROW 51107, 'La fecha de contratación no puede ser futura.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.PuestosEmpleados WHERE PuestoEmpleadoID = @PuestoEmpleadoID AND Estado = 1)
+    BEGIN
+        THROW 51106, 'El puesto indicado no existe.', 1;
     END
 
     EXEC dbo.sp_Empleados_ValidarIdentificacion @Identificacion = @Identificacion;
@@ -342,9 +352,9 @@ BEGIN
     BEGIN TRANSACTION;
 
     INSERT INTO dbo.Empleados
-        (Identificacion, Nombre, Telefono, Correo, Direccion, FechaContratacion, Puesto, Especialidad, EstadoLaboral)
+        (Identificacion, Nombre, Telefono, Correo, Direccion, FechaContratacion, PuestoEmpleadoID, EstadoLaboral)
     VALUES
-        (@Identificacion, @Nombre, @Telefono, @Correo, @Direccion, @FechaContratacion, @Puesto, @Especialidad, ISNULL(@EstadoLaboral, 1));
+        (@Identificacion, @Nombre, @Telefono, @Correo, @Direccion, @FechaContratacion, @PuestoEmpleadoID, ISNULL(@EstadoLaboral, 1));
 
     DECLARE @EmpleadoID INT = CAST(SCOPE_IDENTITY() AS INT);
 
@@ -457,21 +467,20 @@ CREATE PROCEDURE dbo.sp_Empleados_Actualizar
     @EmpleadoID        INT,
     @Identificacion    VARCHAR(20)  = NULL,
     @Nombre            VARCHAR(150) = NULL,
-    @Puesto            VARCHAR(50)  = NULL,
+    @PuestoEmpleadoID  INT          = NULL,
     @Telefono          VARCHAR(20)  = NULL,
     @Correo            VARCHAR(100) = NULL,
     @Direccion         VARCHAR(200) = NULL,
     @FechaContratacion DATE         = NULL,
-    @Especialidad      VARCHAR(100) = NULL,
     /**
      * Los interruptores de limpieza. Sin ellos no habría forma de **borrar** un opcional: `NULL` ya
      * significa «no vino». Es el patrón que el #45 usó para el año y el kilometraje del vehículo.
+     * `PuestoEmpleadoID` no lleva interruptor: es una FK obligatoria, no se puede vaciar. Desde que
+     * `FechaContratacion` es NOT NULL en el esquema oficial, tampoco lleva uno: es obligatoria igual.
      */
     @LimpiarTelefono          BIT = 0,
     @LimpiarCorreo            BIT = 0,
-    @LimpiarDireccion         BIT = 0,
-    @LimpiarFechaContratacion BIT = 0,
-    @LimpiarEspecialidad      BIT = 0
+    @LimpiarDireccion         BIT = 0
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -484,7 +493,16 @@ BEGIN
 
     SET @Identificacion = NULLIF(LTRIM(RTRIM(ISNULL(@Identificacion, ''))), '');
     SET @Nombre         = NULLIF(LTRIM(RTRIM(ISNULL(@Nombre, ''))), '');
-    SET @Puesto         = NULLIF(LTRIM(RTRIM(ISNULL(@Puesto, ''))), '');
+
+    IF @PuestoEmpleadoID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM dbo.PuestosEmpleados WHERE PuestoEmpleadoID = @PuestoEmpleadoID AND Estado = 1)
+    BEGIN
+        THROW 51106, 'El puesto indicado no existe.', 1;
+    END
+
+    IF @FechaContratacion IS NOT NULL AND @FechaContratacion > CAST(SYSDATETIME() AS DATE)
+    BEGIN
+        THROW 51107, 'La fecha de contratación no puede ser futura.', 1;
+    END
 
     /*
      * §2.d: **excluyendo al propio empleado.** Sin el `@EmpleadoID`, guardar sin cambiar la
@@ -503,12 +521,11 @@ BEGIN
     UPDATE dbo.Empleados
     SET Identificacion    = ISNULL(@Identificacion, Identificacion),
         Nombre            = ISNULL(@Nombre, Nombre),
-        Puesto            = ISNULL(@Puesto, Puesto),
+        PuestoEmpleadoID  = ISNULL(@PuestoEmpleadoID, PuestoEmpleadoID),
         Telefono          = CASE WHEN @LimpiarTelefono = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Telefono, ''))), ''), Telefono) END,
         Correo            = CASE WHEN @LimpiarCorreo = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), ''), Correo) END,
         Direccion         = CASE WHEN @LimpiarDireccion = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Direccion, ''))), ''), Direccion) END,
-        FechaContratacion = CASE WHEN @LimpiarFechaContratacion = 1 THEN NULL ELSE ISNULL(@FechaContratacion, FechaContratacion) END,
-        Especialidad      = CASE WHEN @LimpiarEspecialidad = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Especialidad, ''))), ''), Especialidad) END
+        FechaContratacion = ISNULL(@FechaContratacion, FechaContratacion)
     WHERE EmpleadoID = @EmpleadoID;
 
     EXEC dbo.sp_Empleados_Listar @EmpleadoID = @EmpleadoID;

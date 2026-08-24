@@ -1227,7 +1227,7 @@ const DiagnosticosPage = () => {
 
                                 {/*
                                   * Criterio 4: el «quién y cuándo». **Sale de `Bitacoras`**, porque
-                                  * `Diagnosticos` no tiene esas columnas —`Cotizacion` sí las tiene,
+                                  * `Diagnosticos` no tiene esas columnas —`Cotizaciones` sí las tiene,
                                   * así que el esquema lo previó para una y no para la otra—. Si el
                                   * histórico no se mostrara acá, el criterio se cumpliría «en algún
                                   * lugar del sistema» y no donde el usuario mira.
