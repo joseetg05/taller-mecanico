@@ -141,5 +141,8 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
     { nombre: 'garantias/resolver', descripcion: 'Resolver reclamos de garantía', modulo: 'garantias' },
 
     // Reportes
-    { nombre: 'reportes/consultar', descripcion: 'Consultar los reportes del sistema', modulo: 'reportes' }
+    { nombre: 'reportes/consultar', descripcion: 'Consultar los reportes del sistema', modulo: 'reportes' },
+
+    // Configuración (la estrena el #130: antes no había ninguna clave de configuración).
+    { nombre: 'configuracion/administrar', descripcion: 'Configurar los parámetros generales del taller', modulo: 'configuracion' }
 ];
