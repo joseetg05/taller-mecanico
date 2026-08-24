@@ -97,12 +97,18 @@ BEGIN
      * estable: el nombre podría editarse desde la pantalla de clientes y la venta seguiría funcionando.
      *
      * **`TipoCliente` va en `'Fisico'` y no en algo como `'Contado'`**: la tabla tiene un `CHECK`
-     * —`CK_Clientes_TipoCliente`— que sólo admite `'Fisico'` o `'Juridico'`. Medido al aplicarlo: el
+     * —`CH_Clientes_TipoCliente`— que sólo admite `'Fisico'` o `'Juridico'`. Medido al aplicarlo: el
      * primer intento falló con un `547`. La base manda (§4.2).
+     *
+     * **`'CONTADO'` (7 caracteres) tampoco pasaba.** Medido contra hosting: `CH_Clientes_Identificacion_Formato`
+     * exige 9 o más, y `CH_Clientes_Telefono_Correo` exige teléfono o correo — ninguno de los dos lo
+     * traía. El Docker local no tiene esas dos restricciones (`schema.sql` sí, hosting también: es el
+     * local el que está atrás), así que el `INSERT` pasaba ahí sin avisar. `'CONTADO0000'` (11,
+     * alfanumérico) y un teléfono de relleno resuelven los dos sin inventar un dato real.
      */
-    INSERT INTO dbo.Clientes (TipoCliente, Identificacion, Nombre, Estado, FechaRegistro)
-    SELECT 'Fisico', 'CONTADO', 'Cliente de contado', 1, SYSUTCDATETIME()
-    WHERE NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE Identificacion = 'CONTADO');
+    INSERT INTO dbo.Clientes (TipoCliente, Identificacion, Nombre, Telefono, Estado, FechaRegistro)
+    SELECT 'Fisico', 'CONTADO0000', 'Cliente de contado', '00000000', 1, SYSUTCDATETIME()
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE Identificacion = 'CONTADO0000');
 
     SELECT EstadoVentaID, Nombre, Estado FROM dbo.EstadosVentas ORDER BY EstadoVentaID;
 END;
@@ -165,7 +171,7 @@ BEGIN
         PorcentajeImpuestoDefault = ISNULL(PorcentajeImpuestoDefault, 0),
         Moneda                    = ISNULL(Moneda, 'CRC'),
         /* El cliente genérico, para que la pantalla lo preseleccione sin adivinar su id. */
-        ClienteContadoID          = (SELECT TOP 1 ClienteID FROM dbo.Clientes WHERE Identificacion = 'CONTADO')
+        ClienteContadoID          = (SELECT TOP 1 ClienteID FROM dbo.Clientes WHERE Identificacion = 'CONTADO0000')
     FROM dbo.ConfiguracionesGenerales
     ORDER BY ConfiguracionID;
 END;
@@ -360,7 +366,7 @@ BEGIN
         /* §2.a — sin cliente, el genérico. Que exista lo garantiza la semilla de este mismo archivo. */
         IF @ClienteID IS NULL
         BEGIN
-            SET @ClienteID = (SELECT TOP 1 ClienteID FROM dbo.Clientes WHERE Identificacion = 'CONTADO');
+            SET @ClienteID = (SELECT TOP 1 ClienteID FROM dbo.Clientes WHERE Identificacion = 'CONTADO0000');
         END
 
         IF @ClienteID IS NULL OR NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE ClienteID = @ClienteID)
