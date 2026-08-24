@@ -4,21 +4,6 @@
    Este script SOLO inserta datos en tablas de catálogo.
    No inserta clientes, empleados, vehículos, órdenes,
    ventas, facturas, compras, etc.
-
-   Cambios respecto a la versión anterior:
-   - Se eliminó el INSERT a "TiposIdentificaciones": esa tabla
-     NO existe en el schema. El tipo de identificación de
-     Proveedores es un CHECK ('Fisica','Juridica'), no un catálogo.
-   - Se agregó el llenado de "PuestosEmpleados", que existe en el
-     schema (Empleados.PuestoEmpleadoID es NOT NULL) pero no se
-     estaba llenando.
-   - Se amplió "Permisos" para cubrir explícitamente todas las
-     acciones mínimas del requerimiento 2 (consultar, registrar,
-     modificar, eliminar/desactivar, aprobar diagnósticos, aprobar
-     órdenes de trabajo, registrar pagos, aplicar descuentos,
-     anular ventas/facturas, consultar reportes, administrar
-     usuarios/roles/permisos) y todos los módulos mínimos
-     (proveedores, compras, garantías, configuración general, etc.)
    ============================================================ */
 
 USE tiusr23pl_TallerMecanicoDB;
@@ -26,7 +11,7 @@ GO
 
 
 /* ============================================================
-   1. ROLES
+   ROLES
    Requerimiento: mínimo 7 roles
    ============================================================ */
 
@@ -50,7 +35,7 @@ GO
 
 
 /* ============================================================
-   2. PERMISOS
+   PERMISOS
    Requerimiento: mínimo 30 permisos, cubriendo como mínimo:
    consultar, registrar, modificar, eliminar/desactivar,
    aprobar diagnósticos, aprobar órdenes de trabajo, registrar
@@ -232,7 +217,7 @@ GO
 
 
 /* ============================================================
-   3. PUESTOS DE EMPLEADOS
+   PUESTOS DE EMPLEADOS
    Requerido por Empleados.PuestoEmpleadoID (NOT NULL, FK)
    ============================================================ */
 
@@ -257,9 +242,30 @@ WHERE NOT EXISTS (
 );
 GO
 
+/* ============================================================
+   TIPOS DE IDENTIFICACIONES
+   Requerido por Empleados, Clientes y Proveedores
+   (TipoIdentificacionID NOT NULL, FK)
+   ============================================================ */
+
+INSERT INTO TiposIdentificaciones (Codigo, Nombre)
+SELECT v.Codigo, v.Nombre
+FROM (VALUES
+    ('CEDULA', 'Cédula física'),
+    ('JURIDICA', 'Cédula jurídica'),
+    ('DIMEX', 'DIMEX'),
+    ('NITE', 'NITE'),
+    ('PASAPORTE', 'Pasaporte')
+) v(Codigo, Nombre)
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM TiposIdentificaciones t
+    WHERE t.Codigo = v.Codigo
+);
+GO
 
 /* ============================================================
-   4. MARCAS DE VEHÍCULOS
+   MARCAS DE VEHÍCULOS
    ============================================================ */
 
 INSERT INTO MarcasVehiculos (Nombre)
@@ -290,7 +296,7 @@ GO
 
 
 /* ============================================================
-   5. MODELOS DE VEHÍCULOS
+   MODELOS DE VEHÍCULOS
    ============================================================ */
 
 INSERT INTO ModelosVehiculos (MarcaID, Nombre)
@@ -365,7 +371,7 @@ GO
 
 
 /* ============================================================
-   6. TIPOS DE VEHÍCULOS
+   TIPOS DE VEHÍCULOS
    ============================================================ */
 
 INSERT INTO TiposVehiculos (Nombre)
@@ -391,7 +397,7 @@ GO
 
 
 /* ============================================================
-   7. CATEGORÍAS DE VEHÍCULOS
+   CATEGORÍAS DE VEHÍCULOS
    ============================================================ */
 
 INSERT INTO CategoriasVehiculos (Nombre)
@@ -413,7 +419,7 @@ GO
 
 
 /* ============================================================
-   8. TIPOS DE COMBUSTIBLE
+   TIPOS DE COMBUSTIBLE
    ============================================================ */
 
 INSERT INTO TiposCombustibles (Nombre)
@@ -434,7 +440,7 @@ GO
 
 
 /* ============================================================
-   9. ESTADOS DE CITAS
+   ESTADOS DE CITAS
    ============================================================ */
 
 INSERT INTO EstadosCitas (Codigo, Nombre)
@@ -456,7 +462,7 @@ GO
 
 
 /* ============================================================
-   10. ESTADOS DE ÓRDENES DE TRABAJO
+   ESTADOS DE ÓRDENES DE TRABAJO
    ============================================================ */
 
 INSERT INTO EstadosOrdenesTrabajo (Codigo, Nombre)
@@ -482,7 +488,7 @@ GO
 
 
 /* ============================================================
-   11. ESTADOS DE DIAGNÓSTICOS
+   ESTADOS DE DIAGNÓSTICOS
    ============================================================ */
 
 INSERT INTO EstadosDiagnosticos (Codigo, Nombre)
@@ -503,7 +509,7 @@ GO
 
 
 /* ============================================================
-   12. ESTADOS DE COTIZACIONES
+   ESTADOS DE COTIZACIONES
    ============================================================ */
 
 INSERT INTO EstadosCotizaciones (Codigo, Nombre)
@@ -527,7 +533,7 @@ GO
 
 
 /* ============================================================
-   13. ESTADOS DE FACTURAS
+   ESTADOS DE FACTURAS
    ============================================================ */
 
 INSERT INTO EstadosFacturas (Codigo, Nombre)
@@ -548,7 +554,7 @@ GO
 
 
 /* ============================================================
-   14. ESTADOS DE VENTAS
+   ESTADOS DE VENTAS
    ============================================================ */
 
 INSERT INTO EstadosVentas (Codigo, Nombre)
@@ -569,7 +575,7 @@ GO
 
 
 /* ============================================================
-   15. ESTADOS DE COMPRAS
+   ESTADOS DE COMPRAS
    ============================================================ */
 
 INSERT INTO EstadosCompras (Codigo, Nombre)
@@ -590,7 +596,7 @@ GO
 
 
 /* ============================================================
-   16. TIPOS DE MOVIMIENTO DE INVENTARIO
+   TIPOS DE MOVIMIENTO DE INVENTARIO
    ============================================================ */
 
 INSERT INTO TiposMovimientosInventario (Codigo, Nombre, Factor)
@@ -615,7 +621,7 @@ GO
 
 
 /* ============================================================
-   17. ESTADOS DE GARANTÍAS
+   ESTADOS DE GARANTÍAS
    ============================================================ */
 
 INSERT INTO EstadosGarantias (Codigo, Nombre)
@@ -635,7 +641,7 @@ GO
 
 
 /* ============================================================
-   18. ESTADOS DE RECLAMOS DE GARANTÍA
+   ESTADOS DE RECLAMOS DE GARANTÍA
    ============================================================ */
 
 INSERT INTO EstadosReclamosGarantias (Codigo, Nombre)
@@ -657,7 +663,7 @@ GO
 
 
 /* ============================================================
-   19. ESTADOS DE ACTIVIDADES DE ÓRDENES DE TRABAJO
+   ESTADOS DE ACTIVIDADES DE ÓRDENES DE TRABAJO
    ============================================================ */
 
 INSERT INTO EstadosActividadesOrdenesTrabajo (Codigo, Nombre)
@@ -677,7 +683,7 @@ GO
 
 
 /* ============================================================
-   20. ESTADOS DE PAGOS
+   ESTADOS DE PAGOS
    ============================================================ */
 
 INSERT INTO EstadosPagos (Codigo, Nombre)
@@ -697,7 +703,7 @@ GO
 
 
 /* ============================================================
-   21. CATEGORÍAS DE SERVICIOS
+   CATEGORÍAS DE SERVICIOS
    ============================================================ */
 
 INSERT INTO CategoriasServicios (Nombre)
@@ -723,7 +729,7 @@ GO
 
 
 /* ============================================================
-   22. CATEGORÍAS DE PRODUCTOS
+   CATEGORÍAS DE PRODUCTOS
    ============================================================ */
 
 INSERT INTO CategoriasProductos (Nombre)
@@ -749,7 +755,7 @@ GO
 
 
 /* ============================================================
-   23. TIPOS DE PRODUCTOS
+   TIPOS DE PRODUCTOS
    ============================================================ */
 
 INSERT INTO TiposProductos (Nombre)
@@ -771,7 +777,7 @@ GO
 
 
 /* ============================================================
-   24. UNIDADES DE MEDIDA
+   UNIDADES DE MEDIDA
    ============================================================ */
 
 INSERT INTO UnidadesMedida (Nombre, Abreviatura)
@@ -797,7 +803,7 @@ GO
 
 
 /* ============================================================
-   25. MARCAS DE PRODUCTOS
+   MARCAS DE PRODUCTOS
    ============================================================ */
 
 INSERT INTO MarcasProductos (Nombre)
@@ -828,7 +834,7 @@ GO
 
 
 /* ============================================================
-   26. FORMAS DE PAGO
+   FORMAS DE PAGO
    ============================================================ */
 
 INSERT INTO FormasPago (Nombre)
@@ -850,7 +856,7 @@ GO
 
 
 /* ============================================================
-   27. IMPUESTOS
+   IMPUESTOS
    ============================================================ */
 
 INSERT INTO Impuestos (Nombre, Porcentaje)
@@ -871,7 +877,7 @@ GO
 
 
 /* ============================================================
-   28. BODEGAS
+   BODEGAS
    ============================================================ */
 
 INSERT INTO Bodegas (Nombre, Ubicacion)
@@ -890,7 +896,7 @@ GO
 
 
 /* ============================================================
-   29. TIPOS DE COBERTURA DE GARANTÍA
+   TIPOS DE COBERTURA DE GARANTÍA
    ============================================================ */
 
 INSERT INTO TiposCoberturasGarantias (Nombre)
@@ -911,7 +917,7 @@ GO
 
 
 /* ============================================================
-   30. TIPOS DE NOTIFICACIONES
+   TIPOS DE NOTIFICACIONES
    ============================================================ */
 
 INSERT INTO TiposNotificaciones (Nombre)
@@ -942,6 +948,8 @@ GO
 SELECT 'Roles' AS Tabla, COUNT(*) AS Registros FROM Roles
 UNION ALL
 SELECT 'Permisos', COUNT(*) FROM Permisos
+UNION ALL
+SELECT 'TiposIdentificaciones', COUNT(*) From TiposIdentificaciones
 UNION ALL
 SELECT 'PuestosEmpleados', COUNT(*) FROM PuestosEmpleados
 UNION ALL
@@ -1002,6 +1010,7 @@ GO
 
 SELECT * FROM Roles;
 SELECT * FROM Permisos;
+SELECT * FROM TiposIdentificaciones;
 SELECT * FROM PuestosEmpleados;
 SELECT * FROM MarcasVehiculos;
 SELECT * FROM ModelosVehiculos;
