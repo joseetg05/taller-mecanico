@@ -40,7 +40,8 @@ export interface CitaRespuesta {
     servicio: string | null;
     empleadoAsignadoId: number;
     empleadoNombre: string | null;
-    especialidad: string | null;
+    /** El puesto del mecánico, del catálogo `PuestosEmpleados` (fase 2: reemplazó a `Especialidad`). */
+    puesto: string | null;
     /** ISO 8601 con `Z`. */
     fechaHora: string | null;
     duracionEstimadaMin: number | null;
@@ -56,8 +57,8 @@ export interface OpcionDeCita {
     activo: boolean;
     /** Sólo servicios. */
     precioBase?: number;
-    /** Sólo mecánicos. */
-    especialidad?: string | null;
+    /** Sólo mecánicos: su puesto, tal como lo devuelve `sp_Citas_ListarCatalogos` (clave `puesto`). */
+    puesto?: string | null;
 }
 
 /** Los tres desplegables propios del módulo, en una sola respuesta. */
@@ -125,7 +126,7 @@ interface FilaCita {
     Servicio: string | null;
     EmpleadoAsignadoID: number;
     EmpleadoNombre: string | null;
-    Especialidad: string | null;
+    Puesto: string | null;
     FechaHora: Date | null;
     DuracionEstimadaMin: number | null;
     EstadoCitaID: number;
@@ -188,7 +189,7 @@ export class CitasService {
             servicio: fila.Servicio ?? null,
             empleadoAsignadoId: fila.EmpleadoAsignadoID,
             empleadoNombre: fila.EmpleadoNombre ?? null,
-            especialidad: fila.Especialidad ?? null,
+            puesto: fila.Puesto ?? null,
             fechaHora: enIso(fila.FechaHora),
             duracionEstimadaMin: fila.DuracionEstimadaMin,
             estadoCitaId: fila.EstadoCitaID,
