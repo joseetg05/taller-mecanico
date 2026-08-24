@@ -413,8 +413,8 @@ export class ReportesService {
         }));
     }
 
-    async facturasPendientesDePago() {
-        const filas: FilaFacturaPendiente[] = await this.dataSource.query('EXEC sp_Reportes_FacturasPendientesDePago');
+    async facturasPendientesDePago(filtro: FiltroReporteDto) {
+        const filas: FilaFacturaPendiente[] = await this.dataSource.query('EXEC sp_Reportes_FacturasPendientesDePago @0, @1', [filtro.pagina ?? null, filtro.tamanioPagina ?? null]);
 
         return filas.map((fila) => ({
             facturaId: fila.FacturaID,

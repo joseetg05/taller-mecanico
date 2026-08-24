@@ -246,7 +246,7 @@ export class ReportesController {
     @ApiOperation({ summary: 'REP-17: facturas pendientes de pago', description: 'Facturas con saldo pendiente, excluyendo las anuladas y reembolsadas.' })
     @Get('facturas-pendientes-de-pago')
     async facturasPendientesDePago(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
-        const filas = await this.reportesService.facturasPendientesDePago();
+        const filas = await this.reportesService.facturasPendientesDePago(filtro);
 
         if (filtro.formato === 'csv') {
             return enviarCsv(respuesta, 'facturas-pendientes-de-pago', ['Código', 'Cliente', 'Total', 'Saldo pendiente', 'Días desde emisión'], filas.map((f) => [f.codigo, f.cliente, f.total, f.saldoPendiente, f.diasDesdeEmision]));
