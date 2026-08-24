@@ -263,11 +263,22 @@ GO
 /* ------------------------------------------------------------
    sp_Reportes_ClientesConMasVisitas (REP-06)
 
-   Una "visita" es una recepción: es el momento en que el vehículo
-   entra de verdad al taller (§8 de la guía técnica, "el vehículo entra
-   al taller"). Una cita no es una visita —puede no presentarse— y una
-   orden de trabajo ya es consecuencia de una recepción, así que
-   contarla también sería contar la misma visita dos veces.
+   Una "visita" suma dos fuentes: Recepciones (el vehículo entró de
+   verdad al taller, §8 de la guía técnica) y Citas (el cliente agendó,
+   se haya presentado o no — decisión confirmada con el usuario en el
+   cierre de dudas del bloque #121-#136, docs/DUDAS-121-136.md sección
+   #123).
+
+   **No se deduplica una cita que sí se presentó contra su recepción**:
+   el esquema no tiene ningún vínculo entre `Citas` y `Recepciones`
+   (ni `CitaID` en `Recepciones` ni lo inverso) para saber cuál cita
+   generó cuál recepción — intentar adivinarlo por
+   cliente+vehículo+fecha cercana sería frágil (dos citas del mismo
+   cliente en la misma semana se confundirían). Es una decisión
+   consciente, no un descuido: un cliente que agenda y se presenta
+   siempre queda contado dos veces (como cita y como recepción). La
+   solución limpia —agregar el vínculo al esquema— queda fuera de
+   alcance de este bloque.
    ------------------------------------------------------------ */
 IF OBJECT_ID('dbo.sp_Reportes_ClientesConMasVisitas', 'P') IS NOT NULL
     DROP PROCEDURE dbo.sp_Reportes_ClientesConMasVisitas;
@@ -289,10 +300,14 @@ BEGIN
         c.ClienteID,
         c.Nombre AS Cliente,
         COUNT(*) AS Visitas
-    FROM dbo.Recepciones r
-    JOIN dbo.Clientes c ON c.ClienteID = r.ClienteID
-    WHERE (@DesdeUtc IS NULL OR r.FechaHoraIngreso >= @DesdeUtc)
-      AND (@HastaUtc IS NULL OR r.FechaHoraIngreso < @HastaUtc)
+    FROM (
+        SELECT ClienteID, FechaHoraIngreso AS Fecha FROM dbo.Recepciones
+        UNION ALL
+        SELECT ClienteID, FechaHora AS Fecha FROM dbo.Citas
+    ) todas
+    JOIN dbo.Clientes c ON c.ClienteID = todas.ClienteID
+    WHERE (@DesdeUtc IS NULL OR todas.Fecha >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR todas.Fecha < @HastaUtc)
     GROUP BY c.ClienteID, c.Nombre
     ORDER BY Visitas DESC, c.Nombre;
 END;
