@@ -111,10 +111,17 @@ BEGIN
         THROW 50002, 'Ya existe un permiso con ese nombre.', 1;
     END
 
-    INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
-    VALUES (@Nombre, @Descripcion, @Modulo, ISNULL(@Estado, 1));
+    /*
+     * `Codigo` no lo pide todavía ningún llamador (no hay campo en el formulario de #34): se
+     * deriva del mismo `Nombre` con la regla que usa el resto de las semillas del archivo,
+     * para no tener que tocar el DTO ni el frontend por una columna que el esquema exige.
+     */
+    DECLARE @Codigo VARCHAR(50) = UPPER(REPLACE(REPLACE(@Nombre, '/', '_'), '-', '_'));
 
-    SELECT PermisoID, Nombre, Descripcion, ModuloRuta, Estado
+    INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+    VALUES (@Codigo, @Nombre, @Descripcion, @Modulo, ISNULL(@Estado, 1));
+
+    SELECT PermisoID, Codigo, Nombre, Descripcion, ModuloRuta, Estado
     FROM dbo.Permisos
     WHERE PermisoID = SCOPE_IDENTITY();
 END;
@@ -156,13 +163,17 @@ BEGIN
 
     UPDATE dbo.Permisos
     SET Nombre      = ISNULL(@Nombre, Nombre),
+        -- Si el Nombre cambia, Codigo se recalcula con la misma regla de sp_Permisos_Insertar
+        -- para que no quede desincronizado del slug real.
+        Codigo      = CASE WHEN @Nombre IS NULL THEN Codigo
+                           ELSE UPPER(REPLACE(REPLACE(@Nombre, '/', '_'), '-', '_')) END,
         Descripcion = CASE WHEN @Descripcion IS NULL THEN Descripcion
                            ELSE NULLIF(LTRIM(RTRIM(@Descripcion)), '') END,
         ModuloRuta      = ISNULL(@Modulo, ModuloRuta),
         Estado      = ISNULL(@Estado, Estado)
     WHERE PermisoID = @PermisoID;
 
-    SELECT PermisoID, Nombre, Descripcion, ModuloRuta, Estado
+    SELECT PermisoID, Codigo, Nombre, Descripcion, ModuloRuta, Estado
     FROM dbo.Permisos
     WHERE PermisoID = @PermisoID;
 END;

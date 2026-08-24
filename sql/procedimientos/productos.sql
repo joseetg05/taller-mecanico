@@ -73,8 +73,8 @@
    **Coordinar los nombres con el #82**: el `NOT EXISTS` evita filas
    repetidas, no evita dos nombres para la misma capacidad.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
-SELECT c.Nombre, c.Descripcion, 'productos', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'productos', 1
 FROM (VALUES
         ('productos/consultar', 'Ver el catálogo de productos y repuestos'),
         ('productos/modificar', 'Modificar productos y su compatibilidad con vehículos')

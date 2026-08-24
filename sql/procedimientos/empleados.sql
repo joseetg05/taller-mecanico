@@ -118,8 +118,8 @@
    del #44): una clave en `Permisos` sin fila en `PermisosXRoles` da
    403 hasta al administrador.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
-SELECT c.Nombre, c.Descripcion, 'empleados', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'empleados', 1
 FROM (VALUES
         ('empleados/consultar',  'Ver y consultar empleados'),
         ('empleados/registrar',  'Registrar empleados'),

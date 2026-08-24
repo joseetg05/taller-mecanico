@@ -64,8 +64,8 @@
    dos siembran, el `NOT EXISTS` evita duplicar filas, pero **no
    evita dos nombres distintos para la misma clave**.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
-SELECT c.Nombre, c.Descripcion, 'servicios', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'servicios', 1
 FROM (VALUES
         ('servicios/consultar',       'Ver el catálogo de servicios y sus tarifas'),
         ('servicios/modificar-precio', 'Modificar el precio base de un servicio')

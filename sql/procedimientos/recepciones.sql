@@ -88,8 +88,8 @@
    Asignación: a los roles que ya tienen `citas/registrar`, que son
    los que atienden el mostrador. Medido, no supuesto.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
-SELECT c.Nombre, c.Descripcion, 'recepciones', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'recepciones', 1
 FROM (VALUES
         ('recepciones/consultar', 'Ver las recepciones de vehículos'),
         ('recepciones/registrar', 'Registrar la recepción de un vehículo')

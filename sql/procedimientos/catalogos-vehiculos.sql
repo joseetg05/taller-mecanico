@@ -1261,8 +1261,8 @@ GO
    `Recepcionista`), más `Administrador` para `desactivar` siguiendo
    el criterio del #45. Medido, no supuesto.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
-SELECT c.Nombre, c.Descripcion, 'catalogos', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'catalogos', 1
 FROM (VALUES
         ('catalogos/consultar',  'Ver los catálogos de vehículos'),
         ('catalogos/registrar',  'Registrar y editar elementos de catálogo'),
