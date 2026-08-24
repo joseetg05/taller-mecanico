@@ -73,6 +73,7 @@ const EMPLEADOS_SEMILLA: Empleado[] = [
         telefono: null,
         puesto: 'Asistente administrativo',
         puestoEmpleadoId: 10,
+        fechaContratacion: '2024-01-01',
         activo: true
     },
     {
@@ -83,6 +84,7 @@ const EMPLEADOS_SEMILLA: Empleado[] = [
         telefono: null,
         puesto: 'Mecánico general',
         puestoEmpleadoId: 4,
+        fechaContratacion: '2024-06-15',
         activo: true
     }
 ];

@@ -61,7 +61,7 @@ export const empleadosLocal: EmpleadosService = {
         const nombre = datos.nombre?.trim() ?? '';
         const puestoElegido = PUESTOS_MOCK.find((puesto) => puesto.id === datos.puestoEmpleadoId);
 
-        if (!identificacion || !nombre || !puestoElegido) {
+        if (!identificacion || !nombre || !puestoElegido || !datos.fechaContratacion) {
             throw new ErrorDeNegocio(MENSAJE_CAMPOS_OBLIGATORIOS);
         }
 
@@ -79,7 +79,7 @@ export const empleadosLocal: EmpleadosService = {
             telefono: datos.telefono?.trim() || null,
             correo: datos.correo?.trim() || null,
             direccion: datos.direccion?.trim() || null,
-            fechaContratacion: datos.fechaContratacion ?? null,
+            fechaContratacion: datos.fechaContratacion,
             activo: datos.activo ?? true,
             /* El vínculo con el usuario no se puede reproducir acá: ver el comentario del módulo. */
             usuarioId: null,
@@ -149,7 +149,8 @@ export const empleadosLocal: EmpleadosService = {
             telefono: opcional(cambios.telefono, actual.telefono),
             correo: opcional(cambios.correo, actual.correo),
             direccion: opcional(cambios.direccion, actual.direccion),
-            fechaContratacion: opcional(cambios.fechaContratacion, actual.fechaContratacion)
+            /* NOT NULL en el esquema oficial: no admite el patrón `opcional()` de borrar con `null`. */
+            fechaContratacion: cambios.fechaContratacion ?? actual.fechaContratacion
         };
 
         empleados = lista().map((empleado) => (empleado.id === id ? actualizado : empleado));

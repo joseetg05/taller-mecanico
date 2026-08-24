@@ -213,7 +213,7 @@ export interface Empleado {
     activo: boolean;
     /* Los cuatro campos que el #73 agrega al contrato: la tabla ya los tenía. */
     direccion?: string | null;
-    fechaContratacion?: string | null;
+    fechaContratacion: string;
     /**
      * El «usuario asociado» del criterio 1 del #73. **No es una columna de `Empleados`**: el vínculo
      * vive en `Usuarios.EmpleadoID` y la API lo resuelve.
@@ -312,7 +312,7 @@ export interface Empleado {
     activo: boolean;
     /* Los cuatro campos que el #73 agrega al contrato: la tabla ya los tenía. */
     direccion?: string | null;
-    fechaContratacion?: string | null;
+    fechaContratacion: string;
     /**
      * El «usuario asociado» del criterio 1 del #73. **No es una columna de `Empleados`**: el vínculo
      * vive en `Usuarios.EmpleadoID` y la API lo resuelve.
@@ -336,7 +336,7 @@ export interface EmpleadoNuevo {
     telefono?: string;
     correo?: string;
     direccion?: string;
-    fechaContratacion?: string;
+    fechaContratacion: string;
     activo?: boolean;
     usuarioId?: number;
 }
@@ -353,7 +353,7 @@ export interface CambiosDeEmpleado {
     telefono?: string | null;
     correo?: string | null;
     direccion?: string | null;
-    fechaContratacion?: string | null;
+    fechaContratacion?: string;
 }
 
 /**

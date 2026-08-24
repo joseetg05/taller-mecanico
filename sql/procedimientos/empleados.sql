@@ -291,7 +291,8 @@ CREATE PROCEDURE dbo.sp_Empleados_Insertar
     @Telefono           VARCHAR(20)  = NULL,
     @Correo             VARCHAR(100) = NULL,
     @Direccion          VARCHAR(200) = NULL,
-    @FechaContratacion  DATE         = NULL,
+    /* NOT NULL en el esquema oficial (CH_Empleados_FechaContratacion: <= la fecha de hoy). */
+    @FechaContratacion  DATE,
     @EstadoLaboral      BIT          = 1,
     /** Criterio 4: **opcional**. Vincularlo escribe en `Usuarios`, no en `Empleados`. */
     @UsuarioID          INT          = NULL
@@ -306,10 +307,16 @@ BEGIN
     SET @Correo         = NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), '');
     SET @Direccion      = NULLIF(LTRIM(RTRIM(ISNULL(@Direccion, ''))), '');
 
-    /* Criterio 2, con el literal de todo el proyecto. `PuestoEmpleadoID` entra acá como FK obligatoria. */
-    IF @Identificacion IS NULL OR @Nombre IS NULL OR @PuestoEmpleadoID IS NULL
+    /* Criterio 2, con el literal de todo el proyecto. `PuestoEmpleadoID` (FK) y `FechaContratacion`
+       (NOT NULL directo en el esquema oficial) entran acá como obligatorios. */
+    IF @Identificacion IS NULL OR @Nombre IS NULL OR @PuestoEmpleadoID IS NULL OR @FechaContratacion IS NULL
     BEGIN
         THROW 51101, 'Debe completar los campos obligatorios.', 1;
+    END
+
+    IF @FechaContratacion > CAST(SYSDATETIME() AS DATE)
+    BEGIN
+        THROW 51107, 'La fecha de contratación no puede ser futura.', 1;
     END
 
     IF NOT EXISTS (SELECT 1 FROM dbo.PuestosEmpleados WHERE PuestoEmpleadoID = @PuestoEmpleadoID AND Estado = 1)
@@ -468,12 +475,12 @@ CREATE PROCEDURE dbo.sp_Empleados_Actualizar
     /**
      * Los interruptores de limpieza. Sin ellos no habría forma de **borrar** un opcional: `NULL` ya
      * significa «no vino». Es el patrón que el #45 usó para el año y el kilometraje del vehículo.
-     * `PuestoEmpleadoID` no lleva interruptor: es una FK obligatoria, no se puede vaciar.
+     * `PuestoEmpleadoID` no lleva interruptor: es una FK obligatoria, no se puede vaciar. Desde que
+     * `FechaContratacion` es NOT NULL en el esquema oficial, tampoco lleva uno: es obligatoria igual.
      */
     @LimpiarTelefono          BIT = 0,
     @LimpiarCorreo            BIT = 0,
-    @LimpiarDireccion         BIT = 0,
-    @LimpiarFechaContratacion BIT = 0
+    @LimpiarDireccion         BIT = 0
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -490,6 +497,11 @@ BEGIN
     IF @PuestoEmpleadoID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM dbo.PuestosEmpleados WHERE PuestoEmpleadoID = @PuestoEmpleadoID AND Estado = 1)
     BEGIN
         THROW 51106, 'El puesto indicado no existe.', 1;
+    END
+
+    IF @FechaContratacion IS NOT NULL AND @FechaContratacion > CAST(SYSDATETIME() AS DATE)
+    BEGIN
+        THROW 51107, 'La fecha de contratación no puede ser futura.', 1;
     END
 
     /*
@@ -513,7 +525,7 @@ BEGIN
         Telefono          = CASE WHEN @LimpiarTelefono = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Telefono, ''))), ''), Telefono) END,
         Correo            = CASE WHEN @LimpiarCorreo = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), ''), Correo) END,
         Direccion         = CASE WHEN @LimpiarDireccion = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Direccion, ''))), ''), Direccion) END,
-        FechaContratacion = CASE WHEN @LimpiarFechaContratacion = 1 THEN NULL ELSE ISNULL(@FechaContratacion, FechaContratacion) END
+        FechaContratacion = ISNULL(@FechaContratacion, FechaContratacion)
     WHERE EmpleadoID = @EmpleadoID;
 
     EXEC dbo.sp_Empleados_Listar @EmpleadoID = @EmpleadoID;

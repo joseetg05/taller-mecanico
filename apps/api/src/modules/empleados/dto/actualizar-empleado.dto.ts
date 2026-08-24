@@ -61,11 +61,13 @@ export class ActualizarEmpleadoDto {
     @SinEtiquetas()
     direccion?: string | null;
 
-    /** `date` y nullable: para borrarla hace falta `null` explícito, como el año del vehículo (#45). */
+    /**
+     * NOT NULL en el esquema oficial: a diferencia de los opcionales de arriba, no admite `null` ni
+     * `''` para «borrar» — es obligatoria igual que `identificacion`, `nombre` y `puestoEmpleadoId`.
+     */
     @IsOptional()
-    @ValidateIf((_objeto, valor) => valor !== null && valor !== '')
-    @IsDateString()
-    fechaContratacion?: string | null;
+    @IsDateString({}, { message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    fechaContratacion?: string;
 
 }
 

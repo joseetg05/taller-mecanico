@@ -119,10 +119,9 @@ export class SemillaService implements OnApplicationBootstrap {
                 correo: 'admin@taller.local',
                 puestoEmpleadoId: puesto[0].PuestoEmpleadoID,
                 /*
-                 * NOT NULL en hosting (no en el schema local): sin fecha, el INSERT falla ahí.
-                 * Un día antes de hoy, no la fecha exacta: hosting tiene un CHECK
-                 * `FechaContratacion <= GETDATE()` y la zona horaria del servidor puede
-                 * adelantarle un día a la del proceso que corre esta semilla.
+                 * NOT NULL en el esquema oficial (`CH_Empleados_FechaContratacion`: no puede ser
+                 * futura). Un día antes de hoy, no la fecha exacta: el servidor de base puede tener
+                 * una zona horaria adelantada a la del proceso que corre esta semilla.
                  */
                 fechaContratacion: new Date(Date.now() - 24 * 60 * 60 * 1000),
                 activo: true

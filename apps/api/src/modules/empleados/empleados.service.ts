@@ -30,7 +30,7 @@ export interface EmpleadoRespuesta {
     telefono: string | null;
     correo: string | null;
     direccion: string | null;
-    fechaContratacion: string | null;
+    fechaContratacion: string;
     puestoEmpleadoId: number;
     puesto: string;
     activo: boolean;
@@ -64,7 +64,7 @@ interface FilaEmpleado {
     Telefono: string | null;
     Correo: string | null;
     Direccion: string | null;
-    FechaContratacion: Date | null;
+    FechaContratacion: Date;
     PuestoEmpleadoID: number;
     Puesto: string;
     EstadoLaboral: boolean;
@@ -99,8 +99,9 @@ export class EmpleadosService {
             telefono: fila.Telefono ?? null,
             correo: fila.Correo ?? null,
             direccion: fila.Direccion ?? null,
-            /* Toda fecha que sale de la base pasa por `enIsoUtc` (§11.3 de la guía). */
-            fechaContratacion: enIsoUtc(fila.FechaContratacion),
+            /* Toda fecha que sale de la base pasa por `enIsoUtc` (§11.3 de la guía). NOT NULL en la
+               columna real: el `as string` sólo refleja lo que la base ya garantiza. */
+            fechaContratacion: enIsoUtc(fila.FechaContratacion) as string,
             puestoEmpleadoId: fila.PuestoEmpleadoID,
             puesto: fila.Puesto,
             activo: Boolean(fila.EstadoLaboral),
@@ -152,7 +153,7 @@ export class EmpleadosService {
             datos.telefono?.trim() || null,
             datos.correo?.trim() || null,
             datos.direccion?.trim() || null,
-            datos.fechaContratacion ?? null,
+            datos.fechaContratacion,
             datos.activo === undefined ? 1 : datos.activo ? 1 : 0,
             datos.usuarioId ?? null
         ]);
@@ -195,7 +196,7 @@ export class EmpleadosService {
         const limpia = (valor: string | null | undefined): boolean => valor === null || valor === '';
         const valor = (texto: string | null | undefined): string | null => (typeof texto === 'string' && texto.trim() !== '' ? texto.trim() : null);
 
-        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Actualizar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11', [
+        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Actualizar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10', [
             id,
             valor(cambios.identificacion),
             valor(cambios.nombre),
@@ -206,8 +207,7 @@ export class EmpleadosService {
             cambios.fechaContratacion ?? null,
             limpia(cambios.telefono) ? 1 : 0,
             limpia(cambios.correo) ? 1 : 0,
-            limpia(cambios.direccion) ? 1 : 0,
-            limpia(cambios.fechaContratacion) ? 1 : 0
+            limpia(cambios.direccion) ? 1 : 0
         ]);
 
         const actualizado = this.deFila(filas[0]);

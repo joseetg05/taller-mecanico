@@ -101,7 +101,7 @@ const EmpleadosPage = () => {
     const [correo, setCorreo] = useState('');
     const [direccion, setDireccion] = useState('');
     const [fechaContratacion, setFechaContratacion] = useState<Date | null>(null);
-    const [errores, setErrores] = useState<{ identificacion?: string; nombre?: string; puesto?: string }>({});
+    const [errores, setErrores] = useState<{ identificacion?: string; nombre?: string; puesto?: string; fechaContratacion?: string }>({});
     const [guardando, setGuardando] = useState(false);
 
     const toast = useRef<Toast>(null);
@@ -243,6 +243,11 @@ const EmpleadosPage = () => {
             nuevos.puesto = MENSAJE_CAMPOS_OBLIGATORIOS;
         }
 
+        /* NOT NULL en el esquema oficial (CH_Empleados_FechaContratacion: no puede ser futura). */
+        if (!fechaContratacion) {
+            nuevos.fechaContratacion = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
         setErrores(nuevos);
 
         if (Object.keys(nuevos).length > 0) {
@@ -265,7 +270,7 @@ const EmpleadosPage = () => {
                     telefono: telefono.trim(),
                     correo: correo.trim(),
                     direccion: direccion.trim(),
-                    fechaContratacion: fechaContratacion ? fechaContratacion.toISOString().slice(0, 10) : null
+                    fechaContratacion: (fechaContratacion as Date).toISOString().slice(0, 10)
                 });
 
                 toast.current?.show({ severity: 'success', summary: MENSAJE_ACTUALIZACION_EXITOSA, detail: actualizado.nombre, life: 4000 });
@@ -290,7 +295,7 @@ const EmpleadosPage = () => {
                 correo: correo.trim() || undefined,
                 direccion: direccion.trim() || undefined,
                 /* Sólo la fecha: la columna es `date`, no `datetime2`. */
-                fechaContratacion: fechaContratacion ? fechaContratacion.toISOString().slice(0, 10) : undefined
+                fechaContratacion: (fechaContratacion as Date).toISOString().slice(0, 10)
             });
 
             toast.current?.show({ severity: 'success', summary: MENSAJE_ALTA_EXITOSA, detail: creado.nombre, life: 4000 });
@@ -595,15 +600,17 @@ const EmpleadosPage = () => {
                     </div>
 
                     <div className="field col-12 md:col-6">
-                        <label htmlFor="contratacion">Fecha de contratación</label>
+                        <label htmlFor="contratacion">Fecha de contratación *</label>
                         <Calendar
                             inputId="contratacion"
                             value={fechaContratacion}
                             onChange={(evento) => setFechaContratacion((evento.value as Date) ?? null)}
                             dateFormat="dd/mm/yy"
+                            maxDate={new Date()}
                             showIcon
-                            className="w-full"
+                            className={`w-full ${errores.fechaContratacion ? 'p-invalid' : ''}`}
                         />
+                        {errores.fechaContratacion && <small className="p-error">{errores.fechaContratacion}</small>}
                     </div>
 
                     <div className="field col-12">
