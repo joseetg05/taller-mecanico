@@ -60,10 +60,10 @@ export class CrearEmpleadoDto {
     @SinEtiquetas()
     direccion?: string;
 
-    @VacioEsAusente()
-    @IsOptional()
-    @IsDateString()
-    fechaContratacion?: string;
+    /** NOT NULL en el esquema oficial (`CH_Empleados_FechaContratacion`: no puede ser futura). */
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsDateString({}, { message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    fechaContratacion: string;
 
     /** `EstadoLaboral` es `bit`: Activo o Inactivo. «Suspendido» es del #74 y necesita otra columna. */
     @IsOptional()

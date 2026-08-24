@@ -27,8 +27,8 @@ export class Empleado {
     @Column({ name: 'Direccion', type: 'varchar', length: 200, nullable: true })
     direccion: string | null;
 
-    @Column({ name: 'FechaContratacion', type: 'date', nullable: true })
-    fechaContratacion: Date | null;
+    @Column({ name: 'FechaContratacion', type: 'date' })
+    fechaContratacion: Date;
 
     @Column({ name: 'PuestoEmpleadoID', type: 'int' })
     puestoEmpleadoId: number;
