@@ -50,11 +50,11 @@ DELETE h FROM dbo.HistorialEstadosOrdenesTrabajo h
 DELETE r FROM dbo.RepuestosXOrdenTrabajo r
     INNER JOIN dbo.OrdenesTrabajo o ON o.OrdenTrabajoID = r.OrdenTrabajoID
     WHERE o.CodigoOrdenTrabajo LIKE 'QA43%';
-DELETE s FROM dbo.ServiciosXOrdenTrabajo s
+DELETE s FROM dbo.ServiciosXOrdenesTrabajo s
     INNER JOIN dbo.OrdenesTrabajo o ON o.OrdenTrabajoID = s.OrdenTrabajoID
     WHERE o.CodigoOrdenTrabajo LIKE 'QA43%';
 DELETE FROM dbo.OrdenesTrabajo WHERE CodigoOrdenTrabajo LIKE 'QA43%';
-DELETE FROM dbo.Cotizacion     WHERE CodigoCotizacion   LIKE 'QA43%';
+DELETE FROM dbo.Cotizaciones     WHERE CodigoCotizacion   LIKE 'QA43%';
 DELETE d FROM dbo.Diagnosticos d
     INNER JOIN dbo.Recepciones re ON re.RecepcionID = d.RecepcionID
     WHERE re.CodigoRecepcion LIKE 'QA43%';
@@ -64,13 +64,13 @@ DELETE FROM dbo.Clientes       WHERE Identificacion     LIKE 'QA43%';
 
 /*
  * Los catálogos también: estaban vacíos, así que las filas 'QA43'
- * son nuestras. Ojo con `EstadosOrdenTrabajo`: su semilla de
+ * son nuestras. Ojo con `EstadosOrdenesTrabajo`: su semilla de
  * verdad la hace el #65, y este fixture NO se la adelanta — mete
  * la suya con nombre 'QA43 ...' y se la lleva.
  */
-DELETE FROM dbo.EstadosFactura      WHERE Nombre LIKE 'QA43%';
+DELETE FROM dbo.EstadosFacturas      WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.EstadosVentas       WHERE Nombre LIKE 'QA43%';
-DELETE FROM dbo.EstadosOrdenTrabajo WHERE Nombre LIKE 'QA43%';
+DELETE FROM dbo.EstadosOrdenesTrabajo WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.EstadosCotizaciones WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.EstadosDiagnosticos WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.FormasPago          WHERE Nombre LIKE 'QA43%';
@@ -86,7 +86,7 @@ DELETE FROM dbo.Impuestos           WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.ModelosVehiculos    WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.MarcasVehiculos     WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.TiposVehiculos      WHERE Nombre LIKE 'QA43%';
-DELETE FROM dbo.TiposCombustible    WHERE Nombre LIKE 'QA43%';
+DELETE FROM dbo.TiposCombustibles    WHERE Nombre LIKE 'QA43%';
 DELETE FROM dbo.CategoriasVehiculos WHERE Nombre LIKE 'QA43%';
 GO
 
@@ -96,7 +96,7 @@ GO
    factura, estado y usuario emisor. Nada de esto existía.
    ------------------------------------------------------------ */
 DECLARE @Marca INT, @Modelo INT, @TipoVeh INT, @Comb INT, @Categoria INT;
-DECLARE @EstadoOrdenCerrada INT, @EstadoOrdenAbierta INT, @EstadoFactura INT, @EstadoVenta INT, @FormaPago INT;
+DECLARE @EstadoOrdenCerrada INT, @EstadoOrdenAbierta INT, @EstadoFacturaID INT, @EstadoVenta INT, @FormaPago INT;
 
 INSERT INTO dbo.MarcasVehiculos (Nombre, Estado) VALUES ('QA43 Toyota', 1);
 SET @Marca = CAST(SCOPE_IDENTITY() AS INT);
@@ -107,20 +107,20 @@ SET @Modelo = CAST(SCOPE_IDENTITY() AS INT);
 INSERT INTO dbo.TiposVehiculos (Nombre, Estado) VALUES ('QA43 Sedán', 1);
 SET @TipoVeh = CAST(SCOPE_IDENTITY() AS INT);
 
-INSERT INTO dbo.TiposCombustible (Nombre, Estado) VALUES ('QA43 Gasolina', 1);
+INSERT INTO dbo.TiposCombustibles (Nombre, Estado) VALUES ('QA43 Gasolina', 1);
 SET @Comb = CAST(SCOPE_IDENTITY() AS INT);
 
 INSERT INTO dbo.CategoriasVehiculos (Nombre, Estado) VALUES ('QA43 Liviano', 1);
 SET @Categoria = CAST(SCOPE_IDENTITY() AS INT);
 
-INSERT INTO dbo.EstadosOrdenTrabajo (Nombre, Estado) VALUES ('QA43 Cerrada', 1);
+INSERT INTO dbo.EstadosOrdenesTrabajo (Nombre, Estado) VALUES ('QA43 Cerrada', 1);
 SET @EstadoOrdenCerrada = CAST(SCOPE_IDENTITY() AS INT);
 
-INSERT INTO dbo.EstadosOrdenTrabajo (Nombre, Estado) VALUES ('QA43 En proceso', 1);
+INSERT INTO dbo.EstadosOrdenesTrabajo (Nombre, Estado) VALUES ('QA43 En proceso', 1);
 SET @EstadoOrdenAbierta = CAST(SCOPE_IDENTITY() AS INT);
 
-INSERT INTO dbo.EstadosFactura (Nombre, Estado) VALUES ('QA43 Pendiente', 1);
-SET @EstadoFactura = CAST(SCOPE_IDENTITY() AS INT);
+INSERT INTO dbo.EstadosFacturas (Nombre, Estado) VALUES ('QA43 Pendiente', 1);
+SET @EstadoFacturaID = CAST(SCOPE_IDENTITY() AS INT);
 
 INSERT INTO dbo.EstadosVentas (Nombre, Estado) VALUES ('QA43 Completada', 1);
 SET @EstadoVenta = CAST(SCOPE_IDENTITY() AS INT);
@@ -190,13 +190,13 @@ SET @Vehiculo2 = CAST(SCOPE_IDENTITY() AS INT);
    hay que fabricar una cotización aunque este tiquete no la mire
    — es la misma restricción que bloquea el «Nueva orden» del #65.
    ------------------------------------------------------------ */
-DECLARE @EstadoCotiz INT, @Cotizacion INT, @Orden1 INT, @Orden2 INT, @Diagnostico INT;
+DECLARE @EstadoCotiz INT, @Cotizaciones INT, @Orden1 INT, @Orden2 INT, @Diagnostico INT;
 
 INSERT INTO dbo.EstadosCotizaciones (Nombre, Estado) VALUES ('QA43 Aprobada', 1);
 SET @EstadoCotiz = CAST(SCOPE_IDENTITY() AS INT);
 
 /*
- * `Cotizacion.DiagnosticoID` también es NOT NULL, así que la cadena
+ * `Cotizaciones.DiagnosticoID` también es NOT NULL, así que la cadena
  * sigue para atrás: **cotización -> diagnóstico -> recepción**. Se
  * fabrica la mínima de cada una.
  *
@@ -231,18 +231,18 @@ SET @EstadoDiag = CAST(SCOPE_IDENTITY() AS INT);
 INSERT INTO dbo.Diagnosticos (RecepcionID, EmpleadoResponsableID, FechaHora, ProblemasEncontrados, ManoObraEstimadaHoras, CostoEstimado, EstadoDiagnosticoID)
 VALUES (@Recepcion, @Empleado, DATEADD(DAY, -34, SYSDATETIME()), 'QA43 filtro saturado', 2, 100000, @EstadoDiag);
 SET @Diagnostico = CAST(SCOPE_IDENTITY() AS INT);
-INSERT INTO dbo.Cotizacion (CodigoCotizacion, DiagnosticoID, ClienteID, VehiculoID, FechaEmision, Subtotal, Impuestos, Descuentos, Total, EstadoCotizacionID)
+INSERT INTO dbo.Cotizaciones (CodigoCotizacion, DiagnosticoID, ClienteID, VehiculoID, FechaEmision, Subtotal, Impuestos, Descuentos, Total, EstadoCotizacionID)
 VALUES ('QA43-COT-001', @Diagnostico, @Cliente, @Vehiculo1, SYSDATETIME(), 100000, 13000, 0, 113000, @EstadoCotiz);
-SET @Cotizacion = CAST(SCOPE_IDENTITY() AS INT);
+SET @Cotizaciones = CAST(SCOPE_IDENTITY() AS INT);
 
 -- Orden CON detalle: el total del criterio 3 sale de sumarlo.
-INSERT INTO dbo.OrdenesTrabajo (CodigoOrdenTrabajo, CotizacionID, ClienteID, VehiculoID, FechaApertura, Prioridad, EstadoOrdenID, Observaciones)
-VALUES ('QA43-OT-001', @Cotizacion, @Cliente, @Vehiculo1, DATEADD(DAY, -30, SYSDATETIME()), 'Alta', @EstadoOrdenCerrada, 'QA43 con detalle');
+INSERT INTO dbo.OrdenesTrabajo (CodigoOrdenTrabajo, CotizacionID, ClienteID, VehiculoID, FechaApertura, Prioridad, EstadoOrdenTrabajoID, Observaciones)
+VALUES ('QA43-OT-001', @Cotizaciones, @Cliente, @Vehiculo1, DATEADD(DAY, -30, SYSDATETIME()), 'Alta', @EstadoOrdenCerrada, 'QA43 con detalle');
 SET @Orden1 = CAST(SCOPE_IDENTITY() AS INT);
 
 -- Orden SIN detalle: su total tiene que salir NULL, no 0.
-INSERT INTO dbo.OrdenesTrabajo (CodigoOrdenTrabajo, CotizacionID, ClienteID, VehiculoID, FechaApertura, Prioridad, EstadoOrdenID, Observaciones)
-VALUES ('QA43-OT-002', @Cotizacion, @Cliente, @Vehiculo2, DATEADD(DAY, -5, SYSDATETIME()), 'Media', @EstadoOrdenAbierta, 'QA43 sin detalle');
+INSERT INTO dbo.OrdenesTrabajo (CodigoOrdenTrabajo, CotizacionID, ClienteID, VehiculoID, FechaApertura, Prioridad, EstadoOrdenTrabajoID, Observaciones)
+VALUES ('QA43-OT-002', @Cotizaciones, @Cliente, @Vehiculo2, DATEADD(DAY, -5, SYSDATETIME()), 'Media', @EstadoOrdenAbierta, 'QA43 sin detalle');
 SET @Orden2 = CAST(SCOPE_IDENTITY() AS INT);
 
 /*
@@ -252,7 +252,7 @@ SET @Orden2 = CAST(SCOPE_IDENTITY() AS INT);
  *   repuestos: 3 x 15000 = 45000
  *   total esperado          95000
  */
-INSERT INTO dbo.ServiciosXOrdenTrabajo (OrdenTrabajoID, ServicioID, Cantidad, PrecioUnitario)
+INSERT INTO dbo.ServiciosXOrdenesTrabajo (OrdenTrabajoID, ServicioID, Cantidad, PrecioUnitario)
 VALUES (@Orden1, @Servicio, 2, 25000);
 
 INSERT INTO dbo.RepuestosXOrdenTrabajo (OrdenTrabajoID, ProductoID, Cantidad, PrecioUnitario)
@@ -275,12 +275,12 @@ DECLARE @Factura1 INT, @Factura2 INT;
 
 -- Facturada en 113000, pagada 80000 -> saldo 33000
 INSERT INTO dbo.Facturas (CodigoFactura, ClienteID, OrdenTrabajoID, FechaHora, Subtotal, Impuestos, Descuentos, Total, SaldoPendiente, EstadoFacturaID, UsuarioEmiteID)
-VALUES ('QA43-FAC-001', @Cliente, @Orden1, DATEADD(DAY, -25, SYSDATETIME()), 100000, 13000, 0, 113000, 33000, @EstadoFactura, @Emisor);
+VALUES ('QA43-FAC-001', @Cliente, @Orden1, DATEADD(DAY, -25, SYSDATETIME()), 100000, 13000, 0, 113000, 33000, @EstadoFacturaID, @Emisor);
 SET @Factura1 = CAST(SCOPE_IDENTITY() AS INT);
 
 -- Sin pagos: su saldo es el total. Sirve para ver el arreglo vacío de Pagos.
 INSERT INTO dbo.Facturas (CodigoFactura, ClienteID, OrdenTrabajoID, FechaHora, Subtotal, Impuestos, Descuentos, Total, SaldoPendiente, EstadoFacturaID, UsuarioEmiteID)
-VALUES ('QA43-FAC-002', @Cliente, @Orden2, DATEADD(DAY, -2, SYSDATETIME()), 17699, 2301, 0, 20000, 20000, @EstadoFactura, @Emisor);
+VALUES ('QA43-FAC-002', @Cliente, @Orden2, DATEADD(DAY, -2, SYSDATETIME()), 17699, 2301, 0, 20000, 20000, @EstadoFacturaID, @Emisor);
 SET @Factura2 = CAST(SCOPE_IDENTITY() AS INT);
 
 -- Dos pagos sobre la primera, para ver que llegan los dos anidados.
@@ -302,7 +302,7 @@ SELECT
     Vehiculos          = 2,
     Ordenes            = 2,
     TotalOrden1Esperado = (SELECT CASE WHEN SUM(x.T) IS NULL THEN NULL ELSE SUM(x.T) END FROM (
-                            SELECT SUM(Cantidad * PrecioUnitario) AS T FROM dbo.ServiciosXOrdenTrabajo WHERE OrdenTrabajoID = @Orden1
+                            SELECT SUM(Cantidad * PrecioUnitario) AS T FROM dbo.ServiciosXOrdenesTrabajo WHERE OrdenTrabajoID = @Orden1
                             UNION ALL
                             SELECT SUM(Cantidad * PrecioUnitario) FROM dbo.RepuestosXOrdenTrabajo WHERE OrdenTrabajoID = @Orden1) x),
     AdeudadoEsperado   = (SELECT SUM(SaldoPendiente) FROM dbo.Facturas WHERE ClienteID = @Cliente),

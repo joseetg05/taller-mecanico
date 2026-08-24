@@ -1156,7 +1156,7 @@ export interface CambiosDeDiagnostico {
  * Un evento del historial de un diagnóstico (#56, criterio 4).
  *
  * **Sale de `Bitacoras`, no de `Diagnosticos`**: la tabla no tiene columnas de «quién cambió el
- * estado» ni «cuándo». `Cotizacion` sí las tiene, así que el esquema lo previó para una y no para la
+ * estado» ni «cuándo». `Cotizaciones` sí las tiene, así que el esquema lo previó para una y no para la
  * otra.
  */
 export interface EventoDeDiagnostico {
@@ -1203,7 +1203,7 @@ export interface RepuestoDeCotizacion {
 }
 
 /** La cotización con sus totales calculados y sus dos listas (criterio 2 del #60). */
-export interface Cotizacion {
+export interface Cotizaciones {
     id: number;
     codigo: string;
     diagnosticoId: number;
@@ -1362,7 +1362,7 @@ export interface ResolucionDeCotizacion {
  * Una línea de mano de obra de la orden.
  *
  * **`cantidad` y `precioUnitario`**, no «horas» y «costo»: así se llaman las columnas de
- * `ServiciosXOrdenTrabajo`. La diferencia con `ServiciosXCotizaciones` —que guarda `HorasManoObra` y
+ * `ServiciosXOrdenesTrabajo`. La diferencia con `ServiciosXCotizaciones` —que guarda `HorasManoObra` y
  * `CostoManoObra`— es la que obliga al #63 a mapear en vez de copiar.
  */
 export interface ServicioDeOrden {

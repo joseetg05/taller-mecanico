@@ -1,11 +1,11 @@
 /* ============================================================
-   Procedimientos almacenados de `Cotizacion` (#60 a #64)
+   Procedimientos almacenados de `Cotizaciones` (#60 a #64)
 
    Toda escritura pasa por acá: la API no emite INSERT, UPDATE ni
    DELETE directos (RNF-004, criterio 6). Las lecturas también.
 
    Ejecutar DESPUÉS de `sql/01_TallerMecanico_Schema.sql`, sobre la
-   misma base. No lleva `USE`. La tabla se llama **`Cotizacion`**, en
+   misma base. No lleva `USE`. La tabla se llama **`Cotizaciones`**, en
    singular: es la única del esquema que rompe esa convención.
 
    Códigos de error de negocio — el módulo estrena el rango 509xx:
@@ -418,7 +418,7 @@ BEGIN
             ORDER BY pxc.ProductoXCotizacionID ASC
             FOR JSON PATH
         ), '[]')
-    FROM dbo.Cotizacion co
+    FROM dbo.Cotizaciones co
     INNER JOIN dbo.Diagnosticos         d  ON d.DiagnosticoID       = co.DiagnosticoID
     INNER JOIN dbo.Recepciones          re ON re.RecepcionID        = d.RecepcionID
     INNER JOIN dbo.Clientes             cl ON cl.ClienteID          = co.ClienteID
@@ -492,7 +492,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID)
+    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizaciones WHERE CotizacionID = @CotizacionID)
     BEGIN
         THROW 50902, 'La cotización no existe.', 1;
     END
@@ -525,7 +525,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID)
+    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizaciones WHERE CotizacionID = @CotizacionID)
     BEGIN
         THROW 50902, 'La cotización no existe.', 1;
     END
@@ -592,12 +592,12 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID)
+    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizaciones WHERE CotizacionID = @CotizacionID)
     BEGIN
         THROW 50902, 'La cotización no existe.', 1;
     END
 
-    SET @Descuentos = ISNULL(@Descuentos, (SELECT Descuentos FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID));
+    SET @Descuentos = ISNULL(@Descuentos, (SELECT Descuentos FROM dbo.Cotizaciones WHERE CotizacionID = @CotizacionID));
     SET @Descuentos = ISNULL(@Descuentos, 0);
 
     /* El subtotal: la mano de obra de los servicios más los repuestos por su cantidad. */
@@ -659,7 +659,7 @@ BEGIN
         END
     END
 
-    UPDATE dbo.Cotizacion
+    UPDATE dbo.Cotizaciones
     SET Subtotal   = @Subtotal,
         Impuestos  = @Impuestos,
         Descuentos = @Descuentos,
@@ -766,13 +766,13 @@ BEGIN
 
     DECLARE @Siguiente INT =
         ISNULL((SELECT MAX(CAST(RIGHT(CodigoCotizacion, 4) AS INT))
-                FROM dbo.Cotizacion WITH (UPDLOCK, HOLDLOCK)
+                FROM dbo.Cotizaciones WITH (UPDLOCK, HOLDLOCK)
                 WHERE CodigoCotizacion LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
 
     DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
 
     /* La cabecera se inserta con totales en cero y se recalcula después de las líneas. */
-    INSERT INTO dbo.Cotizacion
+    INSERT INTO dbo.Cotizaciones
         (CodigoCotizacion, DiagnosticoID, ClienteID, VehiculoID, FechaEmision, FechaVencimiento,
          Subtotal, Impuestos, Descuentos, Total, Condiciones, EstadoCotizacionID)
     VALUES
@@ -835,7 +835,7 @@ GO
    Editable: `'Pendiente'` y `'Enviada'`. No editable: `'Aprobada'`,
    `'Rechazada'` —las dos resueltas, criterio 4— y `'Vencida'`.
 
-   **La fecha de envío no tiene columna.** `Cotizacion` tiene
+   **La fecha de envío no tiene columna.** `Cotizaciones` tiene
    `FechaEmision`, `FechaVencimiento` y `FechaResolucion`, pero
    **no `FechaEnvio`**. Se registra en `Bitacoras`, como el resto de
    los «quién y cuándo» de esta fase (#50, #56, #57, #58). **No se
@@ -871,7 +871,7 @@ BEGIN
     DECLARE @Estado VARCHAR(50), @Resuelta INT;
 
     SELECT @Estado = ec.Nombre, @Resuelta = CASE WHEN co.UsuarioResuelveID IS NULL THEN 0 ELSE 1 END
-    FROM dbo.Cotizacion co
+    FROM dbo.Cotizaciones co
     LEFT JOIN dbo.EstadosCotizaciones ec ON ec.EstadoCotizacionID = co.EstadoCotizacionID
     WHERE co.CotizacionID = @CotizacionID;
 
@@ -955,7 +955,7 @@ BEGIN
 
     BEGIN TRANSACTION;
 
-    UPDATE dbo.Cotizacion
+    UPDATE dbo.Cotizaciones
     SET FechaVencimiento = ISNULL(@FechaVencimiento, FechaVencimiento),
         Condiciones      = CASE WHEN @Condiciones IS NULL THEN Condiciones
                                 ELSE NULLIF(LTRIM(RTRIM(@Condiciones)), '') END
@@ -1048,7 +1048,7 @@ BEGIN
      * Una cotización con el vencimiento ya pasado **no se envía**: mandarle al cliente un documento
      * que nació vencido es peor que no mandarlo. Se corrige la fecha y se envía.
      */
-    IF EXISTS (SELECT 1 FROM dbo.Cotizacion
+    IF EXISTS (SELECT 1 FROM dbo.Cotizaciones
                WHERE CotizacionID = @CotizacionID
                  AND FechaVencimiento IS NOT NULL
                  AND FechaVencimiento < SYSDATETIME())
@@ -1056,7 +1056,7 @@ BEGIN
         THROW 50904, 'La cotización ya venció. Actualice la fecha de vencimiento antes de enviarla.', 1;
     END
 
-    UPDATE dbo.Cotizacion
+    UPDATE dbo.Cotizaciones
     SET EstadoCotizacionID = @Enviada
     WHERE CotizacionID = @CotizacionID;
 
@@ -1084,7 +1084,7 @@ GO
    fuera nullable. Anotado en `docs/DUDAS-41-65.md` para pedírselo al
    dueño del esquema.
 
-   **2. Acá sí hay columnas de resolución.** `Cotizacion` tiene
+   **2. Acá sí hay columnas de resolución.** `Cotizaciones` tiene
    `UsuarioResuelveID` y `FechaResolucion`, así que el criterio 2 se
    cumple **en la tabla** y la bitácora es auditoría **además** del
    dato — al contrario del #57, donde `Diagnosticos` no las tenía y
@@ -1158,7 +1158,7 @@ BEGIN
            @Estado   = ec.Nombre,
            @Resuelta = CASE WHEN co.UsuarioResuelveID IS NULL THEN 0 ELSE 1 END,
            @Vence    = co.FechaVencimiento
-    FROM dbo.Cotizacion co
+    FROM dbo.Cotizaciones co
     LEFT JOIN dbo.EstadosCotizaciones ec ON ec.EstadoCotizacionID = co.EstadoCotizacionID
     WHERE co.CotizacionID = @CotizacionID;
 
@@ -1273,7 +1273,7 @@ BEGIN
     WHERE pxc.CotizacionID = @CotizacionID;
 
     /* Criterio 2: el usuario y la fecha, **en la tabla**. Acá sí hay columnas (§2.b). */
-    UPDATE dbo.Cotizacion
+    UPDATE dbo.Cotizaciones
     SET EstadoCotizacionID = @EstadoID,
         UsuarioResuelveID  = @UsuarioID,
         FechaResolucion    = SYSDATETIME()
@@ -1385,7 +1385,7 @@ BEGIN
            @Resuelta   = CASE WHEN co.UsuarioResuelveID IS NULL THEN 0 ELSE 1 END,
            @VehiculoID = co.VehiculoID,
            @Codigo     = co.CodigoCotizacion
-    FROM dbo.Cotizacion co
+    FROM dbo.Cotizaciones co
     LEFT JOIN dbo.EstadosCotizaciones ec ON ec.EstadoCotizacionID = co.EstadoCotizacionID
     WHERE co.CotizacionID = @CotizacionID;
 

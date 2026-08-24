@@ -45,7 +45,7 @@
                                ProductosXVehiculosCompatibles
        ModelosVehiculos     <- Vehiculos, ProductosXVehiculosCompatibles
        TiposVehiculos       <- Vehiculos
-       TiposCombustible     <- Vehiculos
+       TiposCombustibles     <- Vehiculos
        CategoriasVehiculos  <- Vehiculos
 
      O sea que `ProductosXVehiculosCompatibles` **es** el «productos»
@@ -782,7 +782,7 @@ END;
 GO
 
 /* ============================================================
-   TiposCombustible
+   TiposCombustibles
    ============================================================ */
 
 /* ------------------------------------------------------------
@@ -810,7 +810,7 @@ BEGIN
         c.TipoCombustibleID AS Id,
         c.Nombre,
         c.Estado
-    FROM dbo.TiposCombustible c
+    FROM dbo.TiposCombustibles c
     WHERE (@TipoCombustibleID IS NULL OR c.TipoCombustibleID = @TipoCombustibleID)
     ORDER BY c.Nombre ASC;
 END;
@@ -844,7 +844,7 @@ BEGIN
     END
 
     IF EXISTS (
-        SELECT 1 FROM dbo.TiposCombustible
+        SELECT 1 FROM dbo.TiposCombustibles
         WHERE LOWER(Nombre) = LOWER(@Nombre)
           AND (@TipoCombustibleID IS NULL OR TipoCombustibleID <> @TipoCombustibleID)
     )
@@ -874,7 +874,7 @@ BEGIN
 
     EXEC dbo.sp_TiposCombustible_Validar @Nombre = @Nombre, @TipoCombustibleID = NULL;
 
-    INSERT INTO dbo.TiposCombustible (Nombre, Estado)
+    INSERT INTO dbo.TiposCombustibles (Nombre, Estado)
     VALUES (@Nombre, ISNULL(@Estado, 1));
 
     DECLARE @Id INT = CAST(SCOPE_IDENTITY() AS INT);
@@ -900,7 +900,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF NOT EXISTS (SELECT 1 FROM dbo.TiposCombustible WHERE TipoCombustibleID = @TipoCombustibleID)
+    IF NOT EXISTS (SELECT 1 FROM dbo.TiposCombustibles WHERE TipoCombustibleID = @TipoCombustibleID)
     BEGIN
         THROW 50503, 'El registro no existe.', 1;
     END
@@ -912,11 +912,11 @@ BEGIN
      * tiene. Hace falta cuando cambia **la marca** sin cambiar el nombre, porque el modelo
      * podría chocar con uno que ya existe en la marca de destino.
      */
-    DECLARE @NombreFinal VARCHAR(50) = ISNULL(@Nombre, (SELECT Nombre FROM dbo.TiposCombustible WHERE TipoCombustibleID = @TipoCombustibleID));
+    DECLARE @NombreFinal VARCHAR(50) = ISNULL(@Nombre, (SELECT Nombre FROM dbo.TiposCombustibles WHERE TipoCombustibleID = @TipoCombustibleID));
 
     EXEC dbo.sp_TiposCombustible_Validar @Nombre = @NombreFinal, @TipoCombustibleID = @TipoCombustibleID;
 
-    UPDATE dbo.TiposCombustible
+    UPDATE dbo.TiposCombustibles
     SET Nombre = ISNULL(@Nombre, Nombre)
     WHERE TipoCombustibleID = @TipoCombustibleID;
 
@@ -943,12 +943,12 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF NOT EXISTS (SELECT 1 FROM dbo.TiposCombustible WHERE TipoCombustibleID = @TipoCombustibleID)
+    IF NOT EXISTS (SELECT 1 FROM dbo.TiposCombustibles WHERE TipoCombustibleID = @TipoCombustibleID)
     BEGIN
         THROW 50503, 'El registro no existe.', 1;
     END
 
-    UPDATE dbo.TiposCombustible
+    UPDATE dbo.TiposCombustibles
     SET Estado = ISNULL(@Estado, Estado)
     WHERE TipoCombustibleID = @TipoCombustibleID;
 
@@ -974,7 +974,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF NOT EXISTS (SELECT 1 FROM dbo.TiposCombustible WHERE TipoCombustibleID = @TipoCombustibleID)
+    IF NOT EXISTS (SELECT 1 FROM dbo.TiposCombustibles WHERE TipoCombustibleID = @TipoCombustibleID)
     BEGIN
         THROW 50503, 'El registro no existe.', 1;
     END
@@ -1002,7 +1002,7 @@ BEGIN
         THROW 50504, @MensajeEnUso, 1;
     END
 
-    DELETE FROM dbo.TiposCombustible WHERE TipoCombustibleID = @TipoCombustibleID;
+    DELETE FROM dbo.TiposCombustibles WHERE TipoCombustibleID = @TipoCombustibleID;
 END;
 GO
 

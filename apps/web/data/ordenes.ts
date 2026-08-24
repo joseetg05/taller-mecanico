@@ -143,7 +143,7 @@ export const CONFIRMAR_QUITAR_LINEA = '¿Desea quitar esta línea de la orden?';
 /**
  * §2.a del #68 — **el descuento del criterio 1 no se implementa por línea.**
  *
- * `ServiciosXOrdenTrabajo` tiene exactamente `Cantidad` y `PrecioUnitario`: **no hay columna de
+ * `ServiciosXOrdenesTrabajo` tiene exactamente `Cantidad` y `PrecioUnitario`: **no hay columna de
  * descuento**. Meterlo en el precio unitario haría que el historial del vehículo (#47) mintiera sobre
  * lo que costó el trabajo, así que el descuento se queda donde el esquema lo puso: en la cotización,
  * a nivel documento. La pantalla lo dice en vez de callarlo.
@@ -473,7 +473,7 @@ export function siguienteCodigo(codigos: string[], anio = new Date().getFullYear
  * El mapeo de una línea de cotización a una línea de orden (decisión T3, y lo que el #63 usa).
  *
  * `ServiciosXCotizaciones` guarda `HorasManoObra` y `CostoManoObra` **total**;
- * `ServiciosXOrdenTrabajo` guarda `Cantidad` y `PrecioUnitario`. No hay correspondencia 1 a 1, así
+ * `ServiciosXOrdenesTrabajo` guarda `Cantidad` y `PrecioUnitario`. No hay correspondencia 1 a 1, así
  * que: **cantidad ← horas**, y **precio unitario ← costo / horas**.
  *
  * Con horas nulas o en cero la división no existe: entonces la línea va con **cantidad 1 y el costo

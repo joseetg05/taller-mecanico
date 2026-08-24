@@ -288,7 +288,7 @@ GO
    en las tres que nombra el criterio. Medido sobre el schema:
 
      Vehiculos    OrdenesTrabajo   Facturas    Ventas
-     Citas        Recepciones      Cotizacion
+     Citas        Recepciones      Cotizaciones
 
    El criterio habla de «vehículos, órdenes o facturas», pero la
    llave foránea rechaza el DELETE por cualquiera de las siete: si
@@ -328,7 +328,7 @@ BEGIN
     UNION ALL SELECT 'venta(s)',     (SELECT COUNT(*) FROM dbo.Ventas         WHERE ClienteID = @ClienteID)
     UNION ALL SELECT 'cita(s)',      (SELECT COUNT(*) FROM dbo.Citas          WHERE ClienteID = @ClienteID)
     UNION ALL SELECT 'recepción(es)',(SELECT COUNT(*) FROM dbo.Recepciones    WHERE ClienteID = @ClienteID)
-    UNION ALL SELECT 'cotización(es)',(SELECT COUNT(*) FROM dbo.Cotizacion    WHERE ClienteID = @ClienteID);
+    UNION ALL SELECT 'cotización(es)',(SELECT COUNT(*) FROM dbo.Cotizaciones    WHERE ClienteID = @ClienteID);
 
     DECLARE @Detalle VARCHAR(400) =
         (SELECT STRING_AGG(CONCAT(Cantidad, ' ', Etiqueta), ', ')
@@ -482,15 +482,15 @@ BEGIN
     INNER JOIN dbo.Vehiculos            v  ON v.VehiculoID          = o.VehiculoID
     INNER JOIN dbo.MarcasVehiculos      ma ON ma.MarcaVehiculoID    = v.MarcaID
     INNER JOIN dbo.ModelosVehiculos     mo ON mo.ModeloVehiculoID   = v.ModeloID
-    INNER JOIN dbo.EstadosOrdenTrabajo  eo ON eo.EstadoOrdenTrabajoID = o.EstadoOrdenID
+    INNER JOIN dbo.EstadosOrdenesTrabajo  eo ON eo.EstadoOrdenTrabajoID = o.EstadoOrdenTrabajoID
     OUTER APPLY (
         SELECT
             (SELECT SUM(r.Cantidad * r.PrecioUnitario)
              FROM dbo.RepuestosXOrdenTrabajo r WHERE r.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalRepuestos,
             (SELECT SUM(s.Cantidad * s.PrecioUnitario)
-             FROM dbo.ServiciosXOrdenTrabajo s WHERE s.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalServicios,
+             FROM dbo.ServiciosXOrdenesTrabajo s WHERE s.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalServicios,
             (SELECT SUM(e.HorasTrabajadas * e.CostoHora)
-             FROM dbo.EmpleadosXOrdenTrabajo e WHERE e.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalManoObra
+             FROM dbo.EmpleadosXOrdenesTrabajo e WHERE e.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalManoObra
     ) d
     WHERE o.ClienteID = @ClienteID
     ORDER BY o.FechaApertura DESC, o.OrdenTrabajoID DESC;
@@ -570,7 +570,7 @@ BEGIN
                     FOR JSON PATH
                 ), '[]')
             FROM dbo.Facturas f
-            INNER JOIN dbo.EstadosFactura ef ON ef.EstadoFactura = f.EstadoFacturaID
+            INNER JOIN dbo.EstadosFacturas ef ON ef.EstadoFacturaID = f.EstadoFacturaID
             WHERE f.ClienteID = @ClienteID
             ORDER BY f.FechaHora DESC, f.FacturaID DESC
             FOR JSON PATH

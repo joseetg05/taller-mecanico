@@ -727,7 +727,7 @@ GO
    `Diagnosticos` **no tiene columnas de «quién cambió el estado» ni
    «cuándo»**. Medido, y el criterio 4 las pide.
 
-   Comparación útil: `Cotizacion` **sí** tiene `UsuarioResuelveID` y
+   Comparación útil: `Cotizaciones` **sí** tiene `UsuarioResuelveID` y
    `FechaResolucion`. El esquema previó eso para la cotización y no
    para el diagnóstico.
 
@@ -1065,7 +1065,7 @@ GO
 
    **El «usuario, fecha y hora» del criterio 4 no se guarda acá.**
    `Diagnosticos` no tiene `UsuarioApruebaID` ni `FechaAprobacion` —
-   `Cotizacion` sí tiene sus equivalentes, así que el esquema lo
+   `Cotizaciones` sí tiene sus equivalentes, así que el esquema lo
    previó para una y no para la otra— y el propio criterio da la
    salida: **registrar el evento en la bitácora** (AUD-01).
 
