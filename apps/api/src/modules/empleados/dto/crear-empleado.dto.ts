@@ -40,6 +40,15 @@ export class CrearEmpleadoDto {
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     puestoEmpleadoId: number;
 
+    /**
+     * FK contra `TiposIdentificaciones` (#198): mismo catálogo que ya usan clientes y proveedores.
+     * El endpoint para consultarlo es `GET /tipos-identificaciones`.
+     */
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    tipoIdentificacionId: number;
+
     @VacioEsAusente()
     @IsOptional()
     @IsString()

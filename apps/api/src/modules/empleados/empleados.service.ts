@@ -26,6 +26,7 @@ import {
 export interface EmpleadoRespuesta {
     id: number;
     identificacion: string;
+    tipoIdentificacionId: number;
     nombre: string;
     telefono: string | null;
     correo: string | null;
@@ -60,6 +61,7 @@ export interface PuestoDeEmpleado {
 interface FilaEmpleado {
     EmpleadoID: number;
     Identificacion: string;
+    TipoIdentificacionID: number;
     Nombre: string;
     Telefono: string | null;
     Correo: string | null;
@@ -95,6 +97,7 @@ export class EmpleadosService {
         return {
             id: fila.EmpleadoID,
             identificacion: fila.Identificacion,
+            tipoIdentificacionId: fila.TipoIdentificacionID,
             nombre: fila.Nombre,
             telefono: fila.Telefono ?? null,
             correo: fila.Correo ?? null,
@@ -146,10 +149,11 @@ export class EmpleadosService {
      * nadie se acordaría.
      */
     async crear(datos: CrearEmpleadoDto, usuarioId: number, direccionIp: string | null): Promise<EmpleadoRespuesta> {
-        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Insertar @0, @1, @2, @3, @4, @5, @6, @7, @8', [
+        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Insertar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9', [
             datos.identificacion.trim(),
             datos.nombre.trim(),
             datos.puestoEmpleadoId,
+            datos.tipoIdentificacionId,
             datos.telefono?.trim() || null,
             datos.correo?.trim() || null,
             datos.direccion?.trim() || null,
@@ -196,11 +200,12 @@ export class EmpleadosService {
         const limpia = (valor: string | null | undefined): boolean => valor === null || valor === '';
         const valor = (texto: string | null | undefined): string | null => (typeof texto === 'string' && texto.trim() !== '' ? texto.trim() : null);
 
-        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Actualizar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10', [
+        const filas: FilaEmpleado[] = await this.ejecutar('EXEC sp_Empleados_Actualizar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11', [
             id,
             valor(cambios.identificacion),
             valor(cambios.nombre),
             cambios.puestoEmpleadoId ?? null,
+            cambios.tipoIdentificacionId ?? null,
             valor(cambios.telefono),
             valor(cambios.correo),
             valor(cambios.direccion),

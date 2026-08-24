@@ -15,6 +15,15 @@ export class Empleado {
     @Column({ name: 'Identificacion', type: 'varchar', length: 20 })
     identificacion: string;
 
+    /**
+     * FK contra `TiposIdentificaciones` (#198, mergeado a `main` después de escrito este módulo):
+     * la columna existe en el esquema oficial desde entonces, pero esta entidad nunca se actualizó
+     * — cualquier alta rompía con un 515 crudo (`TipoIdentificacionID` no admite `NULL`). Cerrado en
+     * el cierre del bloque #121-#136, ver `docs/DUDAS-121-136.md`.
+     */
+    @Column({ name: 'TipoIdentificacionID', type: 'int' })
+    tipoIdentificacionId: number;
+
     @Column({ name: 'Nombre', type: 'varchar', length: 150 })
     nombre: string;
 
