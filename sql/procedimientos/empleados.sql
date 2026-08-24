@@ -337,6 +337,17 @@ BEGIN
         THROW 51108, 'El tipo de identificación indicado no existe.', 1;
     END
 
+    /*
+     * `CH_Empleados_Telefono_Correo` exige uno de los dos. Sin esta validación explícita, el INSERT
+     * de más abajo rompe con un 515 crudo en vez de un 400 con mensaje — mismo patrón ya conocido en
+     * recepciones/diagnósticos/proveedores/compras (#53). Revisión general en vivo posterior al
+     * bloque #121-#136, reproducido creando un empleado real sin ninguno de los dos.
+     */
+    IF @Telefono IS NULL AND @Correo IS NULL
+    BEGIN
+        THROW 51109, 'Debe indicar al menos un teléfono o un correo.', 1;
+    END
+
     EXEC dbo.sp_Empleados_ValidarIdentificacion @Identificacion = @Identificacion;
 
     /*
@@ -531,6 +542,17 @@ BEGIN
     IF @Identificacion IS NOT NULL
     BEGIN
         EXEC dbo.sp_Empleados_ValidarIdentificacion @Identificacion = @Identificacion, @EmpleadoID = @EmpleadoID;
+    END
+
+    /*
+     * Mismo `CH_Empleados_Telefono_Correo` que el alta: calculado sobre lo que la fila **va a
+     * quedar** después de este `UPDATE` (no sobre lo que llegó), porque limpiar el único de los dos
+     * que la fila ya tenía también viola el CHECK.
+     */
+    IF (CASE WHEN @LimpiarTelefono = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Telefono, ''))), ''), (SELECT Telefono FROM dbo.Empleados WHERE EmpleadoID = @EmpleadoID)) END) IS NULL
+       AND (CASE WHEN @LimpiarCorreo = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), ''), (SELECT Correo FROM dbo.Empleados WHERE EmpleadoID = @EmpleadoID)) END) IS NULL
+    BEGIN
+        THROW 51109, 'Debe indicar al menos un teléfono o un correo.', 1;
     END
 
     /*

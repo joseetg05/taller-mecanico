@@ -12,6 +12,17 @@ export const MENSAJE_EMPLEADO_INEXISTENTE = 'El empleado no existe.';
 
 export const MENSAJE_USUARIO_INEXISTENTE = 'El usuario indicado no existe.';
 
+/*
+ * Revisión general en vivo posterior al bloque #121-#136: `sp_Empleados_Insertar`/`_Actualizar` ya
+ * lanzaban 51106/51107/51108/51109 (puesto, fecha, tipo de identificación, teléfono-o-correo), pero
+ * `traducir()` nunca los mapeaba — llegaban como 500 crudo en vez de 400. Ver
+ * `docs/REVISION-GENERAL-HALLAZGOS.md`.
+ */
+export const MENSAJE_PUESTO_INEXISTENTE = 'El puesto indicado no existe.';
+export const MENSAJE_FECHA_CONTRATACION_FUTURA = 'La fecha de contratación no puede ser futura.';
+export const MENSAJE_TIPO_IDENTIFICACION_INEXISTENTE = 'El tipo de identificación indicado no existe.';
+export const MENSAJE_TELEFONO_O_CORREO_REQUERIDO = 'Debe indicar al menos un teléfono o un correo.';
+
 /**
  * §2.a del #73 — **el criterio 4, al derecho.**
  *

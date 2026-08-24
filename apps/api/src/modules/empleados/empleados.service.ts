@@ -10,8 +10,12 @@ import {
     ACCION_CAMBIO_ESTADO_LABORAL,
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_EMPLEADO_INEXISTENTE,
+    MENSAJE_FECHA_CONTRATACION_FUTURA,
     MENSAJE_IDENTIFICACION_REPETIDA,
     MENSAJE_MOTIVO_REQUERIDO,
+    MENSAJE_PUESTO_INEXISTENTE,
+    MENSAJE_TELEFONO_O_CORREO_REQUERIDO,
+    MENSAJE_TIPO_IDENTIFICACION_INEXISTENTE,
     MENSAJE_USUARIO_INEXISTENTE,
     MENSAJE_USUARIO_YA_VINCULADO,
     MODULO_BITACORA
@@ -338,6 +342,22 @@ export class EmpleadosService {
 
         if (numero === 51104) {
             return new ConflictException(message ?? MENSAJE_USUARIO_YA_VINCULADO);
+        }
+
+        if (numero === 51106) {
+            return new BadRequestException(message ?? MENSAJE_PUESTO_INEXISTENTE);
+        }
+
+        if (numero === 51107) {
+            return new BadRequestException(message ?? MENSAJE_FECHA_CONTRATACION_FUTURA);
+        }
+
+        if (numero === 51108) {
+            return new BadRequestException(message ?? MENSAJE_TIPO_IDENTIFICACION_INEXISTENTE);
+        }
+
+        if (numero === 51109) {
+            return new BadRequestException(message ?? MENSAJE_TELEFONO_O_CORREO_REQUERIDO);
         }
 
         return error;

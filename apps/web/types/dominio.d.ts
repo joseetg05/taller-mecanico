@@ -279,6 +279,8 @@ export interface FiltrosDeMovimientos {
 export interface Empleado {
     id: number;
     identificacion: string;
+    /** FK contra `TiposIdentificaciones` (#198). Espejo del mismo campo en `Cliente`/`Proveedor`. */
+    tipoIdentificacionId: number;
     nombre: string;
     correo?: string | null;
     telefono?: string | null;
@@ -398,6 +400,8 @@ export interface CompatibilidadNueva {
 export interface Empleado {
     id: number;
     identificacion: string;
+    /** FK contra `TiposIdentificaciones` (#198). Espejo del mismo campo en `Cliente`/`Proveedor`. */
+    tipoIdentificacionId: number;
     nombre: string;
     correo?: string | null;
     telefono?: string | null;
@@ -426,6 +430,7 @@ export interface Empleado {
  */
 export interface EmpleadoNuevo {
     identificacion: string;
+    tipoIdentificacionId: number;
     nombre: string;
     puestoEmpleadoId: number;
     telefono?: string;
@@ -443,6 +448,7 @@ export interface EmpleadoNuevo {
  */
 export interface CambiosDeEmpleado {
     identificacion?: string;
+    tipoIdentificacionId?: number;
     nombre?: string;
     puestoEmpleadoId?: number;
     telefono?: string | null;

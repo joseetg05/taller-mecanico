@@ -39,7 +39,17 @@ export const MODULOS: Modulo[] = [
     { modulo: 'vehiculos', etiqueta: 'Vehículos', ruta: '/vehiculos' },
     // El módulo y sus tres claves de permiso los estrena el #48 (§2.f de su documento).
     { modulo: 'catalogos', etiqueta: 'Catálogos de vehículos', ruta: '/catalogos-vehiculos' },
-    { modulo: 'tipos-identificaciones', etiqueta: 'Tipos de identificación', ruta: '/tipos-identificaciones' },
+    /*
+     * Revisión general en vivo posterior al bloque #121-#136: esta entrada decía
+     * `modulo: 'tipos-identificaciones'`, pero la pantalla (`usePermisos('catalogos')`, ver
+     * `app/(main)/tipos-identificaciones/page.tsx`), el menú (`AppMenu.tsx`, mismo `modulo:
+     * 'catalogos'`) y el backend (`@RequierePermiso('catalogos/consultar')`) todos usan `catalogos`
+     * — es el mismo catálogo de apoyo que las marcas/modelos de vehículos. Con el nombre viejo, la
+     * guarda de rutas (`GuardaDeAcceso.tsx`) exigía el permiso inexistente
+     * `tipos-identificaciones/consultar` y mandaba a cualquiera, incluido `admin`, a
+     * `/auth/access` — el menú mostraba el enlace pero la pantalla siempre rechazaba.
+     */
+    { modulo: 'catalogos', etiqueta: 'Tipos de identificación', ruta: '/tipos-identificaciones' },
     // El módulo lo estrena el #49. Los permisos `citas/*` ya existían en el catálogo (#22).
     { modulo: 'citas', etiqueta: 'Citas', ruta: '/citas' },
     // El módulo y sus dos claves de permiso los estrena el #53 (§2.e de su documento).

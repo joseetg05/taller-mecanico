@@ -73,6 +73,7 @@ const EMPLEADOS_SEMILLA: Empleado[] = [
     {
         id: 1,
         identificacion: '000000000',
+        tipoIdentificacionId: 1,
         nombre: 'Administrador',
         correo: 'admin@taller.local',
         telefono: null,
@@ -84,6 +85,7 @@ const EMPLEADOS_SEMILLA: Empleado[] = [
     {
         id: 2,
         identificacion: '111111111',
+        tipoIdentificacionId: 1,
         nombre: 'Mecánico de prueba',
         correo: 'mecanico@taller.local',
         telefono: null,

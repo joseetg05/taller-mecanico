@@ -14,7 +14,7 @@ import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { Empleado, PuestoDeEmpleado } from '@/types';
+import { Empleado, PuestoDeEmpleado, TipoIdentificacion } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_PUESTO_CATALOGO,
@@ -44,7 +44,7 @@ import {
     SITUACIONES_LABORALES,
     AVISO_SITUACION_EN_BITACORA
 } from '../../../data/empleados';
-import { ErrorDeNegocio, ErrorHttp, empleadosService, usuariosService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, empleadosService, tiposIdentificacionesService, usuariosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
 function detalleDelFallo(excepcion: unknown, respaldo: string): string {
@@ -79,6 +79,12 @@ const EmpleadosPage = () => {
     const [filtro, setFiltro] = useState('');
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
     const [puestos, setPuestos] = useState<PuestoDeEmpleado[]>([]);
+    /**
+     * Catálogo de tipos de identificación (#198), FK obligatoria en `Empleados` desde ese tiquete —
+     * el mismo que ya usan clientes y proveedores. Este formulario no lo tenía: revisión general en
+     * vivo posterior al bloque #121-#136, ver `docs/REVISION-GENERAL-HALLAZGOS.md`.
+     */
+    const [tiposIdentificacion, setTiposIdentificacion] = useState<TipoIdentificacion[]>([]);
 
     /* #74: `null` = alta; con empleado = edición precargada. Un solo diálogo, dos modos. */
     const [editando, setEditando] = useState<Empleado | null>(null);
@@ -97,11 +103,12 @@ const EmpleadosPage = () => {
     const [identificacion, setIdentificacion] = useState('');
     const [nombre, setNombre] = useState('');
     const [puestoEmpleadoId, setPuestoEmpleadoId] = useState<number | null>(null);
+    const [tipoIdentificacionId, setTipoIdentificacionId] = useState<number | null>(null);
     const [telefono, setTelefono] = useState('');
     const [correo, setCorreo] = useState('');
     const [direccion, setDireccion] = useState('');
     const [fechaContratacion, setFechaContratacion] = useState<Date | null>(null);
-    const [errores, setErrores] = useState<{ identificacion?: string; nombre?: string; puesto?: string; fechaContratacion?: string }>({});
+    const [errores, setErrores] = useState<{ identificacion?: string; nombre?: string; puesto?: string; tipoIdentificacion?: string; fechaContratacion?: string }>({});
     const [guardando, setGuardando] = useState(false);
 
     const toast = useRef<Toast>(null);
@@ -164,6 +171,31 @@ const EmpleadosPage = () => {
         };
     }, []);
 
+    /** Mismo patrón que el catálogo de puestos, para `tipoIdentificacionId` (#198). */
+    useEffect(() => {
+        let vivo = true;
+
+        const traer = async () => {
+            try {
+                const datos = await tiposIdentificacionesService.listar();
+
+                if (vivo) {
+                    setTiposIdentificacion(datos.filter((tipo) => tipo.activo));
+                }
+            } catch {
+                if (vivo) {
+                    setTiposIdentificacion([]);
+                }
+            }
+        };
+
+        void traer();
+
+        return () => {
+            vivo = false;
+        };
+    }, []);
+
     /*
      * §11.1 de la guía: la búsqueda de un `DataTable` va con la prop `filters` y una entrada `global`,
      * envuelta en `useMemo`. Con `globalFilter` a secas la grilla se vacía y revienta con `TypeError`.
@@ -205,6 +237,7 @@ const EmpleadosPage = () => {
         setIdentificacion(empleado.identificacion);
         setNombre(empleado.nombre);
         setPuestoEmpleadoId(empleado.puestoEmpleadoId);
+        setTipoIdentificacionId(empleado.tipoIdentificacionId);
         setTelefono(empleado.telefono ?? '');
         setCorreo(empleado.correo ?? '');
         setDireccion(empleado.direccion ?? '');
@@ -219,6 +252,7 @@ const EmpleadosPage = () => {
         setIdentificacion('');
         setNombre('');
         setPuestoEmpleadoId(null);
+        setTipoIdentificacionId(null);
         setTelefono('');
         setCorreo('');
         setDireccion('');
@@ -241,6 +275,11 @@ const EmpleadosPage = () => {
         /* `PuestoEmpleadoID` es FK obligatoria (§2.b, fase 2 de la alineación con el esquema oficial). */
         if (!puestoEmpleadoId) {
             nuevos.puesto = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        /* `TipoIdentificacionID` es FK obligatoria desde el #198. */
+        if (!tipoIdentificacionId) {
+            nuevos.tipoIdentificacion = MENSAJE_CAMPOS_OBLIGATORIOS;
         }
 
         /* NOT NULL en el esquema oficial (CH_Empleados_FechaContratacion: no puede ser futura). */
@@ -267,6 +306,7 @@ const EmpleadosPage = () => {
                     identificacion: identificacion.trim(),
                     nombre: nombre.trim(),
                     puestoEmpleadoId: puestoEmpleadoId ?? undefined,
+                    tipoIdentificacionId: tipoIdentificacionId ?? undefined,
                     telefono: telefono.trim(),
                     correo: correo.trim(),
                     direccion: direccion.trim(),
@@ -291,6 +331,7 @@ const EmpleadosPage = () => {
                 identificacion: identificacion.trim(),
                 nombre: nombre.trim(),
                 puestoEmpleadoId: puestoEmpleadoId as number,
+                tipoIdentificacionId: tipoIdentificacionId as number,
                 telefono: telefono.trim() || undefined,
                 correo: correo.trim() || undefined,
                 direccion: direccion.trim() || undefined,
@@ -587,6 +628,19 @@ const EmpleadosPage = () => {
                             className="w-full"
                         />
                         {errores.puesto && <small className="p-error block mt-1">{errores.puesto}</small>}
+                    </div>
+
+                    <div className="field col-12 md:col-6">
+                        <label htmlFor="tipoIdentificacion">Tipo de identificación *</label>
+                        <Dropdown
+                            inputId="tipoIdentificacion"
+                            value={tipoIdentificacionId}
+                            options={tiposIdentificacion.map((tipo) => ({ label: tipo.nombre, value: tipo.id }))}
+                            onChange={(evento) => setTipoIdentificacionId(evento.value ?? null)}
+                            placeholder="Tipo de identificación"
+                            className="w-full"
+                        />
+                        {errores.tipoIdentificacion && <small className="p-error block mt-1">{errores.tipoIdentificacion}</small>}
                     </div>
 
                     <div className="field col-12 md:col-6">
