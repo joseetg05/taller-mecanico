@@ -67,12 +67,11 @@ GO
 /* ============================================================
    5. TABLAS CENTRALES
    ============================================================ */
-
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Empleados_Especialidad' AND object_id = OBJECT_ID('dbo.Empleados'))
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Empleados_PuestoEmpleadoID' AND object_id = OBJECT_ID('dbo.Empleados'))
 BEGIN
-    CREATE NONCLUSTERED INDEX IX_Empleados_Especialidad
-        ON dbo.Empleados (Especialidad)
-        WHERE EstadoLaboral = 1 AND Especialidad IS NOT NULL;
+    CREATE NONCLUSTERED INDEX IX_Empleados_PuestoEmpleadoID
+        ON dbo.Empleados (PuestoEmpleadoID)
+        WHERE EstadoLaboral = 1;
 END
 GO
 
@@ -82,7 +81,7 @@ BEGIN
     -- órdenes de trabajo) solo necesitan empleados activos.
     CREATE NONCLUSTERED INDEX IX_Empleados_EstadoLaboral_Filtrado
         ON dbo.Empleados (Nombre)
-        INCLUDE (Puesto, Especialidad)
+        INCLUDE (PuestoEmpleadoID)
         WHERE EstadoLaboral = 1;
 END
 GO

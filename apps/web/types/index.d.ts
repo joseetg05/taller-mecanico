@@ -188,6 +188,8 @@ import {
     FiltrosDeFacturas,
     PaginaDeFacturas
 } from './dominio';
+
+export type { PuestoEmpleado, PuestoEmpleadoNuevo, CambiosDePuestoEmpleado } from './dominio';
 import {
     MenuProps,
     MenuModel,

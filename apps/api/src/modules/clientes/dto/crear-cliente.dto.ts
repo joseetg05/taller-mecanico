@@ -34,14 +34,14 @@ const VacioEsAusente = () => Transform(({ value }) => (typeof value === 'string'
 export class CrearClienteDto {
     @IsIn(TIPOS_DE_CLIENTE, { message: 'El tipo de cliente debe ser Físico o Jurídico.' })
     @ApiProperty({ enum: TIPOS_DE_CLIENTE, required: true })
-    tipoCliente: (typeof TIPOS_DE_CLIENTE)[number];
+    tipoCliente!: (typeof TIPOS_DE_CLIENTE)[number];
 
     @IsString()
     @IsNotEmpty({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @MaxLength(20)
     @SinEtiquetas()
     @ApiProperty({ type: String, required: true })
-    identificacion: string;
+    identificacion!: string;
 
     /** Nombre o razón social: es el mismo campo para una persona física y para una jurídica. */
     @IsString()
@@ -49,7 +49,7 @@ export class CrearClienteDto {
     @MaxLength(150)
     @SinEtiquetas()
     @ApiProperty({ type: String, required: true, description: 'Nombre o razón social: es el mismo campo para una persona física y para una jurídica.' })
-    nombre: string;
+    nombre!: string;
 
     /*
      * Los tres opcionales son opcionales de verdad: las columnas admiten NULL y el

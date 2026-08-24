@@ -297,6 +297,26 @@ export interface Empleado {
     nombreUsuario?: string | null;
 }
 
+/** Catálogo de puestos de empleados (#220). */
+export interface PuestoEmpleado {
+    id: number;
+    codigo: string;
+    nombre: string;
+    activo: boolean;
+}
+
+export interface PuestoEmpleadoNuevo {
+    codigo: string;
+    nombre: string;
+    activo?: boolean;
+}
+
+export interface CambiosDePuestoEmpleado {
+    codigo: string;
+    nombre: string;
+    activo: boolean;
+}
+
 /** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
 /**
  * Un servicio del catálogo (#79).

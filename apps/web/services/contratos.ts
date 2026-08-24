@@ -45,6 +45,9 @@ import {
     ReparacionDelCliente,
     VehiculoDelCliente,
     Empleado,
+    PuestoEmpleado,
+    PuestoEmpleadoNuevo,
+    CambiosDePuestoEmpleado,
     PaginaDePermisos,
     Permiso,
     PermisoNuevo,
@@ -216,6 +219,15 @@ export interface EmpleadosService {
      * queda forma de separarlos después. Reactivar no los pide.
      */
     cambiarEstadoLaboral(id: number, activo: boolean, situacion?: string, motivo?: string): Promise<CambioDeEstadoLaboral>;
+}
+
+export interface PuestosEmpleadosService {
+    listar(): Promise<PuestoEmpleado[]>;
+    obtener(id: number): Promise<PuestoEmpleado | null>;
+    crear(datos: PuestoEmpleadoNuevo): Promise<PuestoEmpleado>;
+    actualizar(id: number, cambios: CambiosDePuestoEmpleado): Promise<PuestoEmpleado>;
+    cambiarEstado(id: number, activo: boolean): Promise<PuestoEmpleado>;
+    eliminar(id: number): Promise<void>;
 }
 
 /**
