@@ -93,47 +93,48 @@ export class CrearVehiculoDto {
     categoriaVehiculoId: number;
 
     /*
-     * El VIN es opcional de verdad: la columna admite NULL, y **dos vehículos sin VIN no
-     * son un duplicado** — el procedimiento sólo lo compara si viene.
+     * `Vehiculos.VIN` es `VARCHAR(30) NOT NULL` en el esquema real (corregido en la revisión
+     * general en vivo — la premisa anterior de este DTO, que la columna admitía NULL, era
+     * incorrecta y hacía que el alta rompiera con un 515 crudo). Obligatorio de verdad.
      */
-    @VacioEsAusente()
-    @IsOptional()
-    @IsString()
-    @MaxLength(50)
-    @SinEtiquetas()
-    @ApiProperty({ type: String, required: false, description: 'El VIN es opcional de verdad: la columna admite NULL, y **dos vehículos sin VIN no son un duplicado** — el procedimiento sólo lo compara si viene.' })
-    vin?: string;
-
-    @IsOptional()
-    @IsInt()
-    @Min(ANIO_MINIMO)
-    @Max(ANIO_MAXIMO)
-    @ApiProperty({ type: Number, required: false })
-    anio?: number;
-
-    @VacioEsAusente()
-    @IsOptional()
-    @IsString()
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsString({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsNotEmpty({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @MaxLength(30)
     @SinEtiquetas()
-    @ApiProperty({ type: String, required: false })
-    color?: string;
+    @ApiProperty({ type: String, required: true })
+    vin: string;
+
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @Min(ANIO_MINIMO)
+    @Max(ANIO_MAXIMO)
+    @ApiProperty({ type: Number, required: true })
+    anio: number;
+
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsString({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsNotEmpty({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @MaxLength(30)
+    @SinEtiquetas()
+    @ApiProperty({ type: String, required: true })
+    color: string;
 
     /** Texto y no número: en la tabla es `varchar` ('1.8L', '2000cc'). */
-    @VacioEsAusente()
-    @IsOptional()
-    @IsString()
-    @MaxLength(20)
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsString({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsNotEmpty({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @MaxLength(15)
     @SinEtiquetas()
-    @ApiProperty({ type: String, required: false, description: 'Texto y no número: en la tabla es `varchar` (\'1.8L\', \'2000cc\').' })
-    cilindraje?: string;
+    @ApiProperty({ type: String, required: true, description: 'Texto y no número: en la tabla es `varchar` (\'1.8L\', \'2000cc\').' })
+    cilindraje: string;
 
     /** Un kilometraje negativo no existe; `0` sí, para un vehículo nuevo. */
-    @IsOptional()
-    @IsInt()
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @Min(0)
-    @ApiProperty({ type: Number, required: false, description: 'Un kilometraje negativo no existe; `0` sí, para un vehículo nuevo.' })
-    kilometrajeActual?: number;
+    @ApiProperty({ type: Number, required: true, description: 'Un kilometraje negativo no existe; `0` sí, para un vehículo nuevo.' })
+    kilometrajeActual: number;
 
     @VacioEsAusente()
     @IsOptional()

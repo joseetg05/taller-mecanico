@@ -513,13 +513,11 @@ export interface VehiculosService {
 }
 
 /**
- * Lo que acepta `actualizar`. Es `Partial` salvo en el detalle de los dos numéricos, que
- * llevan `| null` a propósito — ver el comentario de `actualizar`.
+ * Lo que acepta `actualizar`. `VIN`, `Color`, `Cilindraje`, `Anio` y `KilometrajeActual` son
+ * `NOT NULL` en la tabla: no se pueden vaciar, sólo corregir — por eso son `Partial` simple,
+ * sin `| null` (corregido en la revisión general en vivo).
  */
-export type CambiosDeVehiculo = Partial<Omit<VehiculoNuevo, 'activo' | 'anio' | 'kilometrajeActual'>> & {
-    anio?: number | null;
-    kilometrajeActual?: number | null;
-};
+export type CambiosDeVehiculo = Partial<Omit<VehiculoNuevo, 'activo'>>;
 
 /**
  * Los cinco catálogos de vehículos (#48).
