@@ -1,6 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsDefined, IsEmail, IsInt, IsNotEmpty, IsNumber, IsOptional, IsPositive, IsString, MaxLength, Min } from 'class-validator';
 import { LARGO_CONTACTO_CARGO, LARGO_CONTACTO_NOMBRE, LARGO_CORREO, LARGO_TELEFONO, MENSAJE_CONTACTO_SIN_NOMBRE } from '../mensajes';
+
+/** Cadena vacia = campo ausente. Ver el comentario del helper en `proveedor.dto.ts`. */
+const VacioEsAusente = () => Transform(({ value }) => (typeof value === 'string' && value.trim() === '' ? undefined : value));
 
 /** Asociar un producto al proveedor con su costo de referencia (#95, criterio 1). */
 export class AsignarProductoDto {
@@ -53,6 +57,7 @@ export class ContactoProveedorDto {
     @ApiPropertyOptional({ type: String, maxLength: LARGO_TELEFONO })
     telefono?: string;
 
+    @VacioEsAusente()
     @IsOptional()
     @IsEmail({}, { message: 'El correo del contacto no tiene un formato válido.' })
     @MaxLength(LARGO_CORREO)
