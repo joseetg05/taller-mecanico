@@ -37,6 +37,12 @@ export class ActualizarEmpleadoDto {
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     puestoEmpleadoId?: number;
 
+    /** FK contra `TiposIdentificaciones` (#198), obligatoria si viaja. */
+    @IsOptional()
+    @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    tipoIdentificacionId?: number;
+
     /**
      * Los opcionales aceptan `null` **y** cadena vacía como «borrar»: la pantalla manda lo segundo
      * cuando el usuario limpia el campo, y un cliente de API lo primero.

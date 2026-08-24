@@ -111,10 +111,27 @@ export class SemillaService implements OnApplicationBootstrap {
             return;
         }
 
+        /*
+         * `TipoIdentificacionID` es FK obligatoria contra `TiposIdentificaciones` (#198, mergeado a
+         * `main` después de escrito este bloque): sin este catálogo sembrado (no lo siembra ninguna
+         * semilla, es admin-CRUD puro), el alta del admin queda bloqueada en una base nueva. `CEDULA`
+         * es persona física, lo mismo que ya usa `sp_Ventas_SembrarCatalogos` para el cliente de
+         * contado — ver docs/DUDAS-121-136.md.
+         */
+        const tipoIdentificacion: { TipoIdentificacionID: number }[] = await this.empleados.manager.query(
+            "SELECT TipoIdentificacionID FROM dbo.TiposIdentificaciones WHERE Codigo = 'CEDULA' AND Estado = 1"
+        );
+
+        if (tipoIdentificacion.length === 0) {
+            this.logger.warn('No se pudo sembrar el usuario admin: no existe el tipo de identificación CEDULA.');
+            return;
+        }
+
         // `Usuarios.EmpleadoID` es NOT NULL: primero la persona, después la cuenta.
         const empleado = await this.empleados.save(
             this.empleados.create({
                 identificacion: '000000000',
+                tipoIdentificacionId: tipoIdentificacion[0].TipoIdentificacionID,
                 nombre: 'Administrador',
                 correo: 'admin@taller.local',
                 puestoEmpleadoId: puesto[0].PuestoEmpleadoID,
