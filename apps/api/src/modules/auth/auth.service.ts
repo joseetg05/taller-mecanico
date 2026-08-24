@@ -90,7 +90,7 @@ export class AuthService {
         }
 
         if (!(await bcrypt.compare(contrasenia, credencial.contrasenia))) {
-            throw new UnauthorizedException(await this.contarIntentoFallido(credencial.id, direccionIp));
+            throw new UnauthorizedException(await this.contarIntentoFallido(credencial.id, credencial.intentosFallidos, direccionIp));
         }
 
         /*
@@ -193,6 +193,13 @@ export class AuthService {
      * traga sus propios errores; el `try` cubre al procedimiento del último acceso.
      */
     private async dejarConstanciaDelAcceso(usuarioId: number, direccionIp?: string | null): Promise<void> {
+        // Se toma antes del UPDATE porque es el "antes" que exige
+        // CH_Bitacoras_CoherenciaValores para un evento UPDATE (#128, resolución (a)
+        // de docs/TIQUETES-121-136.md): un login no es un INSERT/UPDATE/DELETE de
+        // ninguna fila propia, así que se registra como el UPDATE que sí ocurre de
+        // verdad sobre Usuarios.UltimoAcceso.
+        const ultimoAccesoAnterior = (await this.usuariosService.obtener(usuarioId)).ultimoAcceso;
+
         try {
             await this.usuariosService.registrarAcceso(usuarioId);
 
@@ -210,11 +217,18 @@ export class AuthService {
             this.logger.error('No se pudo registrar el último acceso del usuario.', excepcion instanceof Error ? excepcion.stack : String(excepcion));
         }
 
+        const ultimoAccesoNuevo = (await this.usuariosService.obtener(usuarioId)).ultimoAcceso;
+
         await this.bitacoras.registrar({
             usuarioId,
             direccionIp: direccionIp ?? null,
             modulo: 'auth',
             accion: 'Inicio de sesión',
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Usuarios',
+            registroAfectadoId: usuarioId,
+            valoresAnteriores: JSON.stringify({ ultimoAcceso: ultimoAccesoAnterior }),
+            valoresNuevos: JSON.stringify({ ultimoAcceso: ultimoAccesoNuevo }),
             descripcion: 'Ingreso exitoso a la aplicación.'
         });
     }
@@ -247,11 +261,24 @@ export class AuthService {
     async cerrar(identificador: string | undefined, usuarioId: number, direccionIp?: string | null): Promise<void> {
         this.sesiones.cerrar(identificador);
 
+        // El cierre de sesión no cambia ninguna columna de `Usuarios` — a diferencia
+        // del login no hay UPDATE real al que anclarse. Se registra igual con
+        // `ultimoAcceso` sin cambios (antes = después) para cumplir
+        // CH_Bitacoras_CoherenciaValores sin inventar un valor falso; queda anotado en
+        // docs/DUDAS-121-136.md [esquema] que la alternativa limpia es una tabla de
+        // eventos de sesión que no exija "antes/después" de una fila.
+        const ultimoAcceso = (await this.usuariosService.obtener(usuarioId)).ultimoAcceso;
+
         await this.bitacoras.registrar({
             usuarioId,
             direccionIp: direccionIp ?? null,
             modulo: 'auth',
             accion: 'Cierre de sesión',
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Usuarios',
+            registroAfectadoId: usuarioId,
+            valoresAnteriores: JSON.stringify({ ultimoAcceso }),
+            valoresNuevos: JSON.stringify({ ultimoAcceso }),
             descripcion: 'Salida de la aplicación solicitada por el usuario.'
         });
     }
@@ -319,14 +346,25 @@ export class AuthService {
      * `Usuarios` —al revés de la #29, donde el evento *era* el estado—, así que un fallo
      * al auditar no puede impedir que el intento cuente ni que la cuenta se bloquee.
      */
-    private async contarIntentoFallido(usuarioId: number, direccionIp?: string | null): Promise<string> {
+    private async contarIntentoFallido(usuarioId: number, intentosFallidosAntes: number, direccionIp?: string | null): Promise<string> {
         const { intentosFallidos, bloqueada } = await this.usuariosService.registrarIntentoFallido(usuarioId);
 
+        // `intentosFallidosAntes` es el valor de `credencial.intentosFallidos` que YA
+        // se leyó para decidir el bloqueo (línea de arriba), de antes de este UPDATE.
+        // No se deriva como "nuevo - 1": `sp_Usuarios_RegistrarIntentoFallido` reinicia
+        // a 1 cuando el contador venía en el máximo o el bloqueo ya venció, así que esa
+        // resta daría un valor falso en ese caso. Nunca se guarda la contraseña —ni en
+        // claro ni el hash— en `ValoresAnteriores`/`ValoresNuevos` (criterio 3 del #128).
         await this.bitacoras.registrar({
             usuarioId,
             direccionIp: direccionIp ?? null,
             modulo: 'auth',
             accion: 'Intento de ingreso fallido',
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Usuarios',
+            registroAfectadoId: usuarioId,
+            valoresAnteriores: JSON.stringify({ intentosFallidos: intentosFallidosAntes }),
+            valoresNuevos: JSON.stringify({ intentosFallidos }),
             descripcion: `Contraseña incorrecta. Intentos fallidos consecutivos: ${intentosFallidos}.`
         });
 
@@ -336,6 +374,11 @@ export class AuthService {
                 direccionIp: direccionIp ?? null,
                 modulo: 'auth',
                 accion: 'Cuenta bloqueada',
+                tipoOperacion: 'UPDATE',
+                tablaAfectada: 'Usuarios',
+                registroAfectadoId: usuarioId,
+                valoresAnteriores: JSON.stringify({ bloqueadoHasta: null }),
+                valoresNuevos: JSON.stringify({ intentosFallidos }),
                 descripcion: `La cuenta quedó bloqueada por ${intentosFallidos} intentos fallidos consecutivos.`
             });
         }
