@@ -40,7 +40,9 @@ export interface RolSemilla {
 
 /** Consulta de todos los módulos operativos, sin los de seguridad. Base del Supervisor. */
 const CONSULTAS_OPERATIVAS = CATALOGO_PERMISOS.filter(
-    (permiso) => permiso.nombre.endsWith('/consultar') && !['roles', 'permisos'].includes(permiso.modulo)
+    // 'auditoria' se suma a la exclusión en el #129: AUD-02 lo pide para
+    // "Administrador" y ningún otro rol de este catálogo lo tenía asignado.
+    (permiso) => permiso.nombre.endsWith('/consultar') && !['roles', 'permisos', 'auditoria'].includes(permiso.modulo)
 ).map((permiso) => permiso.nombre);
 
 export const ROLES_SEMILLA: RolSemilla[] = [

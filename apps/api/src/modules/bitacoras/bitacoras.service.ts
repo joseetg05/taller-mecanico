@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
+import { ConsultarBitacoraDto } from './dto/consultar-bitacora.dto';
 
 /**
  * Con quién ejecutar la escritura: el `DataSource` de siempre, o el `EntityManager` de
@@ -8,6 +9,52 @@ import { DataSource, EntityManager } from 'typeorm';
  * con la operación que audita.
  */
 type Ejecutor = Pick<DataSource, 'query'> | Pick<EntityManager, 'query'>;
+
+/** Fila de `sp_Bitacoras_Listar` (#129), con los nombres de la base. */
+interface FilaBitacora {
+    BitacoraID: number;
+    UsuarioID: number;
+    NombreUsuario: string | null;
+    FechaHora: Date;
+    DireccionIP: string;
+    Modulo: string;
+    Accion: string;
+    TipoOperacion: string;
+    TablaAfectada: string;
+    RegistroAfectadoID: number;
+    ValoresAnteriores: string | null;
+    ValoresNuevos: string | null;
+    Descripcion: string | null;
+    Total?: number;
+}
+
+/** Un evento de bitácora ya resuelto para la API (AUD-02). */
+export interface EventoDeBitacoraRespuesta {
+    id: number;
+    usuarioId: number;
+    nombreUsuario: string | null;
+    fechaHora: string;
+    direccionIp: string;
+    modulo: string;
+    accion: string;
+    tipoOperacion: string;
+    tablaAfectada: string;
+    registroAfectadoId: number;
+    valoresAnteriores: string | null;
+    valoresNuevos: string | null;
+    descripcion: string | null;
+}
+
+/** Página de bitácora, con el total para el paginador (mismo contrato que `PaginaDePermisos`). */
+export interface PaginaDeBitacora {
+    items: EventoDeBitacoraRespuesta[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+}
+
+const PAGINA_POR_DEFECTO = 1;
+const TAMANIO_POR_DEFECTO = 25;
 
 /** Evento a registrar. Sólo `usuarioId` es obligatorio: la tabla acepta el resto en NULL. */
 export interface EventoDeBitacora {
@@ -103,6 +150,63 @@ export class BitacorasService {
         // Sin restablecimientos no hay nada que forzar; con uno posterior al último
         // cambio, la contraseña vigente sigue siendo la temporal.
         return restablecimiento !== null && restablecimiento > (cambio ?? 0);
+    }
+
+    /**
+     * Consulta y filtra la bitácora (AUD-02, AUD-03, #129). Búsqueda, orden y
+     * paginación los resuelve `sp_Bitacoras_Listar` en la base.
+     */
+    async listar(consulta: ConsultarBitacoraDto = {}): Promise<PaginaDeBitacora> {
+        const pagina = consulta.pagina ?? PAGINA_POR_DEFECTO;
+        const tamanioPagina = consulta.tamanioPagina ?? TAMANIO_POR_DEFECTO;
+
+        const filas: FilaBitacora[] = await this.dataSource.query('EXEC sp_Bitacoras_Listar @0, @1, @2, @3, @4, @5, @6, @7, @8', [
+            consulta.usuarioId ?? null,
+            consulta.modulo?.trim() || null,
+            consulta.accion?.trim() || null,
+            consulta.desde ?? null,
+            consulta.hasta ?? null,
+            consulta.busqueda?.trim() || null,
+            pagina,
+            tamanioPagina,
+            consulta.orden ?? null
+        ]);
+
+        return {
+            items: filas.map((fila) => ({
+                id: fila.BitacoraID,
+                usuarioId: fila.UsuarioID,
+                nombreUsuario: fila.NombreUsuario,
+                fechaHora: new Date(fila.FechaHora).toISOString(),
+                direccionIp: fila.DireccionIP,
+                modulo: fila.Modulo,
+                accion: fila.Accion,
+                tipoOperacion: fila.TipoOperacion,
+                tablaAfectada: fila.TablaAfectada,
+                registroAfectadoId: fila.RegistroAfectadoID,
+                valoresAnteriores: fila.ValoresAnteriores,
+                valoresNuevos: fila.ValoresNuevos,
+                descripcion: fila.Descripcion
+            })),
+            // Sin filas no hay columna `Total`: la página quedó fuera de rango o no hay resultados.
+            total: filas[0]?.Total ?? 0,
+            pagina,
+            tamanioPagina
+        };
+    }
+
+    /** Módulos ya auditados, para poblar el filtro del front sin hardcodear la lista. */
+    async listarModulos(): Promise<string[]> {
+        const filas: { Modulo: string }[] = await this.dataSource.query('EXEC sp_Bitacoras_ListarModulos');
+
+        return filas.map((fila) => fila.Modulo);
+    }
+
+    /** Acciones ya auditadas, opcionalmente acotadas a un módulo. */
+    async listarAcciones(modulo?: string): Promise<string[]> {
+        const filas: { Accion: string }[] = await this.dataSource.query('EXEC sp_Bitacoras_ListarAcciones @0', [modulo?.trim() || null]);
+
+        return filas.map((fila) => fila.Accion);
     }
 
     private async insertar(evento: EventoDeBitacora, ejecutor: Ejecutor = this.dataSource): Promise<void> {
