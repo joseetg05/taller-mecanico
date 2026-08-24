@@ -7,6 +7,7 @@ import { enIsoUtc } from '../../common/fechas';
 import {
     ACCION_ALTA,
     ACCION_ANULACION_VENTA,
+    ACCION_DESCUENTO_AUTORIZADO,
     MENSAJE_FACTURA_YA_PAGADA,
     MENSAJE_MOTIVO_ANULACION_VENTA,
     MENSAJE_VENTA_CON_DEVOLUCIONES,
@@ -306,6 +307,35 @@ export class VentasService {
     }
 
     /**
+     * TRV-02 (#134): mismo criterio que `CotizacionesService.auditarDescuentoSiHaceFalta` —
+     * `sp_Ventas_Insertar` ya rechaza el descuento sin autorización (51809, criterio 2); esto
+     * es el rastro del criterio 3. El porcentaje se recalcula sólo para el texto de la
+     * auditoría, nunca para decidir nada: esa decisión ya la tomó el procedimiento.
+     */
+    private async auditarDescuentoSiHaceFalta(venta: VentaRespuesta, limiteDescuentos: number, motivo: string | undefined, actual: { usuarioId: number }, direccionIp: string | null): Promise<void> {
+        const base = venta.subtotal ?? 0;
+        const descuentos = venta.descuentos ?? 0;
+        const porcentaje = base > 0 ? (descuentos * 100) / base : 0;
+
+        if (descuentos <= 0 || porcentaje <= limiteDescuentos) {
+            return;
+        }
+
+        await this.bitacoras.registrar({
+            usuarioId: actual.usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_DESCUENTO_AUTORIZADO,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Ventas',
+            registroAfectadoId: venta.id,
+            valoresAnteriores: JSON.stringify({ limiteDescuentos }),
+            valoresNuevos: JSON.stringify({ descuentos, porcentajeAplicado: Number(porcentaje.toFixed(2)) }),
+            descripcion: `Venta ${venta.codigo}: descuento de ${porcentaje.toFixed(2)}% autorizado sobre el límite de ${limiteDescuentos}%. Motivo: ${motivo?.trim() || 'sin indicar'}.`
+        });
+    }
+
+    /**
      * Registra la venta (#101, criterios 1 al 6).
      *
      * **Las dos autorizaciones salen de los permisos de la sesión**, nunca del cuerpo:
@@ -349,6 +379,9 @@ export class VentasService {
             /* `varchar(300)` y CP1252: se recorta y se escribe `->`, nunca la flecha (§11.7). */
             descripcion: `${ACCION_ALTA} ${venta.codigo}: ${venta.cliente}, total ${venta.total}.`.slice(0, 300)
         });
+
+        const { limiteDescuentos } = await this.obtenerConfiguracion();
+        await this.auditarDescuentoSiHaceFalta(venta, limiteDescuentos, datos.motivoAutorizacionDescuento, actual, direccionIp);
 
         return venta;
     }

@@ -109,6 +109,17 @@ export class CrearVentaDto {
     @MaxLength(300)
     @ApiPropertyOptional({ type: String, maxLength: 300 })
     motivoAutorizacion?: string;
+
+    /**
+     * #134, TRV-02, criterio 3 — el motivo de autorizar un descuento sobre el límite. Distinto
+     * de `motivoAutorizacion` (#93, existencia negativa): son dos excepciones separadas y pueden
+     * darse las dos juntas en la misma venta.
+     */
+    @IsOptional()
+    @IsString()
+    @MaxLength(300)
+    @ApiPropertyOptional({ type: String, maxLength: 300 })
+    motivoAutorizacionDescuento?: string;
 }
 
 /** Agregar una línea a una venta ya confirmada (#101, criterio 6). Descuenta inventario. */

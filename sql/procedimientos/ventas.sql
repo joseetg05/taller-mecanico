@@ -478,16 +478,9 @@ BEGIN
             THROW 51810, 'Falta el estado ''Confirmada'' en el catálogo. Aplique sql/procedimientos/ventas.sql.', 1;
         END
 
-        /* El consecutivo, con candado. */
-        DECLARE @Anio CHAR(4) = CAST(YEAR(@FechaHora) AS CHAR(4));
-        DECLARE @Prefijo VARCHAR(12) = CONCAT('VEN-', @Anio, '-');
-
-        DECLARE @Siguiente INT =
-            ISNULL((SELECT MAX(CAST(RIGHT(v.CodigoVenta, 4) AS INT))
-                    FROM dbo.Ventas v WITH (UPDLOCK, HOLDLOCK)
-                    WHERE v.CodigoVenta LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
-
-        DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT('0000' + CAST(@Siguiente AS VARCHAR(10)), 4));
+        /* El consecutivo, centralizado desde el #133 (sql/procedimientos/transversales.sql). */
+        DECLARE @Codigo VARCHAR(20);
+        EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'VENTA', @Fecha = @FechaHora, @Codigo = @Codigo OUTPUT;
 
         INSERT INTO dbo.Ventas
             (CodigoVenta, ClienteID, OrdenTrabajoID, EmpleadoVendedorID, EmpleadoCajeroID, FechaHora,

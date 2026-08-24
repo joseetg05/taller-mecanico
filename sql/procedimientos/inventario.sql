@@ -1344,18 +1344,11 @@ BEGIN
     END
 
     /*
-     * El consecutivo que **liga las dos filas** (§2.c), con el patrón de los cinco consecutivos del
-     * proyecto: `UPDLOCK, HOLDLOCK` y contador por año sobre el propio documento.
+     * El consecutivo que **liga las dos filas** (§2.c), centralizado desde el #133 en
+     * `sp_Consecutivos_Generar` (sql/procedimientos/transversales.sql).
      */
-    DECLARE @Anio CHAR(4) = CAST(YEAR(SYSUTCDATETIME()) AS CHAR(4));
-    DECLARE @Prefijo VARCHAR(12) = CONCAT('TRA-', @Anio, '-');
-
-    DECLARE @Siguiente INT =
-        ISNULL((SELECT MAX(CAST(RIGHT(DocumentoReferencia, 4) AS INT))
-                FROM dbo.MovimientosInventario WITH (UPDLOCK, HOLDLOCK)
-                WHERE DocumentoReferencia LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
-
-    DECLARE @Documento VARCHAR(50) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
+    DECLARE @Documento VARCHAR(50);
+    EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'MOVIMIENTO_INVENTARIO', @Fecha = NULL, @Codigo = @Documento OUTPUT;
 
     /*
      * Las dos filas, **delegando en `_Insertar`** (§2.a): el `MERGE`, la existencia anterior y posterior

@@ -768,16 +768,9 @@ BEGIN
 
     BEGIN TRANSACTION;
 
-    /* El consecutivo, con el patrón del #49. Cuarto de cinco. */
-    DECLARE @Anio CHAR(4) = CAST(YEAR(SYSDATETIME()) AS CHAR(4));
-    DECLARE @Prefijo VARCHAR(12) = CONCAT('COT-', @Anio, '-');
-
-    DECLARE @Siguiente INT =
-        ISNULL((SELECT MAX(CAST(RIGHT(CodigoCotizacion, 4) AS INT))
-                FROM dbo.Cotizaciones WITH (UPDLOCK, HOLDLOCK)
-                WHERE CodigoCotizacion LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
-
-    DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
+    /* El consecutivo, centralizado desde el #133 (sql/procedimientos/transversales.sql). */
+    DECLARE @Codigo VARCHAR(20);
+    EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'COTIZACION', @Fecha = NULL, @Codigo = @Codigo OUTPUT;
 
     /* La cabecera se inserta con totales en cero y se recalcula después de las líneas. */
     INSERT INTO dbo.Cotizaciones

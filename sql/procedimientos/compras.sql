@@ -503,21 +503,9 @@ BEGIN
             THROW 51708, 'Falta el estado ''Pendiente de confirmación'' en el catálogo. Aplique sql/procedimientos/compras.sql.', 1;
         END
 
-        /* ---- El consecutivo, con candado (§2.e) ---- */
-        DECLARE @Anio CHAR(4) = CAST(YEAR(@Fecha) AS CHAR(4));
-        DECLARE @Prefijo VARCHAR(12) = CONCAT('COM-', @Anio, '-');
-
-        /*
-         * `UPDLOCK, HOLDLOCK`: sin esto, dos altas simultáneas leen el mismo máximo y **sacan el mismo
-         * código**. Es la lección del #65 §2.d, y sigue siendo una mitigación —no una garantía— porque
-         * la columna no tiene índice único.
-         */
-        DECLARE @Siguiente INT =
-            ISNULL((SELECT MAX(CAST(RIGHT(c.CodigoCompra, 4) AS INT))
-                    FROM dbo.Compras c WITH (UPDLOCK, HOLDLOCK)
-                    WHERE c.CodigoCompra LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
-
-        DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT('0000' + CAST(@Siguiente AS VARCHAR(10)), 4));
+        /* ---- El consecutivo, centralizado desde el #133 (sql/procedimientos/transversales.sql) ---- */
+        DECLARE @Codigo VARCHAR(20);
+        EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'COMPRA', @Fecha = @Fecha, @Codigo = @Codigo OUTPUT;
 
         INSERT INTO dbo.Compras
             (CodigoCompra, ProveedorID, NumFacturaProveedor, Fecha, Subtotal, Impuestos, Descuentos, Total, SaldoPendiente, EstadoCompraID, UsuarioID)
