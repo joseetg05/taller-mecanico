@@ -28,7 +28,7 @@
    `Citas.CodigoCita` es `varchar(20) NOT NULL` y **nadie lo
    generaba**: hasta este tiquete todo se identificaba por
    `IDENTITY`. Y no es sólo de acá —`OrdenesTrabajo.CodigoOrdenTrabajo`,
-   `Facturas.CodigoFactura` y `Cotizacion.CodigoCotizacion` tienen lo
+   `Facturas.CodigoFactura` y `Cotizaciones.CodigoCotizacion` tienen lo
    mismo—, así que **esta decisión se repite cinco veces** y conviene
    que las cinco la copien igual.
 

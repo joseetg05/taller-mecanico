@@ -1,4 +1,4 @@
-import { ConversionEnOrden, OrdenDeTrabajo, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizacion, CotizacionNueva, PrecargaDeCotizacion } from '@/types';
+import { ConversionEnOrden, OrdenDeTrabajo, ResolucionDeCotizacion, CambiosDeCotizacion, Cotizaciones, CotizacionNueva, PrecargaDeCotizacion } from '@/types';
 import { CotizacionesService, ErrorDeNegocio } from '../contratos';
 import { demora, permisosDeLaSesion } from './almacen';
 import { sesionGuardada } from './sesionGuardada';
@@ -39,7 +39,7 @@ import {
  * Cotizaciones en memoria. Arranca **vacío**: una cotización cuelga de un diagnóstico aprobado, y en
  * el mock los diagnósticos también arrancan vacíos.
  */
-let cotizaciones: Cotizacion[] = [];
+let cotizaciones: Cotizaciones[] = [];
 
 /**
  * La misma validación que `sp_Diagnosticos_ValidarCotizable`, con **los mismos literales y en el
@@ -200,7 +200,7 @@ export const cotizacionesLocal: CotizacionesService = {
         const estadoInicial = ESTADOS_DE_COTIZACION.find((estado) => estado.nombre === ESTADO_INICIAL);
         const ahora = new Date();
 
-        const nueva: Cotizacion = {
+        const nueva: Cotizaciones = {
             id: cotizaciones.reduce((maximo, item) => Math.max(maximo, item.id), 0) + 1,
             codigo: siguienteCodigo(cotizaciones.map((item) => item.codigo), ahora.getFullYear()),
             diagnosticoId: diagnostico.id,
@@ -293,7 +293,7 @@ export const cotizacionesLocal: CotizacionesService = {
             }
         }
 
-        const actualizada: Cotizacion = {
+        const actualizada: Cotizaciones = {
             ...actual,
             fechaVencimiento: cambios.fechaVencimiento ?? actual.fechaVencimiento,
             condiciones: cambios.condiciones === undefined ? actual.condiciones : cambios.condiciones.trim() || null,
@@ -345,7 +345,7 @@ export const cotizacionesLocal: CotizacionesService = {
         }
 
         const enviada = ESTADOS.find((estado) => estado.nombre === 'Enviada');
-        const actualizada: Cotizacion = { ...actual, estadoCotizacionId: enviada?.id ?? 2, estado: enviada?.nombre ?? 'Enviada' };
+        const actualizada: Cotizaciones = { ...actual, estadoCotizacionId: enviada?.id ?? 2, estado: enviada?.nombre ?? 'Enviada' };
 
         cotizaciones = cotizaciones.map((item) => (item.id === id ? actualizada : item));
 
@@ -406,11 +406,11 @@ export const cotizacionesLocal: CotizacionesService = {
 
         /*
          * `usuarioResuelveId` sale de la sesión del mock. Contra la API lo escribe el procedimiento
-         * con el usuario de la petición, y **queda en la tabla**: `Cotizacion` sí tiene esas columnas.
+         * con el usuario de la petición, y **queda en la tabla**: `Cotizaciones` sí tiene esas columnas.
          */
         const sesion = sesionGuardada();
 
-        const resuelta: Cotizacion = {
+        const resuelta: Cotizaciones = {
             ...actual,
             estadoCotizacionId: estado?.id ?? actual.estadoCotizacionId,
             estado: estado?.nombre ?? nombre,
@@ -485,7 +485,7 @@ export const cotizacionInexistente = () => new ErrorDeNegocio(MENSAJE_COTIZACION
 /** Acceso al almacén para los tiquetes siguientes del módulo (#61 a #64). */
 export const almacenDeCotizaciones = {
     leer: () => cotizaciones,
-    escribir: (nuevas: Cotizacion[]) => {
+    escribir: (nuevas: Cotizaciones[]) => {
         cotizaciones = nuevas;
     }
 };

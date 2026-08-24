@@ -10,7 +10,7 @@
 const RUTAS: Record<string, string> = {
     Facturas: '/facturas',
     OrdenesTrabajo: '/ordenes',
-    Cotizacion: '/cotizaciones',
+    Cotizaciones: '/cotizaciones',
     Citas: '/citas',
     Compras: '/compras',
     Productos: '/productos',

@@ -6,16 +6,15 @@
    (`520xx`). Confirmado contra `docs/GUIA-TECNICA.md` §4.3.
 
    ------------------------------------------------------------
-   TRES TRAMPAS DE NOMBRES EN LAS MISMAS CINCO TABLAS
+   NOMBRES ALINEADOS CON EL ESQUEMA OFICIAL DEL HOSTING
    ------------------------------------------------------------
 
-   - `TiposCuberturasGarantias` tiene la PK **`TipoCuberturaGarantia`,
-     sin `ID`**;
-   - `EstadosGarantias` **sí** usa `EstadoGarantiaID`;
-   - y las dos conviven en este archivo.
-
-   Un `JOIN` escrito por analogía revienta con `Msg 207`. Ya pasó con
-   `EstadosFactura.EstadoFactura` en facturación.
+   `TiposCoberturasGarantias` tiene la PK `TipoCoberturaGarantiaID`, y
+   `EstadosGarantias` usa `EstadoGarantiaID` — las dos con `ID`, y las
+   dos conviven en este archivo. El Docker local tenía la tabla
+   `TiposCuberturasGarantias` (con el typo «Cubertura») y su PK sin
+   `ID`, que rompía los `JOIN` escritos por analogía con `Msg 207`;
+   se corrigió al alinear con el esquema oficial.
 
    ------------------------------------------------------------
    LAS FECHAS DE GARANTÍAS SON `date`, Y NO SE CONVIERTEN
@@ -32,7 +31,7 @@
 
    «Producto o servicio cubierto» **no tiene columna**. `Garantias`
    guarda el **documento** —`OrdenTrabajoID` o `VentaID`— y la
-   cobertura **por tipo** en `TiposCuberturaXGarantias`.
+   cobertura **por tipo** en `TiposCoberturaXGarantias`.
 
    Lo implementado es lo que la tabla sabe decir: la garantía es del
    documento, con uno o varios tipos de cobertura, y el detalle fino va
@@ -97,10 +96,10 @@ GO
    Semillas. `NOT EXISTS` en las dos, porque el archivo se aplica más
    de una vez a lo largo del bloque.
    ------------------------------------------------------------ */
-INSERT INTO dbo.TiposCuberturasGarantias (Nombre, Estado)
+INSERT INTO dbo.TiposCoberturasGarantias (Nombre, Estado)
 SELECT v.Nombre, 1
 FROM (VALUES ('Servicios realizados'), ('Mano de obra'), ('Repuestos instalados'), ('Productos vendidos')) AS v(Nombre)
-WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposCuberturasGarantias t WHERE t.Nombre = v.Nombre);
+WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposCoberturasGarantias t WHERE t.Nombre = v.Nombre);
 GO
 
 /*
@@ -129,10 +128,10 @@ BEGIN
 
     SELECT
         Coberturas = ISNULL((
-            SELECT TipoCuberturaGarantia, Nombre
-            FROM dbo.TiposCuberturasGarantias
+            SELECT TipoCoberturaGarantiaID, Nombre
+            FROM dbo.TiposCoberturasGarantias
             WHERE Estado = 1
-            ORDER BY TipoCuberturaGarantia
+            ORDER BY TipoCoberturaGarantiaID
             FOR JSON PATH
         ), '[]'),
         Estados = ISNULL((
@@ -153,7 +152,7 @@ GO
 /**
  * Asigna una cobertura a una garantía (#114, criterio 2).
  *
- * **Tolerante al duplicado**: la PK compuesta `(GarantiaID, TipoCuberturaGarantia)` ya lo impide, pero un
+ * **Tolerante al duplicado**: la PK compuesta `(GarantiaID, TipoCoberturaGarantiaID)` ya lo impide, pero un
  * error de clave primaria en la cara del usuario no dice nada. Acá el repetido simplemente no se inserta.
  *
  * Usa el patrón de transacción anidada para que, llamado desde `sp_Garantias_Insertar`, el `ROLLBACK` de
@@ -161,7 +160,7 @@ GO
  */
 CREATE PROCEDURE dbo.sp_TiposCuberturaXGarantias_Asignar
     @GarantiaID            INT,
-    @TipoCuberturaGarantia INT
+    @TipoCoberturaGarantiaID INT
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -181,16 +180,16 @@ BEGIN
         END
 
         /* El `Estado = 1` es a propósito: una cobertura desactivada no se puede asignar de nuevo. */
-        IF NOT EXISTS (SELECT 1 FROM dbo.TiposCuberturasGarantias
-                       WHERE TipoCuberturaGarantia = @TipoCuberturaGarantia AND Estado = 1)
+        IF NOT EXISTS (SELECT 1 FROM dbo.TiposCoberturasGarantias
+                       WHERE TipoCoberturaGarantiaID = @TipoCoberturaGarantiaID AND Estado = 1)
         BEGIN
             THROW 52105, 'El tipo de cobertura indicado no existe.', 1;
         END
 
-        INSERT INTO dbo.TiposCuberturaXGarantias (GarantiaID, TipoCuberturaGarantia)
-        SELECT @GarantiaID, @TipoCuberturaGarantia
-        WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposCuberturaXGarantias
-                          WHERE GarantiaID = @GarantiaID AND TipoCuberturaGarantia = @TipoCuberturaGarantia);
+        INSERT INTO dbo.TiposCoberturaXGarantias (GarantiaID, TipoCoberturaGarantiaID)
+        SELECT @GarantiaID, @TipoCoberturaGarantiaID
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposCoberturaXGarantias
+                          WHERE GarantiaID = @GarantiaID AND TipoCoberturaGarantiaID = @TipoCoberturaGarantiaID);
 
         IF @Propia = 1
         BEGIN
@@ -312,23 +311,23 @@ BEGIN
         /* Criterio 2 — varias coberturas, todas en esta transacción. */
         IF @Coberturas IS NOT NULL AND ISJSON(@Coberturas) = 1
         BEGIN
-            DECLARE @Tipos TABLE (TipoCuberturaGarantia INT PRIMARY KEY);
+            DECLARE @Tipos TABLE (TipoCoberturaGarantiaID INT PRIMARY KEY);
 
             /* `DISTINCT`: el duplicado del DTO se descarta acá, no revienta contra la PK compuesta. */
-            INSERT INTO @Tipos (TipoCuberturaGarantia)
+            INSERT INTO @Tipos (TipoCoberturaGarantiaID)
             SELECT DISTINCT CAST(valor.value AS INT)
             FROM OPENJSON(@Coberturas) AS valor
             WHERE ISNUMERIC(valor.value) = 1;
 
             DECLARE @Tipo INT;
-            DECLARE cobertura CURSOR LOCAL FAST_FORWARD FOR SELECT TipoCuberturaGarantia FROM @Tipos;
+            DECLARE cobertura CURSOR LOCAL FAST_FORWARD FOR SELECT TipoCoberturaGarantiaID FROM @Tipos;
 
             OPEN cobertura;
             FETCH NEXT FROM cobertura INTO @Tipo;
 
             WHILE @@FETCH_STATUS = 0
             BEGIN
-                EXEC dbo.sp_TiposCuberturaXGarantias_Asignar @GarantiaID = @GarantiaID, @TipoCuberturaGarantia = @Tipo;
+                EXEC dbo.sp_TiposCuberturaXGarantias_Asignar @GarantiaID = @GarantiaID, @TipoCoberturaGarantiaID = @Tipo;
                 FETCH NEXT FROM cobertura INTO @Tipo;
             END
 
@@ -383,9 +382,9 @@ BEGIN
         EstadoGarantiaID = g.EstadoGarantiaID,
         Estado           = e.Nombre,
         Coberturas = ISNULL((
-            SELECT t.TipoCuberturaGarantia, t.Nombre
-            FROM dbo.TiposCuberturaXGarantias x
-            INNER JOIN dbo.TiposCuberturasGarantias t ON t.TipoCuberturaGarantia = x.TipoCuberturaGarantia
+            SELECT t.TipoCoberturaGarantiaID, t.Nombre
+            FROM dbo.TiposCoberturaXGarantias x
+            INNER JOIN dbo.TiposCoberturasGarantias t ON t.TipoCoberturaGarantiaID = x.TipoCoberturaGarantiaID
             WHERE x.GarantiaID = g.GarantiaID
             ORDER BY t.Nombre
             FOR JSON PATH
@@ -498,14 +497,23 @@ BEGIN
                                    WHEN g.FechaVencimiento >= @Hoy AND LOWER(ISNULL(e.Nombre, '')) = N'vencida' THEN CAST(1 AS BIT)
                                    ELSE CAST(0 AS BIT)
                                END,
-        /* La cobertura del criterio 1: N filas concatenadas para la lista. */
-        Coberturas = STUFF((
-            SELECT ', ' + t.Nombre
-            FROM dbo.TiposCuberturaXGarantias x
-            INNER JOIN dbo.TiposCuberturasGarantias t ON t.TipoCuberturaGarantia = x.TipoCuberturaGarantia
+        /*
+         * La cobertura del criterio 1: N filas concatenadas para la lista.
+         *
+         * `STRING_AGG`, no `FOR XML PATH ... .value(...)`: ese método de tipo XML exige
+         * `QUOTED_IDENTIFIER ON` al compilar, y el procedimiento se crea con esa opción en `OFF`
+         * (convención del proyecto). Compilaba pero **cualquier ejecución** reventaba con `Msg 1934`.
+         *
+         * **Sin `WITHIN GROUP`**: el destino real es SQL Server 2019 (hosting), y esa cláusula de
+         * `STRING_AGG` es exclusiva de 2022. El orden alfabético no es crítico para una lista corta
+         * de tipos de cobertura.
+         */
+        Coberturas = (
+            SELECT STRING_AGG(t.Nombre, ', ')
+            FROM dbo.TiposCoberturaXGarantias x
+            INNER JOIN dbo.TiposCoberturasGarantias t ON t.TipoCoberturaGarantiaID = x.TipoCoberturaGarantiaID
             WHERE x.GarantiaID = g.GarantiaID
-            ORDER BY t.Nombre
-            FOR XML PATH(''), TYPE).value('.', 'VARCHAR(500)'), 1, 2, ''),
+        ),
         Condiciones    = g.Condiciones,
         Observaciones  = g.Observaciones,
         DiasUmbral     = @Dias,
@@ -669,7 +677,7 @@ GO
    reclamo con los dos últimos.
 
    Y otra trampa de nombres: `EstadoReclamoGarantiaID` **sí** lleva
-   `ID`, a diferencia de `TipoCuberturaGarantia` del #114. En el mismo
+   `ID`, a diferencia de `TipoCoberturaGarantiaID` del #114. En el mismo
    archivo hay de las dos formas.
    ============================================================ */
 INSERT INTO dbo.EstadosReclamosGarantias (Nombre, Estado)

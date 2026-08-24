@@ -46,21 +46,19 @@
      como petición de esquema; hoy la factura no la muestra.
 
    ------------------------------------------------------------
-   EL NOMBRE DE LA COLUMNA QUE ROMPE LOS `JOIN`
+   NOMBRES ALINEADOS CON EL ESQUEMA OFICIAL DEL HOSTING
    ------------------------------------------------------------
 
-   Medido: **`EstadosFactura(EstadoFactura, Nombre, Estado)`** — la
-   llave se llama `EstadoFactura`, **sin `ID`**, mientras que
-   `Facturas.EstadoFacturaID` sí lo lleva.
-
-   Es otro de la familia de nombres desalineados de §11.7, como
-   `CategoriasVehiculos.CatVehiculoID`. Un `JOIN` escrito por analogía
-   —`e.EstadoFacturaID = f.EstadoFacturaID`— falla con `Msg 207`.
-   **No se renombra nada**: se escribe bien y se deja anotado.
+   `EstadosFacturas(EstadoFacturaID, Nombre, Estado)` — la PK del
+   catálogo lleva `ID`, igual que `Facturas.EstadoFacturaID`. Este
+   archivo se corrigió para usar los nombres del esquema oficial
+   (tabla y columna); el Docker local tenía `EstadosFactura` con la
+   PK sin `ID`, que rompía los `JOIN` escritos por analogía con
+   `Msg 207` — ya no aplica.
    ============================================================ */
 
 /* ------------------------------------------------------------
-   La semilla de `EstadosFactura`
+   La semilla de `EstadosFacturas`
 
    Está **vacía**. Los tres mínimos son los que usan el #102, el #107
    —que marca la factura pagada— y el #108 —que la anula—.
@@ -88,7 +86,7 @@ BEGIN
      * estados, y tener el catálogo completo es lo que permite que el día que exista el reembolso sólo
      * haya que escribir la transición.
      */
-    INSERT INTO dbo.EstadosFactura (Nombre, Estado)
+    INSERT INTO dbo.EstadosFacturas (Nombre, Estado)
     SELECT e.Nombre, 1
     FROM (VALUES
             ('Pendiente'),
@@ -97,10 +95,9 @@ BEGIN
             ('Anulada'),
             ('Reembolsada')
          ) AS e(Nombre)
-    WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosFactura x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosFacturas x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
-    /* `EstadoFactura`, no `EstadoFacturaID`. Ver el encabezado. */
-    SELECT EstadoFactura, Nombre, Estado FROM dbo.EstadosFactura ORDER BY EstadoFactura;
+    SELECT EstadoFacturaID, Nombre, Estado FROM dbo.EstadosFacturas ORDER BY EstadoFacturaID;
 END;
 GO
 
@@ -148,10 +145,10 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    SELECT EstadoFacturaID = EstadoFactura, Nombre, Estado
-    FROM dbo.EstadosFactura
+    SELECT EstadoFacturaID, Nombre, Estado
+    FROM dbo.EstadosFacturas
     WHERE Estado = 1
-    ORDER BY EstadoFactura;
+    ORDER BY EstadoFacturaID;
 END;
 GO
 
@@ -298,8 +295,7 @@ BEGIN
         ), '[]')
     FROM dbo.Facturas f
     INNER JOIN dbo.Clientes c ON c.ClienteID = f.ClienteID
-    /* **`e.EstadoFactura`, no `e.EstadoFacturaID`.** Ver el encabezado: por analogía da `Msg 207`. */
-    LEFT  JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+    LEFT  JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
     LEFT  JOIN dbo.OrdenesTrabajo ot ON ot.OrdenTrabajoID = f.OrdenTrabajoID
     LEFT  JOIN dbo.Ventas v ON v.VentaID = f.VentaID
     LEFT  JOIN dbo.Usuarios u ON u.UsuarioID = f.UsuarioEmiteID
@@ -490,8 +486,8 @@ BEGIN
         END
 
         DECLARE @Pendiente INT =
-            (SELECT TOP 1 EstadoFactura FROM dbo.EstadosFactura
-             WHERE LOWER(Nombre) = N'pendiente' AND Estado = 1 ORDER BY EstadoFactura);
+            (SELECT TOP 1 EstadoFacturaID FROM dbo.EstadosFacturas
+             WHERE LOWER(Nombre) = N'pendiente' AND Estado = 1 ORDER BY EstadoFacturaID);
 
         IF @Pendiente IS NULL
         BEGIN
@@ -627,7 +623,7 @@ BEGIN
 
     DECLARE @Estado VARCHAR(100) =
         (SELECT LOWER(e.Nombre) FROM dbo.Facturas f
-         LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+         LEFT JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
          WHERE f.FacturaID = @FacturaID);
 
     IF @Estado <> N'pendiente'
@@ -875,7 +871,7 @@ BEGIN
 
         SELECT @EstadoAnterior = e.Nombre
         FROM dbo.Facturas f
-        LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+        LEFT JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
         WHERE f.FacturaID = @FacturaID;
 
         /* §2.b — **desde cero**, no restando. */
@@ -912,8 +908,8 @@ BEGIN
         END
 
         DECLARE @EstadoID INT =
-            (SELECT TOP 1 EstadoFactura FROM dbo.EstadosFactura
-             WHERE LOWER(Nombre) = LOWER(@Nombre) AND Estado = 1 ORDER BY EstadoFactura);
+            (SELECT TOP 1 EstadoFacturaID FROM dbo.EstadosFacturas
+             WHERE LOWER(Nombre) = LOWER(@Nombre) AND Estado = 1 ORDER BY EstadoFacturaID);
 
         IF @EstadoID IS NULL
         BEGIN
@@ -974,7 +970,7 @@ BEGIN
 
     DECLARE @Estado VARCHAR(100) =
         (SELECT LOWER(e.Nombre) FROM dbo.Facturas f
-         LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+         LEFT JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
          WHERE f.FacturaID = @FacturaID);
 
     IF @Estado = N'pagada'
@@ -1072,7 +1068,7 @@ BEGIN
         DECLARE @Estado VARCHAR(100) =
             (SELECT LOWER(e.Nombre)
              FROM dbo.Facturas f WITH (UPDLOCK, HOLDLOCK)
-             LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+             LEFT JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
              WHERE f.FacturaID = @FacturaID);
 
         IF @Estado = N'anulada'
@@ -1226,13 +1222,18 @@ BEGIN
         /*
          * §2.b — **la forma de pago sale de los pagos**, no de la factura, que no la tiene. Una recién
          * emitida no tiene ninguno, y ahí el documento escribe «Pendiente de pago» en vez de un blanco.
+         *
+         * `STRING_AGG`, no `FOR XML PATH ... .value(...)`: exige `QUOTED_IDENTIFIER ON` al compilar, y
+         * el procedimiento se crea con esa opción en `OFF`. Compilaba pero cualquier ejecución
+         * reventaba con `Msg 1934`. Sin `WITHIN GROUP`: el destino es SQL Server 2019, exclusiva de 2022.
          */
-        FormasDePago = STUFF((
-            SELECT DISTINCT ', ' + fp.Nombre
-            FROM dbo.PagosFacturas pg
-            INNER JOIN dbo.FormasPago fp ON fp.FormaPagoID = pg.FormaPagoID
-            WHERE pg.FacturaID = f.FacturaID
-            FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, ''),
+        FormasDePago = (
+            SELECT STRING_AGG(fp.Nombre, ', ')
+            FROM (SELECT DISTINCT pg.FormaPagoID
+                  FROM dbo.PagosFacturas pg
+                  WHERE pg.FacturaID = f.FacturaID) d
+            INNER JOIN dbo.FormasPago fp ON fp.FormaPagoID = d.FormaPagoID
+        ),
 
         Servicios = ISNULL((
             SELECT d.ServicioID, Servicio = s.Nombre, d.Cantidad, d.PrecioUnitario,
@@ -1261,7 +1262,7 @@ BEGIN
             ORDER BY b.BitacoraID DESC)
     FROM dbo.Facturas f
     INNER JOIN dbo.Clientes c ON c.ClienteID = f.ClienteID
-    LEFT  JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+    LEFT  JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
     LEFT  JOIN dbo.Usuarios u ON u.UsuarioID = f.UsuarioEmiteID
     LEFT  JOIN dbo.Empleados em ON em.EmpleadoID = u.EmpleadoID
     LEFT  JOIN dbo.Ventas v ON v.VentaID = f.VentaID

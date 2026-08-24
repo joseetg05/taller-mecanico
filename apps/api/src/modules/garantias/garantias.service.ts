@@ -251,8 +251,8 @@ export class GarantiasService {
         const fila = filas[0];
 
         return {
-            coberturas: (JSON.parse(fila?.Coberturas || '[]') as { TipoCuberturaGarantia: number; Nombre: string }[]).map((cobertura) => ({
-                id: cobertura.TipoCuberturaGarantia,
+            coberturas: (JSON.parse(fila?.Coberturas || '[]') as { TipoCoberturaGarantiaID: number; Nombre: string }[]).map((cobertura) => ({
+                id: cobertura.TipoCoberturaGarantiaID,
                 nombre: cobertura.Nombre
             })),
             estados: (JSON.parse(fila?.Estados || '[]') as { EstadoGarantiaID: number; Nombre: string }[]).map((estado) => ({
@@ -591,8 +591,8 @@ export class GarantiasService {
             estadoId: fila.EstadoGarantiaID,
             estado: fila.Estado ?? null,
             /* `FOR JSON PATH` omite las claves nulas: de ahí los `?? null` y los valores por omisión. */
-            coberturas: (JSON.parse(fila.Coberturas || '[]') as { TipoCuberturaGarantia: number; Nombre: string }[]).map((cobertura) => ({
-                id: cobertura.TipoCuberturaGarantia,
+            coberturas: (JSON.parse(fila.Coberturas || '[]') as { TipoCoberturaGarantiaID: number; Nombre: string }[]).map((cobertura) => ({
+                id: cobertura.TipoCoberturaGarantiaID,
                 nombre: cobertura.Nombre
             }))
         };

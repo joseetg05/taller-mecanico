@@ -22,7 +22,7 @@ import { Timeline } from 'primereact/timeline';
 import { Toast } from 'primereact/toast';
 import {
     CatalogoDeLineasDeOrden,
-    Cotizacion,
+    Cotizaciones,
     OpcionDeProductoDeOrden,
     OpcionDeServicioDeOrden,
     OrdenDeTrabajo,
@@ -164,7 +164,7 @@ const enFecha = (iso: string | null): string => (iso ? new Date(iso).toLocaleDat
 const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleString('es-CR') : '—');
 
 /** Las líneas aprobadas de una cotización, ya mapeadas a la forma que la orden guarda. */
-const lineasAprobadasDe = (cotizacion: Cotizacion) => ({
+const lineasAprobadasDe = (cotizacion: Cotizaciones) => ({
     servicios: cotizacion.servicios
         .filter((linea) => linea.aprobado)
         .map((linea) => ({ servicioId: linea.servicioId, nombre: linea.nombre, ...lineaDeServicioParaOrden(linea.horasManoObra, linea.costoManoObra) })),
@@ -199,7 +199,7 @@ const OrdenesPage = () => {
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
 
     /** Las cotizaciones que se pueden convertir: aprobadas —total o parcialmente— y sin orden. */
-    const [aprobadas, setAprobadas] = useState<Cotizacion[]>([]);
+    const [aprobadas, setAprobadas] = useState<Cotizaciones[]>([]);
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
     const [cotizacionId, setCotizacionId] = useState<number | null>(null);
@@ -1614,7 +1614,7 @@ const OrdenesPage = () => {
                             options={aprobadas}
                             optionValue="id"
                             optionLabel="codigo"
-                            itemTemplate={(item: Cotizacion) => (
+                            itemTemplate={(item: Cotizaciones) => (
                                 <div className="flex flex-column">
                                     <span>
                                         {item.codigo} · {item.estado}

@@ -213,7 +213,7 @@ BEGIN
 
         SELECT @Saldo = f.SaldoPendiente, @Estado = e.Nombre
         FROM dbo.Facturas f WITH (UPDLOCK, HOLDLOCK)
-        LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+        LEFT JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
         WHERE f.FacturaID = @FacturaID;
 
         IF @Saldo IS NULL AND NOT EXISTS (SELECT 1 FROM dbo.Facturas WHERE FacturaID = @FacturaID)
@@ -328,7 +328,7 @@ BEGIN
                           END
     FROM dbo.Facturas f
     /* `LEFT JOIN` al estado: una factura sin estado sembrado no debe desaparecer del cuadre. */
-    LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+    LEFT JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
     OUTER APPLY (
         SELECT Pagado = SUM(pf.Monto), Cantidad = COUNT(*)
         FROM dbo.PagosFacturas pf

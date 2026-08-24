@@ -94,13 +94,13 @@ export class CrearCotizacionDto {
 
     /**
      * El descuento del criterio 3, en **monto**, no en porcentaje: así es la columna
-     * (`Cotizacion.Descuentos` es `decimal`). El límite configurado sí es un porcentaje, y el
+     * (`Cotizaciones.Descuentos` es `decimal`). El límite configurado sí es un porcentaje, y el
      * procedimiento hace la comparación.
      */
     @IsOptional()
     @IsNumber()
     @Min(0)
-    @ApiProperty({ type: Number, required: false, description: 'El descuento del criterio 3, en **monto**, no en porcentaje: así es la columna (`Cotizacion.Descuentos` es `decimal`). El límite configurado sí es un porcentaje, y el procedimiento hace la comparación.' })
+    @ApiProperty({ type: Number, required: false, description: 'El descuento del criterio 3, en **monto**, no en porcentaje: así es la columna (`Cotizaciones.Descuentos` es `decimal`). El límite configurado sí es un porcentaje, y el procedimiento hace la comparación.' })
     descuentos?: number;
 
     @IsOptional()

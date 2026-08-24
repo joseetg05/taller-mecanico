@@ -108,10 +108,10 @@ BEGIN
     WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposVehiculos x WHERE LOWER(x.Nombre) = LOWER(t.Nombre));
 
     /* Tipos de combustible. */
-    INSERT INTO dbo.TiposCombustible (Nombre, Estado)
+    INSERT INTO dbo.TiposCombustibles (Nombre, Estado)
     SELECT c.Nombre, 1
     FROM (VALUES ('Gasolina'), ('Diésel'), ('Híbrido'), ('Eléctrico'), ('Gas LPG')) AS c(Nombre)
-    WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposCombustible x WHERE LOWER(x.Nombre) = LOWER(c.Nombre));
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.TiposCombustibles x WHERE LOWER(x.Nombre) = LOWER(c.Nombre));
 
     /* Categorías. */
     INSERT INTO dbo.CategoriasVehiculos (Nombre, Estado)
@@ -123,7 +123,7 @@ BEGIN
         Marcas       = (SELECT COUNT(*) FROM dbo.MarcasVehiculos),
         Modelos      = (SELECT COUNT(*) FROM dbo.ModelosVehiculos),
         Tipos        = (SELECT COUNT(*) FROM dbo.TiposVehiculos),
-        Combustibles = (SELECT COUNT(*) FROM dbo.TiposCombustible),
+        Combustibles = (SELECT COUNT(*) FROM dbo.TiposCombustibles),
         Categorias   = (SELECT COUNT(*) FROM dbo.CategoriasVehiculos);
 END;
 GO
@@ -188,7 +188,7 @@ BEGIN
         ), '[]'),
         Combustibles = ISNULL((
             SELECT tc.TipoCombustibleID AS id, tc.Nombre AS nombre, tc.Estado AS activo
-            FROM dbo.TiposCombustible tc
+            FROM dbo.TiposCombustibles tc
             WHERE tc.Estado = 1 OR tc.TipoCombustibleID = @Combustible
             ORDER BY tc.Nombre ASC
             FOR JSON PATH
@@ -269,7 +269,7 @@ BEGIN
     END
 
     IF @TipoCombustibleID IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM dbo.TiposCombustible WHERE TipoCombustibleID = @TipoCombustibleID AND Estado = 1)
+        SELECT 1 FROM dbo.TiposCombustibles WHERE TipoCombustibleID = @TipoCombustibleID AND Estado = 1)
     BEGIN
         THROW 50405, 'El tipo de combustible seleccionado no existe o está inactivo.', 1;
     END
@@ -394,7 +394,7 @@ BEGIN
     LEFT  JOIN dbo.MarcasVehiculos      ma ON ma.MarcaVehiculoID   = v.MarcaID
     LEFT  JOIN dbo.ModelosVehiculos     mo ON mo.ModeloVehiculoID  = v.ModeloID
     LEFT  JOIN dbo.TiposVehiculos       tv ON tv.TipoVehiculoID    = v.TipoVehiculoID
-    LEFT  JOIN dbo.TiposCombustible     tc ON tc.TipoCombustibleID = v.TipoCombustibleID
+    LEFT  JOIN dbo.TiposCombustibles     tc ON tc.TipoCombustibleID = v.TipoCombustibleID
     LEFT  JOIN dbo.CategoriasVehiculos  cv ON cv.CatVehiculoID     = v.CategoriaVehiculoID
     WHERE (@VehiculoID IS NULL OR v.VehiculoID = @VehiculoID)
       AND (@ClienteID  IS NULL OR v.ClienteID  = @ClienteID)
@@ -703,7 +703,7 @@ GO
    **Cuenta en las CUATRO tablas que referencian a `Vehiculos`**, no
    en las dos que nombra el criterio. Medido sobre el schema:
 
-     Citas    Recepciones    OrdenesTrabajo    Cotizacion
+     Citas    Recepciones    OrdenesTrabajo    Cotizaciones
 
    El criterio habla de «órdenes o recepciones», pero la llave
    foránea rechaza el DELETE por cualquiera de las cuatro: contando
@@ -738,7 +738,7 @@ BEGIN
     SELECT 'orden(es) de trabajo', (SELECT COUNT(*) FROM dbo.OrdenesTrabajo WHERE VehiculoID = @VehiculoID)
     UNION ALL SELECT 'recepción(es)',   (SELECT COUNT(*) FROM dbo.Recepciones WHERE VehiculoID = @VehiculoID)
     UNION ALL SELECT 'cita(s)',         (SELECT COUNT(*) FROM dbo.Citas       WHERE VehiculoID = @VehiculoID)
-    UNION ALL SELECT 'cotización(es)',  (SELECT COUNT(*) FROM dbo.Cotizacion  WHERE VehiculoID = @VehiculoID);
+    UNION ALL SELECT 'cotización(es)',  (SELECT COUNT(*) FROM dbo.Cotizaciones  WHERE VehiculoID = @VehiculoID);
 
     DECLARE @Detalle VARCHAR(400) =
         (SELECT STRING_AGG(CONCAT(Cantidad, ' ', Etiqueta), ', ')
@@ -822,7 +822,7 @@ GO
      `JOIN` con `Productos` para traer `PrecioVenta` — eso mostraría
      el precio de hoy y rompería el criterio en silencio. El `JOIN`
      con `Productos` está sólo para el **nombre** del repuesto.
-     Idem `ServiciosXOrdenTrabajo`.
+     Idem `ServiciosXOrdenesTrabajo`.
    - **Los diagnósticos no cuelgan del vehículo ni de la orden**:
      `Diagnosticos.RecepcionID -> Recepciones.VehiculoID`. Se llega
      por ahí, no por `OrdenesTrabajo`.
@@ -863,7 +863,7 @@ BEGIN
                 /*
                  * El total de la orden, con el mismo criterio que el #43: la suma del
                  * detalle —repuestos + servicios— **más la mano de obra** que el #69
-                 * registra en `EmpleadosXOrdenTrabajo`, y NULL cuando no hay ninguno de
+                 * registra en `EmpleadosXOrdenesTrabajo`, y NULL cuando no hay ninguno de
                  * los tres. `NULL` no es `0`.
                  *
                  * §2.b del #69: las **tres** fórmulas del total cambian en el mismo
@@ -879,9 +879,9 @@ BEGIN
                     FROM (SELECT SUM(Cantidad * PrecioUnitario) AS T
                           FROM dbo.RepuestosXOrdenTrabajo WHERE OrdenTrabajoID = o.OrdenTrabajoID) r
                     CROSS JOIN (SELECT SUM(Cantidad * PrecioUnitario) AS T
-                          FROM dbo.ServiciosXOrdenTrabajo WHERE OrdenTrabajoID = o.OrdenTrabajoID) s
+                          FROM dbo.ServiciosXOrdenesTrabajo WHERE OrdenTrabajoID = o.OrdenTrabajoID) s
                     CROSS JOIN (SELECT SUM(HorasTrabajadas * CostoHora) AS T
-                          FROM dbo.EmpleadosXOrdenTrabajo WHERE OrdenTrabajoID = o.OrdenTrabajoID) m
+                          FROM dbo.EmpleadosXOrdenesTrabajo WHERE OrdenTrabajoID = o.OrdenTrabajoID) m
                 ),
                 /* Servicios: el precio también es el de la línea, no el `PrecioBase` de hoy. */
                 Servicios = ISNULL((
@@ -891,7 +891,7 @@ BEGIN
                         sxo.Cantidad,
                         sxo.PrecioUnitario,
                         Subtotal = sxo.Cantidad * sxo.PrecioUnitario
-                    FROM dbo.ServiciosXOrdenTrabajo sxo
+                    FROM dbo.ServiciosXOrdenesTrabajo sxo
                     LEFT JOIN dbo.Servicios sv ON sv.ServicioID = sxo.ServicioID
                     WHERE sxo.OrdenTrabajoID = o.OrdenTrabajoID
                     ORDER BY sxo.ServicioXOrdenTrabajoID ASC
@@ -924,13 +924,13 @@ BEGIN
                         h.FechaHora,
                         h.Observaciones
                     FROM dbo.HistorialEstadosOrdenesTrabajo h
-                    LEFT JOIN dbo.EstadosOrdenTrabajo he ON he.EstadoOrdenTrabajoID = h.EstadoOrdenTrabajoID
+                    LEFT JOIN dbo.EstadosOrdenesTrabajo he ON he.EstadoOrdenTrabajoID = h.EstadoOrdenTrabajoID
                     WHERE h.OrdenTrabajoID = o.OrdenTrabajoID
                     ORDER BY h.FechaHora DESC, h.HistorialEstadoOTID DESC
                     FOR JSON PATH
                 ), '[]')
             FROM dbo.OrdenesTrabajo o
-            LEFT JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = o.EstadoOrdenID
+            LEFT JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = o.EstadoOrdenTrabajoID
             WHERE o.VehiculoID = @VehiculoID
             ORDER BY o.FechaApertura DESC, o.OrdenTrabajoID DESC
             FOR JSON PATH

@@ -19,7 +19,7 @@ import { Tag } from 'primereact/tag';
 import { SelectButton } from 'primereact/selectbutton';
 import { Checkbox } from 'primereact/checkbox';
 import { Toast } from 'primereact/toast';
-import { Cliente, Cotizacion, Diagnostico, PrecargaDeCotizacion, RepuestoDeCotizacionNuevo, ServicioDeCotizacionNuevo, TipoDeResolucion } from '@/types';
+import { Cliente, Cotizaciones, Diagnostico, PrecargaDeCotizacion, RepuestoDeCotizacionNuevo, ServicioDeCotizacionNuevo, TipoDeResolucion } from '@/types';
 import { enColones } from '../../../data/clientes';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
@@ -92,7 +92,7 @@ const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocal
  * **no se mandan**: el número que vale es el que devuelve el servidor.
  */
 const CotizacionesPage = () => {
-    const [cotizaciones, setCotizaciones] = useState<Cotizacion[]>([]);
+    const [cotizaciones, setCotizaciones] = useState<Cotizaciones[]>([]);
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
     const [estadoFiltrado, setEstadoFiltrado] = useState<number | null>(null);
@@ -132,7 +132,7 @@ const CotizacionesPage = () => {
     const [enviandoId, setEnviandoId] = useState<number | null>(null);
 
     /* --- #62: la resolución --- */
-    const [resolviendo, setResolviendo] = useState<Cotizacion | null>(null);
+    const [resolviendo, setResolviendo] = useState<Cotizaciones | null>(null);
     const [tipoDeResolucion, setTipoDeResolucion] = useState<TipoDeResolucion>('total');
     const [serviciosAprobados, setServiciosAprobados] = useState<number[]>([]);
     const [repuestosAprobados, setRepuestosAprobados] = useState<number[]>([]);
@@ -141,14 +141,14 @@ const CotizacionesPage = () => {
     const [registrandoResolucion, setRegistrandoResolucion] = useState(false);
 
     /* --- #63: la conversión en orden de trabajo --- */
-    const [convirtiendo, setConvirtiendo] = useState<Cotizacion | null>(null);
+    const [convirtiendo, setConvirtiendo] = useState<Cotizaciones | null>(null);
     const [prioridad, setPrioridad] = useState<string>(PRIORIDAD_POR_OMISION);
     const [entrega, setEntrega] = useState<Date | null>(null);
     const [observacionesDeOrden, setObservacionesDeOrden] = useState('');
     const [errorDeConversion, setErrorDeConversion] = useState<string | null>(null);
     const [generandoOrden, setGenerandoOrden] = useState(false);
 
-    const [detalleDe, setDetalleDe] = useState<Cotizacion | null>(null);
+    const [detalleDe, setDetalleDe] = useState<Cotizaciones | null>(null);
 
     const toast = useRef<Toast>(null);
     const router = useRouter();
@@ -327,7 +327,7 @@ const CotizacionesPage = () => {
      * cargan de la cotización, no del catálogo**: son los precios congelados, y refrescarlos acá
      * rompería la trazabilidad que el #47 verifica.
      */
-    const abrirEdicion = async (cotizacion: Cotizacion) => {
+    const abrirEdicion = async (cotizacion: Cotizaciones) => {
         setEditandoId(cotizacion.id);
         setDialogoVisible(true);
         setDiagnosticoId(cotizacion.diagnosticoId);
@@ -356,7 +356,7 @@ const CotizacionesPage = () => {
      * pide registrar la fecha y cambiar el estado, y hacer creer lo contrario sería peor que no
      * tener el botón.
      */
-    const enviar = (cotizacion: Cotizacion) => {
+    const enviar = (cotizacion: Cotizaciones) => {
         confirmDialog({
             message: DETALLE_ENVIO,
             header: CONFIRMAR_ENVIO,
@@ -442,7 +442,7 @@ const CotizacionesPage = () => {
         }
     };
 
-    const abrirResolucion = (cotizacion: Cotizacion) => {
+    const abrirResolucion = (cotizacion: Cotizaciones) => {
         setResolviendo(cotizacion);
         setTipoDeResolucion('total');
         /* La parcial arranca con **todo marcado**: desmarcar lo que el cliente no quiso es menos trabajo. */
@@ -464,7 +464,7 @@ const CotizacionesPage = () => {
      * pantalla pregunta primero (criterio 4) y la API vuelve a exigirlo por su cuenta, porque el
      * criterio se cumpliría sólo de un lado si alguien llamara a la API directo.
      */
-    const registrarResolucion = async (cotizacion: Cotizacion, confirmaVencida: boolean) => {
+    const registrarResolucion = async (cotizacion: Cotizaciones, confirmaVencida: boolean) => {
         if (tipoDeResolucion === 'rechazo' && !motivo.trim()) {
             setErrorDeResolucion(MENSAJE_MOTIVO_REQUERIDO);
             return;
@@ -506,7 +506,7 @@ const CotizacionesPage = () => {
      * Criterio 4: **advertir y permitir continuar**. Si la cotización está vencida se pregunta y, si
      * el usuario acepta, se llama con la confirmación explícita.
      */
-    const resolver = (cotizacion: Cotizacion) => {
+    const resolver = (cotizacion: Cotizaciones) => {
         if (!estaVencida(cotizacion.fechaVencimiento, cotizacion.estado) && !cotizacion.estaVencida) {
             void registrarResolucion(cotizacion, false);
             return;
@@ -522,7 +522,7 @@ const CotizacionesPage = () => {
         });
     };
 
-    const abrirConversion = (cotizacion: Cotizacion) => {
+    const abrirConversion = (cotizacion: Cotizaciones) => {
         setConvirtiendo(cotizacion);
         setPrioridad(PRIORIDAD_POR_OMISION);
         setEntrega(null);
@@ -540,7 +540,7 @@ const CotizacionesPage = () => {
      * del servidor **con el código de la orden existente**, así que el toast ya alcanza para que la
      * persona sepa cuál abrir.
      */
-    const convertir = async (cotizacion: Cotizacion) => {
+    const convertir = async (cotizacion: Cotizaciones) => {
         if (!entrega) {
             setErrorDeConversion(MENSAJE_CAMPOS_OBLIGATORIOS);
             return;
@@ -699,7 +699,7 @@ const CotizacionesPage = () => {
                         emptyMessage={mensajeDeGrillaVacia}
                         responsiveLayout="scroll"
                         selectionMode="single"
-                        onSelectionChange={(evento) => setDetalleDe(evento.value as Cotizacion)}
+                        onSelectionChange={(evento) => setDetalleDe(evento.value as Cotizaciones)}
                         /* Criterio 3: la clase la decide la bandera que calcula el servidor. */
                         rowClassName={claseDeFila}
                         sortField="fechaEmision"
@@ -707,14 +707,14 @@ const CotizacionesPage = () => {
                     >
                         <Column field="codigo" header="Código" sortable />
                         <Column field="clienteNombre" header="Cliente" sortable />
-                        <Column field="placa" header="Vehículo" body={(fila: Cotizacion) => `${fila.placa}${fila.marca ? ` · ${fila.marca}` : ''}`} />
-                        <Column field="fechaEmision" header="Emisión" body={(fila: Cotizacion) => enFecha(fila.fechaEmision)} sortable />
-                        <Column field="fechaVencimiento" header="Vence" body={(fila: Cotizacion) => enFecha(fila.fechaVencimiento)} sortable />
-                        <Column field="total" header="Total" body={(fila: Cotizacion) => enColones(fila.total)} sortable />
+                        <Column field="placa" header="Vehículo" body={(fila: Cotizaciones) => `${fila.placa}${fila.marca ? ` · ${fila.marca}` : ''}`} />
+                        <Column field="fechaEmision" header="Emisión" body={(fila: Cotizaciones) => enFecha(fila.fechaEmision)} sortable />
+                        <Column field="fechaVencimiento" header="Vence" body={(fila: Cotizaciones) => enFecha(fila.fechaVencimiento)} sortable />
+                        <Column field="total" header="Total" body={(fila: Cotizaciones) => enColones(fila.total)} sortable />
                         <Column
                             field="estado"
                             header="Estado"
-                            body={(fila: Cotizacion) => (
+                            body={(fila: Cotizaciones) => (
                                 <div className="flex align-items-center gap-2">
                                     <Tag value={fila.estado ?? '—'} severity={severidadDeEstado(fila.estado)} />
                                     {/* Vencida **de hecho** aunque su estado no lo diga: lo calcula el servidor. */}
@@ -726,7 +726,7 @@ const CotizacionesPage = () => {
                         {!soloLectura && (
                             <Column
                                 header="Acciones"
-                                body={(fila: Cotizacion) => (
+                                body={(fila: Cotizaciones) => (
                                     <div className="flex gap-1">
                                         {/* #61: los botones sólo cuando el estado lo permite. La regla real está en el procedimiento. */}
                                         <Button

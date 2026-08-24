@@ -330,16 +330,21 @@ BEGIN
     DECLARE @Hoy DATE = CAST(SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Central America Standard Time' AS DATE);
     DECLARE @Insertadas INT;
 
-    /* Las claves que el mapa de eventos necesita y que **no existen o no están asignadas a nadie**. */
+    /*
+     * Las claves que el mapa de eventos necesita y que **no existen o no están asignadas a nadie**.
+     *
+     * `STRING_AGG`, no `FOR XML PATH ... .value(...)`: exige `QUOTED_IDENTIFIER ON` al compilar, y
+     * este procedimiento se crea con esa opción en `OFF`. Compilaba pero el barrido entero reventaba
+     * con `Msg 1934`. Sin `WITHIN GROUP`: el destino es SQL Server 2019, exclusiva de 2022.
+     */
     DECLARE @ClavesFaltantes VARCHAR(400) =
-        STUFF((SELECT ', ' + v.Clave
-               FROM (VALUES ('cotizaciones/consultar'), ('ordenes/consultar'), ('citas/consultar'),
-                            ('facturas/consultar'), ('compras/consultar'), ('inventario/consultar')) AS v(Clave)
-               WHERE NOT EXISTS (
-                   SELECT 1 FROM dbo.Permisos p
-                   INNER JOIN dbo.PermisosXRoles pr ON pr.PermisoID = p.PermisoID
-                   WHERE p.Nombre = v.Clave)
-               FOR XML PATH(''), TYPE).value('.', 'VARCHAR(400)'), 1, 2, '');
+        (SELECT STRING_AGG(v.Clave, ', ')
+         FROM (VALUES ('cotizaciones/consultar'), ('ordenes/consultar'), ('citas/consultar'),
+                      ('facturas/consultar'), ('compras/consultar'), ('inventario/consultar')) AS v(Clave)
+         WHERE NOT EXISTS (
+             SELECT 1 FROM dbo.Permisos p
+             INNER JOIN dbo.PermisosXRoles pr ON pr.PermisoID = p.PermisoID
+             WHERE p.Nombre = v.Clave));
 
     DECLARE @Tipo INT, @Mensaje VARCHAR(400), @Id INT, @Codigo VARCHAR(50);
 
@@ -348,7 +353,7 @@ BEGIN
 
     DECLARE cotiza CURSOR LOCAL FAST_FORWARD FOR
         SELECT c.CotizacionID, c.CodigoCotizacion
-        FROM dbo.Cotizacion c
+        FROM dbo.Cotizaciones c
         INNER JOIN dbo.EstadosCotizaciones e ON e.EstadoCotizacionID = c.EstadoCotizacionID
         WHERE LOWER(e.Nombre) IN (N'pendiente', N'enviada');
 
@@ -359,7 +364,7 @@ BEGIN
     BEGIN
         SET @Mensaje = CONCAT('La cotización ', @Codigo, ' está pendiente de aprobación.');
         EXEC dbo.sp_Notificaciones_Insertar @TipoNotificacionID = @Tipo, @Mensaje = @Mensaje,
-             @TablaReferencia = 'Cotizacion', @RegistroReferenciaID = @Id,
+             @TablaReferencia = 'Cotizaciones', @RegistroReferenciaID = @Id,
              @ClavePermiso = 'cotizaciones/consultar', @SoloSiNoLeida = 0, @Insertadas = @Insertadas OUTPUT;
         SET @Generadas = @Generadas + ISNULL(@Insertadas, 0);
         FETCH NEXT FROM cotiza INTO @Id, @Codigo;
@@ -374,7 +379,7 @@ BEGIN
     DECLARE listos CURSOR LOCAL FAST_FORWARD FOR
         SELECT o.OrdenTrabajoID, o.CodigoOrdenTrabajo
         FROM dbo.OrdenesTrabajo o
-        INNER JOIN dbo.EstadosOrdenTrabajo e ON e.EstadoOrdenTrabajoID = o.EstadoOrdenID
+        INNER JOIN dbo.EstadosOrdenesTrabajo e ON e.EstadoOrdenTrabajoID = o.EstadoOrdenTrabajoID
         WHERE LOWER(e.Nombre) = N'finalizada'
           AND NOT EXISTS (SELECT 1 FROM dbo.EntregasVehiculos ev WHERE ev.OrdenTrabajoID = o.OrdenTrabajoID);
 
@@ -429,7 +434,7 @@ BEGIN
     DECLARE facturas CURSOR LOCAL FAST_FORWARD FOR
         SELECT f.FacturaID, f.CodigoFactura
         FROM dbo.Facturas f
-        LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+        LEFT JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
         WHERE ISNULL(f.SaldoPendiente, 0) > 0
           AND LOWER(ISNULL(e.Nombre, '')) NOT IN (N'anulada', N'reembolsada');
 
@@ -459,7 +464,7 @@ BEGIN
     DECLARE atrasadas CURSOR LOCAL FAST_FORWARD FOR
         SELECT o.OrdenTrabajoID, o.CodigoOrdenTrabajo
         FROM dbo.OrdenesTrabajo o
-        INNER JOIN dbo.EstadosOrdenTrabajo e ON e.EstadoOrdenTrabajoID = o.EstadoOrdenID
+        INNER JOIN dbo.EstadosOrdenesTrabajo e ON e.EstadoOrdenTrabajoID = o.EstadoOrdenTrabajoID
         WHERE o.FechaEstimadaEntrega IS NOT NULL
           AND CAST(o.FechaEstimadaEntrega AT TIME ZONE 'UTC' AT TIME ZONE 'Central America Standard Time' AS DATE) < @Hoy
           AND LOWER(e.Nombre) NOT IN (N'entregada', N'cancelada', N'facturada');

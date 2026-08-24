@@ -52,7 +52,7 @@
    encima del límite exige la clave; por debajo, no.
 
    `DetallesVentas.Descuentos` existe **por línea** —al contrario de
-   `ServiciosXOrdenTrabajo` y `RepuestosXOrdenTrabajo`, que fue la
+   `ServiciosXOrdenesTrabajo` y `RepuestosXOrdenTrabajo`, que fue la
    petición 7 descartada en la ronda anterior—, así que el descuento se
    guarda donde corresponde y no disuelto en el precio.
    ============================================================ */
@@ -958,9 +958,9 @@ BEGIN
 
         IF @FacturaID IS NOT NULL
         BEGIN
-            DECLARE @EstadoFactura VARCHAR(100) =
+            DECLARE @EstadoFacturaID VARCHAR(100) =
                 (SELECT LOWER(e.Nombre) FROM dbo.Facturas f
-                 LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+                 LEFT JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
                  WHERE f.FacturaID = @FacturaID);
 
             /*
@@ -968,7 +968,7 @@ BEGIN
              * devolución de dinero, no un ajuste de saldo, y el esquema no tiene notas de crédito.
              * Se remite a la anulación de factura (#110), igual que el criterio 4 del #104.
              */
-            IF @EstadoFactura = N'pagada'
+            IF @EstadoFacturaID = N'pagada'
             BEGIN
                 THROW 51839, 'La factura de esta venta ya está pagada: la devolución debe tramitarse anulando la factura.', 1;
             END
@@ -1163,7 +1163,7 @@ BEGIN
      * frenar. Anular una venta ya cobrada es una devolución de dinero, no una anulación.
      */
     IF EXISTS (SELECT 1 FROM dbo.Facturas f
-               LEFT JOIN dbo.EstadosFactura e ON e.EstadoFactura = f.EstadoFacturaID
+               LEFT JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
                WHERE f.VentaID = @VentaID
                  AND (ISNULL(f.SaldoPendiente, 0) <= 0 OR LOWER(e.Nombre) = N'pagada'))
     BEGIN

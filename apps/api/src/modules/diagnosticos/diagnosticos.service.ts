@@ -94,7 +94,7 @@ export interface DiagnosticoRespuesta {
  * Un evento del historial de estados (#56, criterio 4).
  *
  * **Sale de `Bitacoras`, no de `Diagnosticos`**: la tabla no tiene columnas de «quién cambió el
- * estado» ni «cuándo». `Cotizacion` sí las tiene (`UsuarioResuelveID`, `FechaResolucion`), así que
+ * estado» ni «cuándo». `Cotizaciones` sí las tiene (`UsuarioResuelveID`, `FechaResolucion`), así que
  * el esquema lo previó para una y no para la otra.
  */
 export interface EventoDeDiagnostico {

@@ -29,7 +29,7 @@ export const rutaDeLaReferencia = (tabla: string | null, registroId: number | nu
     const rutas: Record<string, string> = {
         Facturas: '/facturas',
         OrdenesTrabajo: '/ordenes',
-        Cotizacion: '/cotizaciones',
+        Cotizaciones: '/cotizaciones',
         Citas: '/citas',
         Compras: '/compras',
         Productos: '/productos',
