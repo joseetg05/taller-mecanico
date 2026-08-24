@@ -333,9 +333,12 @@ BEGIN
     /*
      * Las claves que el mapa de eventos necesita y que **no existen o no están asignadas a nadie**.
      *
-     * `STRING_AGG`, no `FOR XML PATH ... .value(...)`: exige `QUOTED_IDENTIFIER ON` al compilar, y
-     * este procedimiento se crea con esa opción en `OFF`. Compilaba pero el barrido entero reventaba
-     * con `Msg 1934`. Sin `WITHIN GROUP`: el destino es SQL Server 2019, exclusiva de 2022.
+     * `STRING_AGG`, no `FOR XML PATH ... .value(...)`: ese metodo de tipo XML exige
+     * `QUOTED_IDENTIFIER ON` al compilar. Cuando se escribio el #118 los procedimientos se creaban
+     * con esa opcion en `OFF`, asi que `FOR XML` compilaba pero cualquier ejecucion reventaba con
+     * `Msg 1934` y el barrido entero quedaba inutilizable. Hoy el archivo ya se aplica con
+     * `QUOTED_IDENTIFIER ON`, pero `STRING_AGG` se queda: es mas simple y no depende de la opcion.
+     * Sin `WITHIN GROUP`, que es exclusiva de SQL Server 2022 y el destino es 2019.
      */
     DECLARE @ClavesFaltantes VARCHAR(400) =
         (SELECT STRING_AGG(v.Clave, ', ')
