@@ -501,15 +501,9 @@ BEGIN
             THROW 51904, 'Falta el estado ''Pendiente'' en el catálogo. Aplique sql/procedimientos/facturas.sql.', 1;
         END
 
-        DECLARE @Anio CHAR(4) = CAST(YEAR(@FechaHora) AS CHAR(4));
-        DECLARE @Prefijo VARCHAR(12) = CONCAT('FAC-', @Anio, '-');
-
-        DECLARE @Siguiente INT =
-            ISNULL((SELECT MAX(CAST(RIGHT(x.CodigoFactura, 4) AS INT))
-                    FROM dbo.Facturas x WITH (UPDLOCK, HOLDLOCK)
-                    WHERE x.CodigoFactura LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
-
-        DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT('0000' + CAST(@Siguiente AS VARCHAR(10)), 4));
+        /* El consecutivo, centralizado desde el #133 (sql/procedimientos/transversales.sql). */
+        DECLARE @Codigo VARCHAR(20);
+        EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'FACTURA', @Fecha = @FechaHora, @Codigo = @Codigo OUTPUT;
 
         INSERT INTO dbo.Facturas
             (CodigoFactura, ClienteID, OrdenTrabajoID, VentaID, FechaHora, Subtotal, Impuestos, Descuentos, Total, SaldoPendiente, EstadoFacturaID, UsuarioEmiteID)

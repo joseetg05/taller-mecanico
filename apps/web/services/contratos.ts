@@ -1,4 +1,10 @@
 import {
+    CategoriaDeOrdenes,
+    ClienteConVisitas,
+    VehiculoPorMarcaYModelo,
+    VentaPorCategoria,
+    ServicioMasSolicitado,
+    FacturaPendiente,
     ConversionEnOrden,
     FiltrosDeOrdenes,
     MecanicoAsignable,
@@ -1186,4 +1192,22 @@ export interface FacturasService {
 
     /** La factura con los datos del taller, en **una sola consulta**. No devuelve un PDF. */
     obtenerParaImpresion(id: number): Promise<FacturaParaImpresion>;
+}
+
+/**
+ * Reportes (#121 al #126). **No es el contrato de los 21** — sólo los tres que este bloque le da
+ * pantalla propia con gráfico (RF-069, #126). El resto del catálogo (`GET /reportes/catalogo`) no
+ * tiene service ni pantalla todavía: es deuda declarada, ver docs/DUDAS-121-136.md, sección #126.
+ */
+export interface ReportesService {
+    estadoDeOrdenes(): Promise<CategoriaDeOrdenes[]>;
+    clientesConMasVisitas(): Promise<ClienteConVisitas[]>;
+    vehiculosPorMarcaYModelo(): Promise<VehiculoPorMarcaYModelo[]>;
+
+    /** #127, PAN-03: los dos gráficos del panel reusan estos dos reportes ya existentes. */
+    ventasPorCategoria(): Promise<VentaPorCategoria[]>;
+    serviciosMasSolicitados(): Promise<ServicioMasSolicitado[]>;
+
+    /** #127, PAN-02: el indicador de facturas pendientes reusa REP-17 tal cual. */
+    facturasPendientesDePago(): Promise<FacturaPendiente[]>;
 }

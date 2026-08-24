@@ -42,6 +42,14 @@ export class ActualizarCotizacionDto {
     @ApiProperty({ type: Number, required: false })
     descuentos?: number;
 
+    /** Motivo de la autorización cuando el descuento supera el límite (#134, criterio 3). */
+    @IsOptional()
+    @IsString()
+    @MaxLength(300)
+    @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: 'Motivo de la autorización cuando el descuento supera el límite configurado.' })
+    motivoAutorizacionDescuento?: string;
+
     @IsOptional()
     @IsArray()
     @ArrayMaxSize(MAXIMO_LINEAS)

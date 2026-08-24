@@ -148,5 +148,11 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
     { nombre: 'garantias/resolver', descripcion: 'Resolver reclamos de garantía', modulo: 'garantias' },
 
     // Reportes
-    { nombre: 'reportes/consultar', descripcion: 'Consultar los reportes del sistema', modulo: 'reportes' }
+    { nombre: 'reportes/consultar', descripcion: 'Consultar los reportes del sistema', modulo: 'reportes' },
+
+    // Auditoría (la estrena el #129: antes no había ninguna clave de auditoría).
+    { nombre: 'auditoria/consultar', descripcion: 'Consultar y filtrar la bitácora de auditoría', modulo: 'auditoria' },
+
+    // Configuración (la estrena el #130: antes no había ninguna clave de configuración).
+    { nombre: 'configuracion/administrar', descripcion: 'Configurar los parámetros generales del taller', modulo: 'configuracion' }
 ];

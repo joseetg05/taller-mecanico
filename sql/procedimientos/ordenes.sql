@@ -480,16 +480,9 @@ BEGIN
 
     BEGIN TRANSACTION;
 
-    /* El quinto consecutivo de la fase, con el patrón del #49. */
-    DECLARE @Anio CHAR(4) = CAST(YEAR(SYSDATETIME()) AS CHAR(4));
-    DECLARE @Prefijo VARCHAR(12) = CONCAT('ORD-', @Anio, '-');
-
-    DECLARE @Siguiente INT =
-        ISNULL((SELECT MAX(CAST(RIGHT(CodigoOrdenTrabajo, 4) AS INT))
-                FROM dbo.OrdenesTrabajo WITH (UPDLOCK, HOLDLOCK)
-                WHERE CodigoOrdenTrabajo LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
-
-    DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
+    /* El consecutivo, centralizado desde el #133 (sql/procedimientos/transversales.sql). */
+    DECLARE @Codigo VARCHAR(20);
+    EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'ORDEN', @Fecha = NULL, @Codigo = @Codigo OUTPUT;
 
     INSERT INTO dbo.OrdenesTrabajo
         (CodigoOrdenTrabajo, CotizacionID, ClienteID, VehiculoID, FechaApertura,

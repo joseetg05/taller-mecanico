@@ -24,7 +24,8 @@ import {
     FacturasService,
     PagosService,
     GarantiasService,
-    NotificacionesService
+    NotificacionesService,
+    ReportesService
 } from './contratos';
 import { cotizacionesApi } from './api/cotizacionesApi';
 import { ordenesApi } from './api/ordenesApi';
@@ -43,6 +44,7 @@ import { facturasApi } from './api/facturasApi';
 import { pagosApi } from './api/pagosApi';
 import { garantiasApi } from './api/garantiasApi';
 import { notificacionesApi } from './api/notificacionesApi';
+import { reportesApi } from './api/reportesApi';
 import { catalogosVehiculosApi } from './api/catalogosVehiculosApi';
 import { citasApi } from './api/citasApi';
 import { diagnosticosApi } from './api/diagnosticosApi';
@@ -72,6 +74,7 @@ import { facturasLocal } from './local/facturasLocal';
 import { pagosLocal } from './local/pagosLocal';
 import { garantiasLocal } from './local/garantiasLocal';
 import { notificacionesLocal } from './local/notificacionesLocal';
+import { reportesLocal } from './local/reportesLocal';
 import { catalogosVehiculosLocal } from './local/catalogosVehiculosLocal';
 import { citasLocal } from './local/citasLocal';
 import { diagnosticosLocal } from './local/diagnosticosLocal';
@@ -139,6 +142,9 @@ export const facturasService: FacturasService = usaApi ? facturasApi : facturasL
 export const pagosService: PagosService = usaApi ? pagosApi : pagosLocal;
 export const garantiasService: GarantiasService = usaApi ? garantiasApi : garantiasLocal;
 export const notificacionesService: NotificacionesService = usaApi ? notificacionesApi : notificacionesLocal;
+
+/* #126 — sólo los tres reportes con gráfico; ver docs/DUDAS-121-136.md, sección #126. */
+export const reportesService: ReportesService = usaApi ? reportesApi : reportesLocal;
 
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';

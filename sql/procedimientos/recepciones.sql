@@ -458,16 +458,9 @@ BEGIN
 
     BEGIN TRANSACTION;
 
-    /* El consecutivo, con el patrón del #49. Ver `CONTEXTO-DESARROLLO.md` §4. */
-    DECLARE @Anio CHAR(4) = CAST(YEAR(@FechaHoraIngreso) AS CHAR(4));
-    DECLARE @Prefijo VARCHAR(12) = CONCAT('REC-', @Anio, '-');
-
-    DECLARE @Siguiente INT =
-        ISNULL((SELECT MAX(CAST(RIGHT(CodigoRecepcion, 4) AS INT))
-                FROM dbo.Recepciones WITH (UPDLOCK, HOLDLOCK)
-                WHERE CodigoRecepcion LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
-
-    DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
+    /* El consecutivo, centralizado desde el #133 (sql/procedimientos/transversales.sql). */
+    DECLARE @Codigo VARCHAR(20);
+    EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'RECEPCION', @Fecha = @FechaHoraIngreso, @Codigo = @Codigo OUTPUT;
 
     INSERT INTO dbo.Recepciones
         (CodigoRecepcion, ClienteID, VehiculoID, FechaHoraIngreso, KilometrajeActual,

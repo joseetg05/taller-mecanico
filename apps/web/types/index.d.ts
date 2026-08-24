@@ -187,7 +187,13 @@ import {
     LineaDeCobro,
     PagoNuevo,
     FiltrosDeFacturas,
-    PaginaDeFacturas
+    PaginaDeFacturas,
+    CategoriaDeOrdenes,
+    ClienteConVisitas,
+    VehiculoPorMarcaYModelo,
+    VentaPorCategoria,
+    ServicioMasSolicitado,
+    FacturaPendiente
 } from './dominio';
 
 export type { PuestoEmpleado, PuestoEmpleadoNuevo, CambiosDePuestoEmpleado } from './dominio';
@@ -278,5 +284,9 @@ export type {
 
     // Layout
     MenuProps, MenuModel, LayoutConfig, LayoutState, LayoutContextProps, MenuContextProps,
-    AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, AppMenuItem, ChildContainerProps
+    AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, AppMenuItem, ChildContainerProps,
+
+    // Reportes / Panel (#121-#136)
+    CategoriaDeOrdenes, ClienteConVisitas, VehiculoPorMarcaYModelo, VentaPorCategoria,
+    ServicioMasSolicitado, FacturaPendiente
 };

@@ -16,10 +16,10 @@ import { ROLES_SEMILLA } from './roles-semilla';
  * `sql/01_TallerMecanico_Schema.sql`: los mismos que siembra el mock del front
  * (`apps/web/services/local/almacen.ts`).
  *
- * Nunca pisa datos existentes: los permisos se siembran sólo con la tabla vacía y los
- * roles se crean **por nombre faltante** (#35), así que un segundo arranque no toca los
- * que ya están. Va por los servicios y no por SQL directo para que los permisos queden
- * en `PermisosXRoles` con el mismo camino que usa la pantalla de roles.
+ * Nunca pisa datos existentes: permisos (#121-#136, T2) y roles (#35) se crean **por
+ * nombre faltante**, así que un segundo arranque no toca los que ya están. Va por los
+ * servicios y no por SQL directo para que los permisos queden en `PermisosXRoles` con
+ * el mismo camino que usa la pantalla de roles.
  */
 @Injectable()
 export class SemillaService implements OnApplicationBootstrap {
@@ -141,19 +141,31 @@ export class SemillaService implements OnApplicationBootstrap {
     }
 
     /**
-     * Catálogo de permisos (RF-014: mínimo 30). Se siembra por su propio servicio,
-     * así que las altas pasan por `sp_Permisos_Insertar` igual que las de la pantalla.
-     * Sólo corre con la tabla vacía: nunca pisa un catálogo ya administrado.
+     * Catálogo de permisos (RF-014: mínimo 30), por **nombre faltante** (mismo criterio
+     * que `sembrarRoles`, adoptado en el bloque #121-#136, T2 de `docs/DUDAS-121-136.md`).
+     *
+     * Antes de este cambio se saltaba entero si `Permisos` ya tenía alguna fila: en una
+     * base viva, un permiso agregado al catálogo después del primer arranque nunca
+     * llegaba solo, y había que insertarlo a mano como paso de despliegue (visto con
+     * `auditoria/consultar` y `configuracion/administrar`). Por nombre faltante, cada
+     * arranque revisa el catálogo y crea sólo lo que no está — sin tocar los permisos
+     * que ya existen ni las asignaciones a rol que ya tengan.
      */
     private async sembrarPermisos(): Promise<void> {
-        if ((await this.permisos.count()) > 0) {
-            return;
-        }
+        const existentes = new Set((await this.permisos.find({ select: { nombre: true } })).map((permiso) => permiso.nombre.trim().toLowerCase()));
+        const creados: string[] = [];
 
         for (const permiso of CATALOGO_PERMISOS) {
+            if (existentes.has(permiso.nombre.trim().toLowerCase())) {
+                continue;
+            }
+
             await this.permisosService.crear(permiso);
+            creados.push(permiso.nombre);
         }
 
-        this.logger.log(`Semilla aplicada: ${CATALOGO_PERMISOS.length} permisos del catálogo.`);
+        if (creados.length > 0) {
+            this.logger.log(`Semilla aplicada: permisos ${creados.join(', ')}.`);
+        }
     }
 }

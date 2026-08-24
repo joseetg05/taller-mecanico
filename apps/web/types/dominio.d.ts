@@ -2574,3 +2574,53 @@ export interface ResultadoDelBarrido {
     /** Claves de permiso que el mapa de eventos usa y que no existen o no están asignadas. */
     clavesFaltantes: string[];
 }
+
+/**
+ * Los tres reportes con gráfico del #126 (RF-069: "al menos tres reportes deberán incluir
+ * gráficos"). Son los únicos tres del catálogo de 21 que tienen pantalla propia en este bloque;
+ * el resto queda como deuda declarada (docs/DUDAS-121-136.md, sección #126).
+ */
+export interface CategoriaDeOrdenes {
+    categoria: string;
+    cantidad: number;
+}
+
+export interface ClienteConVisitas {
+    clienteId: number;
+    cliente: string;
+    visitas: number;
+}
+
+export interface VehiculoPorMarcaYModelo {
+    marcaId: number;
+    marca: string;
+    modeloId: number;
+    modelo: string;
+    cantidadVehiculos: number;
+}
+
+/** #127: los dos gráficos del panel (PAN-03) y el indicador de facturas pendientes (PAN-02). */
+export interface VentaPorCategoria {
+    categoriaId: number;
+    categoria: string;
+    cantidadVendida: number;
+    totalVendido: number;
+}
+
+export interface ServicioMasSolicitado {
+    servicioId: number;
+    servicio: string;
+    vecesSolicitado: number;
+    cantidadTotal: number;
+}
+
+export interface FacturaPendiente {
+    facturaId: number;
+    codigo: string;
+    fechaHora: string | null;
+    cliente: string;
+    total: number;
+    saldoPendiente: number;
+    estado: string;
+    diasDesdeEmision: number;
+}

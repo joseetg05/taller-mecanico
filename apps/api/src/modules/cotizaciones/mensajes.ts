@@ -29,6 +29,9 @@ export const PERMISO_APLICAR_DESCUENTO = 'cotizaciones/aplicar-descuento';
 export const MODULO_BITACORA = 'cotizaciones';
 export const ACCION_ALTA = 'Generación de cotización';
 
+/** #134, TRV-02, criterios 3 y 4: el descuento superó el límite y se autorizó con el permiso. */
+export const ACCION_DESCUENTO_AUTORIZADO = 'Descuento autorizado sobre el límite';
+
 /* --- #61: modificar y enviar --- */
 
 /**

@@ -307,21 +307,12 @@ BEGIN
     BEGIN TRANSACTION;
 
     /*
-     * El consecutivo. `UPDLOCK, HOLDLOCK` serializa las altas concurrentes: la segunda espera
-     * a que la primera termine su transacción, así que no pueden sacar el mismo número.
-     *
-     * El contador es por año y se deriva de los códigos que ya existen, no de un contador
-     * aparte que podría desincronizarse con la tabla.
+     * El consecutivo, centralizado desde el #133 en `sp_Consecutivos_Generar`
+     * (sql/procedimientos/transversales.sql): mismo mecanismo MAX+1 con
+     * `UPDLOCK, HOLDLOCK` que había acá, ahora en un solo lugar.
      */
-    DECLARE @Anio CHAR(4) = CAST(YEAR(@FechaHora) AS CHAR(4));
-    DECLARE @Prefijo VARCHAR(12) = CONCAT('CIT-', @Anio, '-');
-
-    DECLARE @Siguiente INT =
-        ISNULL((SELECT MAX(CAST(RIGHT(CodigoCita, 4) AS INT))
-                FROM dbo.Citas WITH (UPDLOCK, HOLDLOCK)
-                WHERE CodigoCita LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
-
-    DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
+    DECLARE @Codigo VARCHAR(20);
+    EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'CITA', @Fecha = @FechaHora, @Codigo = @Codigo OUTPUT;
 
     INSERT INTO dbo.Citas
         (CodigoCita, ClienteID, VehiculoID, ServicioID, EmpleadoAsignadoID, FechaHora,
