@@ -1,11 +1,18 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene índices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesión ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con índice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
-   Procedimientos almacenados de `Cotizacion` (#60 a #64)
+   Procedimientos almacenados de `Cotizaciones` (#60 a #64)
 
    Toda escritura pasa por acá: la API no emite INSERT, UPDATE ni
    DELETE directos (RNF-004, criterio 6). Las lecturas también.
 
    Ejecutar DESPUÉS de `sql/01_TallerMecanico_Schema.sql`, sobre la
-   misma base. No lleva `USE`. La tabla se llama **`Cotizacion`**, en
+   misma base. No lleva `USE`. La tabla se llama **`Cotizaciones`**, en
    singular: es la única del esquema que rompe esa convención.
 
    Códigos de error de negocio — el módulo estrena el rango 509xx:
@@ -94,14 +101,15 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    INSERT INTO dbo.EstadosCotizaciones (Nombre, Estado)
-    SELECT e.Nombre, 1
+    INSERT INTO dbo.EstadosCotizaciones (Codigo, Nombre, Estado)
+    SELECT e.Codigo, e.Nombre, 1
     /*
      * `'Aprobada parcialmente'` la agrega el **#62** (§2.a de su documento): la aprobación puede ser
      * parcial y `'Aprobada'` a secas perdería el matiz — y el #63 necesita saber que sólo parte del
      * documento está autorizada antes de copiarlo a una orden de trabajo.
      */
-    FROM (VALUES ('Pendiente'), ('Enviada'), ('Aprobada'), ('Aprobada parcialmente'), ('Rechazada'), ('Vencida')) AS e(Nombre)
+    FROM (VALUES ('PENDIENTE', 'Pendiente'), ('ENVIADA', 'Enviada'), ('APROBADA', 'Aprobada'),
+                 ('APROBADA_PARCIAL', 'Aprobada parcialmente'), ('RECHAZADA', 'Rechazada'), ('VENCIDA', 'Vencida')) AS e(Codigo, Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosCotizaciones x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     /*
@@ -168,8 +176,8 @@ GO
      `ventas/aplicar-descuento` **o** `diagnosticos/aprobar`, que son
      los roles de decisión.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
-SELECT c.Nombre, c.Descripcion, 'cotizaciones', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(c.Nombre, '/', '_'), '-', '_')), c.Nombre, c.Descripcion, 'cotizaciones', 1
 FROM (VALUES
         ('cotizaciones/consultar',         'Ver y consultar cotizaciones'),
         ('cotizaciones/registrar',         'Generar y modificar cotizaciones'),
@@ -397,28 +405,28 @@ BEGIN
                  AND co.UsuarioResuelveID IS NULL
             THEN 1 ELSE 0 END AS BIT),
         Servicios = ISNULL((
-            SELECT sxc.ServicioXCotizacionID AS id, sxc.ServicioID AS servicioId,
+            SELECT sxc.ServicioID AS id, sxc.ServicioID AS servicioId,
                    sv.Nombre AS nombre, sv.CodigoInterno AS codigoInterno,
                    sxc.HorasManoObra AS horasManoObra, sxc.CostoManoObra AS costoManoObra,
                    sxc.Aprobado AS aprobado
             FROM dbo.ServiciosXCotizaciones sxc
             LEFT JOIN dbo.Servicios sv ON sv.ServicioID = sxc.ServicioID
             WHERE sxc.CotizacionID = co.CotizacionID
-            ORDER BY sxc.ServicioXCotizacionID ASC
+            ORDER BY sxc.ServicioID ASC
             FOR JSON PATH
         ), '[]'),
         Repuestos = ISNULL((
-            SELECT pxc.ProductoXCotizacionID AS id, pxc.ProductoID AS productoId,
+            SELECT pxc.ProductoID AS id, pxc.ProductoID AS productoId,
                    pr.Nombre AS nombre, pr.CodigoInterno AS codigoInterno,
                    pxc.Cantidad AS cantidad, pxc.PrecioUnitario AS precioUnitario,
                    pxc.Aprobado AS aprobado
             FROM dbo.ProductosXCotizaciones pxc
             LEFT JOIN dbo.Productos pr ON pr.ProductoID = pxc.ProductoID
             WHERE pxc.CotizacionID = co.CotizacionID
-            ORDER BY pxc.ProductoXCotizacionID ASC
+            ORDER BY pxc.ProductoID ASC
             FOR JSON PATH
         ), '[]')
-    FROM dbo.Cotizacion co
+    FROM dbo.Cotizaciones co
     INNER JOIN dbo.Diagnosticos         d  ON d.DiagnosticoID       = co.DiagnosticoID
     INNER JOIN dbo.Recepciones          re ON re.RecepcionID        = d.RecepcionID
     INNER JOIN dbo.Clientes             cl ON cl.ClienteID          = co.ClienteID
@@ -492,7 +500,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID)
+    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizaciones WHERE CotizacionID = @CotizacionID)
     BEGIN
         THROW 50902, 'La cotización no existe.', 1;
     END
@@ -504,7 +512,7 @@ BEGIN
 
     /*
      * A diferencia del diagnóstico, acá el mismo servicio **dos veces sí tiene sentido**: la tabla
-     * tiene clave propia (`ServicioXCotizacionID`) y horas por línea, así que dos líneas del mismo
+     * tiene clave propia (`ServicioID`) y horas por línea, así que dos líneas del mismo
      * servicio con horas distintas son dos trabajos distintos. No se deduplica.
      */
     INSERT INTO dbo.ServiciosXCotizaciones (CotizacionID, ServicioID, HorasManoObra, CostoManoObra, Aprobado)
@@ -525,7 +533,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID)
+    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizaciones WHERE CotizacionID = @CotizacionID)
     BEGIN
         THROW 50902, 'La cotización no existe.', 1;
     END
@@ -592,12 +600,12 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID)
+    IF NOT EXISTS (SELECT 1 FROM dbo.Cotizaciones WHERE CotizacionID = @CotizacionID)
     BEGIN
         THROW 50902, 'La cotización no existe.', 1;
     END
 
-    SET @Descuentos = ISNULL(@Descuentos, (SELECT Descuentos FROM dbo.Cotizacion WHERE CotizacionID = @CotizacionID));
+    SET @Descuentos = ISNULL(@Descuentos, (SELECT Descuentos FROM dbo.Cotizaciones WHERE CotizacionID = @CotizacionID));
     SET @Descuentos = ISNULL(@Descuentos, 0);
 
     /* El subtotal: la mano de obra de los servicios más los repuestos por su cantidad. */
@@ -659,7 +667,7 @@ BEGIN
         END
     END
 
-    UPDATE dbo.Cotizacion
+    UPDATE dbo.Cotizaciones
     SET Subtotal   = @Subtotal,
         Impuestos  = @Impuestos,
         Descuentos = @Descuentos,
@@ -766,13 +774,13 @@ BEGIN
 
     DECLARE @Siguiente INT =
         ISNULL((SELECT MAX(CAST(RIGHT(CodigoCotizacion, 4) AS INT))
-                FROM dbo.Cotizacion WITH (UPDLOCK, HOLDLOCK)
+                FROM dbo.Cotizaciones WITH (UPDLOCK, HOLDLOCK)
                 WHERE CodigoCotizacion LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
 
     DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
 
     /* La cabecera se inserta con totales en cero y se recalcula después de las líneas. */
-    INSERT INTO dbo.Cotizacion
+    INSERT INTO dbo.Cotizaciones
         (CodigoCotizacion, DiagnosticoID, ClienteID, VehiculoID, FechaEmision, FechaVencimiento,
          Subtotal, Impuestos, Descuentos, Total, Condiciones, EstadoCotizacionID)
     VALUES
@@ -835,7 +843,7 @@ GO
    Editable: `'Pendiente'` y `'Enviada'`. No editable: `'Aprobada'`,
    `'Rechazada'` —las dos resueltas, criterio 4— y `'Vencida'`.
 
-   **La fecha de envío no tiene columna.** `Cotizacion` tiene
+   **La fecha de envío no tiene columna.** `Cotizaciones` tiene
    `FechaEmision`, `FechaVencimiento` y `FechaResolucion`, pero
    **no `FechaEnvio`**. Se registra en `Bitacoras`, como el resto de
    los «quién y cuándo» de esta fase (#50, #56, #57, #58). **No se
@@ -871,7 +879,7 @@ BEGIN
     DECLARE @Estado VARCHAR(50), @Resuelta INT;
 
     SELECT @Estado = ec.Nombre, @Resuelta = CASE WHEN co.UsuarioResuelveID IS NULL THEN 0 ELSE 1 END
-    FROM dbo.Cotizacion co
+    FROM dbo.Cotizaciones co
     LEFT JOIN dbo.EstadosCotizaciones ec ON ec.EstadoCotizacionID = co.EstadoCotizacionID
     WHERE co.CotizacionID = @CotizacionID;
 
@@ -955,7 +963,7 @@ BEGIN
 
     BEGIN TRANSACTION;
 
-    UPDATE dbo.Cotizacion
+    UPDATE dbo.Cotizaciones
     SET FechaVencimiento = ISNULL(@FechaVencimiento, FechaVencimiento),
         Condiciones      = CASE WHEN @Condiciones IS NULL THEN Condiciones
                                 ELSE NULLIF(LTRIM(RTRIM(@Condiciones)), '') END
@@ -1048,7 +1056,7 @@ BEGIN
      * Una cotización con el vencimiento ya pasado **no se envía**: mandarle al cliente un documento
      * que nació vencido es peor que no mandarlo. Se corrige la fecha y se envía.
      */
-    IF EXISTS (SELECT 1 FROM dbo.Cotizacion
+    IF EXISTS (SELECT 1 FROM dbo.Cotizaciones
                WHERE CotizacionID = @CotizacionID
                  AND FechaVencimiento IS NOT NULL
                  AND FechaVencimiento < SYSDATETIME())
@@ -1056,7 +1064,7 @@ BEGIN
         THROW 50904, 'La cotización ya venció. Actualice la fecha de vencimiento antes de enviarla.', 1;
     END
 
-    UPDATE dbo.Cotizacion
+    UPDATE dbo.Cotizaciones
     SET EstadoCotizacionID = @Enviada
     WHERE CotizacionID = @CotizacionID;
 
@@ -1084,7 +1092,7 @@ GO
    fuera nullable. Anotado en `docs/DUDAS-41-65.md` para pedírselo al
    dueño del esquema.
 
-   **2. Acá sí hay columnas de resolución.** `Cotizacion` tiene
+   **2. Acá sí hay columnas de resolución.** `Cotizaciones` tiene
    `UsuarioResuelveID` y `FechaResolucion`, así que el criterio 2 se
    cumple **en la tabla** y la bitácora es auditoría **además** del
    dato — al contrario del #57, donde `Diagnosticos` no las tenía y
@@ -1110,7 +1118,7 @@ GO
      - `'rechazo'`  — ninguna, estado `'Rechazada'`, motivo obligatorio
 
    Las listas son **arreglos de identificadores de línea**
-   (`ServicioXCotizacionID` y `ProductoXCotizacionID`), no de
+   (`ServicioID` y `ProductoID`), no de
    servicio ni de producto: la misma cotización puede tener dos
    líneas del mismo repuesto, y aprobar «el repuesto 5» sería
    ambiguo.
@@ -1131,9 +1139,9 @@ CREATE PROCEDURE dbo.sp_Cotizaciones_RegistrarResolucion
     /** `'total'`, `'parcial'` o `'rechazo'`. */
     @Tipo             VARCHAR(20),
     @UsuarioID        INT,
-    /** `[3,4]` con los `ServicioXCotizacionID` aprobados. Sólo se lee en `'parcial'`. */
+    /** `[3,4]` con los `ServicioID` aprobados. Sólo se lee en `'parcial'`. */
     @Servicios        NVARCHAR(MAX) = NULL,
-    /** `[7]` con los `ProductoXCotizacionID` aprobados. Sólo se lee en `'parcial'`. */
+    /** `[7]` con los `ProductoID` aprobados. Sólo se lee en `'parcial'`. */
     @Repuestos        NVARCHAR(MAX) = NULL,
     /** Obligatorio en `'rechazo'` (criterio 3). */
     @Motivo           VARCHAR(500)  = NULL,
@@ -1158,7 +1166,7 @@ BEGIN
            @Estado   = ec.Nombre,
            @Resuelta = CASE WHEN co.UsuarioResuelveID IS NULL THEN 0 ELSE 1 END,
            @Vence    = co.FechaVencimiento
-    FROM dbo.Cotizacion co
+    FROM dbo.Cotizaciones co
     LEFT JOIN dbo.EstadosCotizaciones ec ON ec.EstadoCotizacionID = co.EstadoCotizacionID
     WHERE co.CotizacionID = @CotizacionID;
 
@@ -1206,11 +1214,11 @@ BEGIN
         SELECT @Aprobables =
             (SELECT COUNT(*) FROM OPENJSON(ISNULL(@Servicios, '[]')) j
              INNER JOIN dbo.ServiciosXCotizaciones sxc
-                     ON sxc.ServicioXCotizacionID = CAST(j.value AS INT)
+                     ON sxc.ServicioID = CAST(j.value AS INT)
                     AND sxc.CotizacionID = @CotizacionID) +
             (SELECT COUNT(*) FROM OPENJSON(ISNULL(@Repuestos, '[]')) j
              INNER JOIN dbo.ProductosXCotizaciones pxc
-                     ON pxc.ProductoXCotizacionID = CAST(j.value AS INT)
+                     ON pxc.ProductoID = CAST(j.value AS INT)
                     AND pxc.CotizacionID = @CotizacionID);
 
         IF @Aprobables = 0
@@ -1257,7 +1265,7 @@ BEGIN
             WHEN @Tipo = 'total' THEN 1
             WHEN @Tipo = 'rechazo' THEN 0
             WHEN EXISTS (SELECT 1 FROM OPENJSON(ISNULL(@Servicios, '[]')) j
-                         WHERE CAST(j.value AS INT) = sxc.ServicioXCotizacionID) THEN 1
+                         WHERE CAST(j.value AS INT) = sxc.ServicioID) THEN 1
             ELSE 0 END
     FROM dbo.ServiciosXCotizaciones sxc
     WHERE sxc.CotizacionID = @CotizacionID;
@@ -1267,13 +1275,13 @@ BEGIN
             WHEN @Tipo = 'total' THEN 1
             WHEN @Tipo = 'rechazo' THEN 0
             WHEN EXISTS (SELECT 1 FROM OPENJSON(ISNULL(@Repuestos, '[]')) j
-                         WHERE CAST(j.value AS INT) = pxc.ProductoXCotizacionID) THEN 1
+                         WHERE CAST(j.value AS INT) = pxc.ProductoID) THEN 1
             ELSE 0 END
     FROM dbo.ProductosXCotizaciones pxc
     WHERE pxc.CotizacionID = @CotizacionID;
 
     /* Criterio 2: el usuario y la fecha, **en la tabla**. Acá sí hay columnas (§2.b). */
-    UPDATE dbo.Cotizacion
+    UPDATE dbo.Cotizaciones
     SET EstadoCotizacionID = @EstadoID,
         UsuarioResuelveID  = @UsuarioID,
         FechaResolucion    = SYSDATETIME()
@@ -1385,7 +1393,7 @@ BEGIN
            @Resuelta   = CASE WHEN co.UsuarioResuelveID IS NULL THEN 0 ELSE 1 END,
            @VehiculoID = co.VehiculoID,
            @Codigo     = co.CodigoCotizacion
-    FROM dbo.Cotizacion co
+    FROM dbo.Cotizaciones co
     LEFT JOIN dbo.EstadosCotizaciones ec ON ec.EstadoCotizacionID = co.EstadoCotizacionID
     WHERE co.CotizacionID = @CotizacionID;
 

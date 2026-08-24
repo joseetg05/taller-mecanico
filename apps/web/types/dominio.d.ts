@@ -50,6 +50,232 @@ export interface PaginaDePermisos {
 }
 
 /** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
+/**
+ * Una bodega (#86).
+ *
+ * **Sin `descripcion`**: la columna no existe (§2.a). Y las tres cuentas son las que hacen que la
+ * pantalla pueda explicar sus propias reglas: `productosConExistencia` es la del criterio 3 —cuenta
+ * **sólo los mayores que cero**—, `tieneMovimientos` es la del criterio 4 —por eso el borrado no se
+ * ofrece— y `productosPredeterminados` avisa de un efecto que el criterio no menciona.
+ */
+export interface Bodega {
+    id: number;
+    nombre: string;
+    ubicacion: string | null;
+    activo: boolean;
+    productosConExistencia: number;
+    unidadesEnExistencia: number;
+    tieneMovimientos: boolean;
+    productosPredeterminados: number;
+}
+
+export interface BodegaNueva {
+    nombre: string;
+    ubicacion?: string;
+    activo?: boolean;
+}
+
+/** **Parcial**: lo que no viaja no se toca. `null` o `''` borran la ubicación. */
+export interface CambiosDeBodega {
+    nombre?: string;
+    ubicacion?: string | null;
+}
+
+/** Un tipo de movimiento de inventario (#87). **El id es el signo** (§2.a): sale del servidor. */
+export interface TipoDeMovimiento {
+    tipoMovimientoId: number;
+    nombre: string;
+    /** `+1` entrada, `-1` salida, `0` el traslado —que son dos movimientos y va por el #89—. */
+    signo: number;
+    disponibleEnAltaGeneral: boolean;
+}
+
+/** Un movimiento registrado (#87, criterio 1: los once datos). */
+export interface MovimientoDeInventario {
+    id: number;
+    productoId: number;
+    producto: string;
+    codigoProducto: string;
+    bodegaId: number;
+    bodega: string;
+    tipoMovimientoId: number;
+    tipoMovimiento: string;
+    signo: number;
+    cantidad: number | null;
+    fechaHora: string | null;
+    usuarioId: number;
+    usuario: string | null;
+    documentoReferencia: string | null;
+    /** Siempre llenas: son la trazabilidad por la que existe la tabla. */
+    existenciaAnterior: number | null;
+    existenciaPosterior: number | null;
+    observaciones: string | null;
+}
+
+/** La existencia de un producto en una bodega (#87, criterio 5). Incluye los pares **sin fila**. */
+export interface ExistenciaDeProducto {
+    productoId: number;
+    producto: string;
+    codigoProducto: string;
+    existenciaMinima: number | null;
+    bodegaId: number;
+    bodega: string;
+    existenciaActual: number;
+    bajoMinimo: boolean;
+}
+
+/**
+ * Lo que la pantalla manda para registrar un movimiento (#87).
+ *
+ * **Sin marca de «permitir negativo»**: la autorización del criterio 4 la resuelve el servidor con los
+ * permisos de la sesión. Una bandera que manda el cliente no autoriza nada.
+ */
+export interface MovimientoNuevo {
+    productoId: number;
+    bodegaId: number;
+    tipoMovimientoId: number;
+    /** **Siempre positiva**: el signo lo pone el tipo (§2.e). */
+    cantidad: number;
+    documentoReferencia?: string;
+    observaciones?: string;
+}
+
+/**
+ * Lo que la pantalla manda para un ajuste (#88).
+ *
+ * **La cantidad va con signo** —positiva suma, negativa resta— y **el tipo lo elige el servidor**: si
+ * viajara en la petición, un «ajuste» podría registrarse como «compra».
+ */
+export interface AjusteDeInventario {
+    productoId: number;
+    bodegaId: number;
+    cantidad: number;
+    /** Criterio 1: **siempre** obligatorio, aunque la columna admita nulos. */
+    motivo: string;
+}
+
+/** Lo que la pantalla manda para una baja por daño (#88, criterio 3). Cantidad **en positivo**. */
+export interface BajaPorDanio {
+    productoId: number;
+    bodegaId: number;
+    cantidad: number;
+    motivo: string;
+}
+
+/**
+ * Lo que la pantalla manda para un traslado (#89).
+ *
+ * **Sin marca de «permitir negativo»**, y no por olvido: un traslado que deja el origen en negativo no
+ * tiene sentido —si el material no estaba, no se movió—.
+ */
+export interface TrasladoEntreBodegas {
+    productoId: number;
+    bodegaOrigenId: number;
+    bodegaDestinoId: number;
+    cantidad: number;
+    observaciones?: string;
+}
+
+/**
+ * Una alerta de existencia mínima (#90, criterio 5).
+ *
+ * `UsuarioDestinoID` es una sola columna, así que la alerta se genera **una por usuario** con
+ * `inventario/consultar`: no hay notificación «por rol». Es una limitación del esquema.
+ */
+export interface AlertaDeInventario {
+    id: number;
+    tipo: string;
+    mensaje: string;
+    tablaReferencia: string | null;
+    registroReferenciaId: number | null;
+    fechaGeneracion: string | null;
+    leida: boolean;
+}
+
+/**
+ * Un producto en o por debajo de su existencia mínima (#91, criterio 5).
+ *
+ * **`proveedorSugerido`, no «principal».** `ProductosXProveedores` no tiene con qué decir cuál es el
+ * principal, así que la API devuelve el de **menor precio de compra**. Los tres campos son `null`
+ * mientras no haya proveedores cargados (hasta el #94/#95) y la pantalla muestra «sin proveedor
+ * registrado»: no es un error.
+ */
+export interface ProductoBajoMinimo {
+    productoId: number;
+    codigoInterno: string;
+    nombre: string;
+    existenciaActual: number;
+    existenciaMinima: number;
+    /** La calcula el procedimiento, no el front: es lo que ordena la lista. */
+    diferencia: number;
+    proveedorSugeridoId: number | null;
+    proveedorSugerido: string | null;
+    proveedorSugeridoPrecio: number | null;
+}
+
+/**
+ * El cuadre de integridad del kardex (#92, criterio 3), **una entrada por bodega con movimientos**.
+ *
+ * La comparación es por producto **y bodega**: `existenciaSegunKardex` es la existencia posterior del
+ * último movimiento de esa bodega, y contra la suma de todas daría un descuadre falso.
+ */
+export interface CuadreDeKardex {
+    bodegaId: number;
+    bodega: string;
+    existenciaSegunKardex: number;
+    existenciaActual: number;
+    diferencia: number;
+    cuadra: boolean;
+}
+
+/** La respuesta del kardex de un producto (#92). Los movimientos vienen **ascendentes**. */
+export interface KardexDeProducto {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    cuadre: CuadreDeKardex[];
+    movimientos: MovimientoDeInventario[];
+}
+
+export interface FiltrosDeKardex {
+    /** Obligatorio: sin producto el kardex no significa nada. */
+    productoId: number;
+    bodegaId?: number;
+    tipoMovimientoId?: number;
+    /** Días del taller (`2026-08-20`): la API traduce el borde a UTC. */
+    desde?: string;
+    hasta?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    /** Para la exportación: baja **lo filtrado**, no la página. */
+    sinPaginar?: boolean;
+}
+
+/**
+ * El cuerpo de la autorización de existencia negativa (#93).
+ *
+ * **Sin bandera de autorización**: la concede el permiso de la sesión, no el cuerpo.
+ */
+export interface AutorizacionDeNegativo {
+    productoId: number;
+    bodegaId: number;
+    tipoMovimientoId: number;
+    /** Siempre positiva: el signo lo pone el tipo. */
+    cantidad: number;
+    /** Obligatorio. Queda en el movimiento y en la bitácora. */
+    motivo: string;
+    documentoReferencia?: string;
+}
+
+export interface FiltrosDeMovimientos {
+    productoId?: number;
+    bodegaId?: number;
+    tipoMovimientoId?: number;
+    /** Días del taller (`2026-08-20`): la API traduce el borde a UTC. */
+    desde?: string;
+    hasta?: string;
+}
+
 export interface Empleado {
     id: number;
     identificacion: string;
@@ -57,7 +283,192 @@ export interface Empleado {
     correo?: string | null;
     telefono?: string | null;
     puesto?: string | null;
+    /** FK contra `PuestosEmpleados` (alineación con el esquema oficial del hosting, fase 2). */
+    puestoEmpleadoId: number;
     activo: boolean;
+    /* Los cuatro campos que el #73 agrega al contrato: la tabla ya los tenía. */
+    direccion?: string | null;
+    fechaContratacion: string;
+    /**
+     * El «usuario asociado» del criterio 1 del #73. **No es una columna de `Empleados`**: el vínculo
+     * vive en `Usuarios.EmpleadoID` y la API lo resuelve.
+     */
+    usuarioId?: number | null;
+    nombreUsuario?: string | null;
+}
+
+/** Catálogo de puestos de empleados (#220). */
+export interface PuestoEmpleado {
+    id: number;
+    codigo: string;
+    nombre: string;
+    activo: boolean;
+}
+
+export interface PuestoEmpleadoNuevo {
+    codigo: string;
+    nombre: string;
+    activo?: boolean;
+}
+
+export interface CambiosDePuestoEmpleado {
+    codigo: string;
+    nombre: string;
+    activo: boolean;
+}
+
+/** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
+/**
+ * Un servicio del catálogo (#79).
+ *
+ * `usosEnOrdenes` y `usosEnCotizaciones` son **lo que el criterio 4 protege**: documentos que ya
+ * congelaron su copia del precio y no se van a mover al cambiar la tarifa.
+ */
+export interface Servicio {
+    id: number;
+    codigoInterno: string;
+    nombre: string;
+    descripcion: string | null;
+    categoriaId: number | null;
+    categoria: string | null;
+    precioBase: number | null;
+    impuestoId: number | null;
+    porcentajeImpuesto: number | null;
+    activo: boolean;
+    usosEnOrdenes: number;
+    usosEnCotizaciones: number;
+}
+
+/** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
+/** Un producto del catálogo (#83). */
+export interface Producto {
+    id: number;
+    codigoInterno: string;
+    nombre: string;
+    descripcion: string | null;
+    precioVenta: number | null;
+    existenciaMinima: number | null;
+    existenciaMaxima: number | null;
+    bodegaId: number | null;
+    marca: string | null;
+    categoria: string | null;
+    /** Sumada entre bodegas, con el criterio del #55 y del #68. */
+    existencia: number | null;
+    compatibilidades: number;
+    /**
+     * Criterio 4 del #83. **`null` no es `false`**: `null` significa «no se preguntó por ningún
+     * vehículo»; `false`, «este producto no sirve para ese vehículo».
+     *
+     * Y `false` con `compatibilidades: 0` **no es un producto incompatible**: es un producto sin datos.
+     * La pantalla advierte, no bloquea.
+     */
+    esCompatible: boolean | null;
+    activo: boolean;
+}
+
+/**
+ * Una compatibilidad registrada (#83).
+ *
+ * **Sin id propio**: la clave son las tres columnas, porque la tabla no tiene columna de identificador
+ * (§2.a). Por eso el borrado viaja con marca y modelo en la ruta.
+ */
+export interface CompatibilidadDeProducto {
+    productoId: number;
+    marcaVehiculoId: number;
+    marca: string;
+    modeloVehiculoId: number;
+    modelo: string;
+    anioDesde: number | null;
+    anioHasta: number | null;
+}
+
+/**
+ * Lo que la pantalla manda para agregar una compatibilidad (#83).
+ *
+ * Los dos años son opcionales **y eso significa algo**: los dos ausentes son «sirve para cualquier
+ * año»; uno solo, «desde X en adelante» o «hasta X».
+ */
+export interface CompatibilidadNueva {
+    marcaVehiculoId: number;
+    modeloVehiculoId: number;
+    anioDesde?: number;
+    anioHasta?: number;
+}
+
+export interface Empleado {
+    id: number;
+    identificacion: string;
+    nombre: string;
+    correo?: string | null;
+    telefono?: string | null;
+    puesto?: string | null;
+    /** FK contra `PuestosEmpleados` (alineación con el esquema oficial del hosting, fase 2). */
+    puestoEmpleadoId: number;
+    activo: boolean;
+    /* Los cuatro campos que el #73 agrega al contrato: la tabla ya los tenía. */
+    direccion?: string | null;
+    fechaContratacion: string;
+    /**
+     * El «usuario asociado» del criterio 1 del #73. **No es una columna de `Empleados`**: el vínculo
+     * vive en `Usuarios.EmpleadoID` y la API lo resuelve.
+     */
+    usuarioId?: number | null;
+    nombreUsuario?: string | null;
+}
+
+/**
+ * Alta de empleado (#73).
+ *
+ * `puesto` es obligatorio **por criterio**, aunque la columna admita nulos.
+ *
+ * `usuarioId` es **opcional por diseño**: hoy `Usuarios.EmpleadoID` es `NOT NULL`, así que no existe
+ * ningún usuario sin empleado y el vínculo desde acá **siempre se rechaza**. Ver `data/empleados.ts`.
+ */
+export interface EmpleadoNuevo {
+    identificacion: string;
+    nombre: string;
+    puestoEmpleadoId: number;
+    telefono?: string;
+    correo?: string;
+    direccion?: string;
+    fechaContratacion: string;
+    activo?: boolean;
+    usuarioId?: number;
+}
+
+/**
+ * Cambios de un empleado (#74). **Parcial**: lo que no viaja no se toca.
+ *
+ * `null` o cadena vacía en un opcional significa **borrarlo**. Los obligatorios no se pueden vaciar.
+ */
+export interface CambiosDeEmpleado {
+    identificacion?: string;
+    nombre?: string;
+    puestoEmpleadoId?: number;
+    telefono?: string | null;
+    correo?: string | null;
+    direccion?: string | null;
+    fechaContratacion?: string;
+}
+
+/**
+ * El resultado del cambio de estado laboral (#74, criterios 2 y 4).
+ *
+ * `tieneUsuarioActivo` es **la señal del criterio 4**: la pantalla pregunta si además hay que desactivar
+ * el acceso, y si el usuario acepta llama al endpoint de usuarios del #33. El módulo de empleados **no
+ * toca `Usuarios`**.
+ */
+export interface CambioDeEstadoLaboral {
+    empleado: Empleado;
+    tieneUsuarioActivo: boolean;
+    usuarioId: number | null;
+    nombreUsuario: string | null;
+}
+
+/** El catálogo de puestos (`PuestosEmpleados`), alineado con el esquema oficial del hosting. */
+export interface PuestoDeEmpleado {
+    id: number;
+    nombre: string;
 }
 
 /**
@@ -404,7 +815,7 @@ export interface HistorialDelVehiculo {
    Catálogos de vehículos (#48). Cinco catálogos con la misma forma:
    los procedimientos devuelven la PK como `Id` justamente para eso
    —cada tabla la llama distinto, y `CategoriasVehiculos` usa
-   `CatVehiculoID`—, así que el front no sabe el nombre de ninguna.
+   `CategoriaVehiculoID`—, así que el front no sabe el nombre de ninguna.
    ------------------------------------------------------------------ */
 
 /** Las cinco claves que acepta la ruta. Son de la API, no de la base. */
@@ -476,7 +887,7 @@ export interface Cita {
     /** «Mecánico o área asignada» del criterio 1. */
     empleadoAsignadoId: number;
     empleadoNombre: string | null;
-    especialidad: string | null;
+    puesto: string | null;
     /** ISO 8601 con `Z`. */
     fechaHora: string | null;
     /**
@@ -512,7 +923,7 @@ export interface OpcionDeCita {
     /** Sólo servicios. */
     precioBase?: number;
     /** Sólo mecánicos. */
-    especialidad?: string | null;
+    puesto?: string | null;
 }
 
 /**
@@ -737,7 +1148,7 @@ export interface RepuestoDelDiagnostico {
 export interface MecanicoDelDiagnostico {
     id: number;
     nombre: string;
-    especialidad: string | null;
+    puesto: string | null;
 }
 
 export interface Diagnostico {
@@ -836,7 +1247,7 @@ export interface CambiosDeDiagnostico {
  * Un evento del historial de un diagnóstico (#56, criterio 4).
  *
  * **Sale de `Bitacoras`, no de `Diagnosticos`**: la tabla no tiene columnas de «quién cambió el
- * estado» ni «cuándo». `Cotizacion` sí las tiene, así que el esquema lo previó para una y no para la
+ * estado» ni «cuándo». `Cotizaciones` sí las tiene, así que el esquema lo previó para una y no para la
  * otra.
  */
 export interface EventoDeDiagnostico {
@@ -883,7 +1294,7 @@ export interface RepuestoDeCotizacion {
 }
 
 /** La cotización con sus totales calculados y sus dos listas (criterio 2 del #60). */
-export interface Cotizacion {
+export interface Cotizaciones {
     id: number;
     codigo: string;
     diagnosticoId: number;
@@ -1042,7 +1453,7 @@ export interface ResolucionDeCotizacion {
  * Una línea de mano de obra de la orden.
  *
  * **`cantidad` y `precioUnitario`**, no «horas» y «costo»: así se llaman las columnas de
- * `ServiciosXOrdenTrabajo`. La diferencia con `ServiciosXCotizaciones` —que guarda `HorasManoObra` y
+ * `ServiciosXOrdenesTrabajo`. La diferencia con `ServiciosXCotizaciones` —que guarda `HorasManoObra` y
  * `CostoManoObra`— es la que obliga al #63 a mapear en vez de copiar.
  */
 export interface ServicioDeOrden {
@@ -1061,6 +1472,23 @@ export interface RepuestoDeOrden {
     codigoInterno: string | null;
     cantidad: number | null;
     precioUnitario: number | null;
+    /** #68, criterio 2: la existencia **sumada entre bodegas** al momento de la consulta. */
+    existencia: number | null;
+
+    /** #70: la existencia **sumada entre bodegas**, para verla antes y después del consumo. */
+    existencia: number | null;
+    existenciaMinima: number | null;
+    /**
+     * **La alerta del criterio 5 del #70**, que hoy **no se persiste**: no hay tabla de alertas
+     * —`Notificaciones` es del #118/#119 y el mínimo es el #91—, así que la señal viaja en la respuesta
+     * y la pantalla la muestra. Cuando el #91 exista, el dato ya sale de la API.
+     */
+    bajoMinimo: boolean;
+    /**
+     * #70 §2.e: la marca que el esquema no tiene. Se **deriva** de que ya exista un movimiento de «uso
+     * en orden de trabajo» con el código de la orden, así que consumir dos veces no descuenta dos veces.
+     */
+    consumido: boolean;
 }
 
 /**
@@ -1099,9 +1527,119 @@ export interface OrdenDeTrabajo {
     estadoOrdenId: number;
     estado: string | null;
     observaciones: string | null;
+    /**
+     * #69, criterio 4. **No es una columna**: la API lo calcula sumando servicios, repuestos **y la
+     * mano de obra**. La misma fórmula está en el historial del cliente (#43) y del vehículo (#47).
+     * `null` cuando no hay nada que sumar — que no es lo mismo que `0`.
+     */
+    total: number | null;
+    /** El desglose de la mano de obra, que es lo que hace revisable el total. */
+    totalManoObra: number | null;
+    /**
+     * #72, criterio 3. **La calcula la base**: una orden sin fecha estimada no está atrasada, y las
+     * finalizadas, facturadas, entregadas y canceladas tampoco. El «hoy» es el del servidor.
+     */
+    estaAtrasada: boolean;
     servicios: ServicioDeOrden[];
     repuestos: RepuestoDeOrden[];
+    /**
+     * La asignación (#67) **y su actividad** (#69): el esquema las puso en la misma fila; incluye las
+     * retiradas. El #72 los muestra como chips en la grilla y filtra por ellos.
+     */
+    mecanicos: MecanicoDeOrden[];
     historial: EventoDeOrden[];
+}
+
+/**
+ * Un mecánico asignado a la orden (#67).
+ *
+ * Los campos de actividad son de la **misma fila** y los llena el #69; acá viajan porque el criterio 3
+ * necesita saber si hay actividad registrada antes de quitar a alguien.
+ *
+ * `estadoActividad === 'Retirado'` es una asignación que se quitó **conservando las horas** (§2.c del
+ * #67): no cuenta como asignación vigente, pero su costo sigue siendo de la orden.
+
+ * La asignación de un mecánico a la orden **con su actividad**.
+ *
+ * §2.a del #69: registrar actividad **actualiza** esta fila en vez de agregar otra, así que un mecánico
+ * tiene **una** actividad por orden. Varias jornadas por mecánico pedirían una tabla de detalle.
+ */
+export interface MecanicoDeOrden {
+    id: number;
+    empleadoId: number;
+    nombre: string;
+    puesto: string | null;
+    actividad: string | null;
+    fechaInicio: string | null;
+    fechaFin: string | null;
+    horasTrabajadas: number | null;
+    costoHora: number | null;
+    /** `'Pendiente'`, `'En proceso'` o `'Finalizada'`: la columna es `varchar(20)` sin CHECK. */
+    estadoActividad: string | null;
+    observaciones: string | null;
+    /** `horasTrabajadas * costoHora`, ya resuelto por la base: es lo que entra en el total. */
+    costoManoObra: number | null;
+}
+
+/** Una fila del desplegable de mecánicos asignables (#67, criterio 1). */
+export interface MecanicoAsignable {
+    empleadoId: number;
+    nombre: string;
+    puesto: string | null;
+    asignado: boolean;
+}
+
+/** Una opción del desplegable de servicios (#68, criterio 1). */
+export interface OpcionDeServicioDeOrden {
+    servicioId: number;
+    codigoInterno: string | null;
+    nombre: string;
+    precio: number | null;
+}
+
+/** Una opción del desplegable de repuestos, **con su existencia** (#68, criterio 2). */
+export interface OpcionDeProductoDeOrden {
+    productoId: number;
+    codigoInterno: string | null;
+    nombre: string;
+    precio: number | null;
+    /** Sumada entre bodegas (§2.b del #68): el desglose por bodega es del #89. */
+    existencia: number | null;
+}
+
+export interface CatalogoDeLineasDeOrden {
+    servicios: OpcionDeServicioDeOrden[];
+    productos: OpcionDeProductoDeOrden[];
+}
+
+/** Lo que la pantalla manda para agregar una línea. **Sin precio**: lo pone el servidor (criterio 3). */
+export interface LineaDeServicioNueva {
+    servicioId: number;
+    cantidad: number;
+}
+
+export interface LineaDeRepuestoNueva {
+    productoId: number;
+    cantidad: number;
+}
+
+/** Lo que la pantalla manda para registrar actividad (#69, criterio 1). */
+export interface ActividadDeOrden {
+    empleadoId: number;
+    actividadRealizada: string;
+    fechaInicio?: string;
+    fechaFin?: string;
+    horasTrabajadas: number;
+    costoHora: number;
+    estadoActividad?: string;
+    observaciones?: string;
+}
+
+/** Un mecánico como lo muestra la grilla del #72: sólo lo que el chip necesita. */
+export interface MecanicoAsignadoALaOrden {
+    empleadoId: number;
+    nombre: string;
+    puesto: string | null;
 }
 
 export interface LineaDeOrdenNueva {
@@ -1131,14 +1669,121 @@ export interface OrdenDeTrabajoNueva {
     repuestos?: { productoId: number; cantidad: number; precioUnitario: number }[];
 }
 
+/** Un estado del catálogo de órdenes (#71). **Sale del servidor**: los ids arrancan en 1002. */
+export interface EstadoDeOrden {
+    estadoOrdenId: number;
+    nombre: string;
+    activo: boolean;
+}
+
+/**
+ * Una fila del historial con **el estado anterior derivado** (#71, criterio 4).
+ *
+ * `estadoAnterior` es `null` en la primera fila: el `'Registrada'` que escribe el #65 no viene de
+ * ningún estado.
+ */
+export interface CambioDeEstadoDeOrden {
+    id: number;
+    estadoOrdenId: number;
+    estado: string | null;
+    estadoAnterior: string | null;
+    usuarioId: number;
+    usuarioNombre: string | null;
+    fechaHora: string | null;
+    observaciones: string | null;
+}
+
+/** Lo que la pantalla manda para cambiar el estado (#71). La observación es **obligatoria**. */
+export interface CambioDeEstadoDeOrdenNuevo {
+    estadoOrdenId: number;
+    observaciones: string;
+}
+
+/** Una entrega registrada (#76). */
+export interface EntregaDeVehiculo {
+    id: number;
+    ordenTrabajoId: number;
+    codigoOrden: string;
+    clienteNombre: string;
+    placa: string;
+    kilometrajeSalida: number | null;
+    fechaHoraEntrega: string | null;
+    personaRecibe: string | null;
+    observaciones: string | null;
+    recomendaciones: string | null;
+    proximaFechaServicio: string | null;
+    estadoPagoId: number;
+    estadoPago: string | null;
+    aceptacionCliente: boolean;
+}
+
+/**
+ * Lo que el formulario de entrega necesita **antes** de abrirse (#76, criterio 1).
+ *
+ * `kilometrajeIngreso` es contra lo que el criterio 2 valida: con el campo libre, el usuario descubriría
+ * el rechazo después de llenar once campos.
+ *
+ * `plazoGarantiaDias` **se muestra y no se registra**: la garantía es el #114.
+ */
+export interface ContextoDeEntrega {
+    ordenTrabajoId: number;
+    codigoOrden: string;
+    estado: string | null;
+    placa: string;
+    kilometrajeIngreso: number | null;
+    /** `'recepcion'` o `'vehiculo'`: la pantalla dice de dónde salió el número. */
+    origenKilometraje: string;
+    plazoGarantiaDias: number | null;
+    yaTieneEntrega: boolean;
+    estadosPago: { estadoPagoId: number; nombre: string }[];
+}
+
+/**
+ * Lo que la pantalla manda para registrar la entrega (#76).
+ *
+ * `trabajosConfirmados` **no es un dato que se guarde**: no hay columna. Es una condición de la
+ * operación, como el `kilometrajeConfirmado` del #53.
+ */
+export interface EntregaNueva {
+    kilometrajeSalida: number;
+    personaRecibe: string;
+    estadoPagoId: number;
+    aceptacionCliente: boolean;
+    trabajosConfirmados: boolean;
+    fechaHoraEntrega?: string;
+    observaciones?: string;
+    recomendaciones?: string;
+    proximaFechaServicio?: string;
+}
+
+/**
+ * Un requisito pendiente de la orden (#77).
+ *
+ * La lista es **la misma** que bloquea la entrega normal: dos definiciones distintas de «pendiente»
+ * dejarían un hueco por el que se cuela una entrega sin autorizar.
+ */
+export interface PendienteDeOrden {
+    clave: string;
+    detalle: string;
+}
+
+/** Lo que la pantalla manda para autorizar la entrega con pendientes (#77). */
+export interface AutorizacionDeEntrega extends EntregaNueva {
+    /** Criterio 3: obligatorio. **Su único registro es la bitácora**: no hay columna. */
+    motivoAutorizacion: string;
+}
+
 export interface FiltrosDeOrdenes {
     clienteId?: number;
     vehiculoId?: number;
     cotizacionId?: number;
     estadoOrdenId?: number;
     prioridad?: string;
+    /** Días del taller (`2026-08-20`), no instantes: la API traduce el borde a UTC (§2.b del #72). */
     desde?: string;
     hasta?: string;
+    /** #72: el mecánico **asignado**. Es también el filtro del atajo «mis órdenes». */
+    empleadoId?: number;
 }
 
 /**
@@ -1154,4 +1799,778 @@ export interface ConversionEnOrden {
     /** `'Baja'`, `'Media'` o `'Alta'`. Si no viene, la API pone `'Media'`. */
     prioridad?: string;
     observaciones?: string;
+}
+
+/* ============================================================
+   Proveedores, compras, ventas, facturas, pagos, garantias y
+   notificaciones (#94 al #120)
+   ============================================================ */
+
+/**
+ * Un proveedor (#94, criterio 1).
+ *
+ * **El contacto principal viene con el proveedor**, no en una llamada aparte: el criterio 1 lo pide
+ * como un dato más. `ContactosProveedor` existe en la base —los documentos del #94 y del #95 dicen que
+ * no— pero **no tiene `EsPrincipal`**, así que «principal» es el contacto de menor id: el primero que
+ * se cargó.
+ */
+export interface Proveedor {
+    id: number;
+    tipoIdentificacion: string | null;
+    identificacion: string;
+    razonSocial: string;
+    telefono: string | null;
+    correo: string | null;
+    direccion: string | null;
+    condicionesPago: string | null;
+    activo: boolean;
+    /** Criterio 5. Hoy siempre `false`: `Compras` está vacía hasta el #97. */
+    tieneCompras: boolean;
+    compras: number;
+    contactoPrincipalId: number | null;
+    contactoPrincipal: string | null;
+    contactoPrincipalCargo: string | null;
+    contactoPrincipalTelefono: string | null;
+    contactoPrincipalCorreo: string | null;
+    contactos: number;
+}
+
+export interface ProveedorNuevo {
+    identificacion: string;
+    razonSocial: string;
+    tipoIdentificacion?: string;
+    telefono?: string;
+    correo?: string;
+    direccion?: string;
+    condicionesPago?: string;
+    /** Vacío **quita** el contacto: `Nombre` es `NOT NULL`, así que no hay «vaciarlo». */
+    contactoNombre?: string;
+    contactoCargo?: string;
+    contactoTelefono?: string;
+    contactoCorreo?: string;
+}
+
+/** Un producto suministrado por un proveedor (#95, criterio 1). */
+export interface ProductoDelProveedor {
+    productoId: number;
+    proveedorId: number;
+    /** Costo de referencia. Se corrige con su propio endpoint, sin borrar la asociación (§2.b). */
+    precioCompra: number;
+    producto: string;
+    codigoInterno: string;
+    precioVenta: number;
+    activo: boolean;
+}
+
+/**
+ * Un contacto del proveedor (#95, criterio 2).
+ *
+ * `esPrincipal` es **derivado**: `ContactosProveedor` no tiene la columna, así que el principal es el
+ * de menor id — el primero que se cargó.
+ */
+export interface ContactoDelProveedor {
+    id: number;
+    proveedorId: number;
+    nombre: string;
+    cargo: string | null;
+    telefono: string | null;
+    correo: string | null;
+    esPrincipal: boolean;
+}
+
+export interface ContactoNuevo {
+    nombre: string;
+    cargo?: string;
+    telefono?: string;
+    correo?: string;
+}
+
+/** Una compra del proveedor (#96, criterio 1). */
+export interface CompraDelProveedor {
+    id: number;
+    codigo: string;
+    numeroFacturaProveedor: string | null;
+    fecha: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estadoId: number | null;
+    estado: string | null;
+    /** Antigüedad en días. **Contexto, no veredicto**: el sistema no dice si venció. */
+    diasDesdeLaCompra: number;
+}
+
+export interface PaginaDeCompras {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    compras: CompraDelProveedor[];
+}
+
+/** Los saldos del proveedor (#96, criterio 2). **El total lo suma la base**, no el front. */
+export interface SaldosDelProveedor {
+    totalAdeudado: number;
+    comprasConSaldo: number;
+    /** Texto libre, sin interpretar. */
+    condicionesPago: string | null;
+    detalle: CompraDelProveedor[];
+}
+
+export interface FiltrosDeComprasDeProveedor {
+    estadoCompraId?: number;
+    /** Días del taller (`2026-08-20`). */
+    desde?: string;
+    hasta?: string;
+    soloConSaldo?: boolean;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+/** Una línea de la compra (#97). El costo queda **congelado** al registrar (§2.c). */
+export interface LineaDeCompra {
+    id: number;
+    productoId: number;
+    producto: string;
+    codigoInterno: string;
+    cantidad: number;
+    costoUnitario: number;
+    importe: number;
+}
+
+/** Un pago de la compra (#97). **Acá vive la forma de pago**, no en la cabecera. */
+export interface PagoDeCompra {
+    id: number;
+    monto: number;
+    formaPagoId: number;
+    formaPago: string | null;
+    numeroReferencia: string | null;
+    fechaHora: string | null;
+    observaciones: string | null;
+}
+
+export type ModalidadDeCompra = 'contado' | 'credito' | 'parcial';
+
+export interface Compra {
+    id: number;
+    codigo: string;
+    proveedorId: number;
+    proveedor: string;
+    numFacturaProveedor: string | null;
+    fecha: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estadoId: number | null;
+    estado: string | null;
+    usuarioId: number;
+    usuario: string | null;
+    /** **Derivada del saldo**, no almacenada. */
+    modalidad: ModalidadDeCompra;
+    totalPagado: number;
+    /** Criterio 4 del #100. **Lo calcula la base**, y una anulada con saldo no se marca. */
+    tieneSaldo: boolean;
+    lineas: LineaDeCompra[];
+    pagos: PagoDeCompra[];
+}
+
+export interface LineaDeCompraNueva {
+    productoId: number;
+    cantidad: number;
+    costoUnitario: number;
+}
+
+export interface CompraNueva {
+    proveedorId: number;
+    lineas: LineaDeCompraNueva[];
+    numFacturaProveedor?: string;
+    /** Día del taller. La API lo normaliza a UTC. */
+    fecha?: string;
+    /** **Porcentajes**, no montos: el procedimiento calcula los importes. */
+    impuestos?: number;
+    descuentos?: number;
+    modalidad?: ModalidadDeCompra;
+    montoAbonado?: number;
+    formaPagoId?: number;
+    numeroReferencia?: string;
+}
+
+export interface FiltrosDeCompras {
+    proveedorId?: number;
+    estadoCompraId?: number;
+    /** Días del taller (`2026-08-20`). */
+    desde?: string;
+    hasta?: string;
+    soloConSaldo?: boolean;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDeComprasLista {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    compras: Compra[];
+}
+
+export interface EstadoDeCompra {
+    estadoCompraId: number;
+    nombre: string;
+}
+
+/** Catálogo **compartido** con ventas (#101) y pagos (#111). Los ids vienen del servidor (§11.5). */
+export interface FormaDePago {
+    formaPagoId: number;
+    nombre: string;
+}
+
+/** Una línea de la venta (#101). El precio **se conserva** al registrar. */
+export interface LineaDeVenta {
+    id: number;
+    productoId: number;
+    producto: string;
+    codigoInterno: string;
+    cantidad: number;
+    precioUnitario: number;
+    /** Monto, no porcentaje. `DetallesVentas.Descuentos` existe por línea. */
+    descuentos: number;
+    importe: number;
+}
+
+export interface Venta {
+    id: number;
+    codigo: string;
+    clienteId: number;
+    cliente: string;
+    ordenTrabajoId: number | null;
+    ordenTrabajo: string | null;
+    empleadoVendedorId: number;
+    vendedor: string | null;
+    empleadoCajeroId: number | null;
+    cajero: string | null;
+    fechaHora: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    formaPagoId: number;
+    formaPago: string | null;
+    estadoId: number;
+    estado: string | null;
+    /** Criterio 4 del #105: la marca con la que la pantalla la diferencia. */
+    estaAnulada: boolean;
+    lineas: LineaDeVenta[];
+}
+
+export interface FiltrosDeVentas {
+    clienteId?: number;
+    vendedorId?: number;
+    estadoVentaId?: number;
+    /** Días del taller (`2026-08-20`). */
+    desde?: string;
+    hasta?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDeVentas {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    ventas: Venta[];
+}
+
+export interface LineaDeVentaNueva {
+    productoId: number;
+    cantidad: number;
+    precioUnitario: number;
+    descuentos?: number;
+}
+
+export interface VentaNueva {
+    lineas: LineaDeVentaNueva[];
+    empleadoVendedorId: number;
+    formaPagoId: number;
+    /** Omitido, la venta va al cliente genérico de contado. */
+    clienteId?: number;
+    ordenTrabajoId?: number;
+    empleadoCajeroId?: number;
+    fechaHora?: string;
+    /** Porcentaje. Omitido, el de la configuración. */
+    impuestos?: number;
+    bodegaId?: number;
+    /** Obligatorio **sólo** si la venta deja una existencia bajo cero y hay autorización. */
+    motivoAutorizacion?: string;
+}
+
+export interface EstadoDeVenta {
+    estadoVentaId: number;
+    nombre: string;
+}
+
+/** Lo que la pantalla necesita del servidor: el límite, el impuesto y el cliente genérico. */
+export interface ConfiguracionDeVentas {
+    limiteDescuentos: number;
+    porcentajeImpuestoDefault: number;
+    moneda: string;
+    clienteContadoId: number | null;
+}
+
+/** La factura generada desde una venta (#102). La escribe el escritor único del módulo de facturación. */
+export interface FacturaDeVenta {
+    id: number;
+    codigo: string;
+    clienteId: number;
+    cliente: string;
+    ventaId: number | null;
+    venta: string | null;
+    ordenTrabajoId: number | null;
+    fechaHora: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    /** Nace igual al total: el cobro es el #111. */
+    saldoPendiente: number;
+    estadoId: number;
+    estado: string | null;
+    productos: { id: number; productoId: number; producto: string; codigoInterno: string; cantidad: number; precioUnitario: number; importe: number }[];
+    servicios: { id: number; servicioId: number; servicio: string; cantidad: number; precioUnitario: number; importe: number }[];
+}
+
+/** Una devolución de venta (#103). **Sin cantidad propia**: la tabla no la tiene. */
+export interface DevolucionDeVenta {
+    id: number;
+    detalleVentaId: number;
+    productoId: number;
+    producto: string;
+    /** La de la línea de venta: se devuelve completa. */
+    cantidad: number;
+    precioUnitario: number;
+    motivo: string | null;
+    fecha: string | null;
+    usuarioId: number;
+    usuario: string | null;
+}
+
+export interface DevolucionNueva {
+    detalleVentaId: number;
+    motivo: string;
+    /** No se guarda: sólo valida el criterio 2. Hoy la pantalla no la manda. */
+    cantidad?: number;
+    bodegaId?: number;
+}
+
+/** El motivo de la anulación de una venta (#104). **Leído de la bitácora**: no hay columna propia. */
+export interface MotivoDeAnulacion {
+    bitacoraId: number;
+    usuarioId: number;
+    usuario: string | null;
+    fechaHora: string | null;
+    descripcion: string | null;
+    motivo: string | null;
+}
+
+/** Una línea de la factura (#106). El precio **se copia** al emitir (criterio 4). */
+export interface LineaDeFactura {
+    id: number;
+    referenciaId: number;
+    nombre: string;
+    codigoInterno: string | null;
+    cantidad: number;
+    precioUnitario: number;
+    importe: number;
+}
+
+export interface Factura {
+    id: number;
+    codigo: string;
+    clienteId: number;
+    cliente: string;
+    ordenTrabajoId: number | null;
+    ordenTrabajo: string | null;
+    ventaId: number | null;
+    venta: string | null;
+    fechaHora: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estadoId: number;
+    estado: string | null;
+    usuarioEmiteId: number;
+    usuarioEmite: string | null;
+    /** Calculado de las dos columnas nullable (#110, criterio 1). */
+    origen: string;
+    /** #110, criterio 3 — la mitad computable: «vencida» no lo es. */
+    tieneSaldo: boolean;
+    diasDesdeEmision: number;
+    productos: LineaDeFactura[];
+    servicios: LineaDeFactura[];
+    /** #110, criterio 4. */
+    pagos: PagoAplicado[];
+}
+
+/**
+ * Un pago aplicado a una factura (#110, criterio 4).
+ *
+ * **No se llama `PagoDeFactura`**: ese nombre ya lo usa el historial del cliente (#43) con otra forma,
+ * y reusarlo rompería esa pantalla.
+ */
+export interface PagoAplicado {
+    id: number;
+    monto: number;
+    formaPagoId: number;
+    formaPago: string | null;
+    numeroReferencia: string | null;
+    fechaHora: string | null;
+    observaciones: string | null;
+    recibio: string | null;
+}
+
+/** Una línea del cobro: el combinado son varias (#111, criterio 2). */
+export interface LineaDeCobro {
+    formaPagoId: number | null;
+    monto: number | null;
+    numeroReferencia: string;
+}
+
+export interface PagoNuevo {
+    monto: number;
+    formas: { formaPagoId: number; monto: number; numeroReferencia?: string }[];
+    fechaHora?: string;
+    observaciones?: string;
+}
+
+/** Una fila del listado de pagos (#113, criterio 1). */
+export interface PagoListado {
+    id: number;
+    fechaHora: string | null;
+    facturaId: number;
+    factura: string;
+    clienteId: number | null;
+    cliente: string | null;
+    monto: number;
+    formaPagoId: number;
+    formaPago: string | null;
+    numeroReferencia: string | null;
+    usuarioRecibeId: number;
+    recibio: string | null;
+    observaciones: string | null;
+}
+
+/** El arqueo del criterio 3: **de todo el rango filtrado**, no de la página. */
+export interface ArqueoPorForma {
+    formaPagoId: number;
+    formaPago: string;
+    monto: number;
+    cantidad: number;
+}
+
+export interface FiltrosDePagos {
+    formaPagoId?: number;
+    usuarioId?: number;
+    clienteId?: number;
+    /** Día del taller (`YYYY-MM-DD`): el procedimiento traduce el límite a UTC. */
+    desde?: string;
+    hasta?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDePagos {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    pagos: PagoListado[];
+    resumen: ArqueoPorForma[];
+}
+
+export interface CajeroConPagos {
+    usuarioId: number;
+    nombre: string;
+}
+
+/** El cuadre de una factura (#112): el saldo guardado **y** el calculado. */
+export interface CuadreDeFactura {
+    facturaId: number;
+    codigo: string;
+    facturado: number;
+    pagado: number;
+    saldoAlmacenado: number;
+    saldoCalculado: number;
+    cantidadPagos: number;
+    estado: string | null;
+    hayDiscrepancia: boolean;
+    aviso: string | null;
+}
+
+export interface FiltrosDeFacturas {
+    clienteId?: number;
+    estadoFacturaId?: number;
+    desde?: string;
+    hasta?: string;
+    soloConSaldo?: boolean;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDeFacturas {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    facturas: Factura[];
+}
+
+export interface FacturaNueva {
+    clienteId: number;
+    productos?: { productoId: number; cantidad: number; precioUnitario: number }[];
+    servicios?: { servicioId: number; cantidad: number; precioUnitario: number }[];
+    ordenTrabajoId?: number;
+    ventaId?: number;
+    fechaHora?: string;
+    /** **Montos**, no porcentajes. */
+    impuestos?: number;
+    descuentos?: number;
+}
+
+export interface EstadoDeFactura {
+    estadoFacturaId: number;
+    nombre: string;
+}
+
+/** Los datos del taller del criterio 2, desde `ConfiguracionesGenerales`. */
+export interface DatosDelTaller {
+    nombreTaller: string | null;
+    identificacionJuridica: string | null;
+    direccion: string | null;
+    telefono: string | null;
+    correo: string | null;
+    moneda: string | null;
+    limiteDescuentos: number;
+    porcentajeImpuestoDefault: number;
+}
+
+/** El motivo de la anulación de una factura (#108). **De la bitácora**: no hay columna. */
+export interface MotivoDeAnulacionFactura {
+    bitacoraId: number;
+    usuarioId: number;
+    usuario: string | null;
+    fechaHora: string | null;
+    descripcion: string | null;
+    motivo: string | null;
+}
+
+/** La factura lista para imprimir (#109). Sale de **una sola consulta**. */
+export interface FacturaParaImpresion {
+    id: number;
+    codigo: string;
+    fechaHora: string | null;
+    subtotal: number;
+    impuestos: number;
+    descuentos: number;
+    total: number;
+    saldoPendiente: number;
+    estado: string | null;
+    /** Criterio 2. */
+    estaAnulada: boolean;
+    motivoAnulacion: string | null;
+    usuarioEmite: string | null;
+    cliente: { nombre: string; identificacion: string | null; telefono: string | null; correo: string | null; direccion: string | null };
+    taller: { nombre: string | null; identificacion: string | null; direccion: string | null; telefono: string | null; correo: string | null; moneda: string | null; logotipo: string | null };
+    origen: { venta: string | null; ordenTrabajo: string | null };
+    /** `null` mientras la factura no tenga pagos. */
+    formasDePago: string | null;
+    servicios: { referenciaId: number; nombre: string; cantidad: number; precioUnitario: number; importe: number }[];
+    productos: { referenciaId: number; nombre: string; codigoInterno: string | null; cantidad: number; precioUnitario: number; importe: number }[];
+}
+
+/** Los valores ya usados de puesto y especialidad, como sugerencia (§2.d del #73). */
+export interface SugerenciasDeEmpleado {
+    puestos: string[];
+    especialidades: string[];
+}
+
+export interface CoberturaDeGarantia {
+    id: number;
+    nombre: string;
+}
+
+export interface EstadoDeGarantia {
+    id: number;
+    nombre: string;
+}
+
+export interface CatalogosDeGarantias {
+    coberturas: CoberturaDeGarantia[];
+    estados: EstadoDeGarantia[];
+    /** `int NULL`: sin plazo configurado, el vencimiento es obligatorio (criterio 4 del #114). */
+    plazoGarantiasDefault: number | null;
+}
+
+/**
+ * Una garantía.
+ *
+ * Las fechas son **días** (`YYYY-MM-DD`), no instantes: las columnas son `date` y convertirlas de zona
+ * las correría un día.
+ */
+export interface Garantia {
+    id: number;
+    ordenTrabajoId: number | null;
+    ordenTrabajo: string | null;
+    ventaId: number | null;
+    venta: string | null;
+    clienteId: number | null;
+    cliente: string | null;
+    fechaInicio: string | null;
+    fechaVencimiento: string | null;
+    condiciones: string | null;
+    observaciones: string | null;
+    estadoId: number;
+    estado: string | null;
+    coberturas: CoberturaDeGarantia[];
+}
+
+export interface GarantiaNueva {
+    fechaInicio: string;
+    fechaVencimiento?: string;
+    ordenTrabajoId?: number;
+    ventaId?: number;
+    estadoGarantiaId?: number;
+    condiciones?: string;
+    observaciones?: string;
+    coberturas?: number[];
+}
+
+/** Una fila del listado de garantías (#115). */
+export interface GarantiaListada {
+    id: number;
+    documento: string | null;
+    ordenTrabajoId: number | null;
+    ordenTrabajo: string | null;
+    ventaId: number | null;
+    venta: string | null;
+    clienteId: number | null;
+    cliente: string | null;
+    vehiculoId: number | null;
+    /** **Vacío en las garantías de venta**: no hay vehículo que mostrar. */
+    vehiculo: string | null;
+    fechaInicio: string | null;
+    fechaVencimiento: string | null;
+    estadoId: number;
+    estadoGuardado: string | null;
+    /** `Vigente`, `Por vencer`, `Vencida` o `Anulada`, calculada contra la fecha del taller. */
+    vigencia: string;
+    diasParaVencer: number;
+    estadoDesactualizado: boolean;
+    coberturas: string | null;
+    condiciones: string | null;
+    observaciones: string | null;
+}
+
+export interface FiltrosDeGarantias {
+    estadoGarantiaId?: number;
+    clienteId?: number;
+    desde?: string;
+    hasta?: string;
+    soloPorVencer?: boolean;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+export interface PaginaDeGarantias {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    /** El umbral de «por vencer» **lo define el procedimiento**, no el front. */
+    diasUmbral: number;
+    garantias: GarantiaListada[];
+}
+
+/** Un reclamo de garantía (#116 y #117). */
+export interface ReclamoDeGarantia {
+    id: number;
+    garantiaId: number;
+    /** `datetime2`: **sí** es un instante, al revés que las fechas de la garantía. */
+    fechaReclamo: string | null;
+    descripcionProblema: string | null;
+    resolucion: string | null;
+    fechaResolucion: string | null;
+    usuarioRegistroId: number;
+    registro: string | null;
+    estadoId: number;
+    estado: string | null;
+}
+
+export interface ReclamoNuevo {
+    garantiaId: number;
+    descripcionProblema: string;
+    /** Criterio 2 del #116: la confirmación de que la garantía venció y se registra igual. */
+    confirmadoVencida?: boolean;
+    fechaReclamo?: string;
+}
+
+/** Lo que hace falta —y si se puede— para la orden de garantía (#117, criterio 2). */
+export interface ContextoDeOrdenDeGarantia {
+    reclamoGarantiaId: number;
+    garantiaId: number;
+    ordenOrigenId: number | null;
+    ordenOrigen: string | null;
+    vehiculoId: number | null;
+    vehiculo: string | null;
+    cotizacionId: number | null;
+    clienteId: number | null;
+    puedeGenerarOrden: boolean;
+}
+
+export interface ResolucionDeReclamoNueva {
+    estadoReclamoGarantiaId: number;
+    resolucion: string;
+    fechaResolucion?: string;
+    generarOrden?: boolean;
+    observacionesOrden?: string;
+}
+
+export interface ResolucionDeReclamo {
+    reclamo: ReclamoDeGarantia;
+    ordenGenerada: string | null;
+    /** Se resolvió, pero la orden no salió. Se muestra, no se esconde. */
+    avisoDeOrden: string | null;
+}
+
+/* ------------------------------------------------------------------
+   Notificaciones (#118 al #120)
+   ------------------------------------------------------------------ */
+
+export interface Notificacion {
+    id: number;
+    tipoId: number;
+    tipo: string | null;
+    mensaje: string;
+    usuarioDestinoId: number;
+    /** Con `registroReferenciaId`, arma el destino del criterio 3 del #119. */
+    tablaReferencia: string | null;
+    registroReferenciaId: number | null;
+    fechaGeneracion: string | null;
+    leida: boolean;
+    enviadaPorCorreo: boolean;
+}
+
+export interface PaginaDeNotificaciones {
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+    /** El contador de la campana: **todas** las no leídas, no las de esta página. */
+    noLeidas: number;
+    notificaciones: Notificacion[];
+}
+
+export interface ResultadoDelBarrido {
+    generadas: number;
+    /** Claves de permiso que el mapa de eventos usa y que no existen o no están asignadas. */
+    clavesFaltantes: string[];
 }

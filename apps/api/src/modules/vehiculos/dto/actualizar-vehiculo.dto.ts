@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, Max, MaxLength, Min } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS } from '../mensajes';
 import { ANIO_MAXIMO, ANIO_MINIMO } from './crear-vehiculo.dto';
@@ -23,6 +24,7 @@ export class ActualizarVehiculoDto {
     @IsOptional()
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: false })
     clienteId?: number;
 
     /*
@@ -35,31 +37,37 @@ export class ActualizarVehiculoDto {
     @IsNotEmpty({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @MaxLength(20)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: 'La placa **no se puede vaciar**: es obligatoria. Mandar `\'\'` sería querer dejar sin placa al vehículo, y eso no es un caso de uso — el procedimiento además conserva la que había. Por eso `@IsNotEmpty` cuando viaja, igual que en el alta.' })
     placa?: string;
 
     @IsOptional()
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: false })
     marcaId?: number;
 
     @IsOptional()
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: false })
     modeloId?: number;
 
     @IsOptional()
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: false })
     tipoVehiculoId?: number;
 
     @IsOptional()
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: false })
     tipoCombustibleId?: number;
 
     @IsOptional()
     @IsInt()
     @IsPositive()
+    @ApiProperty({ type: Number, required: false })
     categoriaVehiculoId?: number;
 
     /*
@@ -70,24 +78,28 @@ export class ActualizarVehiculoDto {
     @IsString()
     @MaxLength(50)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: 'Los cuatro de texto libre: `\'\'` los borra. `@IsOptional()` a secas y **sin `@VacioEsAusente`, que es lo que los distingue del alta.' })
     vin?: string;
 
     @IsOptional()
     @IsString()
     @MaxLength(30)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     color?: string;
 
     @IsOptional()
     @IsString()
     @MaxLength(20)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     cilindraje?: string;
 
     @IsOptional()
     @IsString()
     @MaxLength(500)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     observaciones?: string;
 
     /*
@@ -102,11 +114,13 @@ export class ActualizarVehiculoDto {
     @IsInt()
     @Min(ANIO_MINIMO)
     @Max(ANIO_MAXIMO)
+    @ApiProperty({ required: false, description: 'Los dos numéricos **no tienen cadena vacía**: no hay forma de decir «bórralo» con un `int`. Se manda `null` explícito, y el servicio lo traduce al interruptor `@LimpiarAnio` / `@LimpiarKilometraje` del procedimiento. Es fiero, pero la alternativa es que un kilometraje mal cargado no se pueda borrar nunca. El tipo lo dice: `number | null`, no `number | undefined`.' })
     anio?: number | null;
 
     @IsOptional()
     @IsInt()
     @Min(0)
+    @ApiProperty({ required: false })
     kilometrajeActual?: number | null;
 
     /*

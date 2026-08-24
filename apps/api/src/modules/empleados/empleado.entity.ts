@@ -27,14 +27,11 @@ export class Empleado {
     @Column({ name: 'Direccion', type: 'varchar', length: 200, nullable: true })
     direccion: string | null;
 
-    @Column({ name: 'FechaContratacion', type: 'date', nullable: true })
-    fechaContratacion: Date | null;
+    @Column({ name: 'FechaContratacion', type: 'date' })
+    fechaContratacion: Date;
 
-    @Column({ name: 'Puesto', type: 'varchar', length: 50, nullable: true })
-    puesto: string | null;
-
-    @Column({ name: 'Especialidad', type: 'varchar', length: 100, nullable: true })
-    especialidad: string | null;
+    @Column({ name: 'PuestoEmpleadoID', type: 'int' })
+    puestoEmpleadoId: number;
 
     @Column({ name: 'EstadoLaboral', type: 'bit', default: true })
     activo: boolean;

@@ -16,12 +16,26 @@ import { ClientesModule } from './modules/clientes/clientes.module';
 import { DiagnosticosModule } from './modules/diagnosticos/diagnosticos.module';
 import { CotizacionesModule } from './modules/cotizaciones/cotizaciones.module';
 import { OrdenesModule } from './modules/ordenes/ordenes.module';
+import { EntregasModule } from './modules/entregas/entregas.module';
 import { EmpleadosModule } from './modules/empleados/empleados.module';
+import { ServiciosModule } from './modules/servicios/servicios.module';
+
+import { ProductosModule } from './modules/productos/productos.module';
+import { ProveedoresModule } from './modules/proveedores/proveedores.module';
+import { ComprasModule } from './modules/compras/compras.module';
+import { VentasModule } from './modules/ventas/ventas.module';
+import { FacturasModule } from './modules/facturas/facturas.module';
+import { PagosModule } from './modules/pagos/pagos.module';
+import { GarantiasModule } from './modules/garantias/garantias.module';
+import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
+
+import { InventarioModule } from './modules/inventario/inventario.module';
 import { PermisosModule } from './modules/permisos/permisos.module';
 import { RecepcionesModule } from './modules/recepciones/recepciones.module';
 import { VehiculosModule } from './modules/vehiculos/vehiculos.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { UsuariosModule } from './modules/usuarios/usuarios.module';
+import { PuestosEmpleadosModule } from './modules/puestos-empleados/puestos-empleados.module';
 import { Empleado } from './modules/empleados/empleado.entity';
 import { Permiso } from './modules/permisos/permiso.entity';
 import { Rol } from './modules/roles/rol.entity';
@@ -56,6 +70,17 @@ import { TiposIdentificacionesModule } from './modules/tiposIdentificaciones/tip
         BitacorasModule,
         HealthModule,
         EmpleadosModule,
+        PuestosEmpleadosModule,
+        InventarioModule,
+        ProveedoresModule,
+        ComprasModule,
+        VentasModule,
+        FacturasModule,
+        PagosModule,
+        GarantiasModule,
+        NotificacionesModule,
+        ProductosModule,
+        ServiciosModule,
         ClientesModule,
         VehiculosModule,
         CatalogosVehiculosModule,
@@ -64,6 +89,7 @@ import { TiposIdentificacionesModule } from './modules/tiposIdentificaciones/tip
         DiagnosticosModule,
         CotizacionesModule,
         OrdenesModule,
+        EntregasModule,
         UsuariosModule,
         RolesModule,
         PermisosModule,

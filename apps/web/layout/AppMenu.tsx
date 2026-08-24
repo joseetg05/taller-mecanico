@@ -36,6 +36,23 @@ const MENU: EntradaDelMenu[] = [
             { label: 'Recepciones', icon: 'pi pi-fw pi-inbox', to: '/recepciones', modulo: 'recepciones' },
             { label: 'Diagnósticos', icon: 'pi pi-fw pi-search-plus', to: '/diagnosticos', modulo: 'diagnosticos' },
             { label: 'Cotizaciones', icon: 'pi pi-fw pi-file-edit', to: '/cotizaciones', modulo: 'cotizaciones' },
+            { label: 'Empleados', icon: 'pi pi-fw pi-id-card', to: '/empleados', modulo: 'empleados' },
+            { label: 'Puestos de empleados', icon: 'pi pi-fw pi-briefcase', to: '/puestos-empleados', modulo: 'empleados' },
+
+            { label: 'Servicios', icon: 'pi pi-fw pi-wrench', to: '/servicios', modulo: 'servicios' },
+
+            { label: 'Productos', icon: 'pi pi-fw pi-box', to: '/productos', modulo: 'productos' },
+
+            { label: 'Proveedores', icon: 'pi pi-fw pi-truck', to: '/proveedores', modulo: 'proveedores' },
+            { label: 'Compras', icon: 'pi pi-fw pi-shopping-cart', to: '/compras', modulo: 'compras' },
+            { label: 'Ventas', icon: 'pi pi-fw pi-dollar', to: '/ventas', modulo: 'ventas' },
+            { label: 'Facturas', icon: 'pi pi-fw pi-receipt', to: '/facturas', modulo: 'facturas' },
+            { label: 'Pagos', icon: 'pi pi-fw pi-wallet', to: '/pagos', modulo: 'pagos' },
+            { label: 'Garantías', icon: 'pi pi-fw pi-verified', to: '/garantias', modulo: 'garantias' },
+            { label: 'Bodegas', icon: 'pi pi-fw pi-building', to: '/inventario/bodegas', modulo: 'inventario' },
+            { label: 'Movimientos', icon: 'pi pi-fw pi-arrow-right-arrow-left', to: '/inventario/movimientos', modulo: 'inventario' },
+            { label: 'Bajo mínimo', icon: 'pi pi-fw pi-exclamation-triangle', to: '/inventario/bajo-minimo', modulo: 'inventario' },
+            { label: 'Kardex', icon: 'pi pi-fw pi-book', to: '/inventario/kardex', modulo: 'inventario' },
             { label: 'Órdenes de trabajo', icon: 'pi pi-fw pi-wrench', to: '/ordenes', modulo: 'ordenes' }
         ]
     }

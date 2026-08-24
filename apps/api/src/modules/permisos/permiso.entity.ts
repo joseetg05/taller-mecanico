@@ -19,7 +19,7 @@ export class Permiso {
     @Column({ name: 'Descripcion', type: 'varchar', length: 200, nullable: true })
     descripcion: string | null;
 
-    @Column({ name: 'Modulo', type: 'varchar', length: 100, nullable: true })
+    @Column({ name: 'ModuloRuta', type: 'varchar', length: 100, nullable: true })
     modulo: string | null;
 
     @Column({ name: 'Estado', type: 'bit', default: true })

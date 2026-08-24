@@ -54,12 +54,72 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
     { nombre: 'ordenes/registrar', descripcion: 'Crear órdenes de trabajo', modulo: 'ordenes' },
     { nombre: 'ordenes/aprobar', descripcion: 'Aprobar órdenes de trabajo', modulo: 'ordenes' },
     { nombre: 'ordenes/cerrar', descripcion: 'Cerrar órdenes de trabajo', modulo: 'ordenes' },
+    /*
+     * #77. **No se reusa `ordenes/cerrar`**: quien registra una entrega normal no es por eso quien
+     * autoriza la excepción. Se asigna sólo a Administrador y Supervisor en `entregas.sql`, que además
+     * la crea —la constante no alcanza en una base ya sembrada—.
+     */
+    { nombre: 'ordenes/autorizar-entrega', descripcion: 'Autorizar la entrega de un vehículo con requisitos pendientes', modulo: 'ordenes' },
+
+    /*
+     * #73. **No había ninguna clave de `empleados`**: el `GET` del módulo usaba `usuarios/consultar`,
+     * un atajo del #49. Agregarlas acá alcanza sólo en una base nueva —`semilla.service.ts` siembra el
+     * catálogo con la tabla vacía—, así que `sql/procedimientos/empleados.sql` las crea y las asigna.
+     */
+    { nombre: 'empleados/consultar', descripcion: 'Ver y consultar empleados', modulo: 'empleados' },
+    { nombre: 'empleados/registrar', descripcion: 'Registrar empleados', modulo: 'empleados' },
+    { nombre: 'empleados/modificar', descripcion: 'Modificar empleados', modulo: 'empleados' },
+    { nombre: 'empleados/desactivar', descripcion: 'Cambiar el estado laboral de un empleado', modulo: 'empleados' },
+
+    /*
+     * #79. **El catálogo no tenía ninguna clave `servicios/*`.** Son dos, y la distinción es el punto
+     * del criterio 1: se puede poder corregir el nombre de un servicio sin poder cambiar su tarifa.
+     * `sql/procedimientos/servicios.sql` las crea y las asigna —`modificar-precio` sólo a
+     * Administrador—. Coordinar con el #78, que es el dueño del catálogo.
+     */
+    { nombre: 'servicios/consultar', descripcion: 'Ver el catálogo de servicios y sus tarifas', modulo: 'servicios' },
+    { nombre: 'servicios/modificar-precio', descripcion: 'Modificar el precio base de un servicio', modulo: 'servicios' },
+
+    /*
+     * #83. **El catálogo no tenía ninguna clave `productos/*`.** Las crea también
+     * `sql/procedimientos/productos.sql` —la constante no alcanza en una base ya sembrada— con
+     * `NOT EXISTS` para que el #82, que es el dueño del catálogo, no las duplique.
+     */
+    { nombre: 'productos/consultar', descripcion: 'Ver el catálogo de productos y repuestos', modulo: 'productos' },
+    { nombre: 'productos/modificar', descripcion: 'Modificar productos y su compatibilidad con vehículos', modulo: 'productos' },
 
     // Inventario y compras
     { nombre: 'inventario/consultar', descripcion: 'Consultar existencias', modulo: 'inventario' },
     { nombre: 'inventario/ajustar', descripcion: 'Registrar movimientos y ajustes de inventario', modulo: 'inventario' },
+    /*
+     * #68, §2.d. La clave que el criterio 4 necesita para «requerir autorización» al pasarse de la
+     * existencia. **El #93 (INV-09) tiene que reusar esta misma clave**, no crear otra: dos claves
+     * para la misma capacidad dejarían la mitad de los roles autorizando y la otra mitad no.
+     *
+     * `sql/procedimientos/ordenes.sql` la asigna a los roles que ya pueden aprobar órdenes.
+     */
+    { nombre: 'inventario/autorizar-negativo', descripcion: 'Autorizar trabajo por encima de la existencia disponible', modulo: 'inventario' },
+
+    /*
+     * #86. Clave propia para administrar bodegas: **no se reusa `inventario/ajustar`**, que es la del
+     * #88 —ajustar existencias no es lo mismo que crear bodegas—. La crea y la asigna
+     * `sql/procedimientos/inventario.sql`, porque la constante no alcanza en una base ya sembrada.
+     */
+    { nombre: 'inventario/bodegas', descripcion: 'Administrar bodegas', modulo: 'inventario' },
+
+    // Proveedores (#94). Creadas **y asignadas** en `sql/procedimientos/proveedores.sql`: la semilla
+    // sólo corre con la tabla vacía, así que en una base viva esta constante no crea nada.
+    { nombre: 'proveedores/consultar', descripcion: 'Ver el catálogo de proveedores', modulo: 'proveedores' },
+    { nombre: 'proveedores/registrar', descripcion: 'Registrar proveedores nuevos', modulo: 'proveedores' },
+    { nombre: 'proveedores/modificar', descripcion: 'Modificar los datos de un proveedor', modulo: 'proveedores' },
+    { nombre: 'proveedores/desactivar', descripcion: 'Activar y desactivar proveedores', modulo: 'proveedores' },
+
     { nombre: 'compras/consultar', descripcion: 'Ver compras a proveedores', modulo: 'compras' },
     { nombre: 'compras/registrar', descripcion: 'Registrar compras a proveedores', modulo: 'compras' },
+
+    // Compras (#99). `compras/anular` se crea y se asigna en `sql/procedimientos/compras.sql`,
+    // sólo a Administrador y Supervisor: quien registra compras no es quien las deshace.
+    { nombre: 'compras/anular', descripcion: 'Anular compras registradas o confirmadas', modulo: 'compras' },
 
     // Ventas, facturación y cobros
     { nombre: 'ventas/consultar', descripcion: 'Ver ventas', modulo: 'ventas' },
@@ -67,8 +127,18 @@ export const CATALOGO_PERMISOS: PermisoSemilla[] = [
     { nombre: 'ventas/anular', descripcion: 'Anular ventas', modulo: 'ventas' },
     { nombre: 'ventas/aplicar-descuento', descripcion: 'Aplicar descuentos en una venta', modulo: 'ventas' },
     { nombre: 'facturas/consultar', descripcion: 'Ver facturas', modulo: 'facturas' },
+
+    // Facturación (#102). `facturas/registrar` se crea y se asigna en
+    // `sql/procedimientos/facturas.sql`: el módulo tenía consultar y anular, pero no registrar.
+    { nombre: 'facturas/registrar', descripcion: 'Emitir facturas y comprobantes', modulo: 'facturas' },
     { nombre: 'facturas/anular', descripcion: 'Anular facturas', modulo: 'facturas' },
     { nombre: 'pagos/registrar', descripcion: 'Registrar pagos de facturas', modulo: 'pagos' },
+    /* La estrena el #113: antes la única clave de pagos era `pagos/registrar`. */
+    { nombre: 'pagos/consultar', descripcion: 'Consultar pagos y el arqueo por forma de pago', modulo: 'pagos' },
+    /* Las tres las estrena el #114: el catálogo no tenía ninguna clave de garantías. */
+    { nombre: 'garantias/consultar', descripcion: 'Consultar garantías y sus reclamos', modulo: 'garantias' },
+    { nombre: 'garantias/registrar', descripcion: 'Registrar garantías y reclamos de garantía', modulo: 'garantias' },
+    { nombre: 'garantias/resolver', descripcion: 'Resolver reclamos de garantía', modulo: 'garantias' },
 
     // Reportes
     { nombre: 'reportes/consultar', descripcion: 'Consultar los reportes del sistema', modulo: 'reportes' }

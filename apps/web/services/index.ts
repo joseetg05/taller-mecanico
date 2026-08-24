@@ -1,12 +1,55 @@
-import { OrdenesService, CotizacionesService, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, TiposIdentificacionesService, UsuariosService, VehiculosService } from './contratos';
+import {
+    EntregasService,
+    OrdenesService,
+    CotizacionesService,
+    CatalogosVehiculosService,
+    CitasService,
+    DiagnosticosService,
+    RecepcionesService,
+    ClientesService,
+    EmpleadosService,
+    PuestosEmpleadosService,
+    PermisosService,
+    RolesService,
+    TiposIdentificacionesService,
+    UsuariosService,
+    VehiculosService,
+    ServiciosService,
+    ProductosService,
+    BodegasService,
+    MovimientosService,
+    ProveedoresService,
+    ComprasService,
+    VentasService,
+    FacturasService,
+    PagosService,
+    GarantiasService,
+    NotificacionesService
+} from './contratos';
 import { cotizacionesApi } from './api/cotizacionesApi';
 import { ordenesApi } from './api/ordenesApi';
+import { entregasApi } from './api/entregasApi';
+
+import { serviciosApi } from './api/serviciosApi';
+
+import { productosApi } from './api/productosApi';
+
+import { bodegasApi } from './api/bodegasApi';
+import { movimientosApi } from './api/movimientosApi';
+import { proveedoresApi } from './api/proveedoresApi';
+import { comprasApi } from './api/comprasApi';
+import { ventasApi } from './api/ventasApi';
+import { facturasApi } from './api/facturasApi';
+import { pagosApi } from './api/pagosApi';
+import { garantiasApi } from './api/garantiasApi';
+import { notificacionesApi } from './api/notificacionesApi';
 import { catalogosVehiculosApi } from './api/catalogosVehiculosApi';
 import { citasApi } from './api/citasApi';
 import { diagnosticosApi } from './api/diagnosticosApi';
 import { recepcionesApi } from './api/recepcionesApi';
 import { clientesApi } from './api/clientesApi';
 import { empleadosApi } from './api/empleadosApi';
+import { puestosEmpleadosApi } from './api/puestosEmpleadosApi';
 import { permisosApi } from './api/permisosApi';
 import { rolesApi } from './api/rolesApi';
 import { usuariosApi } from './api/usuariosApi';
@@ -14,12 +57,28 @@ import { vehiculosApi } from './api/vehiculosApi';
 import { tiposIdentificacionesApi } from './api/tiposIdentificacionesApi';
 import { cotizacionesLocal } from './local/cotizacionesLocal';
 import { ordenesLocal } from './local/ordenesLocal';
+import { entregasLocal } from './local/entregasLocal';
+
+import { serviciosLocal } from './local/serviciosLocal';
+
+import { productosLocal } from './local/productosLocal';
+
+import { bodegasLocal } from './local/bodegasLocal';
+import { movimientosLocal } from './local/movimientosLocal';
+import { proveedoresLocal } from './local/proveedoresLocal';
+import { comprasLocal } from './local/comprasLocal';
+import { ventasLocal } from './local/ventasLocal';
+import { facturasLocal } from './local/facturasLocal';
+import { pagosLocal } from './local/pagosLocal';
+import { garantiasLocal } from './local/garantiasLocal';
+import { notificacionesLocal } from './local/notificacionesLocal';
 import { catalogosVehiculosLocal } from './local/catalogosVehiculosLocal';
 import { citasLocal } from './local/citasLocal';
 import { diagnosticosLocal } from './local/diagnosticosLocal';
 import { recepcionesLocal } from './local/recepcionesLocal';
 import { clientesLocal } from './local/clientesLocal';
 import { empleadosLocal } from './local/empleadosLocal';
+import { puestosEmpleadosLocal } from './local/puestosEmpleadosLocal';
 import { permisosLocal } from './local/permisosLocal';
 import { rolesLocal } from './local/rolesLocal';
 import { usuariosLocal } from './local/usuariosLocal';
@@ -38,6 +97,7 @@ export const usaApi = Boolean(process.env.NEXT_PUBLIC_API_URL);
 export const usuariosService: UsuariosService = usaApi ? usuariosApi : usuariosLocal;
 export const rolesService: RolesService = usaApi ? rolesApi : rolesLocal;
 export const empleadosService: EmpleadosService = usaApi ? empleadosApi : empleadosLocal;
+export const puestosEmpleadosService: PuestosEmpleadosService = usaApi ? puestosEmpleadosApi : puestosEmpleadosLocal;
 export const permisosService: PermisosService = usaApi ? permisosApi : permisosLocal;
 export const clientesService: ClientesService = usaApi ? clientesApi : clientesLocal;
 export const vehiculosService: VehiculosService = usaApi ? vehiculosApi : vehiculosLocal;
@@ -49,6 +109,53 @@ export const diagnosticosService: DiagnosticosService = usaApi ? diagnosticosApi
 export const cotizacionesService: CotizacionesService = usaApi ? cotizacionesApi : cotizacionesLocal;
 export const ordenesService: OrdenesService = usaApi ? ordenesApi : ordenesLocal;
 
+/** Entrega del vehículo (#76). Cuelga de la orden: no hay entrega sin orden. */
+export const entregasService: EntregasService = usaApi ? entregasApi : entregasLocal;
+
+/** Catálogo de servicios (#79). El alta y la edición general son el #78. */
+export const serviciosService: ServiciosService = usaApi ? serviciosApi : serviciosLocal;
+
+/** Productos y su compatibilidad con vehículos (#83). El alta del producto es el #82. */
+export const productosService: ProductosService = usaApi ? productosApi : productosLocal;
+
+/** Inventario — bodegas (#86). Sin borrado: las bodegas se desactivan. */
+export const bodegasService: BodegasService = usaApi ? bodegasApi : bodegasLocal;
+
+/** Movimientos de inventario (#87). **El único camino a las existencias.** */
+export const movimientosService: MovimientosService = usaApi ? movimientosApi : movimientosLocal;
+
+/* #94. */
+export const proveedoresService: ProveedoresService = usaApi ? proveedoresApi : proveedoresLocal;
+
+/* #97. */
+export const comprasService: ComprasService = usaApi ? comprasApi : comprasLocal;
+
+/* #101. */
+export const ventasService: VentasService = usaApi ? ventasApi : ventasLocal;
+
+/* #106. */
+export const facturasService: FacturasService = usaApi ? facturasApi : facturasLocal;
+/* #111 — el cobro tiene su propia clave (`pagos/registrar`) y su propio servicio. */
+export const pagosService: PagosService = usaApi ? pagosApi : pagosLocal;
+export const garantiasService: GarantiasService = usaApi ? garantiasApi : garantiasLocal;
+export const notificacionesService: NotificacionesService = usaApi ? notificacionesApi : notificacionesLocal;
+
 export { ErrorDeNegocio } from './contratos';
 export { ErrorHttp } from './api/cliente';
-export type { OrdenesService, CotizacionesService, CambiosDeVehiculo, CatalogosVehiculosService, CitasService, DiagnosticosService, RecepcionesService, ClientesService, EmpleadosService, PermisosService, RolesService, TiposIdentificacionesService, UsuariosService, VehiculosService } from './contratos';
+export type {
+    OrdenesService,
+    CotizacionesService,
+    CambiosDeVehiculo,
+    CatalogosVehiculosService,
+    CitasService,
+    DiagnosticosService,
+    RecepcionesService,
+    ClientesService,
+    EmpleadosService,
+    PuestosEmpleadosService,
+    PermisosService,
+    RolesService,
+    TiposIdentificacionesService,
+    UsuariosService,
+    VehiculosService
+} from './contratos';

@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CORREO_INVALIDO } from '../mensajes';
@@ -9,7 +10,7 @@ import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorato
  *
  * `@SinEtiquetas()` va en los campos de **texto libre** desde el primer día (#39): el
  * módulo nuevo no nace con el agujero que ese tiquete acaba de cerrar. El correo ya lo
- * cubre `@IsEmail` y el tipo lo cubre `@IsIn`.
+ * cubre `@IsEmail` y el tipo lo cubre la validación numérica del catálogo.
  */
 /**
  * Un campo opcional que llega como cadena vacía es un campo **que no se llenó**, no un
@@ -24,12 +25,14 @@ const VacioEsAusente = () => Transform(({ value }) => (typeof value === 'string'
 export class CrearClienteDto {
     @IsInt()
     @Min(1)
+    @ApiProperty({ type: Number, required: true, description: 'ID del tipo de identificación (catálogo).' })
     tipoIdentificacionId!: number;
 
     @IsString()
     @IsNotEmpty({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @MaxLength(20)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: true })
     identificacion!: string;
 
     /** Nombre o razón social: es el mismo campo para una persona física y para una jurídica. */
@@ -37,6 +40,7 @@ export class CrearClienteDto {
     @IsNotEmpty({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @MaxLength(150)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: true, description: 'Nombre o razón social: es el mismo campo para una persona física y para una jurídica.' })
     nombre!: string;
 
     /*
@@ -49,12 +53,14 @@ export class CrearClienteDto {
     @IsString()
     @MaxLength(20)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: 'Los tres opcionales son opcionales de verdad: las columnas admiten NULL y el criterio 2 sólo exige tipo, identificación y nombre. Una cadena vacía llega como NULL a la base, que la convierte el `NULLIF` del procedimiento.' })
     telefono?: string;
 
     @VacioEsAusente()
     @IsOptional()
     @IsEmail({}, { message: MENSAJE_CORREO_INVALIDO })
     @MaxLength(100)
+    @ApiProperty({ type: String, required: false })
     correo?: string;
 
     @VacioEsAusente()
@@ -62,9 +68,11 @@ export class CrearClienteDto {
     @IsString()
     @MaxLength(200)
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     direccion?: string;
 
     @IsOptional()
     @IsBoolean()
+    @ApiProperty({ type: Boolean, required: false })
     activo?: boolean;
 }

@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene índices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesión ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con índice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Procedimientos almacenados de `Usuarios` y de la relación
    `RolesXUsuarios` (#25, #24, #26, #28, #29, #30 y #34)
@@ -64,7 +71,7 @@ BEGIN
     SELECT DISTINCT
         p.PermisoID,
         p.Nombre,
-        p.Modulo
+        p.ModuloRuta
     FROM dbo.Usuarios       AS u
     INNER JOIN dbo.RolesXUsuarios AS ru ON ru.UsuarioID = u.UsuarioID
     INNER JOIN dbo.Roles          AS r  ON r.RolID      = ru.RolID
@@ -74,7 +81,7 @@ BEGIN
       AND u.Estado = 1
       AND r.Estado = 1
       AND p.Estado = 1
-    ORDER BY p.Modulo, p.Nombre;
+    ORDER BY p.ModuloRuta, p.Nombre;
 END;
 GO
 

@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS } from '../../../common/mensajes';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
@@ -17,21 +18,25 @@ export class CrearPermisoDto {
     @IsString({ message: OBLIGATORIO })
     @IsNotEmpty({ message: OBLIGATORIO })
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: true })
     nombre: string;
 
     @IsOptional()
     @MaxLength(200)
     @IsString()
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: false })
     descripcion?: string;
 
     @MaxLength(100)
     @IsString({ message: OBLIGATORIO })
     @IsNotEmpty({ message: OBLIGATORIO })
     @SinEtiquetas()
+    @ApiProperty({ type: String, required: true })
     modulo: string;
 
     @IsOptional()
     @IsBoolean()
+    @ApiProperty({ type: Boolean, required: false })
     activo?: boolean;
 }

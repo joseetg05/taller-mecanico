@@ -76,6 +76,30 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
      * `aplicar-descuento` es la del criterio 3 del #60: **una capacidad aparte de generar**, porque
      * si fuera la misma nadie podría cotizar sin poder descontar por encima del límite.
      */
+    /* Las cuatro de empleados las estrena el #73: el catálogo **no tenía módulo `empleados`**. */
+    { nombre: 'empleados/consultar', descripcion: 'Ver y consultar empleados', modulo: 'empleados' },
+    { nombre: 'empleados/registrar', descripcion: 'Registrar empleados', modulo: 'empleados' },
+    { nombre: 'empleados/modificar', descripcion: 'Modificar empleados', modulo: 'empleados' },
+    { nombre: 'empleados/desactivar', descripcion: 'Cambiar el estado laboral de un empleado', modulo: 'empleados' },
+
+    /* Las dos de servicios las estrena el #79: el catálogo **no tenía módulo `servicios`**. */
+    { nombre: 'servicios/consultar', descripcion: 'Ver el catálogo de servicios y sus tarifas', modulo: 'servicios' },
+    { nombre: 'servicios/modificar-precio', descripcion: 'Modificar el precio base de un servicio', modulo: 'servicios' },
+
+    /* Las dos de productos las estrena el #83: el catálogo **no tenía módulo `productos`**. */
+    { nombre: 'productos/consultar', descripcion: 'Ver el catálogo de productos y repuestos', modulo: 'productos' },
+    { nombre: 'productos/modificar', descripcion: 'Modificar productos y su compatibilidad con vehículos', modulo: 'productos' },
+
+    /* #86: clave propia para administrar bodegas. **No se reusa `inventario/ajustar`**, que es la del #88. */
+    { nombre: 'inventario/bodegas', descripcion: 'Administrar bodegas', modulo: 'inventario' },
+
+    // Proveedores (#94). Creadas **y asignadas** en `sql/procedimientos/proveedores.sql`: la semilla
+    // sólo corre con la tabla vacía, así que en una base viva esta constante no crea nada.
+    { nombre: 'proveedores/consultar', descripcion: 'Ver el catálogo de proveedores', modulo: 'proveedores' },
+    { nombre: 'proveedores/registrar', descripcion: 'Registrar proveedores nuevos', modulo: 'proveedores' },
+    { nombre: 'proveedores/modificar', descripcion: 'Modificar los datos de un proveedor', modulo: 'proveedores' },
+    { nombre: 'proveedores/desactivar', descripcion: 'Activar y desactivar proveedores', modulo: 'proveedores' },
+
     { nombre: 'cotizaciones/consultar', descripcion: 'Ver cotizaciones', modulo: 'cotizaciones' },
     { nombre: 'cotizaciones/registrar', descripcion: 'Generar y modificar cotizaciones', modulo: 'cotizaciones' },
     { nombre: 'cotizaciones/resolver', descripcion: 'Aprobar o rechazar cotizaciones', modulo: 'cotizaciones' },
@@ -100,14 +124,28 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
     { nombre: 'compras/consultar', descripcion: 'Ver compras a proveedores', modulo: 'compras' },
     { nombre: 'compras/registrar', descripcion: 'Registrar compras a proveedores', modulo: 'compras' },
 
+    // Compras (#99). `compras/anular` se crea y se asigna en `sql/procedimientos/compras.sql`,
+    // sólo a Administrador y Supervisor: quien registra compras no es quien las deshace.
+    { nombre: 'compras/anular', descripcion: 'Anular compras registradas o confirmadas', modulo: 'compras' },
+
     // Ventas, facturación y cobros
     { nombre: 'ventas/consultar', descripcion: 'Ver ventas', modulo: 'ventas' },
     { nombre: 'ventas/registrar', descripcion: 'Registrar ventas', modulo: 'ventas' },
     { nombre: 'ventas/anular', descripcion: 'Anular ventas', modulo: 'ventas' },
     { nombre: 'ventas/aplicar-descuento', descripcion: 'Aplicar descuentos en una venta', modulo: 'ventas' },
     { nombre: 'facturas/consultar', descripcion: 'Ver facturas', modulo: 'facturas' },
+
+    // Facturación (#102). `facturas/registrar` se crea y se asigna en
+    // `sql/procedimientos/facturas.sql`: el módulo tenía consultar y anular, pero no registrar.
+    { nombre: 'facturas/registrar', descripcion: 'Emitir facturas y comprobantes', modulo: 'facturas' },
     { nombre: 'facturas/anular', descripcion: 'Anular facturas', modulo: 'facturas' },
     { nombre: 'pagos/registrar', descripcion: 'Registrar pagos de facturas', modulo: 'pagos' },
+    /* La estrena el #113: antes la única clave de pagos era `pagos/registrar`. */
+    { nombre: 'pagos/consultar', descripcion: 'Consultar pagos y el arqueo por forma de pago', modulo: 'pagos' },
+    /* Las tres las estrena el #114: el catálogo no tenía ninguna clave de garantías. */
+    { nombre: 'garantias/consultar', descripcion: 'Consultar garantías y sus reclamos', modulo: 'garantias' },
+    { nombre: 'garantias/registrar', descripcion: 'Registrar garantías y reclamos de garantía', modulo: 'garantias' },
+    { nombre: 'garantias/resolver', descripcion: 'Resolver reclamos de garantía', modulo: 'garantias' },
 
     // Reportes
     { nombre: 'reportes/consultar', descripcion: 'Consultar los reportes del sistema', modulo: 'reportes' }

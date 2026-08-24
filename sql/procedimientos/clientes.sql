@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene índices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesión ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con índice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Procedimientos almacenados de `Clientes` (#40, #41, #42 y #43)
 
@@ -291,7 +298,7 @@ GO
    en las tres que nombra el criterio. Medido sobre el schema:
 
      Vehiculos    OrdenesTrabajo   Facturas    Ventas
-     Citas        Recepciones      Cotizacion
+     Citas        Recepciones      Cotizaciones
 
    El criterio habla de «vehículos, órdenes o facturas», pero la
    llave foránea rechaza el DELETE por cualquiera de las siete: si
@@ -331,7 +338,7 @@ BEGIN
     UNION ALL SELECT 'venta(s)',     (SELECT COUNT(*) FROM dbo.Ventas         WHERE ClienteID = @ClienteID)
     UNION ALL SELECT 'cita(s)',      (SELECT COUNT(*) FROM dbo.Citas          WHERE ClienteID = @ClienteID)
     UNION ALL SELECT 'recepción(es)',(SELECT COUNT(*) FROM dbo.Recepciones    WHERE ClienteID = @ClienteID)
-    UNION ALL SELECT 'cotización(es)',(SELECT COUNT(*) FROM dbo.Cotizacion    WHERE ClienteID = @ClienteID);
+    UNION ALL SELECT 'cotización(es)',(SELECT COUNT(*) FROM dbo.Cotizaciones    WHERE ClienteID = @ClienteID);
 
     DECLARE @Detalle VARCHAR(400) =
         (SELECT STRING_AGG(CONCAT(Cantidad, ' ', Etiqueta), ', ')
@@ -469,21 +476,31 @@ BEGIN
         ma.Nombre AS Marca,
         mo.Nombre AS Modelo,
         eo.Nombre AS Estado,
+        /*
+         * #69, §2.b: **la mano de obra entra en el total.** Antes de ese tiquete esta columna era
+         * repuestos + servicios, y sumar las horas acá sin sumarlas en
+         * `sp_OrdenesTrabajo_Listar` y `sp_Vehiculos_ListarHistorial` haría que la misma orden
+         * mostrara dos totales distintos según la pantalla. Las tres fórmulas cambian juntas.
+         *
+         * `NULL` sigue significando «sin nada que sumar», que no es lo mismo que `0`.
+         */
         CASE
-            WHEN d.TotalRepuestos IS NULL AND d.TotalServicios IS NULL THEN NULL
-            ELSE ISNULL(d.TotalRepuestos, 0) + ISNULL(d.TotalServicios, 0)
+            WHEN d.TotalRepuestos IS NULL AND d.TotalServicios IS NULL AND d.TotalManoObra IS NULL THEN NULL
+            ELSE ISNULL(d.TotalRepuestos, 0) + ISNULL(d.TotalServicios, 0) + ISNULL(d.TotalManoObra, 0)
         END AS Total
     FROM dbo.OrdenesTrabajo o
     INNER JOIN dbo.Vehiculos            v  ON v.VehiculoID          = o.VehiculoID
     INNER JOIN dbo.MarcasVehiculos      ma ON ma.MarcaVehiculoID    = v.MarcaID
     INNER JOIN dbo.ModelosVehiculos     mo ON mo.ModeloVehiculoID   = v.ModeloID
-    INNER JOIN dbo.EstadosOrdenTrabajo  eo ON eo.EstadoOrdenTrabajoID = o.EstadoOrdenID
+    INNER JOIN dbo.EstadosOrdenesTrabajo  eo ON eo.EstadoOrdenTrabajoID = o.EstadoOrdenTrabajoID
     OUTER APPLY (
         SELECT
             (SELECT SUM(r.Cantidad * r.PrecioUnitario)
              FROM dbo.RepuestosXOrdenTrabajo r WHERE r.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalRepuestos,
             (SELECT SUM(s.Cantidad * s.PrecioUnitario)
-             FROM dbo.ServiciosXOrdenTrabajo s WHERE s.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalServicios
+             FROM dbo.ServiciosXOrdenesTrabajo s WHERE s.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalServicios,
+            (SELECT SUM(e.HorasTrabajadas * e.CostoHora)
+             FROM dbo.EmpleadosXOrdenesTrabajo e WHERE e.OrdenTrabajoID = o.OrdenTrabajoID) AS TotalManoObra
     ) d
     WHERE o.ClienteID = @ClienteID
     ORDER BY o.FechaApertura DESC, o.OrdenTrabajoID DESC;
@@ -563,7 +580,7 @@ BEGIN
                     FOR JSON PATH
                 ), '[]')
             FROM dbo.Facturas f
-            INNER JOIN dbo.EstadosFactura ef ON ef.EstadoFactura = f.EstadoFacturaID
+            INNER JOIN dbo.EstadosFacturas ef ON ef.EstadoFacturaID = f.EstadoFacturaID
             WHERE f.ClienteID = @ClienteID
             ORDER BY f.FechaHora DESC, f.FacturaID DESC
             FOR JSON PATH

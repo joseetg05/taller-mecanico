@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene índices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesión ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con índice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Procedimientos almacenados del catálogo de permisos (#22)
 
@@ -55,23 +62,23 @@ BEGIN
         p.PermisoID,
         p.Nombre,
         p.Descripcion,
-        p.Modulo,
+        p.ModuloRuta,
         p.Estado,
         COUNT(*) OVER () AS Total
     FROM dbo.Permisos AS p
     WHERE @Busqueda IS NULL
        OR p.Nombre LIKE '%' + @Busqueda + '%'
        OR p.Descripcion LIKE '%' + @Busqueda + '%'
-       OR p.Modulo LIKE '%' + @Busqueda + '%'
+       OR p.ModuloRuta LIKE '%' + @Busqueda + '%'
     ORDER BY
         CASE WHEN @Orden = 'nombre'      THEN p.Nombre END ASC,
         CASE WHEN @Orden = 'nombre_desc' THEN p.Nombre END DESC,
-        CASE WHEN @Orden = 'modulo'      THEN p.Modulo END ASC,
-        CASE WHEN @Orden = 'modulo_desc' THEN p.Modulo END DESC,
+        CASE WHEN @Orden = 'modulo'      THEN p.ModuloRuta END ASC,
+        CASE WHEN @Orden = 'modulo_desc' THEN p.ModuloRuta END DESC,
         CASE WHEN @Orden = 'estado'      THEN p.Estado END ASC,
         CASE WHEN @Orden = 'estado_desc' THEN p.Estado END DESC,
         CASE WHEN @Orden IS NULL OR @Orden NOT IN ('nombre','nombre_desc','modulo','modulo_desc','estado','estado_desc')
-             THEN p.Modulo END ASC,
+             THEN p.ModuloRuta END ASC,
         p.Nombre ASC
     OFFSET (@Pagina - 1) * @TamanioPagina ROWS
     FETCH NEXT @TamanioPagina ROWS ONLY;
@@ -111,10 +118,17 @@ BEGIN
         THROW 50002, 'Ya existe un permiso con ese nombre.', 1;
     END
 
-    INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
-    VALUES (@Nombre, @Descripcion, @Modulo, ISNULL(@Estado, 1));
+    /*
+     * `Codigo` no lo pide todavía ningún llamador (no hay campo en el formulario de #34): se
+     * deriva del mismo `Nombre` con la regla que usa el resto de las semillas del archivo,
+     * para no tener que tocar el DTO ni el frontend por una columna que el esquema exige.
+     */
+    DECLARE @Codigo VARCHAR(50) = UPPER(REPLACE(REPLACE(@Nombre, '/', '_'), '-', '_'));
 
-    SELECT PermisoID, Nombre, Descripcion, Modulo, Estado
+    INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+    VALUES (@Codigo, @Nombre, @Descripcion, @Modulo, ISNULL(@Estado, 1));
+
+    SELECT PermisoID, Codigo, Nombre, Descripcion, ModuloRuta, Estado
     FROM dbo.Permisos
     WHERE PermisoID = SCOPE_IDENTITY();
 END;
@@ -156,13 +170,17 @@ BEGIN
 
     UPDATE dbo.Permisos
     SET Nombre      = ISNULL(@Nombre, Nombre),
+        -- Si el Nombre cambia, Codigo se recalcula con la misma regla de sp_Permisos_Insertar
+        -- para que no quede desincronizado del slug real.
+        Codigo      = CASE WHEN @Nombre IS NULL THEN Codigo
+                           ELSE UPPER(REPLACE(REPLACE(@Nombre, '/', '_'), '-', '_')) END,
         Descripcion = CASE WHEN @Descripcion IS NULL THEN Descripcion
                            ELSE NULLIF(LTRIM(RTRIM(@Descripcion)), '') END,
-        Modulo      = ISNULL(@Modulo, Modulo),
+        ModuloRuta      = ISNULL(@Modulo, ModuloRuta),
         Estado      = ISNULL(@Estado, Estado)
     WHERE PermisoID = @PermisoID;
 
-    SELECT PermisoID, Nombre, Descripcion, Modulo, Estado
+    SELECT PermisoID, Codigo, Nombre, Descripcion, ModuloRuta, Estado
     FROM dbo.Permisos
     WHERE PermisoID = @PermisoID;
 END;

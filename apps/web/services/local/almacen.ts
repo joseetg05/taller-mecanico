@@ -1,4 +1,4 @@
-import { Cliente, Empleado, Permiso, Rol, TipoIdentificacion, Usuario, Vehiculo } from '@/types';
+import { Cliente, ContactoDelProveedor, Empleado, Permiso, ProductoDelProveedor, Proveedor, Rol, TipoIdentificacion, Usuario, Vehiculo } from '@/types';
 import { TIPOS_IDENTIFICACIONES_SEMILLA } from '../../data/tipos-identificaciones';
 import { CATALOGO_PERMISOS } from '../../data/catalogo-permisos';
 import { ROLES_DE_SEMILLA } from '../../data/roles-semilla';
@@ -16,7 +16,16 @@ export const CLAVE_EMPLEADOS = 'taller.empleados';
 export const CLAVE_PERMISOS = 'taller.permisos';
 export const CLAVE_CLIENTES = 'taller.clientes';
 export const CLAVE_VEHICULOS = 'taller.vehiculos';
+export const CLAVE_USUARIOS = 'taller.usuarios';
+export const CLAVE_ROLES = 'taller.roles';
+export const CLAVE_EMPLEADOS = 'taller.empleados';
+export const CLAVE_PERMISOS = 'taller.permisos';
+export const CLAVE_CLIENTES = 'taller.clientes';
+export const CLAVE_VEHICULOS = 'taller.vehiculos';
 export const CLAVE_TIPOS_IDENTIFICACIONES = 'taller.tipos-identificaciones';
+export const CLAVE_PROVEEDORES = 'taller.proveedores';
+export const CLAVE_PRODUCTOS_PROVEEDOR = 'taller.proveedores.productos';
+export const CLAVE_CONTACTOS_PROVEEDOR = 'taller.proveedores.contactos';
 
 /**
  * Lo que se guarda de un usuario. `nombre` queda afuera a propósito: igual que en la
@@ -61,6 +70,11 @@ const ROLES_SEMILLA: Rol[] = ROLES_DE_SEMILLA.map((rol, indice) => ({
     usuariosAsignados: 0
 }));
 
+/*
+ * `puestoEmpleadoId` es una FK en el esquema real (`PuestosEmpleados`, alineación con el esquema
+ * oficial del hosting, fase 2); acá son sólo ids de la semilla del mock, no tienen que coincidir con
+ * los del catálogo real. `puesto` sí importa: `esMecanico()` compara por ese nombre exacto.
+ */
 const EMPLEADOS_SEMILLA: Empleado[] = [
     {
         id: 1,
@@ -68,7 +82,9 @@ const EMPLEADOS_SEMILLA: Empleado[] = [
         nombre: 'Administrador',
         correo: 'admin@taller.local',
         telefono: null,
-        puesto: 'Administración',
+        puesto: 'Asistente administrativo',
+        puestoEmpleadoId: 10,
+        fechaContratacion: '2024-01-01',
         activo: true
     },
     {
@@ -77,7 +93,9 @@ const EMPLEADOS_SEMILLA: Empleado[] = [
         nombre: 'Mecánico de prueba',
         correo: 'mecanico@taller.local',
         telefono: null,
-        puesto: 'Mecánico',
+        puesto: 'Mecánico general',
+        puestoEmpleadoId: 4,
+        fechaContratacion: '2024-06-15',
         activo: true
     }
 ];
@@ -332,6 +350,20 @@ export const leerRoles = (): Rol[] => {
 };
 
 export const escribirRoles = (roles: Rol[]) => escribir(CLAVE_ROLES, roles);
+
+/**
+ * Proveedores (#94). **Sin semilla**: la tabla real arranca vacía y el mock no puede ser más
+ * generoso que la base — inventar proveedores acá haría que el modo mock mostrara compras posibles
+ * que contra la API no existen.
+ */
+export const leerProveedores = () => leer<Proveedor>(CLAVE_PROVEEDORES, []);
+export const escribirProveedores = (proveedores: Proveedor[]) => escribir(CLAVE_PROVEEDORES, proveedores);
+
+/* #95. Sin semilla, por la misma razón que los proveedores: las tablas reales arrancan vacías. */
+export const leerProductosDeProveedor = () => leer<ProductoDelProveedor>(CLAVE_PRODUCTOS_PROVEEDOR, []);
+export const escribirProductosDeProveedor = (filas: ProductoDelProveedor[]) => escribir(CLAVE_PRODUCTOS_PROVEEDOR, filas);
+export const leerContactosDeProveedor = () => leer<ContactoDelProveedor>(CLAVE_CONTACTOS_PROVEEDOR, []);
+export const escribirContactosDeProveedor = (filas: ContactoDelProveedor[]) => escribir(CLAVE_CONTACTOS_PROVEEDOR, filas);
 
 /** Siguiente id autoincremental, como haría la base. */
 export function siguienteId(registros: { id: number }[]): number {

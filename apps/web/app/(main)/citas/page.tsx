@@ -18,7 +18,7 @@ import { TabPanel, TabView } from 'primereact/tabview';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
 import { classNames } from 'primereact/utils';
-import { CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, Cliente, DisponibilidadDelMecanico, Vehiculo } from '@/types';
+import { CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, Cliente, DisponibilidadDelMecanico, OpcionDeCita, Vehiculo } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     AVISO_SIN_ESPACIOS,
@@ -817,10 +817,16 @@ const CitasPage = () => {
                                     filter
                                     placeholder={catalogos.mecanicos.length === 0 ? 'Sin mecánicos disponibles' : 'Seleccione'}
                                     onChange={(e) => setEmpleadoAsignadoId(e.value as number)}
-                                    itemTemplate={(mecanico: { nombre: string; especialidad?: string | null }) => (
+                                    /*
+                                     * El tipo va por `OpcionDeCita` y no por una forma escrita a mano acá: la
+                                     * anotación inline anterior declaraba `especialidad`, que la API dejó de
+                                     * mandar en la fase 2, y al no ser el tipo real `tsc` no podía avisarlo —
+                                     * el puesto simplemente no aparecía.
+                                     */
+                                    itemTemplate={(mecanico: OpcionDeCita) => (
                                         <span>
                                             {mecanico.nombre}
-                                            {mecanico.especialidad && <span className="text-500"> — {mecanico.especialidad}</span>}
+                                            {mecanico.puesto && <span className="text-500"> — {mecanico.puesto}</span>}
                                         </span>
                                     )}
                                     className={classNames('w-full', { 'p-invalid': errores.empleadoAsignadoId })}
@@ -942,7 +948,7 @@ const CitasPage = () => {
                                         <span className="text-500 text-sm block">Mecánico</span>
                                         <span>
                                             {detalleDe.empleadoNombre ?? '—'}
-                                            {detalleDe.especialidad && <span className="text-500"> — {detalleDe.especialidad}</span>}
+                                            {detalleDe.puesto && <span className="text-500"> — {detalleDe.puesto}</span>}
                                         </span>
                                     </div>
                                     {detalleDe.observaciones && (

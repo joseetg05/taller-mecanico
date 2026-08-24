@@ -52,7 +52,38 @@ export const MODULOS: Modulo[] = [
      * El módulo lo estrena el #65. Las claves `ordenes/*` **ya existían** en el catálogo desde el
      * #22, pero no estaban asignadas a ningún rol operativo: eso lo hace `ordenes.sql`.
      */
-    { modulo: 'ordenes', etiqueta: 'Órdenes de trabajo', ruta: '/ordenes' }
+    { modulo: 'ordenes', etiqueta: 'Órdenes de trabajo', ruta: '/ordenes' },
+    /*
+     * El módulo y sus **cuatro claves de permiso** los estrena el #73 (§2.e de su documento): antes no
+     * había ninguna clave `empleados/*` y el `GET` usaba `usuarios/consultar`, un atajo del #49.
+     */
+    { modulo: 'empleados', etiqueta: 'Empleados', ruta: '/empleados' },
+    /*
+     * El módulo y sus **dos claves** los estrena el #79 (§2.a de su documento): el catálogo no tenía
+     * ninguna clave `servicios/*`, y `modificar-precio` es distinta de `modificar` a propósito.
+     */
+    { modulo: 'servicios', etiqueta: 'Servicios', ruta: '/servicios' },
+    /*
+     * El módulo y sus dos claves los estrena el #83 (§2 de su documento): el catálogo no tenía ninguna
+     * clave `productos/*`. El #82 es su dueño y lo extiende.
+     */
+    { modulo: 'productos', etiqueta: 'Productos', ruta: '/productos' },
+    /*
+     * El módulo lo estrena el #86. Las claves `inventario/consultar` y `inventario/ajustar` **ya
+     * existían** desde el #22; `inventario/bodegas` la agrega ese tiquete.
+     */
+    { modulo: 'inventario', etiqueta: 'Inventario', ruta: '/inventario/bodegas' },
+    /*
+     * El módulo de pantalla lo estrena el #113, y con él la clave `pagos/consultar`: hasta ahora la
+     * única clave de pagos era `pagos/registrar`. Estar acá es lo que oculta la opción del menú **y**
+     * cierra la ruta (criterio 4); el 403 de la API es la otra mitad.
+     */
+    { modulo: 'pagos', etiqueta: 'Pagos', ruta: '/pagos' },
+    /*
+     * El módulo y sus **tres claves** los estrena el #114: el catálogo no tenía ninguna clave del
+     * módulo de garantías. `garantias/resolver` la usa el #117.
+     */
+    { modulo: 'garantias', etiqueta: 'Garantías', ruta: '/garantias' }
 ];
 
 /**
@@ -74,11 +105,17 @@ const ETIQUETAS_DE_MODULO: Record<string, string> = {
     diagnosticos: 'Diagnósticos',
     cotizaciones: 'Cotizaciones',
     ordenes: 'Órdenes de trabajo',
+    empleados: 'Empleados',
+
+    servicios: 'Servicios',
+
+    productos: 'Productos',
     inventario: 'Inventario',
     compras: 'Compras',
     ventas: 'Ventas',
     facturas: 'Facturas',
     pagos: 'Pagos',
+    garantias: 'Garantías',
     reportes: 'Reportes'
 };
 

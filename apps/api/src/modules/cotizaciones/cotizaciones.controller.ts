@@ -8,6 +8,8 @@ import { ConvertirCotizacionDto } from './dto/convertir-cotizacion.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { UsuarioActual, UsuarioDeLaPeticion } from '../auth/usuario-actual.decorator';
 import { direccionIpDe } from '../../common/direccion-ip';
+import { ApiOperation, ApiTags, ApiQuery } from '@nestjs/swagger';
+import { ApiErroresDeSesion } from '../../common/swagger/decoradores';
 
 /**
  * Cotizaciones (#60 a #64).
@@ -22,11 +24,20 @@ import { direccionIpDe } from '../../common/direccion-ip';
  *   - `cotizaciones/resolver`         — aprobar o rechazar (#62)
  *   - `cotizaciones/aplicar-descuento` — el criterio 3 del #60
  */
+@ApiTags('Cotizaciones')
+@ApiErroresDeSesion()
 @Controller('cotizaciones')
 export class CotizacionesController {
     constructor(private readonly cotizacionesService: CotizacionesService) {}
 
     @RequierePermiso('cotizaciones/consultar')
+    @ApiOperation({ summary: 'Listar cotizaciones', description: 'Filtra por estado, cliente y rango de fechas. El rango se interpreta en hora del taller. Cada fila trae la marca de vencida calculada por el servidor: una cotización sin resolver cuya fecha ya pasó está vencida de hecho, aunque nadie haya cambiado su estado.' })
+    @ApiQuery({ name: 'diagnosticoId', required: false, type: String })
+    @ApiQuery({ name: 'clienteId', required: false, type: String })
+    @ApiQuery({ name: 'vehiculoId', required: false, type: String })
+    @ApiQuery({ name: 'estadoCotizacionId', required: false, type: String })
+    @ApiQuery({ name: 'desde', required: false, type: String })
+    @ApiQuery({ name: 'hasta', required: false, type: String })
     @Get()
     listar(
         @Query('diagnosticoId') diagnosticoId?: string,
@@ -55,6 +66,7 @@ export class CotizacionesController {
      * cuando el usuario ya llenó el formulario.
      */
     @RequierePermiso('cotizaciones/registrar')
+    @ApiOperation({ summary: 'Precargar una cotización desde un diagnóstico', description: 'Devuelve cliente, vehículo y las líneas del diagnóstico con los precios vigentes del catálogo. Exige que el diagnóstico esté aprobado.' })
     @Get('precarga/:diagnosticoId')
     precargar(@Param('diagnosticoId', ParseIntPipe) diagnosticoId: number) {
         return this.cotizacionesService.precargar(diagnosticoId);
@@ -65,12 +77,14 @@ export class CotizacionesController {
      * `ParseIntPipe` respondería 400.
      */
     @RequierePermiso('cotizaciones/consultar')
+    @ApiOperation({ summary: 'Catálogo de estados de cotización', description: 'Con los identificadores de la base, incluido Aprobada parcialmente.' })
     @Get('estados')
     listarEstados() {
         return this.cotizacionesService.listarEstados();
     }
 
     @RequierePermiso('cotizaciones/consultar')
+    @ApiOperation({ summary: 'Obtener una cotización', description: 'Con el desglose de servicios y repuestos, y el estado de aprobación de cada línea.' })
     @Get(':id')
     obtener(@Param('id', ParseIntPipe) id: number) {
         return this.cotizacionesService.obtener(id);
@@ -85,6 +99,7 @@ export class CotizacionesController {
      * pasa al procedimiento como bandera.
      */
     @RequierePermiso('cotizaciones/registrar')
+    @ApiOperation({ summary: 'Generar una cotización', description: 'Los totales los calcula el servidor: subtotal, impuesto por línea según el impuesto de cada servicio o producto, y el descuento restado del total. Un descuento por encima del límite configurado exige que el usuario tenga el permiso de aplicar descuentos; la autorización no viaja en el cuerpo, la resuelve el servidor con los permisos de la sesión.' })
     @Post()
     crear(@Body() datos: CrearCotizacionDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.cotizacionesService.crear(datos, actual, direccionIpDe(peticion));
@@ -97,6 +112,7 @@ export class CotizacionesController {
      * son la misma capacidad, y el criterio no distingue.
      */
     @RequierePermiso('cotizaciones/registrar')
+    @ApiOperation({ summary: 'Modificar una cotización', description: 'Sólo en Pendiente o Enviada. Editar no refresca los precios contra el catálogo: eso rompería la trazabilidad de lo que el cliente vio.' })
     @Patch(':id')
     actualizar(@Param('id', ParseIntPipe) id: number, @Body() cambios: ActualizarCotizacionDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.cotizacionesService.actualizar(id, cambios, actual, direccionIpDe(peticion));
@@ -111,6 +127,7 @@ export class CotizacionesController {
      * **No manda ningún correo**: registra la fecha y cambia el estado. Ver `docs/DUDAS-41-65.md`.
      */
     @RequierePermiso('cotizaciones/registrar')
+    @ApiOperation({ summary: 'Registrar el envío al cliente', description: 'No manda ningún correo: registra la fecha en la bitácora y deja el estado en Enviada. Se puede reenviar, y cada envío deja su propio registro; no se puede enviar una cotización cuya fecha de vencimiento ya pasó.' })
     @Post(':id/envio')
     registrarEnvio(@Param('id', ParseIntPipe) id: number, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.cotizacionesService.registrarEnvio(id, actual.usuarioId, direccionIpDe(peticion));
@@ -128,6 +145,7 @@ export class CotizacionesController {
      * de negocio con su regla, su auditoría y su literal.
      */
     @RequierePermiso('cotizaciones/resolver')
+    @ApiOperation({ summary: 'Registrar la aprobación o el rechazo', description: 'Aprobación total, parcial —eligiendo qué líneas quedan autorizadas— o rechazo con motivo. Una parcial que abarca todas las líneas queda Aprobada, no parcialmente. Si la cotización está vencida hay que confirmarlo explícitamente en la petición.' })
     @Post(':id/resolucion')
     resolver(@Param('id', ParseIntPipe) id: number, @Body() datos: ResolverCotizacionDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.cotizacionesService.resolver(id, datos, actual, direccionIpDe(peticion));
@@ -143,6 +161,11 @@ export class CotizacionesController {
      * Devuelve **la orden**, para que el front redirija a su detalle (criterio 5).
      */
     @RequierePermiso('ordenes/registrar')
+    @ApiOperation({
+        summary: 'Convertir la cotización en orden de trabajo',
+        description:
+            'Copia a la orden **únicamente las líneas aprobadas** —el resto se conserva en la cotización marcado como no aprobado— y delega el alta en el procedimiento de órdenes, que es el único que inserta en esa tabla. Una cotización sin aprobar responde 409, y una que ya generó su orden también, diciendo el código de la existente para poder abrirla.'
+    })
     @Post(':id/convertir')
     convertirEnOrden(@Param('id', ParseIntPipe) id: number, @Body() datos: ConvertirCotizacionDto, @UsuarioActual() actual: UsuarioDeLaPeticion, @Req() peticion: Request) {
         return this.cotizacionesService.convertirEnOrden(id, datos, actual.usuarioId, direccionIpDe(peticion));
