@@ -48,12 +48,12 @@ BEGIN
         p.PermisoID,
         p.Nombre,
         p.Descripcion,
-        p.Modulo,
+        p.ModuloRuta,
         p.Estado
     FROM dbo.PermisosXRoles AS pxr
         INNER JOIN dbo.Permisos AS p ON p.PermisoID = pxr.PermisoID
     WHERE pxr.RolID = @RolID
-    ORDER BY p.Modulo ASC, p.Nombre ASC;
+    ORDER BY p.ModuloRuta ASC, p.Nombre ASC;
 END;
 GO
 

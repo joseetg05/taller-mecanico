@@ -179,7 +179,7 @@ interface FilaLineaJson {
 }
 
 interface FilaCambioEstadoJson {
-    HistorialEstadoOTID: number;
+    HistorialEstadoOrdenTrabajoID: number;
     Estado: string | null;
     FechaHora: string | null;
     Observaciones: string | null;
@@ -509,7 +509,7 @@ export class VehiculosService {
                 servicios: (orden.Servicios ?? []).map(linea),
                 repuestos: (orden.Repuestos ?? []).map(linea),
                 estados: (orden.Estados ?? []).map((cambio) => ({
-                    id: cambio.HistorialEstadoOTID,
+                    id: cambio.HistorialEstadoOrdenTrabajoID,
                     estado: texto(cambio.Estado),
                     fecha: enIso(cambio.FechaHora),
                     observaciones: texto(cambio.Observaciones)

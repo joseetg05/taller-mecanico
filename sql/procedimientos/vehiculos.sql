@@ -38,7 +38,7 @@
    - **Las cinco FK tienen que existir Y estar activas.** Un
      vehículo no puede nacer con una marca desactivada. Y ojo con
      el nombre: la PK de `CategoriasVehiculos` se llama
-     **`CatVehiculoID`**, no `CategoriaVehiculoID` como la columna
+     **`CategoriaVehiculoID`**, no `CategoriaVehiculoID` como la columna
      de `Vehiculos` que la referencia.
    ============================================================ */
 
@@ -194,9 +194,9 @@ BEGIN
             FOR JSON PATH
         ), '[]'),
         Categorias = ISNULL((
-            SELECT cv.CatVehiculoID AS id, cv.Nombre AS nombre, cv.Estado AS activo
+            SELECT cv.CategoriaVehiculoID AS id, cv.Nombre AS nombre, cv.Estado AS activo
             FROM dbo.CategoriasVehiculos cv
-            WHERE cv.Estado = 1 OR cv.CatVehiculoID = @Categoria
+            WHERE cv.Estado = 1 OR cv.CategoriaVehiculoID = @Categoria
             ORDER BY cv.Nombre ASC
             FOR JSON PATH
         ), '[]');
@@ -274,9 +274,9 @@ BEGIN
         THROW 50405, 'El tipo de combustible seleccionado no existe o está inactivo.', 1;
     END
 
-    -- `CatVehiculoID`, no `CategoriaVehiculoID`: la PK no se llama como la columna que la referencia.
+    -- `CategoriaVehiculoID`, no `CategoriaVehiculoID`: la PK no se llama como la columna que la referencia.
     IF @CategoriaVehiculoID IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM dbo.CategoriasVehiculos WHERE CatVehiculoID = @CategoriaVehiculoID AND Estado = 1)
+        SELECT 1 FROM dbo.CategoriasVehiculos WHERE CategoriaVehiculoID = @CategoriaVehiculoID AND Estado = 1)
     BEGIN
         THROW 50405, 'La categoría seleccionada no existe o está inactiva.', 1;
     END
@@ -395,7 +395,7 @@ BEGIN
     LEFT  JOIN dbo.ModelosVehiculos     mo ON mo.ModeloVehiculoID  = v.ModeloID
     LEFT  JOIN dbo.TiposVehiculos       tv ON tv.TipoVehiculoID    = v.TipoVehiculoID
     LEFT  JOIN dbo.TiposCombustibles     tc ON tc.TipoCombustibleID = v.TipoCombustibleID
-    LEFT  JOIN dbo.CategoriasVehiculos  cv ON cv.CatVehiculoID     = v.CategoriaVehiculoID
+    LEFT  JOIN dbo.CategoriasVehiculos  cv ON cv.CategoriaVehiculoID     = v.CategoriaVehiculoID
     WHERE (@VehiculoID IS NULL OR v.VehiculoID = @VehiculoID)
       AND (@ClienteID  IS NULL OR v.ClienteID  = @ClienteID)
     ORDER BY v.VehiculoID ASC;
@@ -495,7 +495,7 @@ GO
    que lo agrega, que es la convención del proyecto: los
    procedimientos van con su tiquete.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
 SELECT 'vehiculos/desactivar', 'Desactivar o eliminar vehículos', 'vehiculos', 1
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos WHERE Nombre = 'vehiculos/desactivar');
 GO
@@ -919,14 +919,14 @@ BEGIN
                 /* Los cambios de estado, para el detalle del criterio 2. */
                 Estados = ISNULL((
                     SELECT
-                        h.HistorialEstadoOTID,
+                        h.HistorialEstadoOrdenTrabajoID,
                         he.Nombre AS Estado,
                         h.FechaHora,
                         h.Observaciones
                     FROM dbo.HistorialEstadosOrdenesTrabajo h
                     LEFT JOIN dbo.EstadosOrdenesTrabajo he ON he.EstadoOrdenTrabajoID = h.EstadoOrdenTrabajoID
                     WHERE h.OrdenTrabajoID = o.OrdenTrabajoID
-                    ORDER BY h.FechaHora DESC, h.HistorialEstadoOTID DESC
+                    ORDER BY h.FechaHora DESC, h.HistorialEstadoOrdenTrabajoID DESC
                     FOR JSON PATH
                 ), '[]')
             FROM dbo.OrdenesTrabajo o

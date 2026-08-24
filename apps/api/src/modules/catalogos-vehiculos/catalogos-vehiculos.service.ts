@@ -7,7 +7,7 @@ import { MENSAJE_MARCA_INVALIDA, MENSAJE_NOMBRE_REPETIDO, MENSAJE_NOMBRE_REQUERI
 /**
  * Un elemento de catálogo. La misma forma para los cinco: los procedimientos devuelven la PK
  * como `Id` justamente para eso —cada tabla la llama distinto, y `CategoriasVehiculos` usa
- * `CatVehiculoID`—, así que el servicio no tiene que saber el nombre de ninguna.
+ * `CategoriaVehiculoID`—, así que el servicio no tiene que saber el nombre de ninguna.
  */
 export interface ElementoDeCatalogo {
     id: number;

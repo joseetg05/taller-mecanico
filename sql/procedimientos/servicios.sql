@@ -64,7 +64,7 @@
    dos siembran, el `NOT EXISTS` evita duplicar filas, pero **no
    evita dos nombres distintos para la misma clave**.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
 SELECT c.Nombre, c.Descripcion, 'servicios', 1
 FROM (VALUES
         ('servicios/consultar',       'Ver el catálogo de servicios y sus tarifas'),
@@ -130,10 +130,10 @@ BEGIN
         UsosEnCotizaciones = (SELECT COUNT(*) FROM dbo.ServiciosXCotizaciones x WHERE x.ServicioID = s.ServicioID)
     FROM dbo.Servicios s
     /*
-     * `CategoriasServicios.CatServicioID`, no `CategoriaServicioID`: otro nombre desalineado del
-     * esquema, como `CategoriasVehiculos.CatVehiculoID` (§11.7 de la guía). **No se renombra nada.**
+     * `CategoriasServicios.CategoriaServicioID`, no `CategoriaServicioID`: otro nombre desalineado del
+     * esquema, como `CategoriasVehiculos.CategoriaVehiculoID` (§11.7 de la guía). **No se renombra nada.**
      */
-    LEFT JOIN dbo.CategoriasServicios cs ON cs.CatServicioID = s.CategoriaServicioID
+    LEFT JOIN dbo.CategoriasServicios cs ON cs.CategoriaServicioID = s.CategoriaServicioID
     LEFT JOIN dbo.Impuestos i ON i.ImpuestoID = s.ImpuestoID
     WHERE (@ServicioID IS NULL OR s.ServicioID = @ServicioID)
     ORDER BY s.Nombre ASC;

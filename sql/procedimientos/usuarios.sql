@@ -64,7 +64,7 @@ BEGIN
     SELECT DISTINCT
         p.PermisoID,
         p.Nombre,
-        p.Modulo
+        p.ModuloRuta
     FROM dbo.Usuarios       AS u
     INNER JOIN dbo.RolesXUsuarios AS ru ON ru.UsuarioID = u.UsuarioID
     INNER JOIN dbo.Roles          AS r  ON r.RolID      = ru.RolID
@@ -74,7 +74,7 @@ BEGIN
       AND u.Estado = 1
       AND r.Estado = 1
       AND p.Estado = 1
-    ORDER BY p.Modulo, p.Nombre;
+    ORDER BY p.ModuloRuta, p.Nombre;
 END;
 GO
 

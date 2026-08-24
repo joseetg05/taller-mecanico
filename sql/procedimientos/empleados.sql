@@ -118,7 +118,7 @@
    del #44): una clave en `Permisos` sin fila en `PermisosXRoles` da
    403 hasta al administrador.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
 SELECT c.Nombre, c.Descripcion, 'empleados', 1
 FROM (VALUES
         ('empleados/consultar',  'Ver y consultar empleados'),
@@ -133,7 +133,7 @@ GO
 INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
 SELECT r.RolID, nuevo.PermisoID
 FROM dbo.Roles r
-CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE Modulo = 'empleados') AS nuevo
+CROSS JOIN (SELECT PermisoID FROM dbo.Permisos WHERE ModuloRuta = 'empleados') AS nuevo
 WHERE EXISTS (SELECT 1 FROM dbo.PermisosXRoles pr
               INNER JOIN dbo.Permisos p ON p.PermisoID = pr.PermisoID
               WHERE pr.RolID = r.RolID AND p.Nombre = 'usuarios/registrar')

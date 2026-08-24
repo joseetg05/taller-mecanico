@@ -116,7 +116,7 @@ GO
    Asignación: a los roles que ya tienen `diagnosticos/registrar` —el
    mecánico que escribe el diagnóstico es el que lo corrige—.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
 SELECT 'diagnosticos/modificar', 'Modificar diagnósticos existentes', 'diagnosticos', 1
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos WHERE Nombre = 'diagnosticos/modificar');
 GO
@@ -652,7 +652,7 @@ BEGIN
     INSERT INTO dbo.Productos
         (CodigoInterno, Nombre, Descripcion, MarcaProductoID, CategoriaProductoID, TipoProductoID,
          UnidadMedidaID, PrecioVenta, ImpuestoID, ExistenciaMinima, BodegaID, Estado)
-    SELECT p.Codigo, p.Nombre, p.Descripcion, mp.MarcaProductoID, cp.CatProductoID, @Tipo,
+    SELECT p.Codigo, p.Nombre, p.Descripcion, mp.MarcaProductoID, cp.CategoriaProductoID, @Tipo,
            @Unidad, p.Precio, @Impuesto, 2, @Bodega, 1
     FROM (VALUES
             ('PRD-0001', 'Filtro de aceite',        'Filtro de aceite estándar.',        'Bosch',    'Filtros',     8500),
@@ -1330,7 +1330,7 @@ GO
    `recepciones/registrar`**, que son los que atienden el mostrador y
    reciben el «no» del cliente. Medido, no supuesto.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
+INSERT INTO dbo.Permisos (Nombre, Descripcion, ModuloRuta, Estado)
 SELECT 'diagnosticos/rechazar', 'Registrar el rechazo del cliente', 'diagnosticos', 1
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos WHERE Nombre = 'diagnosticos/rechazar');
 GO
