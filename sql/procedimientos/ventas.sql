@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene indices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesion ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con indice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Ventas — procedimientos del #101 (y base del #102 al #105)
    ============================================================
@@ -74,9 +81,9 @@ BEGIN
     SET NOCOUNT ON;
 
     /* Los dos que usan el #104 y el #105. */
-    INSERT INTO dbo.EstadosVentas (Nombre, Estado)
-    SELECT e.Nombre, 1
-    FROM (VALUES ('Confirmada'), ('Anulada')) AS e(Nombre)
+    INSERT INTO dbo.EstadosVentas (Codigo, Nombre, Estado)
+    SELECT e.Codigo, e.Nombre, 1
+    FROM (VALUES ('CONFIRMADA', 'Confirmada'), ('ANULADA', 'Anulada')) AS e(Codigo, Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosVentas x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     /* Compartida con el #97. **Los mismos cuatro nombres**, ni uno más. */

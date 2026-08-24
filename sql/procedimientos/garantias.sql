@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene indices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesion ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con indice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Garantías
    ============================================================
@@ -60,8 +67,8 @@
    Los tres nombres se acuerdan una sola vez acá y los reusan el #115,
    el #116 y el #117.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
-SELECT v.Nombre, v.Descripcion, 'garantias', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT UPPER(REPLACE(REPLACE(v.Nombre, '/', '_'), '-', '_')), v.Nombre, v.Descripcion, 'garantias', 1
 FROM (VALUES
         ('garantias/consultar', 'Consultar garantías y sus reclamos'),
         ('garantias/registrar', 'Registrar garantías y reclamos de garantía'),
@@ -122,9 +129,9 @@ GO
  * `Vigente` y `Vencida` son **el contrato del #115**, que las diferencia; `Anulada` para dar de baja una
  * garantía sin borrarla. Los nombres no se cambian sin revisar esos tiquetes.
  */
-INSERT INTO dbo.EstadosGarantias (Nombre, Estado)
-SELECT v.Nombre, 1
-FROM (VALUES ('Vigente'), ('Vencida'), ('Anulada')) AS v(Nombre)
+INSERT INTO dbo.EstadosGarantias (Codigo, Nombre, Estado)
+SELECT v.Codigo, v.Nombre, 1
+FROM (VALUES ('VIGENTE', 'Vigente'), ('VENCIDA', 'Vencida'), ('ANULADA', 'Anulada')) AS v(Codigo, Nombre)
 WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosGarantias e WHERE e.Nombre = v.Nombre);
 GO
 
@@ -696,9 +703,9 @@ GO
    `ID`, a diferencia de `TipoCoberturaGarantiaID` del #114. En el mismo
    archivo hay de las dos formas.
    ============================================================ */
-INSERT INTO dbo.EstadosReclamosGarantias (Nombre, Estado)
-SELECT v.Nombre, 1
-FROM (VALUES ('Pendiente'), ('Procede'), ('No procede')) AS v(Nombre)
+INSERT INTO dbo.EstadosReclamosGarantias (Codigo, Nombre, Estado)
+SELECT v.Codigo, v.Nombre, 1
+FROM (VALUES ('PENDIENTE', 'Pendiente'), ('PROCEDE', 'Procede'), ('NO_PROCEDE', 'No procede')) AS v(Codigo, Nombre)
 WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosReclamosGarantias e WHERE e.Nombre = v.Nombre);
 GO
 

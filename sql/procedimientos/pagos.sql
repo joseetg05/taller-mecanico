@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene indices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesion ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con indice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Pagos — el cobro de las facturas
    ============================================================
@@ -352,8 +359,8 @@ GO
    cualquier rol que ya pueda registrar pagos: si alguien puede cobrar,
    puede ver lo que cobró.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
-SELECT 'pagos/consultar', 'Consultar pagos y el arqueo por forma de pago', 'pagos', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT 'PAGOS_CONSULTAR', 'pagos/consultar', 'Consultar pagos y el arqueo por forma de pago', 'pagos', 1
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos p WHERE p.Nombre = 'pagos/consultar');
 GO
 

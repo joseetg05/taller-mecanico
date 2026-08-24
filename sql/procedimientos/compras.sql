@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene indices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesion ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con indice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Compras — procedimientos del #97 (y base del #98 al #100)
    ============================================================
@@ -87,13 +94,13 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    INSERT INTO dbo.EstadosCompras (Nombre, Estado)
-    SELECT e.Nombre, 1
+    INSERT INTO dbo.EstadosCompras (Codigo, Nombre, Estado)
+    SELECT e.Codigo, e.Nombre, 1
     FROM (VALUES
-            ('Pendiente de confirmación'),
-            ('Confirmada'),
-            ('Anulada')
-         ) AS e(Nombre)
+            ('PENDIENTE_DE_CONFIRMACION', 'Pendiente de confirmación'),
+            ('CONFIRMADA', 'Confirmada'),
+            ('ANULADA', 'Anulada')
+         ) AS e(Codigo, Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosCompras x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     /* Compartida. Ver el comentario de arriba antes de agregar una quinta. */
@@ -956,8 +963,8 @@ GO
    **No se reusa `compras/registrar`**: quien registra compras todos
    los días no es necesariamente quien puede deshacerlas.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
-SELECT 'compras/anular', 'Anular compras registradas o confirmadas', 'compras', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT 'COMPRAS_ANULAR', 'compras/anular', 'Anular compras registradas o confirmadas', 'compras', 1
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos p WHERE p.Nombre = 'compras/anular');
 GO
 

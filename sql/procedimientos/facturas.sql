@@ -1,3 +1,10 @@
+/* QUOTED_IDENTIFIER ON: hosting tiene indices filtrados (WHERE Estado=1, etc.) en varias tablas,
+   y esos requieren esta sesion ON para poder escribir en ellas. Sin este SET, cada procedimiento
+   de este archivo se crea con el OFF que trae sqlcmd por defecto en este entorno, y el primer
+   INSERT/UPDATE contra una tabla con indice filtrado falla con "INSERT failed because ... QUOTED_IDENTIFIER". */
+SET QUOTED_IDENTIFIER ON;
+GO
+
 /* ============================================================
    Facturación — el escritor único de `Facturas`
    ============================================================
@@ -86,15 +93,15 @@ BEGIN
      * estados, y tener el catálogo completo es lo que permite que el día que exista el reembolso sólo
      * haya que escribir la transición.
      */
-    INSERT INTO dbo.EstadosFacturas (Nombre, Estado)
-    SELECT e.Nombre, 1
+    INSERT INTO dbo.EstadosFacturas (Codigo, Nombre, Estado)
+    SELECT e.Codigo, e.Nombre, 1
     FROM (VALUES
-            ('Pendiente'),
-            ('Parcialmente pagada'),
-            ('Pagada'),
-            ('Anulada'),
-            ('Reembolsada')
-         ) AS e(Nombre)
+            ('PENDIENTE', 'Pendiente'),
+            ('PARCIALMENTE_PAGADA', 'Parcialmente pagada'),
+            ('PAGADA', 'Pagada'),
+            ('ANULADA', 'Anulada'),
+            ('REEMBOLSADA', 'Reembolsada')
+         ) AS e(Codigo, Nombre)
     WHERE NOT EXISTS (SELECT 1 FROM dbo.EstadosFacturas x WHERE LOWER(x.Nombre) = LOWER(e.Nombre));
 
     SELECT EstadoFacturaID, Nombre, Estado FROM dbo.EstadosFacturas ORDER BY EstadoFacturaID;
@@ -117,8 +124,8 @@ GO
    Va a quien ya puede registrar ventas, más Administrador y Cajero:
    emitir una factura es el cierre del mostrador.
    ------------------------------------------------------------ */
-INSERT INTO dbo.Permisos (Nombre, Descripcion, Modulo, Estado)
-SELECT 'facturas/registrar', 'Emitir facturas y comprobantes', 'facturas', 1
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT 'FACTURAS_REGISTRAR', 'facturas/registrar', 'Emitir facturas y comprobantes', 'facturas', 1
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos p WHERE p.Nombre = 'facturas/registrar');
 GO
 
