@@ -37,13 +37,13 @@ export const CATALOGO_REPORTES: ReporteDelCatalogo[] = [
     { codigo: 'REP-12', nombre: 'Productos con poca existencia', descripcion: 'Productos con poca existencia.', tiquete: 124, ruta: 'productos-con-poca-existencia', tieneGrafico: false },
     { codigo: 'REP-13', nombre: 'Productos sin movimiento', descripcion: 'Productos sin movimiento.', tiquete: 124, ruta: 'productos-sin-movimiento', tieneGrafico: false },
 
-    { codigo: 'REP-14', nombre: 'Compras por proveedor', descripcion: 'Compras por proveedor.', tiquete: 125, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-15', nombre: 'Ingresos por servicios', descripcion: 'Ingresos generados por servicios.', tiquete: 125, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-16', nombre: 'Ingresos por venta de productos', descripcion: 'Ingresos por venta de productos.', tiquete: 125, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-17', nombre: 'Facturas pendientes de pago', descripcion: 'Facturas pendientes de pago.', tiquete: 125, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-18', nombre: 'Utilidad estimada por producto', descripcion: 'Utilidad estimada por producto (precio menos costo de compra más reciente — ver docs/DUDAS-121-136.md).', tiquete: 125, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-19', nombre: 'Utilidad estimada por orden', descripcion: 'Utilidad estimada por orden de trabajo.', tiquete: 125, ruta: null, tieneGrafico: false },
-    { codigo: 'REP-20', nombre: 'Estado de órdenes', descripcion: 'Órdenes pendientes, atrasadas y finalizadas.', tiquete: 125, ruta: null, tieneGrafico: false },
+    { codigo: 'REP-14', nombre: 'Compras por proveedor', descripcion: 'Compras por proveedor.', tiquete: 125, ruta: 'compras-por-proveedor', tieneGrafico: false },
+    { codigo: 'REP-15', nombre: 'Ingresos por servicios', descripcion: 'Ingresos generados por servicios.', tiquete: 125, ruta: 'ingresos-por-servicios', tieneGrafico: false },
+    { codigo: 'REP-16', nombre: 'Ingresos por venta de productos', descripcion: 'Ingresos por venta de productos.', tiquete: 125, ruta: 'ingresos-por-venta-de-productos', tieneGrafico: false },
+    { codigo: 'REP-17', nombre: 'Facturas pendientes de pago', descripcion: 'Facturas pendientes de pago.', tiquete: 125, ruta: 'facturas-pendientes-de-pago', tieneGrafico: false },
+    { codigo: 'REP-18', nombre: 'Utilidad estimada por producto', descripcion: 'Utilidad estimada por producto (precio menos costo de compra más reciente — ver docs/DUDAS-121-136.md).', tiquete: 125, ruta: 'utilidad-estimada-por-producto', tieneGrafico: false },
+    { codigo: 'REP-19', nombre: 'Utilidad estimada por orden', descripcion: 'Utilidad estimada por orden de trabajo.', tiquete: 125, ruta: 'utilidad-estimada-por-orden', tieneGrafico: false },
+    { codigo: 'REP-20', nombre: 'Estado de órdenes', descripcion: 'Órdenes pendientes, atrasadas y finalizadas.', tiquete: 125, ruta: 'estado-de-ordenes', tieneGrafico: false },
 
     { codigo: 'REP-21', nombre: 'Historial completo de vehículo', descripcion: 'Historial completo de un vehículo: servicios, diagnósticos, repuestos y kilometrajes.', tiquete: 123, ruta: 'historial-vehiculo', tieneGrafico: false }
 ];

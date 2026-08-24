@@ -202,4 +202,95 @@ export class ReportesController {
 
         respuesta.json(filas);
     }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-14: compras por proveedor', description: 'Cantidad y total comprado por proveedor, excluyendo las compras anuladas.' })
+    @Get('compras-por-proveedor')
+    async comprasPorProveedor(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.comprasPorProveedor(filtro);
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'compras-por-proveedor', ['Proveedor', 'Cantidad de compras', 'Total comprado'], filas.map((f) => [f.proveedor, f.cantidadCompras, f.totalComprado]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-15: ingresos por servicios', description: 'Ingreso facturado por servicio, excluyendo facturas anuladas.' })
+    @Get('ingresos-por-servicios')
+    async ingresosPorServicios(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.ingresosPorServicios(filtro);
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'ingresos-por-servicios', ['Servicio', 'Cantidad facturada', 'Total de ingresos'], filas.map((f) => [f.servicio, f.cantidadFacturada, f.totalIngresos]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-16: ingresos por venta de productos', description: 'Ingreso facturado por producto, excluyendo facturas anuladas.' })
+    @Get('ingresos-por-venta-de-productos')
+    async ingresosPorVentaDeProductos(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.ingresosPorVentaDeProductos(filtro);
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'ingresos-por-venta-de-productos', ['Producto', 'Cantidad facturada', 'Total de ingresos'], filas.map((f) => [f.producto, f.cantidadFacturada, f.totalIngresos]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-17: facturas pendientes de pago', description: 'Facturas con saldo pendiente, excluyendo las anuladas y reembolsadas.' })
+    @Get('facturas-pendientes-de-pago')
+    async facturasPendientesDePago(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.facturasPendientesDePago();
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'facturas-pendientes-de-pago', ['Código', 'Cliente', 'Total', 'Saldo pendiente', 'Días desde emisión'], filas.map((f) => [f.codigo, f.cliente, f.total, f.saldoPendiente, f.diasDesdeEmision]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-18: utilidad estimada por producto', description: '[esquema] Estimada contra el costo de la compra más reciente del producto: no hay costo histórico por venta. null cuando el producto nunca tuvo una compra registrada.' })
+    @Get('utilidad-estimada-por-producto')
+    async utilidadEstimadaPorProducto(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.utilidadEstimadaPorProducto(filtro);
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'utilidad-estimada-por-producto', ['Producto', 'Cantidad facturada', 'Precio aplicado', 'Costo unitario estimado', 'Utilidad estimada'], filas.map((f) => [f.producto, f.cantidadFacturada, f.totalPrecioAplicado, f.costoUnitarioEstimado, f.utilidadEstimada]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-19: utilidad estimada por orden', description: '[esquema] El ingreso y el costo de mano de obra son históricos reales; el costo de repuestos se estima contra la compra más reciente del producto.' })
+    @Get('utilidad-estimada-por-orden')
+    async utilidadEstimadaPorOrden(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.utilidadEstimadaPorOrden(filtro);
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'utilidad-estimada-por-orden', ['Orden', 'Ingreso mano de obra', 'Ingreso repuestos', 'Costo mano de obra', 'Costo repuestos estimado', 'Utilidad estimada'], filas.map((f) => [f.codigo, f.ingresoManoObra, f.ingresoRepuestos, f.costoManoObra, f.costoRepuestosEstimado, f.utilidadEstimada]));
+        }
+
+        respuesta.json(filas);
+    }
+
+    @RequierePermiso('reportes/consultar')
+    @ApiOperation({ summary: 'REP-20: estado de órdenes', description: 'Cantidad de órdenes pendientes, atrasadas y finalizadas. Las canceladas quedan fuera de las tres categorías.' })
+    @Get('estado-de-ordenes')
+    async estadoDeOrdenes(@Query() filtro: FiltroReporteDto, @Res() respuesta: Response) {
+        const filas = await this.reportesService.estadoDeOrdenes();
+
+        if (filtro.formato === 'csv') {
+            return enviarCsv(respuesta, 'estado-de-ordenes', ['Categoría', 'Cantidad'], filas.map((f) => [f.categoria, f.cantidad]));
+        }
+
+        respuesta.json(filas);
+    }
 }

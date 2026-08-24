@@ -111,6 +111,62 @@ interface FilaProductoSinMovimiento {
     Producto: string;
 }
 
+interface FilaCompraPorProveedor {
+    ProveedorID: number;
+    Proveedor: string;
+    CantidadCompras: number;
+    TotalComprado: number | string;
+}
+
+interface FilaIngresoPorServicio {
+    ServicioID: number;
+    Servicio: string;
+    CantidadFacturada: number | string;
+    TotalIngresos: number | string;
+}
+
+interface FilaIngresoPorProducto {
+    ProductoID: number;
+    Producto: string;
+    CantidadFacturada: number | string;
+    TotalIngresos: number | string;
+}
+
+interface FilaFacturaPendiente {
+    FacturaID: number;
+    CodigoFactura: string;
+    FechaHora: Date | string;
+    Cliente: string;
+    Total: number | string;
+    SaldoPendiente: number | string;
+    Estado: string;
+    DiasDesdeEmision: number;
+}
+
+interface FilaUtilidadPorProducto {
+    ProductoID: number;
+    Producto: string;
+    CantidadFacturada: number | string;
+    TotalPrecioAplicado: number | string;
+    CostoUnitarioEstimado: number | string | null;
+    UtilidadEstimada: number | string | null;
+}
+
+interface FilaUtilidadPorOrden {
+    OrdenTrabajoID: number;
+    CodigoOrdenTrabajo: string;
+    IngresoManoObra: number | string;
+    IngresoRepuestos: number | string;
+    CostoManoObra: number | string;
+    CostoRepuestosEstimado: number | string | null;
+    TieneRepuestosSinCosto: boolean;
+}
+
+interface FilaEstadoDeOrdenes {
+    Categoria: string;
+    Cantidad: number;
+}
+
 /**
  * REP-01 a REP-04 (#122). Cada método es un `EXEC` directo: son reportes de sólo lectura, sin
  * reglas de negocio que traducir más allá de las que ya resuelve el procedimiento.
@@ -316,6 +372,105 @@ export class ReportesService {
         return filas.map((fila) => ({
             productoId: fila.ProductoID,
             producto: fila.Producto
+        }));
+    }
+
+    async comprasPorProveedor(filtro: FiltroReporteDto) {
+        const filas: FilaCompraPorProveedor[] = await this.dataSource.query('EXEC sp_Reportes_ComprasPorProveedor @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+
+        return filas.map((fila) => ({
+            proveedorId: fila.ProveedorID,
+            proveedor: fila.Proveedor,
+            cantidadCompras: fila.CantidadCompras,
+            totalComprado: Number(fila.TotalComprado)
+        }));
+    }
+
+    async ingresosPorServicios(filtro: FiltroReporteDto) {
+        const filas: FilaIngresoPorServicio[] = await this.dataSource.query('EXEC sp_Reportes_IngresosPorServicios @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+
+        return filas.map((fila) => ({
+            servicioId: fila.ServicioID,
+            servicio: fila.Servicio,
+            cantidadFacturada: Number(fila.CantidadFacturada),
+            totalIngresos: Number(fila.TotalIngresos)
+        }));
+    }
+
+    async ingresosPorVentaDeProductos(filtro: FiltroReporteDto) {
+        const filas: FilaIngresoPorProducto[] = await this.dataSource.query('EXEC sp_Reportes_IngresosPorVentaDeProductos @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+
+        return filas.map((fila) => ({
+            productoId: fila.ProductoID,
+            producto: fila.Producto,
+            cantidadFacturada: Number(fila.CantidadFacturada),
+            totalIngresos: Number(fila.TotalIngresos)
+        }));
+    }
+
+    async facturasPendientesDePago() {
+        const filas: FilaFacturaPendiente[] = await this.dataSource.query('EXEC sp_Reportes_FacturasPendientesDePago');
+
+        return filas.map((fila) => ({
+            facturaId: fila.FacturaID,
+            codigo: fila.CodigoFactura,
+            fechaHora: enIsoUtc(fila.FechaHora),
+            cliente: fila.Cliente,
+            total: Number(fila.Total),
+            saldoPendiente: Number(fila.SaldoPendiente),
+            estado: fila.Estado,
+            diasDesdeEmision: fila.DiasDesdeEmision
+        }));
+    }
+
+    /**
+     * REP-18, `[esquema]` (docs/DUDAS-121-136.md, bloqueo b): `costoUnitarioEstimado` y
+     * `utilidadEstimada` salen `null` cuando el producto nunca tuvo una compra registrada —no
+     * hay con qué estimar, y no es lo mismo que una utilidad de cero.
+     */
+    async utilidadEstimadaPorProducto(filtro: FiltroReporteDto) {
+        const filas: FilaUtilidadPorProducto[] = await this.dataSource.query('EXEC sp_Reportes_UtilidadEstimadaPorProducto @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+
+        return filas.map((fila) => ({
+            productoId: fila.ProductoID,
+            producto: fila.Producto,
+            cantidadFacturada: Number(fila.CantidadFacturada),
+            totalPrecioAplicado: Number(fila.TotalPrecioAplicado),
+            costoUnitarioEstimado: fila.CostoUnitarioEstimado === null ? null : Number(fila.CostoUnitarioEstimado),
+            utilidadEstimada: fila.UtilidadEstimada === null ? null : Number(fila.UtilidadEstimada),
+            esEstimado: true
+        }));
+    }
+
+    /** REP-19, mismo `[esquema]` que REP-18 para el costo de repuestos. */
+    async utilidadEstimadaPorOrden(filtro: FiltroReporteDto) {
+        const filas: FilaUtilidadPorOrden[] = await this.dataSource.query('EXEC sp_Reportes_UtilidadEstimadaPorOrden @0, @1', [filtro.desde ?? null, filtro.hasta ?? null]);
+
+        return filas.map((fila) => {
+            const costoRepuestos = fila.CostoRepuestosEstimado === null ? null : Number(fila.CostoRepuestosEstimado);
+            const costoManoObra = Number(fila.CostoManoObra);
+            const ingresoTotal = Number(fila.IngresoManoObra) + Number(fila.IngresoRepuestos);
+
+            return {
+                ordenTrabajoId: fila.OrdenTrabajoID,
+                codigo: fila.CodigoOrdenTrabajo,
+                ingresoManoObra: Number(fila.IngresoManoObra),
+                ingresoRepuestos: Number(fila.IngresoRepuestos),
+                costoManoObra,
+                costoRepuestosEstimado: costoRepuestos,
+                tieneRepuestosSinCosto: Boolean(fila.TieneRepuestosSinCosto),
+                utilidadEstimada: costoRepuestos === null ? null : ingresoTotal - costoManoObra - costoRepuestos,
+                esEstimado: true
+            };
+        });
+    }
+
+    async estadoDeOrdenes() {
+        const filas: FilaEstadoDeOrdenes[] = await this.dataSource.query('EXEC sp_Reportes_EstadoDeOrdenes');
+
+        return filas.map((fila) => ({
+            categoria: fila.Categoria,
+            cantidad: fila.Cantidad
         }));
     }
 }

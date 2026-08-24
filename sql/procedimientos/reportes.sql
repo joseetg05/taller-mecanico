@@ -621,3 +621,339 @@ BEGIN
     ORDER BY p.Nombre;
 END;
 GO
+
+/* ============================================================
+   #125 — REP-14 a REP-20: compras, ingresos, facturas pendientes,
+   utilidad estimada y estado de órdenes
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Reportes_ComprasPorProveedor (REP-14)
+
+   Excluye `Anulada` (mismo criterio que compras/ventas/facturas en
+   todo este bloque).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_ComprasPorProveedor', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_ComprasPorProveedor;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_ComprasPorProveedor
+    @Desde DATETIME2 = NULL,
+    @Hasta DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    SELECT
+        pr.ProveedorID,
+        pr.RazonSocial AS Proveedor,
+        COUNT(*) AS CantidadCompras,
+        SUM(c.Total) AS TotalComprado
+    FROM dbo.Compras c
+    JOIN dbo.Proveedores pr ON pr.ProveedorID = c.ProveedorID
+    JOIN dbo.EstadosCompras e ON e.EstadoCompraID = c.EstadoCompraID
+    WHERE LOWER(e.Nombre) <> N'anulada'
+      AND (@DesdeUtc IS NULL OR c.Fecha >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR c.Fecha < @HastaUtc)
+    GROUP BY pr.ProveedorID, pr.RazonSocial
+    ORDER BY TotalComprado DESC, pr.RazonSocial;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_IngresosPorServicios (REP-15)
+
+   Ingreso facturado por servicios, excluyendo facturas `Anulada`
+   (`Reembolsada` sí cuenta, mismo criterio que REP-07).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_IngresosPorServicios', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_IngresosPorServicios;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_IngresosPorServicios
+    @Desde DATETIME2 = NULL,
+    @Hasta DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    SELECT
+        s.ServicioID,
+        s.Nombre AS Servicio,
+        SUM(dsf.Cantidad) AS CantidadFacturada,
+        SUM(dsf.Cantidad * dsf.PrecioUnitario) AS TotalIngresos
+    FROM dbo.DetalleServiciosXFacturas dsf
+    JOIN dbo.Facturas f ON f.FacturaID = dsf.FacturaID
+    JOIN dbo.Servicios s ON s.ServicioID = dsf.ServicioID
+    JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
+    WHERE LOWER(e.Nombre) <> N'anulada'
+      AND (@DesdeUtc IS NULL OR f.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR f.FechaHora < @HastaUtc)
+    GROUP BY s.ServicioID, s.Nombre
+    ORDER BY TotalIngresos DESC, s.Nombre;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_IngresosPorVentaDeProductos (REP-16)
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_IngresosPorVentaDeProductos', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_IngresosPorVentaDeProductos;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_IngresosPorVentaDeProductos
+    @Desde DATETIME2 = NULL,
+    @Hasta DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    SELECT
+        p.ProductoID,
+        p.Nombre AS Producto,
+        SUM(dpf.Cantidad) AS CantidadFacturada,
+        SUM(dpf.Cantidad * dpf.PrecioUnitario) AS TotalIngresos
+    FROM dbo.DetalleProductosXFacturas dpf
+    JOIN dbo.Facturas f ON f.FacturaID = dpf.FacturaID
+    JOIN dbo.Productos p ON p.ProductoID = dpf.ProductoID
+    JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
+    WHERE LOWER(e.Nombre) <> N'anulada'
+      AND (@DesdeUtc IS NULL OR f.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR f.FechaHora < @HastaUtc)
+    GROUP BY p.ProductoID, p.Nombre
+    ORDER BY TotalIngresos DESC, p.Nombre;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_FacturasPendientesDePago (REP-17)
+
+   Mismo criterio de "tiene saldo" que ya calcula `sp_Facturas_Listar`
+   desde el #110: `SaldoPendiente > 0` y el estado no es `Anulada` ni
+   `Reembolsada` (esas dos no admiten un pago pendiente real).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_FacturasPendientesDePago', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_FacturasPendientesDePago;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_FacturasPendientesDePago
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        f.FacturaID,
+        f.CodigoFactura,
+        f.FechaHora,
+        c.Nombre AS Cliente,
+        f.Total,
+        f.SaldoPendiente,
+        e.Nombre AS Estado,
+        DATEDIFF(DAY, f.FechaHora, SYSUTCDATETIME()) AS DiasDesdeEmision
+    FROM dbo.Facturas f
+    JOIN dbo.Clientes c ON c.ClienteID = f.ClienteID
+    JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
+    WHERE f.SaldoPendiente > 0
+      AND LOWER(e.Nombre) NOT IN (N'anulada', N'reembolsada')
+    ORDER BY f.FechaHora ASC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_UtilidadEstimadaPorProducto (REP-18)
+
+   [esquema] docs/DUDAS-121-136.md, bloqueo (b): no existe costo
+   histórico en ninguna tabla de detalle de venta/factura. La utilidad
+   se estima contra el costo de la compra MÁS RECIENTE del producto
+   (`DetallesCompras.CostoUnitario`, vía la última `Compras.Fecha` no
+   anulada) — es una aproximación, no el costo real de cada operación,
+   y así se lo llama en toda la respuesta ("estimada").
+
+   Sin compra registrada para un producto, `CostoUnitarioEstimado` y
+   `UtilidadEstimada` salen `NULL`: no hay con qué estimar, y devolver
+   `0` habría escondido que falta el dato, no que la utilidad sea cero.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_UtilidadEstimadaPorProducto', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_UtilidadEstimadaPorProducto;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_UtilidadEstimadaPorProducto
+    @Desde DATETIME2 = NULL,
+    @Hasta DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    /* El costo de la compra más reciente NO anulada, por producto. */
+    ;WITH UltimoCosto AS (
+        SELECT
+            dc.ProductoID,
+            dc.CostoUnitario,
+            ROW_NUMBER() OVER (PARTITION BY dc.ProductoID ORDER BY c.Fecha DESC, dc.DetalleCompraID DESC) AS Orden
+        FROM dbo.DetallesCompras dc
+        JOIN dbo.Compras c ON c.CompraID = dc.CompraID
+        JOIN dbo.EstadosCompras ec ON ec.EstadoCompraID = c.EstadoCompraID
+        WHERE LOWER(ec.Nombre) <> N'anulada'
+    )
+    SELECT
+        p.ProductoID,
+        p.Nombre AS Producto,
+        SUM(dpf.Cantidad) AS CantidadFacturada,
+        SUM(dpf.Cantidad * dpf.PrecioUnitario) AS TotalPrecioAplicado,
+        uc.CostoUnitario AS CostoUnitarioEstimado,
+        CASE WHEN uc.CostoUnitario IS NULL THEN NULL
+             ELSE SUM(dpf.Cantidad * dpf.PrecioUnitario) - SUM(dpf.Cantidad) * uc.CostoUnitario
+        END AS UtilidadEstimada
+    FROM dbo.DetalleProductosXFacturas dpf
+    JOIN dbo.Facturas f ON f.FacturaID = dpf.FacturaID
+    JOIN dbo.Productos p ON p.ProductoID = dpf.ProductoID
+    JOIN dbo.EstadosFacturas e ON e.EstadoFacturaID = f.EstadoFacturaID
+    LEFT JOIN UltimoCosto uc ON uc.ProductoID = p.ProductoID AND uc.Orden = 1
+    WHERE LOWER(e.Nombre) <> N'anulada'
+      AND (@DesdeUtc IS NULL OR f.FechaHora >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR f.FechaHora < @HastaUtc)
+    GROUP BY p.ProductoID, p.Nombre, uc.CostoUnitario
+    ORDER BY UtilidadEstimada DESC, p.Nombre;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_UtilidadEstimadaPorOrden (REP-19)
+
+   Ingreso = mano de obra (`ServiciosXOrdenesTrabajo`) + repuestos
+   (`RepuestosXOrdenTrabajo`), a los precios que quedaron en la orden
+   (esos SÍ son históricos — es el criterio TRV-04 ya cumplido).
+
+   Costo = horas × `CostoHora` de `EmpleadosXOrdenesTrabajo` (ese
+   costo de mano de obra SÍ es histórico, columna propia) + repuestos
+   consumidos al costo de compra MÁS RECIENTE del producto (igual
+   aproximación que REP-18, mismo `[esquema]`: no hay costo histórico
+   de repuesto por orden).
+
+   Una orden sin ninguna actividad de mecánico con horas no tiene
+   costo de mano de obra que sumar (queda en 0, no en NULL: la
+   ausencia de actividad es un dato real, no una falta de información
+   como el costo de producto).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_UtilidadEstimadaPorOrden', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_UtilidadEstimadaPorOrden;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_UtilidadEstimadaPorOrden
+    @Desde DATETIME2 = NULL,
+    @Hasta DATETIME2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @DesdeUtc DATETIME2 = CASE WHEN @Desde IS NULL THEN NULL
+        ELSE CAST(CAST(CAST(@Desde AS DATE) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+    DECLARE @HastaUtc DATETIME2 = CASE WHEN @Hasta IS NULL THEN NULL
+        ELSE CAST(CAST(DATEADD(DAY, 1, CAST(@Hasta AS DATE)) AS DATETIME2) AT TIME ZONE 'Central America Standard Time' AT TIME ZONE 'UTC' AS DATETIME2) END;
+
+    ;WITH UltimoCosto AS (
+        SELECT
+            dc.ProductoID,
+            dc.CostoUnitario,
+            ROW_NUMBER() OVER (PARTITION BY dc.ProductoID ORDER BY c.Fecha DESC, dc.DetalleCompraID DESC) AS Orden
+        FROM dbo.DetallesCompras dc
+        JOIN dbo.Compras c ON c.CompraID = dc.CompraID
+        JOIN dbo.EstadosCompras ec ON ec.EstadoCompraID = c.EstadoCompraID
+        WHERE LOWER(ec.Nombre) <> N'anulada'
+    )
+    SELECT
+        o.OrdenTrabajoID,
+        o.CodigoOrdenTrabajo,
+        IngresoManoObra = ISNULL((SELECT SUM(sxo.Cantidad * sxo.PrecioUnitario) FROM dbo.ServiciosXOrdenesTrabajo sxo WHERE sxo.OrdenTrabajoID = o.OrdenTrabajoID), 0),
+        IngresoRepuestos = ISNULL((SELECT SUM(rxo.Cantidad * rxo.PrecioUnitario) FROM dbo.RepuestosXOrdenTrabajo rxo WHERE rxo.OrdenTrabajoID = o.OrdenTrabajoID), 0),
+        /* Excluye la actividad Cancelada (mismo criterio que REP-03): una actividad cancelada no
+           es costo de mano de obra que de verdad se pagó. */
+        CostoManoObra = ISNULL((
+            SELECT SUM(exo.HorasTrabajadas * exo.CostoHora)
+            FROM dbo.EmpleadosXOrdenesTrabajo exo
+            JOIN dbo.EstadosActividadesOrdenesTrabajo ea ON ea.EstadoActividadOrdenTrabajoID = exo.EstadoActividadOrdenTrabajoID
+            WHERE exo.OrdenTrabajoID = o.OrdenTrabajoID AND LOWER(ea.Nombre) <> N'cancelada'
+        ), 0),
+        CostoRepuestosEstimado = (
+            SELECT SUM(rxo.Cantidad * uc.CostoUnitario)
+            FROM dbo.RepuestosXOrdenTrabajo rxo
+            LEFT JOIN UltimoCosto uc ON uc.ProductoID = rxo.ProductoID AND uc.Orden = 1
+            WHERE rxo.OrdenTrabajoID = o.OrdenTrabajoID
+        ),
+        /* NULL si algún repuesto de la orden no tiene ninguna compra registrada: no se puede
+           afirmar una utilidad completa faltando ese costo. */
+        TieneRepuestosSinCosto = CAST(CASE WHEN EXISTS (
+            SELECT 1 FROM dbo.RepuestosXOrdenTrabajo rxo
+            LEFT JOIN UltimoCosto uc ON uc.ProductoID = rxo.ProductoID AND uc.Orden = 1
+            WHERE rxo.OrdenTrabajoID = o.OrdenTrabajoID AND uc.CostoUnitario IS NULL
+        ) THEN 1 ELSE 0 END AS BIT)
+    FROM dbo.OrdenesTrabajo o
+    JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = o.EstadoOrdenTrabajoID
+    WHERE LOWER(eo.Nombre) <> N'cancelada'
+      AND (@DesdeUtc IS NULL OR o.FechaApertura >= @DesdeUtc)
+      AND (@HastaUtc IS NULL OR o.FechaApertura < @HastaUtc)
+    ORDER BY o.FechaApertura DESC;
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_EstadoDeOrdenes (REP-20)
+
+   Resumen por las tres categorías del criterio: "atrasada" con la
+   misma definición exacta que ya usa `sp_OrdenesTrabajo_Listar`
+   (`EstaAtrasada`), "finalizada" agrupa `Finalizada`/`Entregada`/
+   `Facturada` (son estados terminales exitosos), y "pendiente" es
+   todo lo demás que no está atrasado. `Cancelada` no es ninguna de
+   las tres —no es un trabajo pendiente de nada— y se excluye.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_EstadoDeOrdenes', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_EstadoDeOrdenes;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_EstadoDeOrdenes
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    ;WITH Categorizadas AS (
+        SELECT
+            o.OrdenTrabajoID,
+            Categoria = CASE
+                WHEN o.FechaEstimadaEntrega IS NOT NULL
+                     AND o.FechaEstimadaEntrega < SYSUTCDATETIME()
+                     AND LOWER(eo.Nombre) NOT IN (N'finalizada', N'facturada', N'entregada', N'cancelada')
+                    THEN N'Atrasada'
+                WHEN LOWER(eo.Nombre) IN (N'finalizada', N'facturada', N'entregada')
+                    THEN N'Finalizada'
+                ELSE N'Pendiente'
+            END
+        FROM dbo.OrdenesTrabajo o
+        JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = o.EstadoOrdenTrabajoID
+        WHERE LOWER(eo.Nombre) <> N'cancelada'
+    )
+    SELECT Categoria, COUNT(*) AS Cantidad
+    FROM Categorizadas
+    GROUP BY Categoria
+    ORDER BY CASE Categoria WHEN N'Atrasada' THEN 1 WHEN N'Pendiente' THEN 2 ELSE 3 END;
+END;
+GO
