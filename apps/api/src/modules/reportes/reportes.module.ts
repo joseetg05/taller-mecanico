@@ -1,11 +1,15 @@
 import { Module } from '@nestjs/common';
 import { ReportesController } from './reportes.controller';
+import { ReportesService } from './reportes.service';
 
 /**
- * #122 al #125 agregan sus propios controladores/servicios a este módulo (uno por reporte o por
- * familia de reportes, según convenga) — arranca sólo con el catálogo del #121.
+ * #123 al #125 pueden sumar sus propios controladores/servicios si conviene separarlos —
+ * arranca con el catálogo del #121 y los cuatro reportes del #122 en un único
+ * controlador/servicio, porque comparten el mismo `FiltroReporteDto` y no hay todavía razón
+ * para separarlos.
  */
 @Module({
-    controllers: [ReportesController]
+    controllers: [ReportesController],
+    providers: [ReportesService]
 })
 export class ReportesModule {}
