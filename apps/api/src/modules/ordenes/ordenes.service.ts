@@ -139,7 +139,7 @@ export interface MecanicoDeOrden {
  * Un evento del historial de estados (criterio 4).
  *
  * **Sale de `HistorialEstadosOrdenesTrabajo`, no de `Bitacoras`**: a diferencia de `Diagnosticos`
- * (#56) y `Cotizacion` (#61), acá el esquema **sí** previó una tabla propia para el historial. Es la
+ * (#56) y `Cotizaciones` (#61), acá el esquema **sí** previó una tabla propia para el historial. Es la
  * tercera variante del mismo problema en la misma fase.
  */
 export interface EventoDeOrden {
@@ -257,7 +257,7 @@ interface FilaOrden {
     FechaApertura: Date | null;
     FechaEstimadaEntrega: Date | null;
     Prioridad: string;
-    EstadoOrdenID: number;
+    EstadoOrdenTrabajoID: number;
     Estado: string | null;
     Observaciones: string | null;
     Total: number | string | null;
@@ -332,7 +332,7 @@ export class OrdenesService {
             fechaApertura: enIso(fila.FechaApertura),
             fechaEstimadaEntrega: enIso(fila.FechaEstimadaEntrega),
             prioridad: fila.Prioridad,
-            estadoOrdenId: fila.EstadoOrdenID,
+            estadoOrdenId: fila.EstadoOrdenTrabajoID,
             estado: texto(fila.Estado),
             observaciones: texto(fila.Observaciones),
             total: numero(fila.Total),
@@ -573,7 +573,7 @@ export class OrdenesService {
      * **Aditiva**: la lista agrega, no reemplaza. La tabla guarda también las horas trabajadas, así
      * que un reemplazo borraría actividad que nadie pidió borrar.
      *
-     * La bitácora es best-effort: la asignación tiene su fila en `EmpleadosXOrdenTrabajo`, así que el
+     * La bitácora es best-effort: la asignación tiene su fila en `EmpleadosXOrdenesTrabajo`, así que el
      * dato no vive sólo en la auditoría (§7.4 de la guía).
      */
     async asignarMecanicos(id: number, datos: AsignarMecanicosDto, usuarioId: number, direccionIp: string | null): Promise<OrdenRespuesta> {
@@ -590,7 +590,7 @@ export class OrdenesService {
             modulo: MODULO_BITACORA,
             accion: ACCION_ASIGNACION_MECANICOS,
             tipoOperacion: 'INSERT',
-            tablaAfectada: 'EmpleadosXOrdenTrabajo',
+            tablaAfectada: 'EmpleadosXOrdenesTrabajo',
             registroAfectadoId: id,
             valoresNuevos: JSON.stringify({ empleados: datos.mecanicos.map((linea) => linea.empleadoId) }),
             descripcion: `Mecánicos asignados a la orden ${orden.codigo}.`
@@ -642,7 +642,7 @@ export class OrdenesService {
         ]);
 
         const orden = this.deFila(filas[0]);
-        await this.auditarLinea(orden, actual.usuarioId, direccionIp, ACCION_LINEA_AGREGADA, 'INSERT', 'ServiciosXOrdenTrabajo', {
+        await this.auditarLinea(orden, actual.usuarioId, direccionIp, ACCION_LINEA_AGREGADA, 'INSERT', 'ServiciosXOrdenesTrabajo', {
             servicioId: datos.servicioId,
             cantidad: datos.cantidad
         });
@@ -706,7 +706,7 @@ export class OrdenesService {
             modulo: MODULO_BITACORA,
             accion: ACCION_RETIRO_MECANICO,
             tipoOperacion: 'DELETE',
-            tablaAfectada: 'EmpleadosXOrdenTrabajo',
+            tablaAfectada: 'EmpleadosXOrdenesTrabajo',
             registroAfectadoId: id,
             valoresAnteriores: JSON.stringify({ empleadoId }),
             descripcion: `Mecánico ${empleadoId} retirado de la orden ${orden.codigo}.`
@@ -749,7 +749,7 @@ export class OrdenesService {
         const orden = this.deFila(filas[0]);
 
         /*
-         * Best-effort: la actividad tiene su fila en `EmpleadosXOrdenTrabajo`, así que el «quién y
+         * Best-effort: la actividad tiene su fila en `EmpleadosXOrdenesTrabajo`, así que el «quién y
          * cuándo» no vive sólo en la bitácora (§7.4 de la guía). Lo que se anota es **quién registró
          * horas de quién**, que es el dato que alguien va a querer auditar cuando el total no cuadre.
 
@@ -767,7 +767,7 @@ export class OrdenesService {
             modulo: MODULO_BITACORA,
             accion: ACCION_ACTIVIDAD,
             tipoOperacion: 'UPDATE',
-            tablaAfectada: 'EmpleadosXOrdenTrabajo',
+            tablaAfectada: 'EmpleadosXOrdenesTrabajo',
             registroAfectadoId: id,
             valoresNuevos: JSON.stringify({
                 empleadoId: datos.empleadoId,
@@ -886,7 +886,7 @@ export class OrdenesService {
         const filas: FilaOrden[] = await this.ejecutar('EXEC sp_ServiciosXOrdenTrabajo_Eliminar @0, @1, @2', [id, lineaId, this.autorizaEdicion(actual)]);
 
         const orden = this.deFila(filas[0]);
-        await this.auditarLinea(orden, actual.usuarioId, direccionIp, ACCION_LINEA_QUITADA, 'DELETE', 'ServiciosXOrdenTrabajo', { lineaId });
+        await this.auditarLinea(orden, actual.usuarioId, direccionIp, ACCION_LINEA_QUITADA, 'DELETE', 'ServiciosXOrdenesTrabajo', { lineaId });
 
         return orden;
     }

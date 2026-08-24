@@ -12,7 +12,7 @@ const MAXIMO_LINEAS = 50;
  * Una línea de mano de obra de la orden.
  *
  * **`Cantidad` y `PrecioUnitario`**, no «horas» y «costo»: así se llaman las columnas de
- * `ServiciosXOrdenTrabajo`, y esa diferencia con `ServiciosXCotizaciones` —que guarda
+ * `ServiciosXOrdenesTrabajo`, y esa diferencia con `ServiciosXCotizaciones` —que guarda
  * `HorasManoObra` y `CostoManoObra`— es la que obliga al #63 a mapear en vez de copiar.
  */
 export class ServicioDeOrdenDto {

@@ -20,7 +20,7 @@ export class OrdenTrabajo {
     @Column({ name: 'VehiculoID' })
     vehiculoId!: number;
 
-    /** La columna se llama `EstadoOrdenID`; la llave del catálogo, `EstadoOrdenTrabajoID`. */
-    @Column({ name: 'EstadoOrdenID' })
+    /** La columna se llama `EstadoOrdenTrabajoID`; la llave del catálogo, `EstadoOrdenTrabajoID`. */
+    @Column({ name: 'EstadoOrdenTrabajoID' })
     estadoOrdenId!: number;
 }

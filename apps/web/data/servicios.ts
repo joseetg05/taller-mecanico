@@ -24,7 +24,7 @@ export const CONFIRMAR_CAMBIO_DE_PRECIO = '¿Desea aplicar el cambio de precio?'
 /**
  * Criterio 4 del #79, dicho en la pantalla — **y es lo que hace que el cambio no dé miedo.**
  *
- * `ServiciosXOrdenTrabajo.PrecioUnitario` guarda una **copia** del precio, no una referencia, así que
+ * `ServiciosXOrdenesTrabajo.PrecioUnitario` guarda una **copia** del precio, no una referencia, así que
  * los documentos ya emitidos no se mueven. Decirlo evita la pregunta «¿y esto me cambia el historial?»,
  * que es exactamente la que hay que responder antes de tocar una tarifa.
  */

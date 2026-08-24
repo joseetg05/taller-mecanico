@@ -6,7 +6,7 @@ import {
     OrdenDeTrabajoNueva,
     ResolucionDeCotizacion,
     CambiosDeCotizacion,
-    Cotizacion,
+    Cotizaciones,
     CotizacionNueva,
     FiltrosDeCotizaciones,
     PrecargaDeCotizacion,
@@ -646,8 +646,8 @@ export interface CotizacionesService {
      * la lista salía vacía; y el sexto estado que agregó el #62 no se podía filtrar.
      */
     listarEstadosDeCotizacion(): Promise<{ id: number; nombre: string; activo: boolean }[]>;
-    listar(filtros?: FiltrosDeCotizaciones): Promise<Cotizacion[]>;
-    obtener(id: number): Promise<Cotizacion | null>;
+    listar(filtros?: FiltrosDeCotizaciones): Promise<Cotizaciones[]>;
+    obtener(id: number): Promise<Cotizaciones | null>;
     /** Criterio 1 del #60. Falla con el literal del criterio 5 si el diagnóstico no está aprobado. */
     precargar(diagnosticoId: number): Promise<PrecargaDeCotizacion>;
     /**
@@ -658,7 +658,7 @@ export interface CotizacionesService {
      * `cotizaciones/aplicar-descuento`, responde 409 con el porcentaje y el límite medidos
      * (criterio 3). La autorización se mira sobre **el usuario que opera**.
      */
-    crear(datos: CotizacionNueva): Promise<Cotizacion>;
+    crear(datos: CotizacionNueva): Promise<Cotizaciones>;
     /**
      * Criterios 1, 2 y 4 del #61. Sólo en `'Pendiente'` o `'Enviada'`: una resuelta responde 409 con
      * el literal del criterio 4, y una vencida con el suyo.
@@ -666,12 +666,12 @@ export interface CotizacionesService {
      * Las listas se mandan completas o no se mandan, y **los precios se guardan tal cual**: editar
      * no refresca el catálogo (§2.c de su documento).
      */
-    actualizar(id: number, cambios: CambiosDeCotizacion): Promise<Cotizacion>;
+    actualizar(id: number, cambios: CambiosDeCotizacion): Promise<Cotizaciones>;
     /**
      * Criterio 3 del #61: cambia el estado a `'Enviada'` y registra la fecha de envío en la bitácora
-     * —`Cotizacion` no tiene columna para ella—. **No manda ningún correo.**
+     * —`Cotizaciones` no tiene columna para ella—. **No manda ningún correo.**
      */
-    registrarEnvio(id: number): Promise<Cotizacion>;
+    registrarEnvio(id: number): Promise<Cotizaciones>;
     /**
      * Criterios 1 a 5 del #62: aprobar total, aprobar parcial o rechazar.
      *
@@ -679,7 +679,7 @@ export interface CotizacionesService {
      * criterio 4** — que es una pregunta, no un error: la pantalla la muestra y vuelve a llamar con
      * la confirmación.
      */
-    resolver(id: number, resolucion: ResolucionDeCotizacion): Promise<Cotizacion>;
+    resolver(id: number, resolucion: ResolucionDeCotizacion): Promise<Cotizaciones>;
     /**
      * Criterios 1 a 5 del #63. **Devuelve la orden creada**, no la cotización: el criterio 5 redirige
      * a su detalle.

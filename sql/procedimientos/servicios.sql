@@ -30,7 +30,7 @@
    ------------------------------------------------------------
 
    *«Los documentos ya emitidos deben conservar el precio que
-   tenían.»* Medido: `ServiciosXOrdenTrabajo.PrecioUnitario` y
+   tenían.»* Medido: `ServiciosXOrdenesTrabajo.PrecioUnitario` y
    `DetalleServiciosXFacturas.PrecioUnitario` guardan **una copia**
    del precio, no una referencia a `Servicios.PrecioBase`.
 
@@ -126,7 +126,7 @@ BEGIN
         PorcentajeImpuesto = i.Porcentaje,
         s.Estado,
         /* Lo que el criterio 4 protege: documentos que ya congelaron su copia del precio. */
-        UsosEnOrdenes = (SELECT COUNT(*) FROM dbo.ServiciosXOrdenTrabajo x WHERE x.ServicioID = s.ServicioID),
+        UsosEnOrdenes = (SELECT COUNT(*) FROM dbo.ServiciosXOrdenesTrabajo x WHERE x.ServicioID = s.ServicioID),
         UsosEnCotizaciones = (SELECT COUNT(*) FROM dbo.ServiciosXCotizaciones x WHERE x.ServicioID = s.ServicioID)
     FROM dbo.Servicios s
     /*

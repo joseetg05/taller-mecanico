@@ -375,7 +375,7 @@ export class CotizacionesService {
 
         /*
          * Auditoría best-effort, como el resto del proyecto salvo la aprobación del #57: acá el
-         * «quién y cuándo» de la resolución tiene columnas propias en `Cotizacion`
+         * «quién y cuándo» de la resolución tiene columnas propias en `Cotizaciones`
          * (`UsuarioResuelveID`, `FechaResolucion`) y las escribe el #62, así que perder este registro
          * no deja el documento sin responsable.
          *
@@ -387,7 +387,7 @@ export class CotizacionesService {
             modulo: MODULO_BITACORA,
             accion: ACCION_ALTA,
             tipoOperacion: 'INSERT',
-            tablaAfectada: 'Cotizacion',
+            tablaAfectada: 'Cotizaciones',
             registroAfectadoId: creada.id,
             valoresNuevos: JSON.stringify({ codigo: creada.codigo, total: creada.total, descuentos: creada.descuentos, servicios: creada.servicios.length, repuestos: creada.repuestos.length }),
             descripcion: `Cotización ${creada.codigo} generada desde el diagnóstico ${creada.diagnosticoId}.`
@@ -434,7 +434,7 @@ export class CotizacionesService {
             modulo: MODULO_BITACORA,
             accion: ACCION_MODIFICACION,
             tipoOperacion: 'UPDATE',
-            tablaAfectada: 'Cotizacion',
+            tablaAfectada: 'Cotizaciones',
             registroAfectadoId: id,
             valoresAnteriores: JSON.stringify({ total: anterior.total, descuentos: anterior.descuentos, servicios: anterior.servicios.length, repuestos: anterior.repuestos.length }),
             valoresNuevos: JSON.stringify({ total: actualizada.total, descuentos: actualizada.descuentos, servicios: actualizada.servicios.length, repuestos: actualizada.repuestos.length }),
@@ -450,7 +450,7 @@ export class CotizacionesService {
      * **La bitácora va en la misma transacción que el cambio de estado**, y con
      * `registrarObligatorio` en vez de `registrar`. Es la excepción a la regla del proyecto, por el
      * mismo motivo que el #57: la **fecha de envío que el criterio 3 pide registrar sólo existe
-     * ahí**, porque `Cotizacion` no tiene columna `FechaEnvio`.
+     * ahí**, porque `Cotizaciones` no tiene columna `FechaEnvio`.
      *
      * Si el registro se perdiera, quedaría una cotización «enviada» sin saber cuándo ni por quién —
      * y el criterio 5 pide que un envío fallido **mantenga el estado anterior**, que es exactamente
@@ -480,7 +480,7 @@ export class CotizacionesService {
                     modulo: MODULO_BITACORA,
                     accion: ACCION_ENVIO,
                     tipoOperacion: 'UPDATE',
-                    tablaAfectada: 'Cotizacion',
+                    tablaAfectada: 'Cotizaciones',
                     registroAfectadoId: id,
                     valoresAnteriores: JSON.stringify({ estado: anterior.estado }),
                     valoresNuevos: JSON.stringify({ estado: enviada.estado }),
@@ -497,7 +497,7 @@ export class CotizacionesService {
      * Resolución (#62, criterios 1 a 6), por `sp_Cotizaciones_RegistrarResolucion` — **uno para las
      * tres operaciones**, que es lo que el criterio 6 nombra.
      *
-     * **La bitácora es best-effort acá**, al contrario del #57 y del envío del #61: `Cotizacion`
+     * **La bitácora es best-effort acá**, al contrario del #57 y del envío del #61: `Cotizaciones`
      * tiene `UsuarioResuelveID` y `FechaResolucion`, así que el «quién y cuándo» del criterio 2
      * queda **en la tabla** y perder el registro no deja la resolución sin responsable. La bitácora
      * es auditoría *además* del dato.
@@ -527,7 +527,7 @@ export class CotizacionesService {
             modulo: MODULO_BITACORA,
             accion: ACCION_RESOLUCION,
             tipoOperacion: 'UPDATE',
-            tablaAfectada: 'Cotizacion',
+            tablaAfectada: 'Cotizaciones',
             registroAfectadoId: id,
             valoresAnteriores: JSON.stringify({ estado: anterior.estado }),
             valoresNuevos: JSON.stringify({
@@ -535,7 +535,7 @@ export class CotizacionesService {
                 serviciosAprobados: resuelta.servicios.filter((linea) => linea.aprobado).length,
                 repuestosAprobados: resuelta.repuestos.filter((linea) => linea.aprobado).length
             }),
-            /* El motivo del rechazo **sólo queda acá**: `Cotizacion` no tiene columna para él. */
+            /* El motivo del rechazo **sólo queda acá**: `Cotizaciones` no tiene columna para él. */
             descripcion:
                 datos.tipo === 'rechazo'
                     ? `Cotización ${resuelta.codigo} rechazada. Motivo: ${datos.motivo?.trim() ?? 'sin indicar'}`

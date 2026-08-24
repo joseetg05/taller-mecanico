@@ -25,7 +25,7 @@
    Y de dónde sale el kilometraje de ingreso: la base **no lo da
    directo** —`OrdenesTrabajo` no apunta a `Recepciones`—, así que
    el camino es
-   `OrdenesTrabajo → Cotizacion → Diagnosticos → Recepciones`,
+   `OrdenesTrabajo → Cotizaciones → Diagnosticos → Recepciones`,
    medido y funcionando. Los tres saltos son por columnas
    nullables, así que si alguno falta se cae a
    `Vehiculos.KilometrajeActual`, que el #53 mantiene al día.
@@ -70,7 +70,7 @@
    `EstadosPagos`, y esa tabla tiene **cero filas**: sin sembrarla,
    el `INSERT` de la entrega **no puede funcionar**. Es la misma
    situación que el #49 con `EstadosCitas` y el #65 con
-   `EstadosOrdenTrabajo`.
+   `EstadosOrdenesTrabajo`.
 
    Tres estados, los mínimos que la entrega necesita. **Los nombres
    hay que coordinarlos con el módulo de pagos (#111–#113)**, que va
@@ -130,7 +130,7 @@ BEGIN
         v.Placa,
         /*
          * §2.b: el kilometraje de ingreso sale de la **recepción** de esa orden, por el camino
-         * `Cotizacion → Diagnosticos → Recepciones`. Los `LEFT JOIN` son a propósito: los tres saltos
+         * `Cotizaciones → Diagnosticos → Recepciones`. Los `LEFT JOIN` son a propósito: los tres saltos
          * son por columnas nullables, y si alguno falta se usa el del vehículo, que el #53 mantiene.
          */
         KilometrajeIngreso = ISNULL(r.KilometrajeActual, v.KilometrajeActual),
@@ -148,8 +148,8 @@ BEGIN
         ), '[]')
     FROM dbo.OrdenesTrabajo ot
     INNER JOIN dbo.Vehiculos v ON v.VehiculoID = ot.VehiculoID
-    LEFT  JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenID
-    LEFT  JOIN dbo.Cotizacion co ON co.CotizacionID = ot.CotizacionID
+    LEFT  JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenTrabajoID
+    LEFT  JOIN dbo.Cotizaciones co ON co.CotizacionID = ot.CotizacionID
     LEFT  JOIN dbo.Diagnosticos d ON d.DiagnosticoID = co.DiagnosticoID
     LEFT  JOIN dbo.Recepciones r ON r.RecepcionID = d.RecepcionID
     WHERE ot.OrdenTrabajoID = @OrdenTrabajoID;
@@ -230,7 +230,7 @@ GO
         sin `FechaFin`, o con `EstadoActividad` distinto de
         `'Finalizada'`. Ojo: el documento habla de una tabla
         `ActividadesOrdenesTrabajo` que **no existe** —medido—; la
-        actividad vive en `EmpleadosXOrdenTrabajo` (#67 y #69);
+        actividad vive en `EmpleadosXOrdenesTrabajo` (#67 y #69);
      3. **la factura con saldo** (§2.d), que hoy **no encuentra
         nada** porque `Facturas` está vacía y la facturación es el
         #105 en adelante. Está escrito para que el día que exista
@@ -291,7 +291,7 @@ BEGIN
     SELECT Clave = 'estado',
            Detalle = CONCAT('La orden está en estado ', eo.Nombre, ': todavía no está terminada.')
     FROM dbo.OrdenesTrabajo ot
-    INNER JOIN dbo.EstadosOrdenTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenID
+    INNER JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = ot.EstadoOrdenTrabajoID
     WHERE ot.OrdenTrabajoID = @OrdenTrabajoID
       AND LOWER(eo.Nombre) NOT IN ('finalizada', 'facturada')
 
@@ -306,7 +306,7 @@ BEGIN
      */
     SELECT Clave = 'actividad',
            Detalle = CONCAT(em.Nombre, ': la actividad no está finalizada.')
-    FROM dbo.EmpleadosXOrdenTrabajo exo
+    FROM dbo.EmpleadosXOrdenesTrabajo exo
     INNER JOIN dbo.Empleados em ON em.EmpleadoID = exo.EmpleadoID
     WHERE exo.OrdenTrabajoID = @OrdenTrabajoID
       AND ISNULL(exo.EstadoActividad, '') <> 'Retirado'
@@ -422,7 +422,7 @@ BEGIN
     SELECT @KilometrajeIngreso = ISNULL(r.KilometrajeActual, v.KilometrajeActual)
     FROM dbo.OrdenesTrabajo ot
     INNER JOIN dbo.Vehiculos v ON v.VehiculoID = ot.VehiculoID
-    LEFT  JOIN dbo.Cotizacion co ON co.CotizacionID = ot.CotizacionID
+    LEFT  JOIN dbo.Cotizaciones co ON co.CotizacionID = ot.CotizacionID
     LEFT  JOIN dbo.Diagnosticos d ON d.DiagnosticoID = co.DiagnosticoID
     LEFT  JOIN dbo.Recepciones r ON r.RecepcionID = d.RecepcionID
     WHERE ot.OrdenTrabajoID = @OrdenTrabajoID;
@@ -434,7 +434,7 @@ BEGIN
     END
 
     DECLARE @Entregada INT =
-        (SELECT TOP 1 EstadoOrdenTrabajoID FROM dbo.EstadosOrdenTrabajo WHERE LOWER(Nombre) = 'entregada' ORDER BY EstadoOrdenTrabajoID);
+        (SELECT TOP 1 EstadoOrdenTrabajoID FROM dbo.EstadosOrdenesTrabajo WHERE LOWER(Nombre) = 'entregada' ORDER BY EstadoOrdenTrabajoID);
 
     IF @Entregada IS NULL
     BEGIN
@@ -471,7 +471,7 @@ BEGIN
         DECLARE @EntregaVehiculoID INT = CAST(SCOPE_IDENTITY() AS INT);
 
         UPDATE dbo.OrdenesTrabajo
-        SET EstadoOrdenID = @Entregada
+        SET EstadoOrdenTrabajoID = @Entregada
         WHERE OrdenTrabajoID = @OrdenTrabajoID;
 
         INSERT INTO dbo.HistorialEstadosOrdenesTrabajo
@@ -573,7 +573,7 @@ BEGIN
      */
     INSERT INTO dbo.HistorialEstadosOrdenesTrabajo
         (OrdenTrabajoID, EstadoOrdenTrabajoID, UsuarioID, FechaHora, Observaciones)
-    SELECT TOP 1 @OrdenTrabajoID, ot.EstadoOrdenID, @UsuarioID, SYSDATETIME(),
+    SELECT TOP 1 @OrdenTrabajoID, ot.EstadoOrdenTrabajoID, @UsuarioID, SYSDATETIME(),
            LEFT(CONCAT('Entrega autorizada con pendientes. Motivo: ', @MotivoAutorizacion), 300)
     FROM dbo.OrdenesTrabajo ot
     WHERE ot.OrdenTrabajoID = @OrdenTrabajoID;
