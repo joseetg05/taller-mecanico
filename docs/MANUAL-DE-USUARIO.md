@@ -26,9 +26,9 @@ paso, y qué mensajes de error puede mostrar y por qué.
 - [x] Taller: Empleados
 - [x] Taller: Puestos de empleados
 - [x] Taller: Servicios
-- [ ] Taller: Productos
-- [ ] Taller: Proveedores
-- [ ] Taller: Compras
+- [x] Taller: Productos
+- [x] Taller: Proveedores
+- [x] Taller: Compras
 - [ ] Taller: Ventas
 - [ ] Taller: Facturas
 - [ ] Taller: Pagos
@@ -489,3 +489,98 @@ cuando el módulo de Configuración se re-siembre. Fixture borrado después.
 
 ---
 
+
+## Taller: Productos
+
+**Para qué sirve:** consultar el catálogo de repuestos/productos, verlo comparado contra un vehículo
+concreto (para saber qué productos son compatibles) y administrar la compatibilidad producto↔vehículo.
+
+**Quién puede usarlo:** `productos/consultar` para ver la grilla; `productos/modificar` para
+administrar compatibilidades.
+
+**Cómo se usa:**
+1. Ir a Taller > Productos.
+2. La grilla lista el catálogo, con código, nombre, marca, precio y existencia.
+3. Elegir un vehículo en "Comparar con un vehículo" y activar "Sólo compatibles" para filtrar el
+   catálogo a lo que le sirve a ese vehículo (o ver marcado qué producto es compatible, sin filtrar).
+4. Para administrar la compatibilidad de un producto puntual, abrir su detalle y agregar/quitar
+   vehículos compatibles.
+
+**Importante — no hay alta ni edición de producto desde la aplicación:** no existe ningún
+`sp_Productos_Insertar` ni `sp_Productos_Actualizar` en todo el proyecto, ni un endpoint, ni un botón
+"Nuevo" en esta pantalla. El catálogo de productos sólo se puede poblar hoy insertando filas
+directamente en la base — es una funcionalidad faltante, no una limitación de permisos. Ver el
+hallazgo correspondiente en `docs/REVISION-GENERAL-HALLAZGOS.md`.
+
+**Verificado en vivo, con un bug real encontrado y corregido:** `GET /api/productos` devolvía
+siempre `500` ("Procedure or function sp_Productos_Listar has too many arguments"). La causa: el
+archivo `sql/procedimientos/productos.sql` (versión de 4 parámetros, del #95, que agrega el filtro
+por proveedor) nunca se había desplegado contra hosting — ahí seguía la versión vieja de 3
+parámetros. Redesplegado sin cambios de código; confirmado que la grilla carga.
+
+---
+
+## Taller: Proveedores
+
+**Para qué sirve:** administrar el catálogo de proveedores, su contacto principal, y (desde su
+detalle) los productos que suministra, sus compras y sus saldos pendientes.
+
+**Quién puede usarlo:** `proveedores/consultar` para ver; `proveedores/registrar` para crear;
+`proveedores/modificar` para editar; `proveedores/desactivar` para desactivar (no se eliminan, para
+conservar el historial de compras).
+
+**Cómo se usa:**
+1. Ir a Taller > Proveedores.
+2. "Nuevo proveedor": completar tipo de identificación (desplegable con el catálogo real —cédula
+   física, cédula jurídica, DIMEX, NITE, pasaporte—), identificación, razón social, y opcionalmente
+   teléfono, correo, dirección, condiciones de pago y un contacto principal.
+3. Abrir el detalle de un proveedor para ver/administrar productos suministrados, contactos, compras
+   y saldos.
+
+**Verificado en vivo, con un bug real encontrado y corregido:** el alta y la edición de un proveedor
+rompían siempre con un `500` crudo. El #198 agregó `Proveedores.TipoIdentificacionID` (`NOT NULL`,
+FK a `TiposIdentificaciones`) en lugar del viejo `TipoIdentificacion VARCHAR(15)`, pero
+`sp_Proveedores_Insertar`/`_Actualizar` nunca se actualizaron — mismo tipo de gap ya visto en
+Empleados. Corregido en el procedimiento, la API y el formulario (ahora con un desplegable real en
+vez de texto libre). Confirmado con un alta real (`POST /api/proveedores` → `201`) y una edición
+(`PATCH` → `200`, con el tipo de identificación cambiado de verdad); un id de tipo de identificación
+inexistente da `400` claro, no `500`.
+
+---
+
+## Taller: Compras
+
+**Para qué sirve:** registrar compras a proveedores (una o más líneas de producto con su costo),
+confirmarlas (lo que aumenta la existencia y genera un movimiento de inventario por línea), o
+anularlas.
+
+**Quién puede usarlo:** `compras/consultar` para ver; `compras/registrar` para crear/confirmar;
+`compras/anular` para anular (sólo Administrador y Supervisor).
+
+**Cómo se usa:**
+1. Ir a Taller > Compras.
+2. "Nueva compra": elegir proveedor, opcionalmente el número de factura del proveedor y la fecha,
+   agregar una o más líneas (producto, cantidad, costo unitario — el costo se sugiere si el producto
+   está asociado a ese proveedor, pero se puede editar), impuestos y descuento en porcentaje,
+   modalidad de pago. Al guardar queda "Pendiente de confirmación" — **todavía no toca inventario**.
+3. "Confirmar": aumenta la existencia de cada producto y registra un movimiento de inventario por
+   línea. No se puede deshacer desde ahí — para revertir hay que anular la compra.
+4. "Anular": requiere un motivo, queda en la bitácora.
+
+**Verificado en vivo, con dos bugs reales encontrados y corregidos:**
+- El alta rompía siempre con `500` ("Falta el estado 'Pendiente de confirmación' en el catálogo").
+  El reset externo de hosting (ver `docs/DUDAS-121-136.md`) dejó `EstadosCompras` con nombres
+  genéricos (`Pendiente`, `Confirmada`, etc.) en vez de los que este módulo espera — la siembra
+  propia del módulo (`sp_Compras_SembrarCatalogos`) nunca se había vuelto a correr después del
+  reset. Redesplegado; agregó sólo el estado que faltaba, sin duplicar los que ya estaban.
+- Después de eso, el alta seguía rompiendo con `500` ("Cannot insert the value NULL into column
+  'NumFacturaProveedor'"): esa columna es `NOT NULL` en el esquema oficial, pero el criterio de
+  negocio la trata como opcional (se puede comprar sin tener aún el número de factura). Mismo
+  patrón ya visto en Recepciones/Diagnósticos/Proveedores/Empleados. Corregido para guardar cadena
+  vacía en vez de `NULL`, tratada como "no informado" en ambas direcciones.
+- Con los dos arreglos: alta real (`POST /api/compras` → `201`, `COM-2026-0001`, total `₡28.250,00`
+  con 5 unidades a `₡5.000` + 13% de impuesto — coincide exacto con el cálculo a mano) y confirmación
+  real (`PATCH .../confirmar` → `200`, existencia del producto `50→55`, con su fila en
+  `MovimientosInventario` verificada por `SELECT` directo). Datos de prueba limpiados después.
+
+---

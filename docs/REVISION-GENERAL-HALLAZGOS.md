@@ -397,3 +397,78 @@ completo también verificados. **No se pudo probar el descuento sobre el límite
 **Dónde quedó:** `sql/procedimientos/cotizaciones.sql` (`sp_Cotizaciones_Insertar`, header de
 códigos de error), `apps/api/src/modules/cotizaciones/cotizaciones.service.ts` (mapeo de
 `50910`).
+
+## Alcance de esta ronda (continuación)
+
+Productos, Proveedores, Compras, Ventas, Facturas. Verificado en vivo contra hosting con el
+navegador real (Chrome DevTools MCP) y `curl` autenticado, cruzando contra `SELECT` directo.
+
+## [ROTO] `sql/procedimientos/productos.sql` — versión de 4 parámetros nunca desplegada a hosting
+
+**Qué se probó:** `GET /api/productos` (pantalla de Productos).
+
+**Qué falló:** `500`, `Procedure or function sp_Productos_Listar has too many arguments specified`.
+`sp_Productos_Listar` en hosting sólo tenía 3 parámetros (`@ProductoID`, `@VehiculoID`,
+`@SoloCompatibles`); el archivo versionado (del #95) tiene 4 (agrega `@ProveedorID`) — nunca se
+había aplicado ese archivo contra hosting. Gap de despliegue puro, sin cambio de código.
+
+**Corrección:** redesplegado `sql/procedimientos/productos.sql` contra Docker local y hosting.
+
+**Cómo se confirmó:** `GET /api/productos` → `200` (`[]`, coherente con hosting vacío). Confirmados
+los 10 procedimientos `sp_Productos%` en hosting.
+
+## [ROTO, no arreglado — necesita decisión de producto] No existe alta ni edición de Productos
+
+**Qué se probó:** buscar el botón "Nuevo" en la pantalla de Productos.
+
+**Qué falló:** no existe. Revisado todo el proyecto: no hay ningún `sp_Productos_Insertar` ni
+`sp_Productos_Actualizar` en `sql/procedimientos/*.sql`, ningún `POST`/`PATCH` en
+`productos.controller.ts`, ningún método `crear`/`actualizar` en `productos.service.ts` ni en el
+contrato del front. Sólo existen `Listar`, la administración de compatibilidades
+(`ProductosXVehiculosCompatibles`) y la asociación con proveedores (`ProductosXProveedores`).
+
+**Por qué no se arregló ahora:** es una funcionalidad completa faltante (SP + endpoint + DTO +
+pantalla con formulario), no una corrección acotada — se sale del criterio de "arreglar lo roto a mi
+criterio" hacia "construir una feature nueva sin especificación". Documentado para que el dueño del
+producto decida el alcance (¿qué campos son editables? ¿el precio de venta se edita acá o sólo desde
+la relación con el proveedor?).
+
+**Impacto:** el catálogo de productos sólo se puede poblar insertando filas directamente en la base
+— cualquier flujo que dependa de productos reales (Compras, Ventas, Inventario) necesita fixtures por
+SQL, no por la aplicación.
+
+## [ROTO] Hosting sin `ConfiguracionesGenerales` (reset externo) — resembrada
+
+Seguía en 0 filas desde el reset externo documentado en `docs/DUDAS-121-136.md` (sección #130).
+Bloqueaba, entre otras cosas, el límite de descuento configurado (necesario para probar la
+autorización de descuento en Cotizaciones/Ventas) y el cliente de contado por defecto en Ventas.
+Resembrada con los mismos valores documentados en esa sección (`docs/DUDAS-121-136.md`, #130).
+Confirmado: `SELECT COUNT(*) FROM ConfiguracionesGenerales` → `1`.
+
+## [ROTO] `sql/procedimientos/proveedores.sql` — mismo gap de `#198` que Empleados
+
+**Qué se probó:** alta y edición reales de un proveedor desde la pantalla.
+
+**Qué falló:** `500` crudo. El #198 (mergeado a `main` en la ronda anterior) reemplazó
+`Proveedores.TipoIdentificacion VARCHAR(15)` por `TipoIdentificacionID INT NOT NULL` (FK a
+`TiposIdentificaciones`), pero `sp_Proveedores_Insertar`/`_Actualizar` nunca se actualizaron — exacto
+mismo patrón ya corregido en Empleados en la ronda anterior de esta revisión, y ya anotado como
+deuda conocida en `docs/DUDAS-121-136.md`.
+
+**Corrección:** agregado `@TipoIdentificacionID INT` a ambos procedimientos (validando contra el
+catálogo, código de error `51615`), actualizada la entidad/DTO/service de la API
+(`proveedores.service.ts`, `proveedor.dto.ts`, `mensajes.ts`), el tipo `Proveedor`/`ProveedorNuevo`
+del front, el mock de `localStorage`, y el formulario (`apps/web/app/(main)/proveedores/page.tsx`):
+antes tenía un `Dropdown` con una lista estática de texto (`TIPOS_DE_IDENTIFICACION` en
+`data/proveedores.ts`) que nunca llegó a conectarse con el catálogo real; ahora carga
+`tiposIdentificacionesService.listar()`, mismo patrón ya usado en Empleados.
+
+**Cómo se confirmó:** `POST /api/proveedores` con `tipoIdentificacionId: 1` → `201`, confirmado en
+la grilla del navegador. `PATCH` cambiando a `tipoIdentificacionId: 2` → `200`, con el cambio
+reflejado. `tipoIdentificacionId: 999` (inexistente) → `400` claro ("El tipo de identificación
+indicado no existe."), no `500`. Aplicado sin error contra Docker local (migrado a mano, igual que
+Clientes/Empleados) y hosting.
+
+**Dónde quedó:** `sql/procedimientos/proveedores.sql`; `apps/api/src/modules/proveedores/*`;
+`apps/web/types/dominio.d.ts` (`Proveedor`, `ProveedorNuevo`); `apps/web/app/(main)/proveedores/page.tsx`;
+`apps/web/services/local/proveedoresLocal.ts`.
