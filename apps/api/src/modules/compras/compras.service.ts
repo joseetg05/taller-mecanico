@@ -355,6 +355,17 @@ export class ComprasService {
         return this.dataSource.transaction(async (manager) => {
             let filas: FilaCompra[];
 
+            /*
+             * El "antes" para `CH_Bitacoras_CoherenciaValores`: una compra puede anularse desde varios
+             * estados (Pendiente de confirmación, Confirmada, Parcialmente pagada...), así que se lee
+             * el nombre real en vez de asumir uno fijo (a diferencia de `VentasService.anular`, que sí
+             * puede asumirlo porque sólo se anula desde 'Confirmada').
+             */
+            const estadoAnterior: { Estado: string }[] = await manager.query(
+                'SELECT e.Nombre AS Estado FROM dbo.Compras c JOIN dbo.EstadosCompras e ON e.EstadoCompraID = c.EstadoCompraID WHERE c.CompraID = @0',
+                [id]
+            );
+
             try {
                 filas = (await manager.query('EXEC sp_Compras_Anular @0, @1, @2, @3', [
                     id,
@@ -372,6 +383,7 @@ export class ComprasService {
             await this.bitacoras.registrarObligatorio(
                 {
                     usuarioId: actual.usuarioId,
+                    valoresAnteriores: JSON.stringify({ estado: estadoAnterior[0]?.Estado ?? null }),
                     direccionIp,
                     modulo: MODULO_BITACORA,
                     accion: ACCION_ANULACION,
