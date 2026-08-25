@@ -2,6 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min, ValidateIf } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CORREO_INVALIDO } from '../mensajes';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
+import { TelefonoValido } from '../../../common/validadores/telefono-valido.decorator';
 
 /**
  * Cuerpo de `PATCH /clientes/:id` (#41, criterio 1). Todos los campos son opcionales: lo
@@ -52,6 +53,7 @@ export class ActualizarClienteDto {
     @IsString()
     @MaxLength(20)
     @SinEtiquetas()
+    @TelefonoValido()
     @ApiProperty({ type: String, required: false })
     telefono?: string;
 

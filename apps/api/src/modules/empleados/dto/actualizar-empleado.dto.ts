@@ -3,6 +3,7 @@ import { IsBoolean, IsDateString, IsDefined, IsEmail, IsIn, IsInt, IsOptional, I
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_MOTIVO_LARGO, MENSAJE_SITUACION_INVALIDA, SITUACIONES_LABORALES } from '../mensajes';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
+import { TelefonoValido } from '../../../common/validadores/telefono-valido.decorator';
 
 /**
  * Cuerpo de `PATCH /empleados/:id` (#74).
@@ -52,6 +53,7 @@ export class ActualizarEmpleadoDto {
     @IsString()
     @MaxLength(20)
     @SinEtiquetas()
+    @TelefonoValido()
     telefono?: string | null;
 
     @IsOptional()
