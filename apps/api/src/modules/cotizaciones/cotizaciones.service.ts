@@ -726,6 +726,17 @@ export class CotizacionesService {
         }
 
         /*
+         * Validación previa al alta (revisión general en vivo, post #121-#136): un
+         * `servicioId`/`productoId` inválido en la lista de líneas de una cotización nueva
+         * desaparecía en silencio (mismo bug ya corregido en Diagnósticos). **400, no 409**: es un
+         * dato mal formado, no un documento en un estado inesperado — mismo criterio que usa
+         * Diagnósticos para su equivalente (50805 → `BadRequestException`).
+         */
+        if (numero === 50910) {
+            return new BadRequestException(message);
+        }
+
+        /*
          * Criterio 4 del #63. El mensaje del procedimiento se pasa tal cual porque **trae el código
          * de la orden existente**, que es lo que la pantalla necesita para ofrecer abrirla.
          */
