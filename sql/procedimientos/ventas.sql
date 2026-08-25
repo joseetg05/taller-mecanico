@@ -1017,9 +1017,33 @@ BEGIN
              * porque la devolución cambia lo que se debe cobrar. `sp_Facturas_ActualizarEstadoYSaldo`
              * rearma el saldo desde los pagos, así que un abono previo no se pierde y el estado queda
              * consistente con lo pagado.
+             *
+             * **`Subtotal` baja junto con `Total`, no sólo éste.** `CH_Facturas_TotalCalculado` exige
+             * `Total = Subtotal + Impuestos - Descuentos`; tocar sólo `Total` (como hacía antes)
+             * rompe ese `CHECK` con un 547 crudo en cualquier devolución sobre una factura ya emitida
+             * —no es un caso hipotético, es el primero que se probó de punta a punta—. `Impuestos` y
+             * `Descuentos` no se tocan: repartir el impuesto exacto de la línea devuelta exigiría saber
+             * qué porción de `Impuestos` corresponde a ese producto, y la factura no lo guarda por
+             * línea; se deja como una simplificación, igual que ya declara el comentario de arriba
+             * sobre por qué el total es "delicado".
+             */
+            DECLARE @SubtotalNuevo DECIMAL(12, 2) = (
+                SELECT CASE WHEN Subtotal - @Devuelto < 0 THEN 0 ELSE Subtotal - @Devuelto END
+                FROM dbo.Facturas WHERE FacturaID = @FacturaID
+            );
+            DECLARE @TotalNuevo DECIMAL(12, 2) = @SubtotalNuevo + (SELECT Impuestos - Descuentos FROM dbo.Facturas WHERE FacturaID = @FacturaID);
+
+            /*
+             * **`SaldoPendiente` también se topa acá, en la misma sentencia.** `CH_Facturas_SaldoPendiente`
+             * exige `SaldoPendiente <= Total`: si el `Total` baja por debajo del saldo que ya tenía
+             * (factura sin pagos, o con un abono menor a lo devuelto), dejar `SaldoPendiente` como
+             * estaba rompe el mismo `CHECK` en esta misma sentencia, antes de que
+             * `sp_Facturas_ActualizarEstadoYSaldo` (que corre después) llegue a corregirlo.
              */
             UPDATE dbo.Facturas
-            SET Total = CASE WHEN Total - @Devuelto < 0 THEN 0 ELSE Total - @Devuelto END
+            SET Subtotal = @SubtotalNuevo,
+                Total = @TotalNuevo,
+                SaldoPendiente = CASE WHEN SaldoPendiente > @TotalNuevo THEN @TotalNuevo ELSE SaldoPendiente END
             WHERE FacturaID = @FacturaID;
 
             EXEC dbo.sp_Facturas_ActualizarEstadoYSaldo @FacturaID = @FacturaID;
