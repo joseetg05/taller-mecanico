@@ -951,6 +951,25 @@ export interface FiltrosDeCitas {
     clienteId?: number;
 }
 
+/** Órdenes que entiende `sp_Citas_Listar` (#292). */
+export type OrdenDeCitas = 'fecha' | 'fecha_desc' | 'cliente' | 'cliente_desc' | 'estado' | 'estado_desc';
+
+/** Filtros de la grilla lazy de la pestaña de lista (#292): búsqueda, orden y página, resueltos en la base. */
+export interface FiltrosDeCitasPaginados extends FiltrosDeCitas {
+    busqueda?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    orden?: OrdenDeCitas;
+}
+
+/** Página devuelta por `GET /citas` cuando se pide paginada: la pestaña de lista pagina contra el servidor. */
+export interface PaginaDeCitas {
+    items: Cita[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+}
+
 /**
  * Lo que acepta el PATCH general de una cita (#50). **Sin `estadoCitaId` ni `codigo`**: el
  * estado tiene su propio método —es el que valida la máquina de estados— y el código lo generó
@@ -1115,6 +1134,25 @@ export interface FiltrosDeRecepciones {
     hasta?: string;
 }
 
+/** Órdenes que entiende `sp_Recepciones_Listar` (#292). */
+export type OrdenDeRecepciones = 'fecha' | 'fecha_desc' | 'cliente' | 'cliente_desc';
+
+/** Filtros de la grilla lazy de recepciones (#292): búsqueda, orden y página, resueltos en la base. */
+export interface FiltrosDeRecepcionesPaginados extends FiltrosDeRecepciones {
+    busqueda?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    orden?: OrdenDeRecepciones;
+}
+
+/** Página devuelta por `GET /recepciones` cuando se pide paginada: la grilla pagina contra el servidor. */
+export interface PaginaDeRecepciones {
+    items: Recepcion[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+}
+
 /* ------------------------------------------------------------------
    Diagnósticos (#55 a #59). Tabla `Diagnosticos` más tres puentes.
 
@@ -1229,6 +1267,25 @@ export interface FiltrosDeDiagnosticos {
      * la responsable — y el criterio 4 del #55 existe justamente porque puede haber varios.
      */
     empleadoId?: number;
+}
+
+/** Órdenes que entiende `sp_Diagnosticos_Listar` (#292). */
+export type OrdenDeDiagnosticos = 'fecha' | 'fecha_desc' | 'cliente' | 'cliente_desc' | 'estado' | 'estado_desc';
+
+/** Filtros de la grilla lazy de diagnósticos (#292): búsqueda, orden y página, resueltos en la base. */
+export interface FiltrosDeDiagnosticosPaginados extends FiltrosDeDiagnosticos {
+    busqueda?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    orden?: OrdenDeDiagnosticos;
+}
+
+/** Página devuelta por `GET /diagnosticos` cuando se pide paginada: la grilla pagina contra el servidor. */
+export interface PaginaDeDiagnosticos {
+    items: Diagnostico[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
 }
 
 /**
@@ -1794,6 +1851,25 @@ export interface FiltrosDeOrdenes {
     hasta?: string;
     /** #72: el mecánico **asignado**. Es también el filtro del atajo «mis órdenes». */
     empleadoId?: number;
+}
+
+/** Órdenes (de ordenamiento) que entiende `sp_OrdenesTrabajo_Listar` (#292). */
+export type OrdenDeOrdenes = 'fecha' | 'fecha_desc' | 'cliente' | 'cliente_desc' | 'estado' | 'estado_desc';
+
+/** Filtros de la grilla lazy de órdenes de trabajo (#292): búsqueda, orden y página, resueltos en la base. */
+export interface FiltrosDeOrdenesPaginados extends FiltrosDeOrdenes {
+    busqueda?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    orden?: OrdenDeOrdenes;
+}
+
+/** Página devuelta por `GET /ordenes` cuando se pide paginada: la grilla pagina contra el servidor. */
+export interface PaginaDeOrdenes {
+    items: OrdenDeTrabajo[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
 }
 
 /**

@@ -7,7 +7,8 @@ import {
     LineaDeServicioNueva,
     RepuestoDeOrden,
     ServicioDeOrden,
-    CambioDeEstadoDeOrdenNuevo
+    CambioDeEstadoDeOrdenNuevo,
+    PaginaDeOrdenes
 } from '@/types';
 import { ErrorDeNegocio, OrdenesService } from '../contratos';
 import { demora, leerEmpleados } from './almacen';
@@ -111,6 +112,32 @@ export const ordenesLocal: OrdenesService = {
         resultado.sort((a, b) => (b.fechaApertura ?? '').localeCompare(a.fechaApertura ?? ''));
 
         return demora(resultado);
+    },
+
+    /** #292: mismo filtrado de `listar`, más búsqueda, orden y paginación en memoria. */
+    async listarPaginado(filtros = {}): Promise<PaginaDeOrdenes> {
+        const base = await ordenesLocal.listar(filtros);
+        let resultado = base;
+
+        if (filtros.busqueda?.trim()) {
+            const texto = filtros.busqueda.trim().toLowerCase();
+            resultado = resultado.filter((item) =>
+                [item.codigo, item.clienteNombre, item.placa, item.codigoCotizacion, item.estado, item.prioridad]
+                    .filter((campo): campo is string => Boolean(campo))
+                    .some((campo) => campo.toLowerCase().includes(texto))
+            );
+        }
+
+        const pagina = filtros.pagina ?? 1;
+        const tamanioPagina = filtros.tamanioPagina ?? 25;
+        const inicio = (pagina - 1) * tamanioPagina;
+
+        return demora({
+            items: resultado.slice(inicio, inicio + tamanioPagina),
+            total: resultado.length,
+            pagina,
+            tamanioPagina
+        });
     },
 
     async obtener(id) {

@@ -121,6 +121,29 @@ export interface FiltrosDeDiagnosticos {
     empleadoId?: number;
 }
 
+/** Órdenes que entiende `sp_Diagnosticos_Listar` (#292). */
+export const ORDENES_DE_DIAGNOSTICOS = ['fecha', 'fecha_desc', 'cliente', 'cliente_desc', 'estado', 'estado_desc'] as const;
+export type OrdenDeDiagnosticos = (typeof ORDENES_DE_DIAGNOSTICOS)[number];
+
+export interface FiltrosDeDiagnosticosPaginados extends FiltrosDeDiagnosticos {
+    busqueda?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    orden?: OrdenDeDiagnosticos;
+}
+
+export interface PaginaDeDiagnosticos {
+    items: DiagnosticoRespuesta[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+}
+
+const PAGINA_POR_DEFECTO = 1;
+const TAMANIO_POR_DEFECTO = 25;
+/** Explícito y grande: preserva el comportamiento de `listar()` de antes del #292 (sin paginar). */
+const TAMANIO_SIN_PAGINAR = 5000;
+
 interface FilaDiagnostico {
     DiagnosticoID: number;
     RecepcionID: number;
@@ -146,6 +169,7 @@ interface FilaDiagnostico {
     Servicios: string;
     Repuestos: string;
     Mecanicos: string;
+    TotalRegistros?: number;
 }
 
 function mensajeDelProcedimiento(error: unknown): string | undefined {
@@ -224,17 +248,51 @@ export class DiagnosticosService {
 
     /** La lista, con los filtros que el #59 necesita. Las tres listas vienen anidadas. */
     async listar(filtros: FiltrosDeDiagnosticos = {}): Promise<DiagnosticoRespuesta[]> {
-        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_Listar @0, @1, @2, @3, @4, @5, @6', [
+        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_Listar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10', [
             null,
             filtros.recepcionId ?? null,
             filtros.estadoDiagnosticoId ?? null,
             filtros.vehiculoId ?? null,
             filtros.desde ?? null,
             filtros.hasta ?? null,
-            filtros.empleadoId ?? null
+            filtros.empleadoId ?? null,
+            null,
+            PAGINA_POR_DEFECTO,
+            TAMANIO_SIN_PAGINAR,
+            null
         ]);
 
         return filas.map((fila) => this.deFila(fila));
+    }
+
+    /**
+     * #292 (RF-078/TRV-03): la grilla lazy de la pantalla de diagnósticos. Búsqueda, orden y
+     * paginación resueltos por `sp_Diagnosticos_Listar` en la base.
+     */
+    async listarPaginado(filtros: FiltrosDeDiagnosticosPaginados = {}): Promise<PaginaDeDiagnosticos> {
+        const pagina = filtros.pagina ?? PAGINA_POR_DEFECTO;
+        const tamanioPagina = filtros.tamanioPagina ?? TAMANIO_POR_DEFECTO;
+
+        const filas: FilaDiagnostico[] = await this.ejecutar('EXEC sp_Diagnosticos_Listar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10', [
+            null,
+            filtros.recepcionId ?? null,
+            filtros.estadoDiagnosticoId ?? null,
+            filtros.vehiculoId ?? null,
+            filtros.desde ?? null,
+            filtros.hasta ?? null,
+            filtros.empleadoId ?? null,
+            filtros.busqueda?.trim() || null,
+            pagina,
+            tamanioPagina,
+            filtros.orden ?? null
+        ]);
+
+        return {
+            items: filas.map((fila) => this.deFila(fila)),
+            total: filas[0]?.TotalRegistros ?? 0,
+            pagina,
+            tamanioPagina
+        };
     }
 
     /**

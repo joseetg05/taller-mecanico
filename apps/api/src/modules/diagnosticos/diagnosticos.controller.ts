@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { Request } from 'express';
-import { DiagnosticosService } from './diagnosticos.service';
+import { DiagnosticosService, ORDENES_DE_DIAGNOSTICOS, OrdenDeDiagnosticos } from './diagnosticos.service';
 import { ActualizarDiagnosticoDto, CambiarEstadoDiagnosticoDto } from './dto/actualizar-diagnostico.dto';
 import { RechazarDiagnosticoDto } from './dto/rechazar-diagnostico.dto';
 import { CrearDiagnosticoDto } from './dto/crear-diagnostico.dto';
@@ -31,6 +31,10 @@ export class DiagnosticosController {
     @ApiQuery({ name: 'desde', required: false, type: String })
     @ApiQuery({ name: 'hasta', required: false, type: String })
     @ApiQuery({ name: 'empleadoId', required: false, type: String })
+    @ApiQuery({ name: 'busqueda', required: false, type: String })
+    @ApiQuery({ name: 'pagina', required: false, type: String })
+    @ApiQuery({ name: 'tamanioPagina', required: false, type: String })
+    @ApiQuery({ name: 'orden', required: false, type: String, enum: ORDENES_DE_DIAGNOSTICOS })
     @Get()
     listar(
         @Query('recepcionId') recepcionId?: string,
@@ -38,16 +42,36 @@ export class DiagnosticosController {
         @Query('vehiculoId') vehiculoId?: string,
         @Query('desde') desde?: string,
         @Query('hasta') hasta?: string,
-        @Query('empleadoId') empleadoId?: string
+        @Query('empleadoId') empleadoId?: string,
+        @Query('busqueda') busqueda?: string,
+        @Query('pagina') pagina?: string,
+        @Query('tamanioPagina') tamanioPagina?: string,
+        @Query('orden') orden?: string
     ) {
-        return this.diagnosticosService.listar({
+        const filtros = {
             recepcionId: recepcionId ? Number(recepcionId) : undefined,
             estadoDiagnosticoId: estadoDiagnosticoId ? Number(estadoDiagnosticoId) : undefined,
             vehiculoId: vehiculoId ? Number(vehiculoId) : undefined,
             desde,
             hasta,
             empleadoId: empleadoId ? Number(empleadoId) : undefined
-        });
+        };
+
+        /*
+         * #292: sólo con `pagina`/`tamanioPagina`/`orden`/`busqueda` la respuesta pasa a
+         * `{ items, total }`. Sin ellos, se mantiene el arreglo de siempre.
+         */
+        if (pagina || tamanioPagina || orden || busqueda) {
+            return this.diagnosticosService.listarPaginado({
+                ...filtros,
+                busqueda,
+                pagina: pagina ? Number(pagina) : undefined,
+                tamanioPagina: tamanioPagina ? Number(tamanioPagina) : undefined,
+                orden: (ORDENES_DE_DIAGNOSTICOS as readonly string[]).includes(orden ?? '') ? (orden as OrdenDeDiagnosticos) : undefined
+            });
+        }
+
+        return this.diagnosticosService.listar(filtros);
     }
 
     /**

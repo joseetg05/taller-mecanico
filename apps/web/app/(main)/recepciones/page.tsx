@@ -5,11 +5,10 @@ import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Column } from 'primereact/column';
 import { confirmDialog } from 'primereact/confirmdialog';
-import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
+import { DataTable, DataTablePageEvent, DataTableSortEvent } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Divider } from 'primereact/divider';
 import { Dropdown } from 'primereact/dropdown';
-import { FilterMatchMode } from 'primereact/api';
 import { InputNumber } from 'primereact/inputnumber';
 import { InputText } from 'primereact/inputtext';
 import { InputTextarea } from 'primereact/inputtextarea';
@@ -79,11 +78,37 @@ const enFecha = (iso: string | null): string => {
     return new Date(anio, mes - 1, dia).toLocaleDateString('es-CR');
 };
 
+const TAMANIO_INICIAL = 10;
+
+/** El SP entiende `campo` y `campo_desc`; la grilla manda 1 o -1. */
+const CAMPOS_ORDENABLES: Record<string, string> = { fechaHoraIngreso: 'fecha', clienteNombre: 'cliente' };
+
+const ordenParaLaApi = (campo: string | undefined, direccion: number | undefined | null): string | undefined => {
+    const base = campo ? CAMPOS_ORDENABLES[campo] : undefined;
+
+    if (!base) {
+        return undefined;
+    }
+
+    return direccion === -1 ? `${base}_desc` : base;
+};
+
 const RecepcionesPage = () => {
     const [recepciones, setRecepciones] = useState<Recepcion[]>([]);
+    const [total, setTotal] = useState(0);
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
+
+    /*
+     * #292 (RF-078/TRV-03): la grilla es lazy — búsqueda, orden y paginación los resuelve
+     * `sp_Recepciones_Listar` en la base, no un `paginator` en memoria sobre la lista completa.
+     */
+    const [primeraFila, setPrimeraFila] = useState(0);
+    const [tamanioPagina, setTamanioPagina] = useState(TAMANIO_INICIAL);
+    const [campoOrden, setCampoOrden] = useState<string | undefined>('fechaHoraIngreso');
+    const [direccionOrden, setDireccionOrden] = useState<1 | -1>(-1);
+    const [busqueda, setBusqueda] = useState('');
 
     const [clientes, setClientes] = useState<Cliente[]>([]);
     /** «Persona que recibe»: los empleados activos, que sirve `sp_Citas_ListarCatalogos`. */
@@ -136,9 +161,17 @@ const RecepcionesPage = () => {
         setErrorDeCarga(null);
 
         try {
-            setRecepciones(await recepcionesService.listar());
+            const pagina = await recepcionesService.listarPaginado({
+                busqueda: busqueda || undefined,
+                pagina: Math.floor(primeraFila / tamanioPagina) + 1,
+                tamanioPagina,
+                orden: ordenParaLaApi(campoOrden, direccionOrden) as never
+            });
+            setRecepciones(pagina.items);
+            setTotal(pagina.total);
         } catch (error) {
             setRecepciones([]);
+            setTotal(0);
             setErrorDeCarga(detalleDelFallo(error, MENSAJE_CARGA_FALLIDA));
         } finally {
             setCargando(false);
@@ -148,7 +181,17 @@ const RecepcionesPage = () => {
     useEffect(() => {
         cargar();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [primeraFila, tamanioPagina, campoOrden, direccionOrden, busqueda]);
+
+    // La búsqueda espera a que la persona deje de escribir antes de pegarle a la API.
+    useEffect(() => {
+        const temporizador = setTimeout(() => {
+            setBusqueda(filtro.trim());
+            setPrimeraFila(0);
+        }, 350);
+
+        return () => clearTimeout(temporizador);
+    }, [filtro]);
 
     /**
      * Clientes y empleados, **en peticiones separadas**: piden permisos de módulos distintos, así
@@ -366,7 +409,8 @@ const RecepcionesPage = () => {
 
         try {
             const creada = await recepcionesService.crear(datos);
-            setRecepciones((previas) => [creada, ...previas]);
+            // La grilla es lazy: se recarga desde el servidor en vez de insertar en memoria.
+            await cargar();
 
             /*
              * Criterio 2: «mostrarlo en pantalla». El código va en el toast **y** el detalle se
@@ -514,7 +558,16 @@ const RecepcionesPage = () => {
 
     /* --- render --- */
 
-    const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
+    const alPaginar = (evento: DataTablePageEvent) => {
+        setPrimeraFila(evento.first);
+        setTamanioPagina(evento.rows);
+    };
+
+    const alOrdenar = (evento: DataTableSortEvent) => {
+        setCampoOrden(evento.sortField || undefined);
+        setDireccionOrden(evento.sortOrder === -1 ? -1 : 1);
+        setPrimeraFila(0);
+    };
 
     const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_RECEPCIONES;
 
@@ -611,30 +664,39 @@ const RecepcionesPage = () => {
                         loading={cargando || permisos.cargando}
                         dataKey="id"
                         header={encabezado}
-                        filters={filtros}
-                        globalFilterFields={['codigo', 'clienteNombre', 'placa', 'motivoVisita', 'empleadoRecibeNombre']}
+                        /*
+                         * #292 (RF-078/TRV-03): lazy de verdad — búsqueda, orden y paginación los
+                         * resuelve `sp_Recepciones_Listar` en la base, no un `paginator` sobre la
+                         * lista completa ya traída (RNF-020).
+                         */
+                        lazy
                         paginator
-                        rows={10}
+                        first={primeraFila}
+                        rows={tamanioPagina}
+                        totalRecords={total}
+                        onPage={alPaginar}
+                        onSort={alOrdenar}
+                        sortField={campoOrden}
+                        sortOrder={direccionOrden}
                         rowsPerPageOptions={[10, 25, 50]}
                         emptyMessage={mensajeDeGrillaVacia}
                         responsiveLayout="scroll"
                         selectionMode="single"
                         onSelectionChange={(e) => abrirDetalle(e.value as Recepcion)}
                     >
-                        <Column field="codigo" header="Código" sortable style={{ width: '11rem' }} />
+                        <Column field="codigo" header="Código" style={{ width: '11rem' }} />
                         <Column field="fechaHoraIngreso" header="Ingreso" sortable style={{ width: '13rem' }} body={(r: Recepcion) => enFechaHora(r.fechaHoraIngreso)} />
                         <Column field="clienteNombre" header="Cliente" sortable />
-                        <Column header="Vehículo" sortable sortField="placa" body={(r: Recepcion) => `${r.placa}${r.marca ? ` — ${r.marca} ${r.modelo ?? ''}`.trimEnd() : ''}`} />
+                        <Column header="Vehículo" body={(r: Recepcion) => `${r.placa}${r.marca ? ` — ${r.marca} ${r.modelo ?? ''}`.trimEnd() : ''}`} />
                         <Column
                             field="kilometrajeActual"
                             header="Kilometraje"
-                            sortable
                             align="right"
                             style={{ width: '9rem' }}
                             body={(r: Recepcion) => (r.kilometrajeActual === null ? <span className="text-500">—</span> : r.kilometrajeActual.toLocaleString('es-CR'))}
                         />
                         <Column field="motivoVisita" header="Motivo" body={(r: Recepcion) => r.motivoVisita ?? <span className="text-500">—</span>} />
-                        <Column field="empleadoRecibeNombre" header="Recibió" sortable style={{ width: '11rem' }} body={(r: Recepcion) => r.empleadoRecibeNombre ?? <span className="text-500">—</span>} />
+                        <Column field="empleadoRecibeNombre" header="Recibió" style={{ width: '11rem' }} body={(r: Recepcion) => r.empleadoRecibeNombre ?? <span className="text-500">—</span>} />
                     </DataTable>
 
                     {/* --- el diálogo de alta: los doce campos del criterio 1 --- */}
