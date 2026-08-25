@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsDefined, IsEmail, IsInt, IsNotEmpty, IsNumber, IsOptional, IsPositive, IsString, MaxLength, Min } from 'class-validator';
 import { LARGO_CONTACTO_CARGO, LARGO_CONTACTO_NOMBRE, LARGO_CORREO, LARGO_TELEFONO, MENSAJE_CONTACTO_SIN_NOMBRE } from '../mensajes';
+import { TelefonoValido } from '../../../common/validadores/telefono-valido.decorator';
 
 /** Cadena vacia = campo ausente. Ver el comentario del helper en `proveedor.dto.ts`. */
 const VacioEsAusente = () => Transform(({ value }) => (typeof value === 'string' && value.trim() === '' ? undefined : value));
@@ -54,6 +55,7 @@ export class ContactoProveedorDto {
     @IsOptional()
     @IsString()
     @MaxLength(LARGO_TELEFONO)
+    @TelefonoValido()
     @ApiPropertyOptional({ type: String, maxLength: LARGO_TELEFONO })
     telefono?: string;
 

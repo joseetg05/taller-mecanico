@@ -5,8 +5,18 @@ import {
     VentaPorCategoria,
     ServicioMasSolicitado,
     FacturaPendiente,
+    VentaPorPeriodo,
+    IngresoPorServicio,
+    IngresoPorProducto,
+    VehiculosEnTaller,
+    ReporteDelCatalogo,
+    FilaDeReporte,
+    FiltroDeReporte,
+    HistorialCompletoVehiculo,
     ConversionEnOrden,
     FiltrosDeOrdenes,
+    FiltrosDeOrdenesPaginados,
+    PaginaDeOrdenes,
     MecanicoAsignable,
     OrdenDeTrabajo,
     OrdenDeTrabajoNueva,
@@ -21,8 +31,12 @@ import {
     Diagnostico,
     DiagnosticoNuevo,
     FiltrosDeDiagnosticos,
+    FiltrosDeDiagnosticosPaginados,
+    PaginaDeDiagnosticos,
     FotoDeRecepcion,
     FiltrosDeRecepciones,
+    FiltrosDeRecepcionesPaginados,
+    PaginaDeRecepciones,
     Recepcion,
     RecepcionNueva,
     UltimoKilometraje,
@@ -33,6 +47,8 @@ import {
     Cita,
     CitaNueva,
     FiltrosDeCitas,
+    FiltrosDeCitasPaginados,
+    PaginaDeCitas,
     CambiosDeElemento,
     ClaveDeCatalogo,
     DefinicionDeCatalogo,
@@ -557,6 +573,11 @@ export interface CatalogosVehiculosService {
  */
 export interface CitasService {
     listar(filtros?: FiltrosDeCitas): Promise<Cita[]>;
+    /**
+     * #292 (RF-078/TRV-03): la pestaña de lista. Búsqueda, orden y paginación resueltos en la
+     * base — a diferencia de `listar`, que sigue trayendo el rango completo para la agenda.
+     */
+    listarPaginado(filtros?: FiltrosDeCitasPaginados): Promise<PaginaDeCitas>;
     obtener(id: number): Promise<Cita | null>;
     /**
      * Crea la cita. **No lleva `codigo` ni `estadoCitaId`**: el criterio 4 los fija y los pone
@@ -609,6 +630,8 @@ export interface CitasService {
  */
 export interface RecepcionesService {
     listar(filtros?: FiltrosDeRecepciones): Promise<Recepcion[]>;
+    /** #292 (RF-078/TRV-03): la grilla lazy. Búsqueda, orden y paginación resueltos en la base. */
+    listarPaginado(filtros?: FiltrosDeRecepcionesPaginados): Promise<PaginaDeRecepciones>;
     obtener(id: number): Promise<Recepcion | null>;
     /**
      * Crea la recepción, sus accesorios, sus daños **y actualiza el kilometraje del vehículo**
@@ -652,6 +675,8 @@ export interface RecepcionesService {
  */
 export interface DiagnosticosService {
     listar(filtros?: FiltrosDeDiagnosticos): Promise<Diagnostico[]>;
+    /** #292 (RF-078/TRV-03): la grilla lazy. Búsqueda, orden y paginación resueltos en la base. */
+    listarPaginado(filtros?: FiltrosDeDiagnosticosPaginados): Promise<PaginaDeDiagnosticos>;
     /**
      * El catálogo de estados con **los ids de la base** (#59).
      *
@@ -840,6 +865,8 @@ export interface EntregasService {
 
 export interface OrdenesService {
     listar(filtros?: FiltrosDeOrdenes): Promise<OrdenDeTrabajo[]>;
+    /** #292 (RF-078/TRV-03): la grilla lazy. Búsqueda, orden y paginación resueltos en la base. */
+    listarPaginado(filtros?: FiltrosDeOrdenesPaginados): Promise<PaginaDeOrdenes>;
     obtener(id: number): Promise<OrdenDeTrabajo | null>;
     crear(datos: OrdenDeTrabajoNueva): Promise<OrdenDeTrabajo>;
 
@@ -1208,4 +1235,37 @@ export interface ReportesService {
 
     /** #127, PAN-02: el indicador de facturas pendientes reusa REP-17 tal cual. */
     facturasPendientesDePago(): Promise<FacturaPendiente[]>;
+
+    /**
+     * #291, PAN-02: "ventas del día". REP-08 con `desde=hasta=hoy` (calculado por quien llama,
+     * en hora del taller — ver `Dashboard` en `app/(main)/page.tsx`).
+     */
+    ventasPorPeriodo(desde: string, hasta: string): Promise<VentaPorPeriodo[]>;
+
+    /** #291, PAN-02: "ingresos del mes" — mitad servicios de REP-15. */
+    ingresosPorServicios(desde: string, hasta: string): Promise<IngresoPorServicio[]>;
+
+    /** #291, PAN-02: "ingresos del mes" — mitad productos de REP-16. */
+    ingresosPorVentaDeProductos(desde: string, hasta: string): Promise<IngresoPorProducto[]>;
+
+    /** #291, PAN-02: "vehículos en taller" — ver docs/DUDAS-289-292.md sección #291. */
+    vehiculosEnTaller(): Promise<VehiculosEnTaller>;
+
+    /* --- #290: catálogo completo y pantalla genérica para los 18 reportes sin gráfico --- */
+
+    /** Los 21 reportes de RF-068, con su `ruta` y si ya tiene pantalla con gráfico. */
+    obtenerCatalogo(): Promise<ReporteDelCatalogo[]>;
+
+    /**
+     * Filas de cualquiera de los 18 reportes sin pantalla propia — `ruta` es el segmento del
+     * catálogo (p. ej. `ventas-por-vendedor`). El shape de cada fila lo decide el reporte; por
+     * eso la pantalla genérica no tipa el resultado más que `FilaDeReporte[]`.
+     */
+    obtenerFilas(ruta: string, filtro: FiltroDeReporte): Promise<FilaDeReporte[]>;
+
+    /** Mismo endpoint que `obtenerFilas`, con `?formato=csv` — devuelve el archivo, no JSON. */
+    descargarCsv(ruta: string, filtro: FiltroDeReporte): Promise<Blob>;
+
+    /** REP-21: ficha de historial completo de un vehículo (no es una tabla). */
+    historialVehiculo(vehiculoId: number): Promise<HistorialCompletoVehiculo>;
 }

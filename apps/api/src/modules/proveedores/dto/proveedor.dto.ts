@@ -12,6 +12,7 @@ import {
     LARGO_TELEFONO,
     MENSAJE_CAMPOS_OBLIGATORIOS
 } from '../mensajes';
+import { TelefonoValido } from '../../../common/validadores/telefono-valido.decorator';
 
 /**
  * Cadena vacía = campo ausente, el mismo helper que ya usan clientes, empleados y vehículos.
@@ -96,6 +97,7 @@ export class CrearProveedorDto extends ContactoPrincipalDto {
     @IsOptional()
     @IsString()
     @MaxLength(LARGO_TELEFONO)
+    @TelefonoValido()
     @ApiPropertyOptional({ type: String, maxLength: LARGO_TELEFONO })
     telefono?: string;
 

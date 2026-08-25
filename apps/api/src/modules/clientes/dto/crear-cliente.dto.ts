@@ -3,6 +3,7 @@ import { Transform } from 'class-transformer';
 import { IsBoolean, IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_CORREO_INVALIDO } from '../mensajes';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
+import { TelefonoValido } from '../../../common/validadores/telefono-valido.decorator';
 
 /**
  * Los largos son los reales de la tabla (§2.a de la #40): `varchar(10)`, `(20)`, `(150)`,
@@ -53,6 +54,7 @@ export class CrearClienteDto {
     @IsString()
     @MaxLength(20)
     @SinEtiquetas()
+    @TelefonoValido()
     @ApiProperty({ type: String, required: false, description: 'Los tres opcionales son opcionales de verdad: las columnas admiten NULL y el criterio 2 sólo exige tipo, identificación y nombre. Una cadena vacía llega como NULL a la base, que la convierte el `NULLIF` del procedimiento.' })
     telefono?: string;
 

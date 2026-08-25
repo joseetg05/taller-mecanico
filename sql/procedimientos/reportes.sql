@@ -1018,3 +1018,30 @@ BEGIN
     ORDER BY CASE Categoria WHEN N'Atrasada' THEN 1 WHEN N'Pendiente' THEN 2 ELSE 3 END;
 END;
 GO
+
+/* ------------------------------------------------------------
+   sp_Reportes_VehiculosEnTaller (#291, PAN-02)
+
+   "Vehículo en taller" = tiene una OrdenTrabajo en estado no terminal
+   (no Cancelada/Entregada/Facturada) que todavía no tiene fila en
+   EntregasVehiculos. Definición acordada en docs/DUDAS-289-292.md
+   sección #291: cuenta desde que existe la orden (cotización aprobada),
+   no desde la recepción -no hay vínculo Recepciones->Orden en el esquema.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Reportes_VehiculosEnTaller', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Reportes_VehiculosEnTaller;
+GO
+
+CREATE PROCEDURE dbo.sp_Reportes_VehiculosEnTaller
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT COUNT(DISTINCT o.VehiculoID) AS Cantidad
+    FROM dbo.OrdenesTrabajo o
+    LEFT JOIN dbo.EntregasVehiculos ev ON ev.OrdenTrabajoID = o.OrdenTrabajoID
+    JOIN dbo.EstadosOrdenesTrabajo eo ON eo.EstadoOrdenTrabajoID = o.EstadoOrdenTrabajoID
+    WHERE ev.EntregaVehiculoID IS NULL
+      AND LOWER(eo.Nombre) NOT IN (N'cancelada', N'entregada', N'facturada');
+END;
+GO

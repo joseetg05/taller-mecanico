@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { InterceptorDeFoto } from './interceptor-de-foto';
-import { RecepcionesService } from './recepciones.service';
+import { RecepcionesService, ORDENES_DE_RECEPCIONES, OrdenDeRecepciones } from './recepciones.service';
 import { CrearRecepcionDto } from './dto/crear-recepcion.dto';
 import { RequierePermiso } from '../auth/requiere-permiso.decorator';
 import { ArchivoSubido } from './fotos.almacen';
@@ -29,19 +29,44 @@ export class RecepcionesController {
     @ApiQuery({ name: 'vehiculoId', required: false, type: String })
     @ApiQuery({ name: 'desde', required: false, type: String })
     @ApiQuery({ name: 'hasta', required: false, type: String })
+    @ApiQuery({ name: 'busqueda', required: false, type: String })
+    @ApiQuery({ name: 'pagina', required: false, type: String })
+    @ApiQuery({ name: 'tamanioPagina', required: false, type: String })
+    @ApiQuery({ name: 'orden', required: false, type: String, enum: ORDENES_DE_RECEPCIONES })
     @Get()
     listar(
         @Query('clienteId') clienteId?: string,
         @Query('vehiculoId') vehiculoId?: string,
         @Query('desde') desde?: string,
-        @Query('hasta') hasta?: string
+        @Query('hasta') hasta?: string,
+        @Query('busqueda') busqueda?: string,
+        @Query('pagina') pagina?: string,
+        @Query('tamanioPagina') tamanioPagina?: string,
+        @Query('orden') orden?: string
     ) {
-        return this.recepcionesService.listar({
+        const filtros = {
             clienteId: clienteId ? Number(clienteId) : undefined,
             vehiculoId: vehiculoId ? Number(vehiculoId) : undefined,
             desde,
             hasta
-        });
+        };
+
+        /*
+         * #292: con `pagina`/`tamanioPagina`/`orden`/`busqueda` la respuesta pasa a
+         * `{ items, total }`, resuelto por `sp_Recepciones_Listar` con `OFFSET/FETCH`. Sin ellos,
+         * el arreglo de siempre — el dashboard y garantías siguen consumiéndolo así.
+         */
+        if (pagina || tamanioPagina || orden || busqueda) {
+            return this.recepcionesService.listarPaginado({
+                ...filtros,
+                busqueda,
+                pagina: pagina ? Number(pagina) : undefined,
+                tamanioPagina: tamanioPagina ? Number(tamanioPagina) : undefined,
+                orden: (ORDENES_DE_RECEPCIONES as readonly string[]).includes(orden ?? '') ? (orden as OrdenDeRecepciones) : undefined
+            });
+        }
+
+        return this.recepcionesService.listar(filtros);
     }
 
     /**

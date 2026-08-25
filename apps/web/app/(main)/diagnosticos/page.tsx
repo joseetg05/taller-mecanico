@@ -5,11 +5,10 @@ import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
 import { confirmDialog } from 'primereact/confirmdialog';
 import { Timeline } from 'primereact/timeline';
-import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
+import { DataTable, DataTablePageEvent, DataTableSortEvent } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Divider } from 'primereact/divider';
 import { Dropdown } from 'primereact/dropdown';
-import { FilterMatchMode } from 'primereact/api';
 import { InputNumber } from 'primereact/inputnumber';
 import { InputText } from 'primereact/inputtext';
 import { InputTextarea } from 'primereact/inputtextarea';
@@ -80,11 +79,38 @@ function detalleDelFallo(excepcion: unknown, respaldo: string): string {
 
 const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleString('es-CR') : '—');
 
+const TAMANIO_INICIAL = 10;
+
+/** El SP entiende `campo` y `campo_desc`; la grilla manda 1 o -1. */
+const CAMPOS_ORDENABLES: Record<string, string> = { fechaHora: 'fecha', clienteNombre: 'cliente', estado: 'estado' };
+
+const ordenParaLaApi = (campo: string | undefined, direccion: number | undefined | null): string | undefined => {
+    const base = campo ? CAMPOS_ORDENABLES[campo] : undefined;
+
+    if (!base) {
+        return undefined;
+    }
+
+    return direccion === -1 ? `${base}_desc` : base;
+};
+
 const DiagnosticosPage = () => {
     const [diagnosticos, setDiagnosticos] = useState<Diagnostico[]>([]);
+    const [total, setTotal] = useState(0);
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
+
+    /*
+     * #292 (RF-078/TRV-03): la grilla es lazy — búsqueda, orden y paginación los resuelve
+     * `sp_Diagnosticos_Listar` en la base, no un `paginator` en memoria sobre la lista completa
+     * (crítico acá: el rango por omisión es «todo», que antes traía todos los diagnósticos).
+     */
+    const [primeraFila, setPrimeraFila] = useState(0);
+    const [tamanioPagina, setTamanioPagina] = useState(TAMANIO_INICIAL);
+    const [campoOrden, setCampoOrden] = useState<string | undefined>('fechaHora');
+    const [direccionOrden, setDireccionOrden] = useState<1 | -1>(-1);
+    const [busqueda, setBusqueda] = useState('');
 
     /* --- #59: los filtros del criterio 2, que van al servidor --- */
 
@@ -199,15 +225,20 @@ const DiagnosticosPage = () => {
         setErrorDeCarga(null);
 
         try {
-            setDiagnosticos(
-                await diagnosticosService.listar({
-                    ...rangoDeFechas,
-                    estadoDiagnosticoId: estadoFiltrado ?? undefined,
-                    empleadoId: empleadoFiltrado ?? undefined
-                })
-            );
+            const pagina = await diagnosticosService.listarPaginado({
+                ...rangoDeFechas,
+                estadoDiagnosticoId: estadoFiltrado ?? undefined,
+                empleadoId: empleadoFiltrado ?? undefined,
+                busqueda: busqueda || undefined,
+                pagina: Math.floor(primeraFila / tamanioPagina) + 1,
+                tamanioPagina,
+                orden: ordenParaLaApi(campoOrden, direccionOrden) as never
+            });
+            setDiagnosticos(pagina.items);
+            setTotal(pagina.total);
         } catch (error) {
             setDiagnosticos([]);
+            setTotal(0);
             // Criterio 5 del #59: el literal de la consulta.
             setErrorDeCarga(detalleDelFallo(error, MENSAJE_CONSULTA_FALLIDA));
         } finally {
@@ -219,7 +250,17 @@ const DiagnosticosPage = () => {
     useEffect(() => {
         cargar();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [rango, estadoFiltrado, empleadoFiltrado]);
+    }, [rango, estadoFiltrado, empleadoFiltrado, primeraFila, tamanioPagina, campoOrden, direccionOrden, busqueda]);
+
+    // La búsqueda espera a que la persona deje de escribir antes de pegarle a la API.
+    useEffect(() => {
+        const temporizador = setTimeout(() => {
+            setBusqueda(filtro.trim());
+            setPrimeraFila(0);
+        }, 350);
+
+        return () => clearTimeout(temporizador);
+    }, [filtro]);
 
     /**
      * Las recepciones y los mecánicos, **en peticiones separadas**: piden permisos de módulos
@@ -431,7 +472,8 @@ const DiagnosticosPage = () => {
             }
 
             const creado = await diagnosticosService.crear(datos);
-            setDiagnosticos((previos) => [creado, ...previos]);
+            // La grilla es lazy: se recarga desde el servidor en vez de insertar en memoria.
+            await cargar();
 
             toast.current?.show({ severity: 'success', summary: MENSAJE_ALTA_EXITOSA, detail: `Recepción ${creado.codigoRecepcion}`, life: 3000 });
             cerrarDialogo();
@@ -614,7 +656,16 @@ const DiagnosticosPage = () => {
 
     /* --- render --- */
 
-    const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
+    const alPaginar = (evento: DataTablePageEvent) => {
+        setPrimeraFila(evento.first);
+        setTamanioPagina(evento.rows);
+    };
+
+    const alOrdenar = (evento: DataTableSortEvent) => {
+        setCampoOrden(evento.sortField || undefined);
+        setDireccionOrden(evento.sortOrder === -1 ? -1 : 1);
+        setPrimeraFila(0);
+    };
 
     const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_DIAGNOSTICOS;
 
@@ -670,7 +721,7 @@ const DiagnosticosPage = () => {
                 </span>
 
                 <span className="text-500 text-sm ml-auto">
-                    {diagnosticos.length} {diagnosticos.length === 1 ? 'diagnóstico' : 'diagnósticos'}
+                    {total} {total === 1 ? 'diagnóstico' : 'diagnósticos'}
                 </span>
             </div>
         </div>
@@ -702,10 +753,20 @@ const DiagnosticosPage = () => {
                         loading={cargando || permisos.cargando}
                         dataKey="id"
                         header={encabezado}
-                        filters={filtros}
-                        globalFilterFields={['codigoRecepcion', 'clienteNombre', 'placa', 'empleadoResponsableNombre', 'problemasEncontrados', 'estado']}
+                        /*
+                         * #292 (RF-078/TRV-03): lazy de verdad — búsqueda, orden y paginación los
+                         * resuelve `sp_Diagnosticos_Listar` en la base. Antes de esto, el rango por
+                         * omisión «todo» traía **todos** los diagnósticos a memoria (RNF-020).
+                         */
+                        lazy
                         paginator
-                        rows={10}
+                        first={primeraFila}
+                        rows={tamanioPagina}
+                        totalRecords={total}
+                        onPage={alPaginar}
+                        onSort={alOrdenar}
+                        sortField={campoOrden}
+                        sortOrder={direccionOrden}
                         rowsPerPageOptions={[10, 25, 50]}
                         emptyMessage={mensajeDeGrillaVacia}
                         responsiveLayout="scroll"
@@ -724,18 +785,16 @@ const DiagnosticosPage = () => {
                         <Column
                             field="codigoRecepcion"
                             header="Código"
-                            sortable
                             style={{ width: '13rem' }}
                             body={(d: Diagnostico) => codigoDeDiagnostico(d.codigoRecepcion, d.id)}
                         />
                         <Column field="clienteNombre" header="Cliente" sortable />
-                        <Column header="Vehículo" sortable sortField="placa" body={(d: Diagnostico) => `${d.placa}${d.marca ? ` — ${d.marca} ${d.modelo ?? ''}`.trimEnd() : ''}`} />
+                        <Column header="Vehículo" body={(d: Diagnostico) => `${d.placa}${d.marca ? ` — ${d.marca} ${d.modelo ?? ''}`.trimEnd() : ''}`} />
                         <Column field="problemasEncontrados" header="Problema encontrado" body={(d: Diagnostico) => <span className="text-overflow-ellipsis">{d.problemasEncontrados ?? '—'}</span>} />
-                        <Column field="empleadoResponsableNombre" header="Responsable" sortable style={{ width: '11rem' }} />
+                        <Column field="empleadoResponsableNombre" header="Responsable" style={{ width: '11rem' }} />
                         <Column
                             field="costoEstimado"
                             header="Costo estimado"
-                            sortable
                             align="right"
                             style={{ width: '11rem' }}
                             body={(d: Diagnostico) => enColones(d.costoEstimado)}

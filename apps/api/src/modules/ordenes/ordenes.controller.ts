@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { Request } from 'express';
-import { OrdenesService } from './ordenes.service';
+import { OrdenesService, ORDENES_DE_ORDENES, OrdenDeOrdenes } from './ordenes.service';
 import { CrearOrdenDto } from './dto/crear-orden.dto';
 import { ConsumirRepuestosDto } from './dto/consumir-repuestos.dto';
 import { AsignarMecanicosDto } from './dto/asignar-mecanicos.dto';
@@ -43,6 +43,10 @@ export class OrdenesController {
      * Lo aprendimos montando la documentación del API.
      */
     @ApiQuery({ name: 'empleadoId', required: false, type: String, description: 'Mecánico **asignado** a la orden. Es el filtro que usa el atajo «mis órdenes» del criterio 4.' })
+    @ApiQuery({ name: 'busqueda', required: false, type: String })
+    @ApiQuery({ name: 'pagina', required: false, type: String })
+    @ApiQuery({ name: 'tamanioPagina', required: false, type: String })
+    @ApiQuery({ name: 'orden', required: false, type: String, enum: ORDENES_DE_ORDENES })
     @Get()
     listar(
         @Query('clienteId') clienteId?: string,
@@ -52,9 +56,13 @@ export class OrdenesController {
         @Query('prioridad') prioridad?: string,
         @Query('desde') desde?: string,
         @Query('hasta') hasta?: string,
-        @Query('empleadoId') empleadoId?: string
+        @Query('empleadoId') empleadoId?: string,
+        @Query('busqueda') busqueda?: string,
+        @Query('pagina') pagina?: string,
+        @Query('tamanioPagina') tamanioPagina?: string,
+        @Query('orden') orden?: string
     ) {
-        return this.ordenesService.listar({
+        const filtros = {
             clienteId: clienteId ? Number(clienteId) : undefined,
             vehiculoId: vehiculoId ? Number(vehiculoId) : undefined,
             cotizacionId: cotizacionId ? Number(cotizacionId) : undefined,
@@ -63,7 +71,25 @@ export class OrdenesController {
             desde,
             hasta,
             empleadoId: empleadoId ? Number(empleadoId) : undefined
-        });
+        };
+
+        /*
+         * #292: con `pagina`/`tamanioPagina`/`orden`/`busqueda` la respuesta pasa a
+         * `{ items, total }`, resuelto por `sp_OrdenesTrabajo_Listar` con `OFFSET/FETCH`. Sin
+         * ellos, el arreglo de siempre — otras pantallas (cotizaciones, garantías) siguen
+         * consumiéndolo así.
+         */
+        if (pagina || tamanioPagina || orden || busqueda) {
+            return this.ordenesService.listarPaginado({
+                ...filtros,
+                busqueda,
+                pagina: pagina ? Number(pagina) : undefined,
+                tamanioPagina: tamanioPagina ? Number(tamanioPagina) : undefined,
+                orden: (ORDENES_DE_ORDENES as readonly string[]).includes(orden ?? '') ? (orden as OrdenDeOrdenes) : undefined
+            });
+        }
+
+        return this.ordenesService.listar(filtros);
     }
 
     /**

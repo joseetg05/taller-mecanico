@@ -1,4 +1,4 @@
-import { FiltrosDeRecepciones, FotoDeRecepcion, Recepcion, UltimoKilometraje } from '@/types';
+import { FiltrosDeRecepciones, FiltrosDeRecepcionesPaginados, PaginaDeRecepciones, FotoDeRecepcion, Recepcion, UltimoKilometraje } from '@/types';
 import { RecepcionesService } from '../contratos';
 import { ErrorHttp } from './cliente';
 import { URL_API, pedir } from './cliente';
@@ -13,6 +13,8 @@ const consulta = (filtros: FiltrosDeRecepciones = {}): string => {
 
 export const recepcionesApi: RecepcionesService = {
     listar: (filtros) => pedir<Recepcion[]>(`/recepciones${consulta(filtros)}`),
+    /** #292: la grilla lazy. Con `pagina`/`tamanioPagina`/`orden`/`busqueda` la API devuelve `{ items, total }`. */
+    listarPaginado: (filtros: FiltrosDeRecepcionesPaginados = {}) => pedir<PaginaDeRecepciones>(`/recepciones${consulta(filtros as never)}`),
     obtener: (id) => pedir<Recepcion | null>(`/recepciones/${id}`),
     crear: (datos) => pedir<Recepcion>('/recepciones', { method: 'POST', body: JSON.stringify(datos) }),
     ultimoKilometraje: (vehiculoId) => pedir<UltimoKilometraje>(`/recepciones/ultimo-kilometraje/${vehiculoId}`),

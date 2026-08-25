@@ -235,6 +235,29 @@ export interface FiltrosDeOrdenes {
     empleadoId?: number;
 }
 
+/** Órdenes (de ordenamiento) que entiende `sp_OrdenesTrabajo_Listar` (#292). */
+export const ORDENES_DE_ORDENES = ['fecha', 'fecha_desc', 'cliente', 'cliente_desc', 'estado', 'estado_desc'] as const;
+export type OrdenDeOrdenes = (typeof ORDENES_DE_ORDENES)[number];
+
+export interface FiltrosDeOrdenesPaginados extends FiltrosDeOrdenes {
+    busqueda?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    orden?: OrdenDeOrdenes;
+}
+
+export interface PaginaDeOrdenes {
+    items: OrdenRespuesta[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+}
+
+const PAGINA_POR_DEFECTO = 1;
+const TAMANIO_POR_DEFECTO = 25;
+/** Explícito y grande: preserva el comportamiento de `listar()` de antes del #292 (sin paginar). */
+const TAMANIO_SIN_PAGINAR = 5000;
+
 /** Un mecánico asignado, tal como lo trae la lista (#72, criterio 1). */
 export interface MecanicoAsignadoALaOrden {
     empleadoId: number;
@@ -267,6 +290,7 @@ interface FilaOrden {
     Repuestos: string;
     Mecanicos: string;
     Historial: string;
+    TotalRegistros?: number;
 }
 
 function mensajeDelProcedimiento(error: unknown): string | undefined {
@@ -387,7 +411,7 @@ export class OrdenesService {
     }
 
     async listar(filtros: FiltrosDeOrdenes = {}): Promise<OrdenRespuesta[]> {
-        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_Listar @0, @1, @2, @3, @4, @5, @6, @7, @8', [
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_Listar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11, @12', [
             null,
             filtros.clienteId ?? null,
             filtros.vehiculoId ?? null,
@@ -401,10 +425,46 @@ export class OrdenesService {
              */
             filtros.desde ?? null,
             filtros.hasta ?? null,
-            filtros.empleadoId ?? null
+            filtros.empleadoId ?? null,
+            null,
+            PAGINA_POR_DEFECTO,
+            TAMANIO_SIN_PAGINAR,
+            null
         ]);
 
         return filas.map((fila) => this.deFila(fila));
+    }
+
+    /**
+     * #292 (RF-078/TRV-03): la grilla lazy de la pantalla de órdenes. Búsqueda, orden y
+     * paginación resueltos por `sp_OrdenesTrabajo_Listar` en la base.
+     */
+    async listarPaginado(filtros: FiltrosDeOrdenesPaginados = {}): Promise<PaginaDeOrdenes> {
+        const pagina = filtros.pagina ?? PAGINA_POR_DEFECTO;
+        const tamanioPagina = filtros.tamanioPagina ?? TAMANIO_POR_DEFECTO;
+
+        const filas: FilaOrden[] = await this.ejecutar('EXEC sp_OrdenesTrabajo_Listar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11, @12', [
+            null,
+            filtros.clienteId ?? null,
+            filtros.vehiculoId ?? null,
+            filtros.cotizacionId ?? null,
+            filtros.estadoOrdenId ?? null,
+            filtros.prioridad ?? null,
+            filtros.desde ?? null,
+            filtros.hasta ?? null,
+            filtros.empleadoId ?? null,
+            filtros.busqueda?.trim() || null,
+            pagina,
+            tamanioPagina,
+            filtros.orden ?? null
+        ]);
+
+        return {
+            items: filas.map((fila) => this.deFila(fila)),
+            total: filas[0]?.TotalRegistros ?? 0,
+            pagina,
+            tamanioPagina
+        };
     }
 
     async obtener(id: number): Promise<OrdenRespuesta> {

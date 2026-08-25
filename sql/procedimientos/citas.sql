@@ -189,10 +189,36 @@ CREATE PROCEDURE dbo.sp_Citas_Listar
     @Hasta        DATETIME2 = NULL,
     @EmpleadoID   INT      = NULL,
     @EstadoCitaID INT      = NULL,
-    @ClienteID    INT      = NULL
+    @ClienteID    INT      = NULL,
+    /*
+     * #292 (RF-078/TRV-03): búsqueda, orden y paginación resueltos en la base, mismo molde de
+     * `sp_Permisos_Listar`. El texto busca en las mismas columnas que ya usaba el buscador del
+     * front (`codigo`, `clienteNombre`, `placa`, `servicio`, `empleadoNombre`, `estado`), así que no
+     * es un parámetro sin uso real (criterio 3).
+     *
+     * El tope de `@TamanioPagina` es alto a propósito: la agenda (#52) sigue pidiendo el rango de
+     * fechas completo sin paginar —lo acota el propio rango, no esto—, y sólo la pestaña de lista
+     * pagina de verdad.
+     */
+    @Busqueda      VARCHAR(150) = NULL,
+    @Pagina        INT          = 1,
+    @TamanioPagina INT          = 25,
+    @Orden         VARCHAR(30)  = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
+
+    IF @Pagina IS NULL OR @Pagina < 1
+        SET @Pagina = 1;
+
+    IF @TamanioPagina IS NULL OR @TamanioPagina < 1
+        SET @TamanioPagina = 25;
+
+    IF @TamanioPagina > 5000
+        SET @TamanioPagina = 5000;
+
+    SET @Busqueda = NULLIF(LTRIM(RTRIM(ISNULL(@Busqueda, ''))), '');
+    SET @Orden = LOWER(NULLIF(LTRIM(RTRIM(ISNULL(@Orden, ''))), ''));
 
     SELECT
         ci.CitaID,
@@ -216,7 +242,8 @@ BEGIN
         ci.DuracionEstimadaMin,
         ci.EstadoCitaID,
         ec.Nombre AS Estado,
-        ci.Observaciones
+        ci.Observaciones,
+        COUNT(*) OVER () AS TotalRegistros
     FROM dbo.Citas ci
     INNER JOIN dbo.Clientes           cl ON cl.ClienteID        = ci.ClienteID
     INNER JOIN dbo.Vehiculos          v  ON v.VehiculoID        = ci.VehiculoID
@@ -232,7 +259,25 @@ BEGIN
       AND (@EmpleadoID   IS NULL OR ci.EmpleadoAsignadoID = @EmpleadoID)
       AND (@EstadoCitaID IS NULL OR ci.EstadoCitaID       = @EstadoCitaID)
       AND (@ClienteID    IS NULL OR ci.ClienteID          = @ClienteID)
-    ORDER BY ci.FechaHora ASC, ci.CitaID ASC;
+      AND (@Busqueda IS NULL
+           OR ci.CodigoCita LIKE '%' + @Busqueda + '%'
+           OR cl.Nombre     LIKE '%' + @Busqueda + '%'
+           OR v.Placa       LIKE '%' + @Busqueda + '%'
+           OR sv.Nombre     LIKE '%' + @Busqueda + '%'
+           OR em.Nombre     LIKE '%' + @Busqueda + '%'
+           OR ec.Nombre     LIKE '%' + @Busqueda + '%')
+    ORDER BY
+        CASE WHEN @Orden = 'fecha'         THEN ci.FechaHora END ASC,
+        CASE WHEN @Orden = 'fecha_desc'    THEN ci.FechaHora END DESC,
+        CASE WHEN @Orden = 'cliente'       THEN cl.Nombre END ASC,
+        CASE WHEN @Orden = 'cliente_desc'  THEN cl.Nombre END DESC,
+        CASE WHEN @Orden = 'estado'        THEN ec.Nombre END ASC,
+        CASE WHEN @Orden = 'estado_desc'   THEN ec.Nombre END DESC,
+        CASE WHEN @Orden IS NULL OR @Orden NOT IN ('fecha','fecha_desc','cliente','cliente_desc','estado','estado_desc')
+             THEN ci.FechaHora END ASC,
+        ci.CitaID ASC
+    OFFSET (@Pagina - 1) * @TamanioPagina ROWS
+    FETCH NEXT @TamanioPagina ROWS ONLY;
 END;
 GO
 
