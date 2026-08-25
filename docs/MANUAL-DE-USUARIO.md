@@ -21,8 +21,8 @@ paso, y qué mensajes de error puede mostrar y por qué.
 - [x] Taller: Catálogos de vehículos
 - [x] Taller: Citas
 - [x] Taller: Recepciones
-- [ ] Taller: Diagnósticos
-- [ ] Taller: Cotizaciones
+- [x] Taller: Diagnósticos
+- [x] Taller: Cotizaciones
 - [x] Taller: Empleados
 - [x] Taller: Puestos de empleados
 - [x] Taller: Servicios
@@ -402,6 +402,90 @@ Usuarios, no desde acá.
 Edición y cambio de estado laboral probados por API contra hosting (empleado de prueba: alta,
 `PATCH` de teléfono, baja con motivo) — los tres funcionan. Todos los datos de prueba borrados
 después.
+
+---
+
+## Taller: Diagnósticos
+
+**Para qué sirve:** registrar lo que un mecánico encuentra al revisar un vehículo recibido
+(problema, pruebas realizadas, causas posibles, recomendaciones, estimado de horas y costo), y
+moverlo por su flujo: Pendiente → En revisión → Finalizado, y de ahí Aprobado o Rechazado.
+
+**Quién puede usarlo:** `diagnosticos/consultar` para ver, `diagnosticos/registrar` para crear,
+`diagnosticos/modificar` para editar y cambiar entre Pendiente/En revisión/Finalizado,
+`diagnosticos/aprobar` para aprobar o rechazar (sólo desde Finalizado).
+
+**Cómo se usa:**
+1. Ir a Taller > Diagnósticos.
+2. "Nuevo diagnóstico": elegir la recepción del vehículo, el mecánico responsable, describir el
+   problema encontrado (obligatorio), y opcionalmente pruebas realizadas, causas, recomendaciones,
+   horas y costo estimados, servicios/repuestos sugeridos y mecánicos adicionales.
+3. Cambiar de estado con el flujo Pendiente → En revisión → Finalizado a medida que avanza el
+   trabajo.
+4. Desde Finalizado: aprobar (pasa a Aprobado, queda listo para cotizar) o rechazar (con motivo).
+
+**Errores comunes:**
+- Falta la recepción, el responsable o el problema encontrado: "Debe completar los campos
+  obligatorios."
+- Aprobar o rechazar sin estar en Finalizado: rechazado.
+- Un servicio, repuesto o mecánico que no existe o está inactivo en la lista: rechazado con un
+  mensaje claro (no se guarda "a medias").
+
+**Verificado en vivo, con un bug real encontrado y corregido:** el alta rompía **siempre** con un
+`500` crudo, incluso con sólo los dos campos que el criterio pide como obligatorios (problema y
+responsable). La tabla real tiene `PruebasRealizadas`, `PosiblesCausas`, `Recomendaciones`,
+`ManoObraEstimadaHoras`, `TiempoEstimadoReparacion` y `CostoEstimado` como `NOT NULL`, pero el
+propio diseño del módulo (documentado en el código) los declara opcionales a propósito — se
+completan progresivamente mientras el mecánico investiga, no todos de entrada. Corregido en el
+procedimiento con un valor neutro (`''`, `0`) cuando no llegan, sin cambiar el contrato de la API
+ni obligar a inventar datos que todavía no se conocen. Verificado con una cadena completa de
+fixtures (vehículo → recepción → diagnóstico) contra hosting: alta con sólo los dos campos
+obligatorios (`201`), cambio de estado a Finalizado, aprobación — los tres pasos confirmados.
+Fixture borrado después.
+
+---
+
+## Taller: Cotizaciones
+
+**Para qué sirve:** convertir un diagnóstico aprobado en una propuesta de precio para el cliente
+(servicios y repuestos, con impuesto y descuento), enviarla, y registrar si el cliente la aceptó
+(total o parcialmente) o la rechazó. Una cotización aprobada se puede convertir en orden de
+trabajo.
+
+**Quién puede usarlo:** `cotizaciones/consultar` para ver, `cotizaciones/registrar` para generar
+y enviar, `cotizaciones/resolver` para registrar la aprobación/rechazo del cliente,
+`cotizaciones/aplicar-descuento` para autorizar un descuento sobre el límite configurado.
+
+**Cómo se usa:**
+1. Ir a Taller > Cotizaciones.
+2. "Generar cotización" a partir de un diagnóstico: se precargan los servicios y repuestos que el
+   diagnóstico sugirió, con el precio vigente del catálogo (que queda congelado desde ese momento,
+   RF-076).
+3. "Enviar" la mueve a Enviada. Desde ahí, "Resolver" registra si el cliente aprobó todo, sólo
+   algunas líneas (aprobación parcial), o rechazó.
+4. Un descuento que supera el límite configurado exige el permiso de autorización, y queda
+   registrado en la auditoría con el motivo.
+
+**Errores comunes:**
+- Un servicio o repuesto que no existe o está inactivo: rechazado con un mensaje claro.
+- Descuento negativo: rechazado.
+- Descuento sobre el límite sin el permiso de autorización: rechazado.
+- Resolver una cotización vencida sin confirmarlo explícitamente: rechazado (evita aprobar por
+  error algo que ya no es válido).
+
+**Verificado en vivo, con un bug real encontrado y corregido:** un `servicioId`/`productoId`
+inválido o inactivo en la lista de líneas al **crear** la cotización se filtraba en silencio — la
+API respondía `201` como si todo se hubiera guardado, pero esa línea específicamente no aparecía
+en la cotización creada. Es el mismo tipo de bug que el módulo de Diagnósticos ya había corregido
+para el mismo problema; se aplicó la misma solución (validar antes de insertar, en vez de dejar
+que un `INNER JOIN` filtre en silencio). Verificado contra hosting: un id inexistente ahora
+responde `400` con un mensaje claro; un id válido genera la línea real, con el subtotal, impuesto
+y total calculados correctamente (verificado contra el cálculo a mano: 1 hora × ₡15.000 = ₡15.000
++ 13% de impuesto = ₡16.950). Envío y resolución total probados también, ambos correctos.
+**No se pudo probar el flujo de autorización de descuento sobre el límite** en esta pasada: la
+tabla `ConfiguracionesGenerales` está vacía en hosting (mismo reset externo documentado en
+`docs/DUDAS-121-136.md`, #130) y no hay un límite configurado contra el cual probar — queda para
+cuando el módulo de Configuración se re-siembre. Fixture borrado después.
 
 ---
 
