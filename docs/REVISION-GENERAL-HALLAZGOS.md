@@ -472,3 +472,59 @@ Clientes/Empleados) y hosting.
 **Dónde quedó:** `sql/procedimientos/proveedores.sql`; `apps/api/src/modules/proveedores/*`;
 `apps/web/types/dominio.d.ts` (`Proveedor`, `ProveedorNuevo`); `apps/web/app/(main)/proveedores/page.tsx`;
 `apps/web/services/local/proveedoresLocal.ts`.
+
+## [ROTO] `sql/procedimientos/compras.sql` — estado inicial faltante y columna `NOT NULL` tratada como opcional
+
+**Qué se probó:** alta real de una compra (proveedor, líneas de producto, confirmación).
+
+**Qué falló:** dos bugs distintos en el mismo flujo.
+1. `POST /api/compras` → `500` "Falta el estado 'Pendiente de confirmación'". El reset externo
+   había resembrado `EstadosCompras` con nombres genéricos, sin ese estado puntual.
+2. Una vez resuelto lo anterior, `POST /api/compras` con `numFacturaProveedor` vacío → `500`
+   "Cannot insert the value NULL into column 'NumFacturaProveedor'". La columna es `NOT NULL` en el
+   esquema real pero el número de factura del proveedor es opcional en el negocio — mismo patrón de
+   bug repetido en Recepciones/Diagnósticos/Proveedores/Empleados en esta misma revisión.
+
+**Corrección:** redesplegado `sql/procedimientos/compras.sql` (la siembra de estados vía
+`sp_Compras_SembrarCatalogos` es idempotente, `WHERE NOT EXISTS` por nombre — sólo agregó la fila
+faltante, sin tocar las demás). En `sp_Compras_Insertar`, `ISNULL(@NumFacturaProveedor, '')` en el
+INSERT. En `apps/api/src/modules/compras/compras.service.ts`, el mapeo de lectura cambiado de
+`fila.NumFacturaProveedor ?? null` a `fila.NumFacturaProveedor || null` para que `''` también se
+lea como "no informado".
+
+**Cómo se confirmó:** `POST /api/compras` → `201`, `COM-2026-0001`, sin número de factura de
+proveedor. Confirmación de la compra → existencia del producto `50 → 55` (verificado con `SELECT`
+directo contra `ExistenciasProductos` y `MovimientosInventario`), subtotal `₡25.000` + 13% =
+`₡28.250,00` exacto. Datos de prueba limpiados después.
+
+**Dónde quedó:** `sql/procedimientos/compras.sql`; `apps/api/src/modules/compras/compras.service.ts`.
+
+## [OK] Ventas
+
+**Qué se probó:** alta real de una venta de mostrador (producto, cliente de contado por defecto,
+forma de pago), confirmación automática al crearse.
+
+**Resultado:** sin bugs. `POST /api/ventas` → `201`, `VEN-2026-0001`, 3 unidades a `₡10.000` + 13%
+= `₡33.900,00` exacto, cliente de contado preseleccionado correctamente (confirma que la
+resiembra de `ConfiguracionesGenerales` de este mismo bloque sigue funcionando). Existencia
+`50 → 47`, confirmada contra `ExistenciasProductos` y `MovimientosInventario`. Datos de prueba
+limpiados después.
+
+## [ROTO] `sql/procedimientos/pagos.sql` — nunca desplegado a hosting
+
+**Qué se probó:** abrir la pantalla de Facturas.
+
+**Qué falló:** la pantalla entera rompía al cargar, "No se pudieron cargar las formas de pago".
+`GET /api/pagos/formas` → `500`. Causa: `sp_FormasPago_ListarActivas` no existía en hosting —
+confirmado con `SELECT COUNT(*) FROM sys.procedures WHERE name = 'sp_FormasPago_ListarActivas'` → `0`.
+Gap de despliegue puro, mismo patrón que `productos.sql` al inicio de esta ronda, sin cambio de
+código.
+
+**Corrección:** redesplegado `sql/procedimientos/pagos.sql` completo contra hosting (ya estaba
+correcto en Docker local).
+
+**Cómo se confirmó:** pantalla de Facturas carga sin error. Emisión real: `POST /api/facturas` →
+`201`, `FAC-2026-0001`, 2 unidades a `₡10.000` + 13% = `₡22.600,00` exacto, saldo completo al
+nacer (pendiente de pago). Datos de prueba limpiados después.
+
+**Dónde quedó:** sin cambios de código — sólo redespliegue de `sql/procedimientos/pagos.sql`.

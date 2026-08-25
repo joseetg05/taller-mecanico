@@ -29,8 +29,8 @@ paso, y qué mensajes de error puede mostrar y por qué.
 - [x] Taller: Productos
 - [x] Taller: Proveedores
 - [x] Taller: Compras
-- [ ] Taller: Ventas
-- [ ] Taller: Facturas
+- [x] Taller: Ventas
+- [x] Taller: Facturas
 - [ ] Taller: Pagos
 - [ ] Taller: Garantías
 - [ ] Inventario: Bodegas
@@ -582,5 +582,57 @@ anularlas.
   con 5 unidades a `₡5.000` + 13% de impuesto — coincide exacto con el cálculo a mano) y confirmación
   real (`PATCH .../confirmar` → `200`, existencia del producto `50→55`, con su fila en
   `MovimientosInventario` verificada por `SELECT` directo). Datos de prueba limpiados después.
+
+---
+
+## Taller: Ventas
+
+**Para qué sirve:** registrar ventas de mostrador (productos, sin pasar por una orden de trabajo).
+Se confirman al crearse: descuentan existencia y generan movimiento de inventario de inmediato (a
+diferencia de Compras, que queda pendiente hasta confirmar).
+
+**Quién puede usarlo:** `ventas/consultar` para ver; `ventas/registrar` para crear;
+`ventas/anular` para anular; `ventas/aplicar-descuento` para superar el límite configurado.
+
+**Cómo se usa:**
+1. Ir a Taller > Ventas.
+2. "Nueva venta": el cliente es opcional (si no se elige, queda a nombre del "Cliente de contado"
+   sembrado automáticamente); vendedor obligatorio (empleado); cajero opcional; agregar una o más
+   líneas de producto (cantidad, precio sugerido desde el catálogo, descuento opcional); forma de
+   pago obligatoria.
+3. Al registrar, la venta queda "Confirmada" de inmediato.
+4. Desde el detalle se puede generar el comprobante, devolver o anular.
+
+**Verificado en vivo, sin bugs reales:** alta real (`POST /api/ventas` → `201`, `VEN-2026-0001`,
+3 unidades a `₡10.000` + 13% = `₡33.900` — coincide exacto) con el cliente de contado preseleccionado
+automáticamente (confirma que el fix de `ventas.sql`/`ConfiguracionesGenerales` del cierre del
+bloque anterior sigue funcionando). Existencia del producto `50→47`, confirmada por `SELECT`
+directo contra `ExistenciasProductos` y `MovimientosInventario`. Datos de prueba limpiados después.
+
+---
+
+## Taller: Facturas
+
+**Para qué sirve:** emitir comprobantes de cobro (servicios y/o productos, independientes de una
+venta o una orden). La factura nace pendiente, sin pagos; el cobro se registra aparte, en Pagos.
+
+**Quién puede usarlo:** `facturas/consultar` para ver; `facturas/registrar` para emitir;
+`facturas/anular` para anular (no se eliminan, para conservar el histórico).
+
+**Cómo se usa:**
+1. Ir a Taller > Facturas.
+2. "Nueva factura": elegir cliente (obligatorio, a diferencia de Ventas), agregar líneas de tipo
+   "Servicio" o "Producto" (cantidad, precio), descuento opcional en monto.
+3. Al emitir, la factura queda "Pendiente" con el saldo completo.
+4. El saldo y el estado se recalculan automáticamente a medida que se registran pagos (módulo
+   Pagos) — no se editan a mano.
+
+**Verificado en vivo, con un bug real encontrado y corregido:** la pantalla completa rompía al
+cargar ("No se pudieron cargar las formas de pago"). Causa: `sp_FormasPago_ListarActivas`
+(`sql/procedimientos/pagos.sql`) nunca se había desplegado contra hosting — gap de despliegue puro,
+sin cambio de código, mismo patrón que Productos y Compras en esta misma ronda. Redesplegado el
+archivo completo. Confirmado con una emisión real (`POST /api/facturas` → `201`, `FAC-2026-0001`,
+2 unidades a `₡10.000` + 13% = `₡22.600,00` — coincide exacto, saldo completo al nacer). Datos de
+prueba limpiados después.
 
 ---
