@@ -2698,7 +2698,7 @@ export interface CambiosDeUnidadMedida {
     abreviatura: string;
     activo: boolean;
 }
-=======
+
 /**
  * Los tres reportes con gráfico del #126 (RF-069: "al menos tres reportes deberán incluir
  * gráficos"). Son los únicos tres del catálogo de 21 que tienen pantalla propia en este bloque;
