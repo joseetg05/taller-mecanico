@@ -20,5 +20,5 @@ export class CrearPuestoEmpleadoDto {
 	@IsOptional()
 	@IsBoolean()
 	@ApiProperty({ type: Boolean, required: false, default: true })
-	estado?: boolean;
+	activo?: boolean;
 }
