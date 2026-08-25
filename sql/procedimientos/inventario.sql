@@ -1078,6 +1078,15 @@ BEGIN
     END
 
     /*
+     * `MovimientosInventario.DocumentoReferencia` es `NOT NULL` desde el primer commit del esquema
+     * (no es drift del #198) — hallazgo de la revisión general en vivo: este procedimiento le mandaba
+     * `NULL` desde que se escribió el #88, y como nunca se había ejercitado de punta a punta contra
+     * hosting, el 515 crudo nunca se había visto. Un ajuste no tiene documento real; se genera uno
+     * sintético con el mismo prefijo `AJU-` y timestamp para que quede identificable en el kárdex.
+     */
+    DECLARE @DocumentoAjuste VARCHAR(50) = CONCAT('AJU-', FORMAT(SYSUTCDATETIME(), 'yyyyMMddHHmmssfff'));
+
+    /*
      * **La cantidad viaja en positivo**: el signo lo pone el tipo (§2.e del #87). Mandarla negativa
      * convertiría un «ajuste positivo» en una salida sin rastro de que lo fue.
      *
@@ -1090,7 +1099,7 @@ BEGIN
             /* **En positivo**: el signo ya está en el tipo elegido arriba (§2.e del #87). */
             @Cantidad            = @CantidadPositiva,
             @UsuarioID           = @UsuarioID,
-            @DocumentoReferencia = NULL,
+            @DocumentoReferencia = @DocumentoAjuste,
             @Observaciones       = @Motivo,
             @PermiteNegativo     = @PermiteNegativo,
             /*
@@ -1148,13 +1157,17 @@ BEGIN
         THROW 51523, 'Falta el tipo de movimiento ''Producto dañado'' en el catálogo. Aplique sql/procedimientos/inventario.sql.', 1;
     END
 
+    /* Mismo hallazgo y misma solución que en `sp_MovimientosInventario_RegistrarAjuste` de arriba:
+       `DocumentoReferencia` es `NOT NULL` desde el esquema original. */
+    DECLARE @DocumentoDanio VARCHAR(50) = CONCAT('DAN-', FORMAT(SYSUTCDATETIME(), 'yyyyMMddHHmmssfff'));
+
     EXEC dbo.sp_MovimientosInventario_Insertar
             @ProductoID          = @ProductoID,
             @BodegaID            = @BodegaID,
             @TipoMovInventarioID = @TipoID,
             @Cantidad            = @Cantidad,
             @UsuarioID           = @UsuarioID,
-            @DocumentoReferencia = NULL,
+            @DocumentoReferencia = @DocumentoDanio,
             @Observaciones       = @Motivo,
             @PermiteNegativo     = @PermiteNegativo,
             /*
