@@ -193,7 +193,11 @@ import {
     VehiculoPorMarcaYModelo,
     VentaPorCategoria,
     ServicioMasSolicitado,
-    FacturaPendiente
+    FacturaPendiente,
+    ReporteDelCatalogo,
+    FilaDeReporte,
+    FiltroDeReporte,
+    HistorialCompletoVehiculo
 } from './dominio';
 
 export type { PuestoEmpleado, PuestoEmpleadoNuevo, CambiosDePuestoEmpleado } from './dominio';
@@ -288,5 +292,8 @@ export type {
 
     // Reportes / Panel (#121-#136)
     CategoriaDeOrdenes, ClienteConVisitas, VehiculoPorMarcaYModelo, VentaPorCategoria,
-    ServicioMasSolicitado, FacturaPendiente
+    ServicioMasSolicitado, FacturaPendiente,
+
+    // Reportes: catálogo completo y pantalla genérica (#290)
+    ReporteDelCatalogo, FilaDeReporte, FiltroDeReporte, HistorialCompletoVehiculo
 };

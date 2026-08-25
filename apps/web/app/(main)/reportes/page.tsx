@@ -1,11 +1,13 @@
 'use client';
 
+import Link from 'next/link';
 import React, { useEffect, useState } from 'react';
 import { Chart } from 'primereact/chart';
 import { Skeleton } from 'primereact/skeleton';
-import { CategoriaDeOrdenes, ClienteConVisitas, VehiculoPorMarcaYModelo } from '@/types';
+import { CategoriaDeOrdenes, ClienteConVisitas, ReporteDelCatalogo, VehiculoPorMarcaYModelo } from '@/types';
 import { reportesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
+import { rutaFrontDelReporte, SECCIONES_REPORTES } from './config-reportes';
 
 /**
  * RF-069 (#126): "al menos tres reportes deberán incluir gráficos". Son los tres de este
@@ -13,9 +15,9 @@ import { usePermisos } from '../../../hooks/usePermisos';
  * (una categoría, un top de clientes, un cruce marca/modelo) son las que un gráfico de torta o
  * de barras explica mejor que una tabla.
  *
- * **No es la pantalla de los 21 reportes** (eso es `GET /reportes/catalogo`, sin pantalla propia
- * todavía — deuda declarada, `docs/DUDAS-121-136.md` sección #126). Es sólo estos tres, con su
- * gráfico, para cumplir el criterio.
+ * El listado completo de los 21 (criterio 1 del #290) va debajo de los tres gráficos, agrupado
+ * por sección (`SECCIONES_REPORTES`); los 18 restantes enlazan a la pantalla genérica
+ * (`./[codigo]/page.tsx`) y REP-21 a su propia ficha (`./historial-vehiculo/page.tsx`).
  */
 
 const COLORES = ['#3B82F6', '#F59E0B', '#10B981', '#EF4444', '#8B5CF6', '#EC4899'];
@@ -117,6 +119,67 @@ const GraficoVehiculosPorMarcaYModelo = () => {
     );
 };
 
+const ListadoDeCatalogo = () => {
+    const [catalogo, setCatalogo] = useState<ReporteDelCatalogo[] | null>(null);
+
+    useEffect(() => {
+        let vigente = true;
+
+        reportesService
+            .obtenerCatalogo()
+            .then((filas) => vigente && setCatalogo(filas))
+            .catch(() => vigente && setCatalogo([]));
+
+        return () => {
+            vigente = false;
+        };
+    }, []);
+
+    if (catalogo === null) {
+        return <Skeleton width="100%" height="12rem" />;
+    }
+
+    const porCodigo = new Map(catalogo.map((r) => [r.codigo, r]));
+
+    return (
+        <div className="grid">
+            {SECCIONES_REPORTES.map((seccion) => (
+                <div className="col-12 md:col-6" key={seccion.titulo}>
+                    <div className="card h-full">
+                        <h5>{seccion.titulo}</h5>
+                        <ul className="list-none p-0 m-0">
+                            {seccion.codigos.map((codigo) => {
+                                const reporte = porCodigo.get(codigo);
+
+                                if (!reporte) {
+                                    return null;
+                                }
+
+                                if (!reporte.ruta) {
+                                    return (
+                                        <li key={codigo} className="py-2 border-bottom-1 surface-border text-500">
+                                            <b>{codigo}</b> — {reporte.nombre} <span className="text-sm">(sin implementar todavía)</span>
+                                        </li>
+                                    );
+                                }
+
+                                return (
+                                    <li key={codigo} className="py-2 border-bottom-1 surface-border">
+                                        <Link href={rutaFrontDelReporte(codigo)} className="no-underline">
+                                            <b>{codigo}</b> — {reporte.nombre}
+                                            {reporte.tieneGrafico && <span className="text-sm text-500"> (con gráfico)</span>}
+                                        </Link>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </div>
+                </div>
+            ))}
+        </div>
+    );
+};
+
 const ReportesPage = () => {
     const { puedeVer, cargando } = usePermisos('reportes');
 
@@ -154,11 +217,7 @@ const ReportesPage = () => {
                 </div>
             </div>
             <div className="col-12">
-                <div className="card">
-                    <p className="m-0">
-                        El catálogo completo de los 21 reportes (RF-068) está disponible en la API (<code>GET /reportes/catalogo</code>), pero todavía no tiene pantalla propia para los 18 restantes — es deuda declarada de este bloque.
-                    </p>
-                </div>
+                <ListadoDeCatalogo />
             </div>
         </div>
     );

@@ -5,6 +5,10 @@ import {
     VentaPorCategoria,
     ServicioMasSolicitado,
     FacturaPendiente,
+    ReporteDelCatalogo,
+    FilaDeReporte,
+    FiltroDeReporte,
+    HistorialCompletoVehiculo,
     ConversionEnOrden,
     FiltrosDeOrdenes,
     MecanicoAsignable,
@@ -1208,4 +1212,22 @@ export interface ReportesService {
 
     /** #127, PAN-02: el indicador de facturas pendientes reusa REP-17 tal cual. */
     facturasPendientesDePago(): Promise<FacturaPendiente[]>;
+
+    /* --- #290: catálogo completo y pantalla genérica para los 18 reportes sin gráfico --- */
+
+    /** Los 21 reportes de RF-068, con su `ruta` y si ya tiene pantalla con gráfico. */
+    obtenerCatalogo(): Promise<ReporteDelCatalogo[]>;
+
+    /**
+     * Filas de cualquiera de los 18 reportes sin pantalla propia — `ruta` es el segmento del
+     * catálogo (p. ej. `ventas-por-vendedor`). El shape de cada fila lo decide el reporte; por
+     * eso la pantalla genérica no tipa el resultado más que `FilaDeReporte[]`.
+     */
+    obtenerFilas(ruta: string, filtro: FiltroDeReporte): Promise<FilaDeReporte[]>;
+
+    /** Mismo endpoint que `obtenerFilas`, con `?formato=csv` — devuelve el archivo, no JSON. */
+    descargarCsv(ruta: string, filtro: FiltroDeReporte): Promise<Blob>;
+
+    /** REP-21: ficha de historial completo de un vehículo (no es una tabla). */
+    historialVehiculo(vehiculoId: number): Promise<HistorialCompletoVehiculo>;
 }

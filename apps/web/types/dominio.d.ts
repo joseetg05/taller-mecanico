@@ -2634,3 +2634,70 @@ export interface FacturaPendiente {
     estado: string;
     diasDesdeEmision: number;
 }
+
+/**
+ * #290: catálogo completo de los 21 reportes de RF-068 (`GET /reportes/catalogo`), tal cual lo
+ * describe `apps/api/src/modules/reportes/catalogo-reportes.ts`. `ruta` es `null` mientras el
+ * reporte no tenga endpoint todavía (hoy los 21 ya lo tienen).
+ */
+export interface ReporteDelCatalogo {
+    codigo: string;
+    nombre: string;
+    descripcion: string;
+    tiquete: number;
+    ruta: string | null;
+    tieneGrafico: boolean;
+}
+
+/**
+ * #290: una fila de cualquiera de los 18 reportes sin pantalla propia (no REP-05/06/20, que
+ * tienen gráfico, ni REP-21, que es una ficha con listas anidadas, no una tabla). El valor de
+ * cada campo lo decide el `codigo` del reporte —no hay una forma común entre los 18— así que la
+ * pantalla genérica lee las claves que le describe `CONFIG_FILTROS_REPORTES`/`CONFIG_COLUMNAS_REPORTES`
+ * (`apps/web/app/(main)/reportes/config-reportes.ts`) en vez de tipar cada reporte por separado.
+ */
+export type FilaDeReporte = Record<string, string | number | boolean | null>;
+
+/** #290: filtros que la pantalla genérica manda — subconjunto de `FiltroReporteDto` (API). */
+export interface FiltroDeReporte {
+    desde?: string;
+    hasta?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+/** #290, REP-21: ficha de historial completo de un vehículo (`GET /reportes/historial-vehiculo/:id`). */
+export interface HistorialCompletoVehiculo {
+    vehiculoId: number;
+    placa: string;
+    marca: string;
+    modelo: string;
+    kilometrajeActual: number;
+    cliente: string;
+    recepciones: {
+        recepcionId: number;
+        codigo: string;
+        fechaHoraIngreso: string | null;
+        kilometraje: number;
+        motivoVisita: string;
+    }[];
+    diagnosticos: {
+        diagnosticoId: number;
+        fechaHora: string | null;
+        problemasEncontrados: string;
+        estado: string;
+    }[];
+    servicios: {
+        servicioId: number;
+        nombre: string;
+        ordenTrabajo: string;
+        fecha: string | null;
+    }[];
+    repuestos: {
+        productoId: number;
+        nombre: string;
+        cantidad: number;
+        ordenTrabajo: string;
+        fecha: string | null;
+    }[];
+}
