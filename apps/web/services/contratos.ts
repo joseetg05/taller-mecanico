@@ -5,6 +5,10 @@ import {
     VentaPorCategoria,
     ServicioMasSolicitado,
     FacturaPendiente,
+    VentaPorPeriodo,
+    IngresoPorServicio,
+    IngresoPorProducto,
+    VehiculosEnTaller,
     ConversionEnOrden,
     FiltrosDeOrdenes,
     MecanicoAsignable,
@@ -1208,4 +1212,19 @@ export interface ReportesService {
 
     /** #127, PAN-02: el indicador de facturas pendientes reusa REP-17 tal cual. */
     facturasPendientesDePago(): Promise<FacturaPendiente[]>;
+
+    /**
+     * #291, PAN-02: "ventas del día". REP-08 con `desde=hasta=hoy` (calculado por quien llama,
+     * en hora del taller — ver `Dashboard` en `app/(main)/page.tsx`).
+     */
+    ventasPorPeriodo(desde: string, hasta: string): Promise<VentaPorPeriodo[]>;
+
+    /** #291, PAN-02: "ingresos del mes" — mitad servicios de REP-15. */
+    ingresosPorServicios(desde: string, hasta: string): Promise<IngresoPorServicio[]>;
+
+    /** #291, PAN-02: "ingresos del mes" — mitad productos de REP-16. */
+    ingresosPorVentaDeProductos(desde: string, hasta: string): Promise<IngresoPorProducto[]>;
+
+    /** #291, PAN-02: "vehículos en taller" — ver docs/DUDAS-289-292.md sección #291. */
+    vehiculosEnTaller(): Promise<VehiculosEnTaller>;
 }

@@ -193,7 +193,11 @@ import {
     VehiculoPorMarcaYModelo,
     VentaPorCategoria,
     ServicioMasSolicitado,
-    FacturaPendiente
+    FacturaPendiente,
+    VentaPorPeriodo,
+    IngresoPorServicio,
+    IngresoPorProducto,
+    VehiculosEnTaller
 } from './dominio';
 
 export type { PuestoEmpleado, PuestoEmpleadoNuevo, CambiosDePuestoEmpleado } from './dominio';
@@ -286,7 +290,8 @@ export type {
     MenuProps, MenuModel, LayoutConfig, LayoutState, LayoutContextProps, MenuContextProps,
     AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, AppMenuItem, ChildContainerProps,
 
-    // Reportes / Panel (#121-#136)
+    // Reportes / Panel (#121-#136, #291)
     CategoriaDeOrdenes, ClienteConVisitas, VehiculoPorMarcaYModelo, VentaPorCategoria,
-    ServicioMasSolicitado, FacturaPendiente
+    ServicioMasSolicitado, FacturaPendiente, VentaPorPeriodo, IngresoPorServicio,
+    IngresoPorProducto, VehiculosEnTaller
 };
