@@ -297,7 +297,7 @@ const KardexPage = () => {
                                     <ul className="m-0 pl-3">
                                         {descuadres.map((entrada) => (
                                             <li key={entrada.bodegaId}>
-                                                {entrada.bodega}: el kardex termina en {entrada.existenciaSegunKardex} y la existencia registrada es {entrada.existenciaActual} (diferencia {entrada.diferencia}).
+                                                {entrada.bodega}: el historial termina en {entrada.existenciaSegunKardex} y la existencia registrada es {entrada.existenciaActual} (diferencia {entrada.diferencia}).
                                             </li>
                                         ))}
                                     </ul>

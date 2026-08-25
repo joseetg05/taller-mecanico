@@ -223,13 +223,13 @@ export const CONTEO_NO_DISPONIBLE = '—';
    #92 — Kardex de movimientos
    ------------------------------------------------------------------ */
 
-export const TITULO_KARDEX = 'Kardex de movimientos';
+export const TITULO_KARDEX = 'Historial de movimientos';
 
 /** Criterio 5, literal exacto. La pantalla ofrece **Reintentar** al lado. */
-export const MENSAJE_KARDEX_FALLIDO = 'No se pudo cargar el kardex, intente nuevamente.';
+export const MENSAJE_KARDEX_FALLIDO = 'No se pudo cargar el historial de movimientos, intente nuevamente.';
 
 /** Sin producto elegido la pantalla **lo pide**, en vez de listar todo (eso es el listado del #87). */
-export const MENSAJE_ELEGIR_PRODUCTO = 'Elegí un producto para ver su kardex.';
+export const MENSAJE_ELEGIR_PRODUCTO = 'Elegí un producto para ver su historial de movimientos.';
 
 export const MENSAJE_SIN_MOVIMIENTOS_KARDEX = 'El producto no tiene movimientos registrados.';
 export const MENSAJE_SIN_MOVIMIENTOS_KARDEX_FILTRADOS = 'Ningún movimiento coincide con los filtros.';
@@ -239,16 +239,16 @@ export const MENSAJE_SIN_MOVIMIENTOS_KARDEX_FILTRADOS = 'Ningún movimiento coin
  * consulta. El descuadre significa que alguien escribió `ExistenciasProductos` por fuera del
  * procedimiento, que es justo lo que el #87 quiso evitar.
  */
-export const TITULO_DESCUADRE = 'La existencia registrada no coincide con el kardex';
+export const TITULO_DESCUADRE = 'La existencia registrada no coincide con el historial de movimientos';
 
-export const MENSAJE_CUADRE_CORRECTO = 'El kardex cuadra con la existencia actual en todas las bodegas.';
+export const MENSAJE_CUADRE_CORRECTO = 'El historial de movimientos cuadra con la existencia actual en todas las bodegas.';
 
 /**
  * §2.c — **CSV y no PDF ni XLSX.** Se abre en Excel sin plugins y no necesita librería nueva; meter
  * una acá es una decisión que le corresponde al #109, que sí necesita PDF.
  */
 export const ETIQUETA_EXPORTAR = 'Exportar CSV';
-export const MENSAJE_EXPORTACION_FALLIDA = 'No se pudo exportar el kardex, intente nuevamente.';
+export const MENSAJE_EXPORTACION_FALLIDA = 'No se pudo exportar el historial de movimientos, intente nuevamente.';
 export const MENSAJE_EXPORTACION_VACIA = 'No hay movimientos para exportar.';
 
 /**
