@@ -338,3 +338,62 @@ confirma que el bug afectaba también a datos que ya estaban en la base, no sól
 **Dónde quedó:** `apps/web/app/(main)/empleados/page.tsx`, `compras/page.tsx`, `ordenes/page.tsx`,
 `cotizaciones/page.tsx`, `proveedores/[id]/page.tsx`, `recepciones/page.tsx` (los 6 `enFecha`).
 `garantias/page.tsx` ya lo tenía bien, no se tocó.
+
+## [ROTO] Diagnósticos — seis columnas NOT NULL sin default, opcionales por diseño
+
+**Qué se probó:** alta de un diagnóstico con sólo los dos campos que el criterio 5 pide como
+obligatorios (recepción y problema encontrado + responsable).
+
+**Qué falló:** `500` crudo siempre, incluso con el mínimo exigido por el criterio. Medido contra
+`INFORMATION_SCHEMA.COLUMNS`: `PruebasRealizadas`, `PosiblesCausas`, `Recomendaciones`,
+`ManoObraEstimadaHoras`, `TiempoEstimadoReparacion` y `CostoEstimado` son las seis `NOT NULL` en
+`Diagnosticos`. A diferencia de los hallazgos de Vehículos/Recepciones de esta misma revisión
+(donde el dato faltante era real y siempre conocido al momento del alta), acá el propio código —
+comentarios en el DTO y en el procedimiento— documenta que estos seis son **opcionales a
+propósito**: un diagnóstico nace con el problema y el responsable, el resto se completa mientras
+el mecánico investiga. No corresponde forzarlos obligatorios sin contradecir esa decisión ya
+tomada; es el esquema el que no da margen para lo que el negocio sí permite.
+
+**Corrección:** en `sp_Diagnosticos_Insertar`, un valor neutro (`''` para texto, `0` para
+numérico) cuando el parámetro llega `NULL`, en vez de dejar pasar el `NULL` hacia el `INSERT`. No
+se tocó el DTO ni el contrato de la API — siguen opcionales, como el diseño ya establecido pide.
+`sp_Diagnosticos_Actualizar` no tenía este problema: ya usaba `ISNULL(@parametro, columna)` para
+conservar el valor existente en una edición parcial.
+
+**Cómo se confirmó:** alta con sólo los dos campos obligatorios contra hosting → `201`, con
+`pruebasRealizadas:"", manoObraEstimadaHoras:0`, etc. Cambio de estado a Finalizado y aprobación
+probados sobre el mismo registro, ambos correctos. Fixture borrado después.
+
+**Dónde quedó:** `sql/procedimientos/diagnosticos.sql` (`sp_Diagnosticos_Insertar`).
+
+## [ROTO] Cotizaciones — línea con id inválido desaparecía en silencio al crear
+
+**Qué se probó:** crear una cotización con un `servicioId` que no existe en el catálogo (mismo
+tipo de prueba que ya destapó este bug en Diagnósticos hace unos tiquetes).
+
+**Qué falló:** `POST /api/cotizaciones` respondía `201` **sin la línea** — ninguna señal de que
+algo no se guardó. La causa: `sp_Cotizaciones_Insertar` inserta las líneas con un `INNER JOIN`
+contra `Servicios`/`Productos` sin validar antes que el id exista y esté activo, así que una fila
+con un id inválido simplemente no matchea el `JOIN` y se pierde — el mismo antipatrón que
+`sp_Diagnosticos_Insertar` ya documentaba haber corregido, pero que nunca se replicó acá.
+
+**Corrección:** agregada la misma validación previa (un `EXISTS`/`NOT EXISTS` contra el catálogo
+antes del `INSERT`) para servicios y repuestos. Nuevo código de error `50910` — **no `50908`**,
+que el header de este mismo archivo documenta como "el servicio o el producto no existe o está
+inactivo", pero que el #63 reusó para un significado totalmente distinto ("el documento no está
+aprobado", mapeado a `409`) sin actualizar esa documentación. Es un desfase de código/comentario
+que ya existía, no algo introducido por este fix — se dejó anotado en el propio archivo para que
+no vuelva a confundir. `50910` se mapeó a `400` en `cotizaciones.service.ts` (dato inválido, no un
+documento en estado inesperado).
+
+**Cómo se confirmó:** con un `servicioId` inexistente → `400`, "El servicio seleccionado no
+existe o está inactivo." (antes: `201` con la línea faltante y sin ningún aviso). Con un id real
+→ la línea se creó, con `subtotal`/`impuestos`/`total` verificados contra el cálculo a mano
+(1 hora × ₡15.000 = ₡15.000 + 13% = ₡16.950, coincide exacto). Envío y resolución total del flujo
+completo también verificados. **No se pudo probar el descuento sobre el límite**:
+`ConfiguracionesGenerales` está vacía en hosting por el mismo reset externo ya documentado en
+`docs/DUDAS-121-136.md` — queda pendiente de esa re-siembra. Fixture borrado después.
+
+**Dónde quedó:** `sql/procedimientos/cotizaciones.sql` (`sp_Cotizaciones_Insertar`, header de
+códigos de error), `apps/api/src/modules/cotizaciones/cotizaciones.service.ts` (mapeo de
+`50910`).
