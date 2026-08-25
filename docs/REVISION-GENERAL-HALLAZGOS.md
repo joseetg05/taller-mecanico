@@ -730,3 +730,37 @@ frontend** (deuda ya declarada desde el propio #129, no un bug de esta ronda).
 verificados en vivo contra hosting con cruce numérico o funcional, no sólo por lectura de código.
 Los 29 módulos del índice quedaron cubiertos. Ver el cierre completo, con los 6 patrones recurrentes
 identificados, al final de `docs/MANUAL-DE-USUARIO.md`.
+
+## Cierre de issues viejos (#78-#108), verificados criterio por criterio contra hosting
+
+Después del cierre de la revisión general, se repasaron 22 issues abiertos de tiquetes anteriores
+(#78 a #108) que describen módulos ya tocados en esta revisión — verificando cada criterio de
+aceptación puntual, no sólo si "el módulo funciona en general". 4 bugs reales más encontrados y
+corregidos:
+
+- **`sp_Proveedores_ObtenerSaldos` no seleccionaba `Subtotal`/`Impuestos`/`Descuentos`/`EstadoCompraID`**:
+  el mapeo compartido con `sp_Proveedores_ListarCompras` los mostraba en `0`/`null` siempre en la
+  pestaña "Saldos" del detalle de proveedor. Corregido agregando las columnas faltantes.
+- **Anular una compra rompía siempre con 500**: `CompraService.anular` registraba la bitácora como
+  `UPDATE` sin `valoresAnteriores`, violando `CH_Bitacoras_CoherenciaValores` — y como no es
+  best-effort, la transacción completa se revertía (la compra nunca quedaba anulada). Corregido
+  leyendo el estado real antes del `EXEC`.
+- **Devolución de venta sobre una factura ya generada rompía con 500** (dos `CHECK` encadenados):
+  `sp_DevolucionesVentas_Insertar` sólo bajaba `Facturas.Total`, violando primero
+  `CH_Facturas_TotalCalculado` y, corregido eso, `CH_Facturas_SaldoPendiente`. Corregido ajustando
+  `Subtotal`, `Total` y `SaldoPendiente` en la misma sentencia.
+- **Autorizar una venta con existencia negativa rompía siempre con 500**: tanto
+  `ExistenciasProductos` como `MovimientosInventario` tienen `CHECK (>= 0)` desde el esquema oficial
+  (no relajable), así que el mecanismo de autorización de existencia negativa (#93) nunca podía
+  completarse aunque el motivo llegara correcto. Corregido topando la existencia en 0 en ambas
+  escrituras; el déficit real queda documentado en la observación del movimiento
+  (`ExistenciaAnterior - Cantidad` sigue siendo reconstruible).
+
+**11 issues cerrados con los 4 criterios confirmados** (#92, #95, #97, #98, #100, #101, #102, #104,
+#105, #106, #107, #108 — algunos con una limitación de diseño ya declarada en el propio código, no
+bloqueante). **4 issues cerrados con los 4 bugs de arriba** (#93, #96, #99, #103). **6 issues
+quedaron abiertos** porque la funcionalidad que describen no existe en el frontend/API (#78, #80,
+#82, #84 — sin pantalla de alta/edición para servicios, categorías de servicio, productos,
+categorías de producto/unidades de medida) o porque un criterio específico no se cumple del todo
+(#81, #85 — sin filtro dedicado por categoría/estado ni resaltado de bajo mínimo en la grilla de
+productos). Cada comentario de cierre o de no-cierre cita la evidencia concreta probada en vivo.
