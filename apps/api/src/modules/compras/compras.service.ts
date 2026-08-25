@@ -415,8 +415,12 @@ export class ComprasService {
             codigo: fila.CodigoCompra,
             proveedorId: fila.ProveedorID,
             proveedor: fila.Proveedor,
-            /* §11.2: las claves nulas no vienen en el JSON y el contrato promete `null`. */
-            numFacturaProveedor: fila.NumFacturaProveedor ?? null,
+            /*
+             * §11.2: las claves nulas no vienen en el JSON y el contrato promete `null`. La columna es
+             * `NOT NULL` en el esquema oficial (`sp_Compras_Insertar` guarda `''` cuando no se informó,
+             * ver ese procedimiento), así que acá también se trata la cadena vacía como "no informado".
+             */
+            numFacturaProveedor: fila.NumFacturaProveedor || null,
             fecha: enIsoUtc(fila.Fecha),
             subtotal: Number(fila.Subtotal),
             impuestos: Number(fila.Impuestos),

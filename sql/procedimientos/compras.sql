@@ -507,10 +507,17 @@ BEGIN
         DECLARE @Codigo VARCHAR(20);
         EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'COMPRA', @Fecha = @Fecha, @Codigo = @Codigo OUTPUT;
 
+        /*
+         * `NumFacturaProveedor` es `NOT NULL` en el esquema oficial, pero el criterio la trata como
+         * opcional (una compra puede registrarse antes de tener el número de factura del proveedor)
+         * — mismo patrón del #53 ya visto en recepciones/diagnósticos. `ISNULL(..., '')` cumple la
+         * columna sin inventar un número real; `NumFacturaProveedor` normalizado a `NULL` arriba
+         * sigue siendo la señal de "no informado" para quien lea la fila más adelante.
+         */
         INSERT INTO dbo.Compras
             (CodigoCompra, ProveedorID, NumFacturaProveedor, Fecha, Subtotal, Impuestos, Descuentos, Total, SaldoPendiente, EstadoCompraID, UsuarioID)
         VALUES
-            (@Codigo, @ProveedorID, @NumFacturaProveedor, @Fecha, @Subtotal, @MontoImpuestos, @MontoDescuentos, @Total, @Total - @Abonado, @EstadoInicial, @UsuarioID);
+            (@Codigo, @ProveedorID, ISNULL(@NumFacturaProveedor, ''), @Fecha, @Subtotal, @MontoImpuestos, @MontoDescuentos, @Total, @Total - @Abonado, @EstadoInicial, @UsuarioID);
 
         DECLARE @CompraID INT = SCOPE_IDENTITY();
 
