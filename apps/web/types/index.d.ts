@@ -197,7 +197,8 @@ import {
     ReporteDelCatalogo,
     FilaDeReporte,
     FiltroDeReporte,
-    HistorialCompletoVehiculo
+    HistorialCompletoVehiculo,
+    ConfiguracionRespuesta
 } from './dominio';
 
 export type { PuestoEmpleado, PuestoEmpleadoNuevo, CambiosDePuestoEmpleado } from './dominio';
@@ -295,5 +296,8 @@ export type {
     ServicioMasSolicitado, FacturaPendiente,
 
     // Reportes: catálogo completo y pantalla genérica (#290)
-    ReporteDelCatalogo, FilaDeReporte, FiltroDeReporte, HistorialCompletoVehiculo
+    ReporteDelCatalogo, FilaDeReporte, FiltroDeReporte, HistorialCompletoVehiculo,
+
+    // Reportes: vista de impresión (#289)
+    ConfiguracionRespuesta
 };

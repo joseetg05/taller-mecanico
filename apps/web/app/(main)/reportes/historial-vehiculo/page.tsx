@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
 import { DataTable } from 'primereact/datatable';
 import { Dropdown } from 'primereact/dropdown';
@@ -73,7 +74,17 @@ const HistorialVehiculoPage = () => {
 
     return (
         <div className="card">
-            <h5>REP-21 — Historial completo de vehículo</h5>
+            <div className="flex justify-content-between align-items-start">
+                <h5>REP-21 — Historial completo de vehículo</h5>
+                {/* #289: la vista de impresión pide de nuevo el historial por vehículo, en una pestaña propia. */}
+                <Button
+                    icon="pi pi-print"
+                    label="Imprimir / PDF"
+                    outlined
+                    disabled={!vehiculoId}
+                    onClick={() => window.open(`/reportes/historial-vehiculo/imprimir?vehiculoId=${vehiculoId}`, '_blank')}
+                />
+            </div>
 
             <div className="field md:w-4">
                 <label htmlFor="vehiculoId" className="block mb-1">

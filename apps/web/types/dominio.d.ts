@@ -2701,3 +2701,30 @@ export interface HistorialCompletoVehiculo {
         fecha: string | null;
     }[];
 }
+
+/**
+ * #289: datos del taller para el encabezado de las vistas de impresión de reportes —
+ * mismos campos que devuelve `GET /api/configuracion` (#130). Sólo se leen los de encabezado;
+ * el resto (horarios, límites, etc.) no importa para esta pantalla, pero se tipan igual porque
+ * es la misma respuesta.
+ */
+export interface ConfiguracionRespuesta {
+    id: number;
+    nombreTaller: string;
+    identificacionJuridica: string | null;
+    direccion: string;
+    telefono: string;
+    correo: string;
+    rutaLogotipo: string | null;
+    moneda: string;
+    formatoCodigos: string;
+    limiteDescuentos: number | null;
+    porcentajeImpuestoDefault: number | null;
+    horarioApertura: string;
+    horarioCierre: string;
+    plazoGarantiasDefault: number | null;
+    existenciaMinimaDefault: number | null;
+    costoManoObraHoraDefault: number | null;
+    maxIntentosFallidosSesion: number | null;
+    minutosBloqueoSesion: number | null;
+}

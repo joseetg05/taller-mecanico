@@ -125,6 +125,19 @@ const ReportePorCodigoPage = () => {
         };
     }, [reporte?.ruta, filtro]);
 
+    const urlImprimir = useMemo(() => {
+        const params = new URLSearchParams();
+
+        if (filtro.desde) params.set('desde', filtro.desde);
+        if (filtro.hasta) params.set('hasta', filtro.hasta);
+        if (filtro.pagina) params.set('pagina', String(filtro.pagina));
+        if (filtro.tamanioPagina) params.set('tamanioPagina', String(filtro.tamanioPagina));
+
+        const query = params.toString();
+
+        return `/reportes/${codigo}/imprimir${query ? `?${query}` : ''}`;
+    }, [codigo, filtro]);
+
     const exportarCsv = async () => {
         if (!reporte?.ruta) {
             return;
@@ -176,9 +189,10 @@ const ReportePorCodigoPage = () => {
                     {reporte.codigo} — {reporte.nombre}
                 </h5>
 
-                {/* #289 (Imprimir/PDF) agrega su botón acá, junto al de exportar. */}
                 <div className="reportes-acciones flex gap-2">
                     <Button icon="pi pi-download" label="Exportar CSV" outlined loading={exportando} onClick={exportarCsv} />
+                    {/* #289: la vista de impresión recibe los mismos filtros que se ven en pantalla. */}
+                    <Button icon="pi pi-print" label="Imprimir / PDF" outlined onClick={() => window.open(urlImprimir, '_blank')} />
                 </div>
             </div>
 

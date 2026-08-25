@@ -177,6 +177,36 @@ export const CONFIG_REPORTES: Record<string, ConfigDeReporte> = {
             { campo: 'utilidadEstimada', header: 'Utilidad estimada', formato: M },
             { campo: 'tieneRepuestosSinCosto', header: 'Repuestos sin costo', formato: B }
         ]
+    },
+
+    /*
+     * #289: REP-05/06/20 no tienen entrada arriba porque el #290 les dio pantalla propia con
+     * gráfico (`../page.tsx`) y no necesitaban la tabla genérica. La vista de impresión sí
+     * necesita columnas para las tres — reusa el mismo `ruta` del catálogo
+     * (`vehiculos-por-marca-y-modelo`, `clientes-con-mas-visitas`, `estado-de-ordenes`), que
+     * `obtenerFilas` ya sabe consultar igual que cualquier otro reporte tabular.
+     */
+    'REP-05': {
+        filtros: [],
+        columnas: [
+            { campo: 'marca', header: 'Marca' },
+            { campo: 'modelo', header: 'Modelo' },
+            { campo: 'cantidadVehiculos', header: 'Cantidad de vehículos', formato: E }
+        ]
+    },
+    'REP-06': {
+        filtros: [],
+        columnas: [
+            { campo: 'cliente', header: 'Cliente' },
+            { campo: 'visitas', header: 'Visitas', formato: E }
+        ]
+    },
+    'REP-20': {
+        filtros: [],
+        columnas: [
+            { campo: 'categoria', header: 'Categoría' },
+            { campo: 'cantidad', header: 'Cantidad', formato: E }
+        ]
     }
 };
 

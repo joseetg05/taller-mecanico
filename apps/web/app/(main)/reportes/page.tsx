@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import React, { useEffect, useState } from 'react';
+import { Button } from 'primereact/button';
 import { Chart } from 'primereact/chart';
 import { Skeleton } from 'primereact/skeleton';
 import { CategoriaDeOrdenes, ClienteConVisitas, ReporteDelCatalogo, VehiculoPorMarcaYModelo } from '@/types';
@@ -200,19 +201,29 @@ const ReportesPage = () => {
         <div className="grid">
             <div className="col-12 lg:col-4">
                 <div className="card">
-                    <h5>REP-20 — Estado de órdenes</h5>
+                    <div className="flex justify-content-between align-items-start">
+                        <h5>REP-20 — Estado de órdenes</h5>
+                        {/* #289: la vista de impresión reusa el mismo `ruta` del catálogo (estado-de-ordenes). */}
+                        <Button icon="pi pi-print" outlined text onClick={() => window.open('/reportes/REP-20/imprimir', '_blank')} aria-label="Imprimir / PDF" />
+                    </div>
                     <GraficoEstadoDeOrdenes />
                 </div>
             </div>
             <div className="col-12 lg:col-4">
                 <div className="card">
-                    <h5>REP-06 — Clientes con más visitas</h5>
+                    <div className="flex justify-content-between align-items-start">
+                        <h5>REP-06 — Clientes con más visitas</h5>
+                        <Button icon="pi pi-print" outlined text onClick={() => window.open('/reportes/REP-06/imprimir', '_blank')} aria-label="Imprimir / PDF" />
+                    </div>
                     <GraficoClientesConMasVisitas />
                 </div>
             </div>
             <div className="col-12 lg:col-4">
                 <div className="card">
-                    <h5>REP-05 — Vehículos por marca y modelo</h5>
+                    <div className="flex justify-content-between align-items-start">
+                        <h5>REP-05 — Vehículos por marca y modelo</h5>
+                        <Button icon="pi pi-print" outlined text onClick={() => window.open('/reportes/REP-05/imprimir', '_blank')} aria-label="Imprimir / PDF" />
+                    </div>
                     <GraficoVehiculosPorMarcaYModelo />
                 </div>
             </div>
