@@ -23,7 +23,11 @@ GO
      50905  el descuento supera el límite y no viene autorizado
      50906  el estado de cotización no existe
      50907  la cotización ya no admite cambios (#61, #62)
-     50908  el servicio o el producto no existe o está inactivo
+     50908  el servicio o el producto no existe o está inactivo (nombre en desuso: ver 50910)
+     50909  la cotización ya generó una orden de trabajo (#63)
+     50910  el servicio o el repuesto de la cotización no existe o está inactivo, al crearla
+            (50908 ya significa otra cosa en este archivo desde el #63 — ver la nota en
+            sp_Cotizaciones_Insertar)
 
    ============================================================
    ACÁ ES DONDE EL PRECIO SE CONGELA — leer antes de tocar nada
@@ -781,6 +785,35 @@ BEGIN
          0, 0, @Descuentos, 0, @Condiciones, @EstadoPendiente);
 
     DECLARE @CotizacionID INT = CAST(SCOPE_IDENTITY() AS INT);
+
+    /*
+     * Las dos listas se **validan antes de insertarlas**, y no se dejan filtrar por el
+     * `INNER JOIN` de más abajo — mismo criterio y mismo bug ya corregido en
+     * `sp_Diagnosticos_Insertar`: sin esto, un `servicioId`/`productoId` que no existe o está
+     * inactivo desaparecía en silencio (la cotización se creaba con `201` y esa línea, sin más,
+     * no estaba — indistinguible de un guardado correcto para quien la mandó).
+     *
+     * **`50910`, no `50908`**: el header de este archivo documenta `50908` como "el servicio o el
+     * producto no existe o está inactivo", pero el #63 reusó ese mismo número para un significado
+     * distinto ("el documento no está aprobado", mapeado a 409 en el service) sin actualizar el
+     * header — un desfase de código/documentación ya existente, ajeno a este fix. Se usa el
+     * primer número libre del rango (`50910`) para no volver a chocar.
+     */
+    IF @Servicios IS NOT NULL AND EXISTS (
+        SELECT 1
+        FROM OPENJSON(@Servicios) WITH (servicioId INT '$.servicioId') j
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.Servicios sv WHERE sv.ServicioID = j.servicioId AND sv.Estado = 1))
+    BEGIN
+        THROW 50910, 'El servicio seleccionado no existe o está inactivo.', 1;
+    END
+
+    IF @Repuestos IS NOT NULL AND EXISTS (
+        SELECT 1
+        FROM OPENJSON(@Repuestos) WITH (productoId INT '$.productoId') j
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.Productos pr WHERE pr.ProductoID = j.productoId AND pr.Estado = 1))
+    BEGIN
+        THROW 50910, 'El repuesto seleccionado no existe o está inactivo.', 1;
+    END
 
     /*
      * Las líneas. El precio **viene del llamador** —que lo tomó de la precarga— y se guarda tal
