@@ -6,7 +6,7 @@ import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Checkbox } from 'primereact/checkbox';
 import { Column } from 'primereact/column';
-import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
+import { confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Divider } from 'primereact/divider';
@@ -1491,7 +1491,6 @@ const OrdenesPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
-                    <ConfirmDialog />
 
                     {errorDeCarga && (
                         <Message

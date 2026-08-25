@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
-import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
+import { confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
@@ -484,7 +484,6 @@ const ClientesPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
-                    <ConfirmDialog />
                     <HistorialDelCliente cliente={historialDe} onHide={() => setHistorialDe(null)} />
 
                     {/*
