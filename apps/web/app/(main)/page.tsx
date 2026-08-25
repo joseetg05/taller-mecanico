@@ -189,11 +189,37 @@ const Dashboard = () => {
     const permisosVentas = usePermisos('ventas');
     const puedeVerVentas = permisosVentas.tiene('ventas/consultar');
 
-    /* #291: sin `empleadoId` en la sesión no hay «trabajos asignados» que mostrar — la tarjeta
-     * se oculta del todo (criterio 4), no se muestra en 0. */
+    /*
+     * #291: "trabajos asignados" es sólo para un empleado que **es mecánico** (criterio 4). Todo
+     * usuario tiene `empleadoId` (`Usuarios.EmpleadoID` es `NOT NULL`), así que ese dato solo no
+     * alcanza para distinguir al Administrador o un Cajero de un mecánico real: se cruza contra
+     * el mismo catálogo que ya usa la asignación de mecánicos de una orden (#67,
+     * `listarMecanicosAsignables`, que filtra por puesto). Empieza en `false` a propósito: la
+     * tarjeta nunca aparece antes de confirmar que sí es mecánico (nunca "aparece y desaparece").
+     */
     const { usuario } = useSesion();
     const empleadoId = usuario?.empleadoId ?? null;
-    const puedeVerTrabajosAsignados = Boolean(empleadoId);
+    const [esMecanico, setEsMecanico] = useState(false);
+
+    useEffect(() => {
+        if (!empleadoId || !puedeVerOrdenes) {
+            setEsMecanico(false);
+            return;
+        }
+
+        let vigente = true;
+
+        ordenesService
+            .listarMecanicosAsignables()
+            .then((lista) => vigente && setEsMecanico(lista.some((m) => m.empleadoId === empleadoId)))
+            .catch(() => undefined);
+
+        return () => {
+            vigente = false;
+        };
+    }, [empleadoId, puedeVerOrdenes]);
+
+    const puedeVerTrabajosAsignados = esMecanico;
 
     /* `null` es «no se pudo saber», que no es lo mismo que cero. El cero es un dato; el guion, un fallo. */
     const [bajoMinimo, setBajoMinimo] = useState<number | null>(null);
