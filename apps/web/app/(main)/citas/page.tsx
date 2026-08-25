@@ -5,10 +5,9 @@ import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Column } from 'primereact/column';
 import { confirmDialog } from 'primereact/confirmdialog';
-import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
+import { DataTable, DataTablePageEvent, DataTableSortEvent } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
-import { FilterMatchMode } from 'primereact/api';
 import { InputNumber } from 'primereact/inputnumber';
 import { InputText } from 'primereact/inputtext';
 import { InputTextarea } from 'primereact/inputtextarea';
@@ -70,6 +69,19 @@ const CATALOGOS_VACIOS: CatalogosDeCitas = { servicios: [], mecanicos: [], estad
 
 const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleString('es-CR') : '—');
 
+/** El SP entiende `campo` y `campo_desc`; la grilla manda 1 o -1. */
+const CAMPOS_ORDENABLES_LISTA: Record<string, string> = { fechaHora: 'fecha', clienteNombre: 'cliente', estado: 'estado' };
+
+const ordenParaLaApi = (campo: string | undefined, direccion: number | undefined | null): string | undefined => {
+    const base = campo ? CAMPOS_ORDENABLES_LISTA[campo] : undefined;
+
+    if (!base) {
+        return undefined;
+    }
+
+    return direccion === -1 ? `${base}_desc` : base;
+};
+
 const CitasPage = () => {
     const [citas, setCitas] = useState<Cita[]>([]);
     const [cargando, setCargando] = useState(true);
@@ -95,6 +107,22 @@ const CitasPage = () => {
 
     const [catalogos, setCatalogos] = useState<CatalogosDeCitas>(CATALOGOS_VACIOS);
     const [clientes, setClientes] = useState<Cliente[]>([]);
+
+    /*
+     * #292 (RF-078/TRV-03): la pestaña de Lista pagina de verdad contra `sp_Citas_Listar`, con su
+     * propio fetch — **el Calendario sigue usando `citas`** (el rango completo, sin paginar): un
+     * mes de agenda no se resuelve trayendo una página de diez citas a la vez, y ninguno de los
+     * dos criterios de la #52 (las dos vistas comparten un solo array) se puede cumplir a la vez
+     * que la lista pagina de verdad. Se documenta como decisión en `docs/DUDAS-289-292.md`.
+     */
+    const [citasLista, setCitasLista] = useState<Cita[]>([]);
+    const [totalLista, setTotalLista] = useState(0);
+    const [cargandoLista, setCargandoLista] = useState(true);
+    const [primeraFilaLista, setPrimeraFilaLista] = useState(0);
+    const [tamanioPaginaLista, setTamanioPaginaLista] = useState(10);
+    const [campoOrdenLista, setCampoOrdenLista] = useState<string | undefined>('fechaHora');
+    const [direccionOrdenLista, setDireccionOrdenLista] = useState<1 | -1>(1);
+    const [busquedaLista, setBusquedaLista] = useState('');
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
     const [clienteId, setClienteId] = useState<number | null>(null);
@@ -204,6 +232,48 @@ const CitasPage = () => {
         cargar();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [rango, empleadoFiltrado, estadoFiltrado]);
+
+    /**
+     * #292: la pestaña de Lista, aparte. Mismos filtros de arriba (rango, mecánico, estado) más
+     * búsqueda, orden y paginación — resueltos por `sp_Citas_Listar` en la base.
+     */
+    const cargarLista = async () => {
+        setCargandoLista(true);
+
+        try {
+            const pagina = await citasService.listarPaginado({
+                ...rangoDeFechas,
+                empleadoId: empleadoFiltrado ?? undefined,
+                estadoCitaId: estadoFiltrado ?? undefined,
+                busqueda: busquedaLista || undefined,
+                pagina: Math.floor(primeraFilaLista / tamanioPaginaLista) + 1,
+                tamanioPagina: tamanioPaginaLista,
+                orden: ordenParaLaApi(campoOrdenLista, direccionOrdenLista) as never
+            });
+            setCitasLista(pagina.items);
+            setTotalLista(pagina.total);
+        } catch {
+            setCitasLista([]);
+            setTotalLista(0);
+        } finally {
+            setCargandoLista(false);
+        }
+    };
+
+    useEffect(() => {
+        cargarLista();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [rango, empleadoFiltrado, estadoFiltrado, primeraFilaLista, tamanioPaginaLista, campoOrdenLista, direccionOrdenLista, busquedaLista]);
+
+    // La búsqueda de la pestaña de Lista espera a que la persona deje de escribir.
+    useEffect(() => {
+        const temporizador = setTimeout(() => {
+            setBusquedaLista(filtro.trim());
+            setPrimeraFilaLista(0);
+        }, 350);
+
+        return () => clearTimeout(temporizador);
+    }, [filtro]);
 
     /**
      * Los catálogos y los clientes, **en peticiones separadas**: piden permisos distintos
@@ -371,6 +441,8 @@ const CitasPage = () => {
 
             const creada = await citasService.crear(datos);
             setCitas((previas) => [...previas, creada].sort((a, b) => (a.fechaHora ?? '').localeCompare(b.fechaHora ?? '')));
+            // La pestaña de Lista pagina aparte: se recarga desde el servidor.
+            void cargarLista();
 
             toast.current?.show({ severity: 'success', summary: MENSAJE_ALTA_EXITOSA, detail: creada.codigo, life: 3000 });
             cerrarDialogo();
@@ -424,6 +496,8 @@ const CitasPage = () => {
 
             // Criterio 5: se refleja sin recargar. Y se reordena, porque reprogramar mueve la fecha.
             setCitas((previas) => previas.map((item) => (item.id === actualizada.id ? actualizada : item)).sort((a, b) => (a.fechaHora ?? '').localeCompare(b.fechaHora ?? '')));
+            // La Lista tiene su propia página: se actualiza en memoria si la cita está en ella, o se recarga.
+            setCitasLista((previas) => previas.map((item) => (item.id === actualizada.id ? actualizada : item)));
 
             toast.current?.show({ severity: 'success', summary: MENSAJE_ESTADO_ACTUALIZADO, detail: `${actualizada.codigo} — ${actualizada.estado}`, life: 3000 });
             cerrarCambioDeEstado();
@@ -481,7 +555,16 @@ const CitasPage = () => {
 
     /* --- render --- */
 
-    const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
+    const alPaginarLista = (evento: DataTablePageEvent) => {
+        setPrimeraFilaLista(evento.first);
+        setTamanioPaginaLista(evento.rows);
+    };
+
+    const alOrdenarLista = (evento: DataTableSortEvent) => {
+        setCampoOrdenLista(evento.sortField || undefined);
+        setDireccionOrdenLista(evento.sortOrder === -1 ? -1 : 1);
+        setPrimeraFilaLista(0);
+    };
 
     const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : rango === 'todo' ? MENSAJE_SIN_CITAS : MENSAJE_SIN_CITAS_EN_RANGO;
 
@@ -650,11 +733,23 @@ const CitasPage = () => {
 
                         <TabPanel header="Lista" leftIcon="pi pi-list mr-2">
                     <DataTable
-                        value={citasVisibles}
-                        loading={cargando || permisos.cargando}
+                        value={citasLista}
+                        loading={cargandoLista || permisos.cargando}
                         dataKey="id"
+                        /*
+                         * #292 (RF-078/TRV-03): lazy de verdad — la Lista pagina contra
+                         * `sp_Citas_Listar` en la base, aparte del Calendario (que sigue trayendo
+                         * el rango completo sin paginar; ver el comentario de `citasLista` arriba).
+                         */
+                        lazy
                         paginator
-                        rows={10}
+                        first={primeraFilaLista}
+                        rows={tamanioPaginaLista}
+                        totalRecords={totalLista}
+                        onPage={alPaginarLista}
+                        onSort={alOrdenarLista}
+                        sortField={campoOrdenLista}
+                        sortOrder={direccionOrdenLista}
                         rowsPerPageOptions={[10, 25, 50]}
                         emptyMessage={mensajeDeGrillaVacia}
                         responsiveLayout="scroll"
@@ -667,7 +762,7 @@ const CitasPage = () => {
                          */
                         rowClassName={(cita: Cita) => (esCitaInactiva(cita.estado) ? 'surface-100 text-500' : '')}
                     >
-                        <Column field="codigo" header="Código" sortable style={{ width: '11rem' }} />
+                        <Column field="codigo" header="Código" style={{ width: '11rem' }} />
                         <Column
                             field="fechaHora"
                             header="Fecha y hora"
@@ -681,13 +776,12 @@ const CitasPage = () => {
                             )}
                         />
                         <Column field="clienteNombre" header="Cliente" sortable />
-                        <Column header="Vehículo" sortable sortField="placa" body={(c: Cita) => `${c.placa}${c.marca ? ` — ${c.marca} ${c.modelo ?? ''}`.trimEnd() : ''}`} />
-                        <Column field="servicio" header="Servicio" sortable />
-                        <Column field="empleadoNombre" header="Mecánico" sortable style={{ width: '11rem' }} />
+                        <Column header="Vehículo" body={(c: Cita) => `${c.placa}${c.marca ? ` — ${c.marca} ${c.modelo ?? ''}`.trimEnd() : ''}`} />
+                        <Column field="servicio" header="Servicio" />
+                        <Column field="empleadoNombre" header="Mecánico" style={{ width: '11rem' }} />
                         <Column
                             field="duracionEstimadaMin"
                             header="Duración"
-                            sortable
                             align="right"
                             style={{ width: '8rem' }}
                             body={(c: Cita) => (c.duracionEstimadaMin === null ? <span className="text-500">—</span> : `${c.duracionEstimadaMin} min`)}

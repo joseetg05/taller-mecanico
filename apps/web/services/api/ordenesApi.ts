@@ -1,4 +1,4 @@
-import { FiltrosDeOrdenes, MecanicoAsignable, OrdenDeTrabajo, CatalogoDeLineasDeOrden, CambioDeEstadoDeOrden, EstadoDeOrden } from '@/types';
+import { FiltrosDeOrdenes, FiltrosDeOrdenesPaginados, PaginaDeOrdenes, MecanicoAsignable, OrdenDeTrabajo, CatalogoDeLineasDeOrden, CambioDeEstadoDeOrden, EstadoDeOrden } from '@/types';
 import { OrdenesService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -12,6 +12,8 @@ const consulta = (filtros: FiltrosDeOrdenes = {}): string => {
 
 export const ordenesApi: OrdenesService = {
     listar: (filtros) => pedir<OrdenDeTrabajo[]>(`/ordenes${consulta(filtros)}`),
+    /** #292: la grilla lazy. Con `pagina`/`tamanioPagina`/`orden`/`busqueda` la API devuelve `{ items, total }`. */
+    listarPaginado: (filtros: FiltrosDeOrdenesPaginados = {}) => pedir<PaginaDeOrdenes>(`/ordenes${consulta(filtros as never)}`),
     obtener: (id) => pedir<OrdenDeTrabajo | null>(`/ordenes/${id}`),
 
     /*

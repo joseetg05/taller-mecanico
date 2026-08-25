@@ -7,11 +7,10 @@ import { Calendar } from 'primereact/calendar';
 import { Checkbox } from 'primereact/checkbox';
 import { Column } from 'primereact/column';
 import { confirmDialog } from 'primereact/confirmdialog';
-import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
+import { DataTable, DataTablePageEvent, DataTableSortEvent } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Divider } from 'primereact/divider';
 import { Dropdown } from 'primereact/dropdown';
-import { FilterMatchMode } from 'primereact/api';
 import { InputNumber } from 'primereact/inputnumber';
 import { InputText } from 'primereact/inputtext';
 import { InputTextarea } from 'primereact/inputtextarea';
@@ -193,10 +192,34 @@ const lineasAprobadasDe = (cotizacion: Cotizaciones) => ({
  * El día que la columna admita nulos, esta pantalla necesita quitar una validación y el selector deja
  * de ser obligatorio. Nada más.
  */
+/** El SP entiende `campo` y `campo_desc`; la grilla manda 1 o -1. */
+const CAMPOS_ORDENABLES: Record<string, string> = { fechaApertura: 'fecha', clienteNombre: 'cliente', estado: 'estado' };
+
+const ordenParaLaApi = (campo: string | undefined, direccion: number | undefined | null): string | undefined => {
+    const base = campo ? CAMPOS_ORDENABLES[campo] : undefined;
+
+    if (!base) {
+        return undefined;
+    }
+
+    return direccion === -1 ? `${base}_desc` : base;
+};
+
 const OrdenesPage = () => {
     const [ordenes, setOrdenes] = useState<OrdenDeTrabajo[]>([]);
+    const [total, setTotal] = useState(0);
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
+
+    /*
+     * #292 (RF-078/TRV-03): la grilla es lazy — búsqueda, orden y paginación los resuelve
+     * `sp_OrdenesTrabajo_Listar` en la base, no un `paginator` en memoria sobre la lista completa.
+     */
+    const [primeraFila, setPrimeraFila] = useState(0);
+    const [tamanioPagina, setTamanioPagina] = useState(10);
+    const [campoOrden, setCampoOrden] = useState<string | undefined>('fechaApertura');
+    const [direccionOrden, setDireccionOrden] = useState<1 | -1>(-1);
+    const [busqueda, setBusqueda] = useState('');
     const [estadoFiltrado, setEstadoFiltrado] = useState<number | null>(null);
     const [prioridadFiltrada, setPrioridadFiltrada] = useState<string | null>(null);
 
@@ -345,28 +368,44 @@ const OrdenesPage = () => {
         };
 
         try {
-            const lista = await ordenesService.listar({
+            const pagina = await ordenesService.listarPaginado({
                 estadoOrdenId: estadoFiltrado ?? undefined,
                 prioridad: prioridadFiltrada ?? undefined,
                 clienteId: clienteFiltrado ?? undefined,
                 empleadoId: mecanicoFiltrado ?? undefined,
                 desde: soloFecha(rango?.[0]),
-                hasta: soloFecha(rango?.[1])
+                hasta: soloFecha(rango?.[1]),
+                busqueda: busqueda || undefined,
+                pagina: Math.floor(primeraFila / tamanioPagina) + 1,
+                tamanioPagina,
+                orden: ordenParaLaApi(campoOrden, direccionOrden) as never
             });
-            setOrdenes(lista);
+            setOrdenes(pagina.items);
+            setTotal(pagina.total);
             setErrorDeCarga(null);
         } catch (excepcion) {
             /* Criterio 5: el literal del #72 y el botón `Reintentar` del banner. */
             setErrorDeCarga(detalleDelFallo(excepcion, MENSAJE_CARGA_ORDENES_FALLIDA));
             setOrdenes([]);
+            setTotal(0);
         } finally {
             setCargando(false);
         }
-    }, [estadoFiltrado, prioridadFiltrada, clienteFiltrado, mecanicoFiltrado, rango]);
+    }, [estadoFiltrado, prioridadFiltrada, clienteFiltrado, mecanicoFiltrado, rango, primeraFila, tamanioPagina, campoOrden, direccionOrden, busqueda]);
 
     useEffect(() => {
         void cargar();
     }, [cargar]);
+
+    // La búsqueda espera a que la persona deje de escribir antes de pegarle a la API.
+    useEffect(() => {
+        const temporizador = setTimeout(() => {
+            setBusqueda(filtro.trim());
+            setPrimeraFila(0);
+        }, 350);
+
+        return () => clearTimeout(temporizador);
+    }, [filtro]);
 
     /**
      * Abre el detalle de la orden que venga en la URL (`/ordenes?orden=12` o `?codigo=ORD-2026-0005`).
@@ -386,16 +425,58 @@ const OrdenesPage = () => {
     useEffect(() => {
         const referencia = ordenPedida ?? codigoPedido;
 
-        if (!referencia || ordenes.length === 0 || abiertaPorUrl === referencia) {
+        if (!referencia || abiertaPorUrl === referencia) {
             return;
         }
 
-        const encontrada = ordenes.find((orden) => (ordenPedida ? String(orden.id) === ordenPedida : orden.codigo === codigoPedido));
+        /*
+         * #292: la grilla ya no trae todas las órdenes a memoria, así que la orden pedida por la
+         * URL puede no estar en la página actual. Se busca en la propia página cargada primero
+         * —evita un viaje de más cuando ya llegó— y si no aparece se pide directo: por id con
+         * `obtener`, o por código con una búsqueda paginada de una sola fila.
+         */
+        const enLaPagina = ordenes.find((orden) => (ordenPedida ? String(orden.id) === ordenPedida : orden.codigo === codigoPedido));
 
-        if (encontrada) {
-            setDetalleDe(encontrada);
+        if (enLaPagina) {
+            setDetalleDe(enLaPagina);
             setAbiertaPorUrl(referencia);
+            return;
         }
+
+        let vigente = true;
+
+        const buscar = async () => {
+            try {
+                if (ordenPedida) {
+                    const encontrada = await ordenesService.obtener(Number(ordenPedida));
+
+                    if (vigente && encontrada) {
+                        setDetalleDe(encontrada);
+                        setAbiertaPorUrl(referencia);
+                    }
+
+                    return;
+                }
+
+                if (codigoPedido) {
+                    const pagina = await ordenesService.listarPaginado({ busqueda: codigoPedido, tamanioPagina: 1 });
+                    const encontrada = pagina.items.find((orden) => orden.codigo === codigoPedido) ?? null;
+
+                    if (vigente && encontrada) {
+                        setDetalleDe(encontrada);
+                        setAbiertaPorUrl(referencia);
+                    }
+                }
+            } catch {
+                // Silencioso: si no se puede resolver la referencia de la URL, la lista sigue usable.
+            }
+        };
+
+        void buscar();
+
+        return () => {
+            vigente = false;
+        };
     }, [ordenPedida, codigoPedido, ordenes, abiertaPorUrl]);
 
     /**
@@ -474,7 +555,16 @@ const OrdenesPage = () => {
         setMecanicoFiltrado(misOrdenesActivo ? null : empleadoPropio);
     };
 
-    const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
+    const alPaginar = (evento: DataTablePageEvent) => {
+        setPrimeraFila(evento.first);
+        setTamanioPagina(evento.rows);
+    };
+
+    const alOrdenar = (evento: DataTableSortEvent) => {
+        setCampoOrden(evento.sortField || undefined);
+        setDireccionOrden(evento.sortOrder === -1 ? -1 : 1);
+        setPrimeraFila(0);
+    };
 
         /*
      * Los **tres estados de grilla** distinguidos, como en las cinco listas anteriores: la carga que
@@ -1510,8 +1600,18 @@ const OrdenesPage = () => {
                         loading={cargando || permisos.cargando}
                         dataKey="id"
                         header={encabezado}
-                        filters={filtros}
-                        globalFilterFields={['codigo', 'clienteNombre', 'placa', 'codigoCotizacion', 'estado', 'prioridad']}
+                        /*
+                         * #292 (RF-078/TRV-03): lazy de verdad — búsqueda, orden y paginación los
+                         * resuelve `sp_OrdenesTrabajo_Listar` en la base.
+                         */
+                        lazy
+                        first={primeraFila}
+                        rows={tamanioPagina}
+                        totalRecords={total}
+                        onPage={alPaginar}
+                        onSort={alOrdenar}
+                        sortField={campoOrden}
+                        sortOrder={direccionOrden}
                         /*
                           * Criterio 3: el resaltado de la fila. Va junto con el tag de la columna de
                           * estado —el color solo no alcanza— y la clase se define en el tema, no con un
@@ -1519,21 +1619,18 @@ const OrdenesPage = () => {
                           */
                         rowClassName={(fila: OrdenDeTrabajo) => (fila.estaAtrasada ? 'surface-100' : '')}
                         paginator
-                        rows={10}
                         rowsPerPageOptions={[10, 25, 50]}
                         emptyMessage={mensajeDeGrillaVacia}
                         responsiveLayout="scroll"
                         selectionMode="single"
                         onSelectionChange={(evento) => setDetalleDe(evento.value as OrdenDeTrabajo)}
-                        sortField="fechaApertura"
-                        sortOrder={-1}
                     >
-                        <Column field="codigo" header="Número" sortable />
+                        <Column field="codigo" header="Número" />
                         <Column field="clienteNombre" header="Cliente" sortable />
                         <Column field="placa" header="Vehículo" body={(fila: OrdenDeTrabajo) => `${fila.placa}${fila.marca ? ` · ${fila.marca}` : ''}`} />
                         <Column field="fechaApertura" header="Apertura" body={(fila: OrdenDeTrabajo) => enFecha(fila.fechaApertura)} sortable />
-                        <Column field="fechaEstimadaEntrega" header="Entrega estimada" body={(fila: OrdenDeTrabajo) => enFecha(fila.fechaEstimadaEntrega)} sortable />
-                        <Column field="prioridad" header="Prioridad" body={(fila: OrdenDeTrabajo) => <Tag value={fila.prioridad} severity={severidadDePrioridad(fila.prioridad)} />} sortable />
+                        <Column field="fechaEstimadaEntrega" header="Entrega estimada" body={(fila: OrdenDeTrabajo) => enFecha(fila.fechaEstimadaEntrega)} />
+                        <Column field="prioridad" header="Prioridad" body={(fila: OrdenDeTrabajo) => <Tag value={fila.prioridad} severity={severidadDePrioridad(fila.prioridad)} />} />
                         {/*
                           * Criterio 1: los mecánicos asignados. Como chips y no como texto: la API los
                           * manda en arreglo justamente para esto (§2.a).
@@ -1553,7 +1650,7 @@ const OrdenesPage = () => {
                             }
                         />
                         {/* Criterio 1: el total, **calculado por la API** con la fórmula del #43 y el #47. */}
-                        <Column field="total" header="Total" body={(fila: OrdenDeTrabajo) => enColones(fila.total)} sortable />
+                        <Column field="total" header="Total" body={(fila: OrdenDeTrabajo) => enColones(fila.total)} />
                         <Column
                             field="estado"
                             header="Estado"

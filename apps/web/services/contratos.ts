@@ -7,6 +7,8 @@ import {
     FacturaPendiente,
     ConversionEnOrden,
     FiltrosDeOrdenes,
+    FiltrosDeOrdenesPaginados,
+    PaginaDeOrdenes,
     MecanicoAsignable,
     OrdenDeTrabajo,
     OrdenDeTrabajoNueva,
@@ -21,8 +23,12 @@ import {
     Diagnostico,
     DiagnosticoNuevo,
     FiltrosDeDiagnosticos,
+    FiltrosDeDiagnosticosPaginados,
+    PaginaDeDiagnosticos,
     FotoDeRecepcion,
     FiltrosDeRecepciones,
+    FiltrosDeRecepcionesPaginados,
+    PaginaDeRecepciones,
     Recepcion,
     RecepcionNueva,
     UltimoKilometraje,
@@ -33,6 +39,8 @@ import {
     Cita,
     CitaNueva,
     FiltrosDeCitas,
+    FiltrosDeCitasPaginados,
+    PaginaDeCitas,
     CambiosDeElemento,
     ClaveDeCatalogo,
     DefinicionDeCatalogo,
@@ -557,6 +565,11 @@ export interface CatalogosVehiculosService {
  */
 export interface CitasService {
     listar(filtros?: FiltrosDeCitas): Promise<Cita[]>;
+    /**
+     * #292 (RF-078/TRV-03): la pestaña de lista. Búsqueda, orden y paginación resueltos en la
+     * base — a diferencia de `listar`, que sigue trayendo el rango completo para la agenda.
+     */
+    listarPaginado(filtros?: FiltrosDeCitasPaginados): Promise<PaginaDeCitas>;
     obtener(id: number): Promise<Cita | null>;
     /**
      * Crea la cita. **No lleva `codigo` ni `estadoCitaId`**: el criterio 4 los fija y los pone
@@ -609,6 +622,8 @@ export interface CitasService {
  */
 export interface RecepcionesService {
     listar(filtros?: FiltrosDeRecepciones): Promise<Recepcion[]>;
+    /** #292 (RF-078/TRV-03): la grilla lazy. Búsqueda, orden y paginación resueltos en la base. */
+    listarPaginado(filtros?: FiltrosDeRecepcionesPaginados): Promise<PaginaDeRecepciones>;
     obtener(id: number): Promise<Recepcion | null>;
     /**
      * Crea la recepción, sus accesorios, sus daños **y actualiza el kilometraje del vehículo**
@@ -652,6 +667,8 @@ export interface RecepcionesService {
  */
 export interface DiagnosticosService {
     listar(filtros?: FiltrosDeDiagnosticos): Promise<Diagnostico[]>;
+    /** #292 (RF-078/TRV-03): la grilla lazy. Búsqueda, orden y paginación resueltos en la base. */
+    listarPaginado(filtros?: FiltrosDeDiagnosticosPaginados): Promise<PaginaDeDiagnosticos>;
     /**
      * El catálogo de estados con **los ids de la base** (#59).
      *
@@ -840,6 +857,8 @@ export interface EntregasService {
 
 export interface OrdenesService {
     listar(filtros?: FiltrosDeOrdenes): Promise<OrdenDeTrabajo[]>;
+    /** #292 (RF-078/TRV-03): la grilla lazy. Búsqueda, orden y paginación resueltos en la base. */
+    listarPaginado(filtros?: FiltrosDeOrdenesPaginados): Promise<PaginaDeOrdenes>;
     obtener(id: number): Promise<OrdenDeTrabajo | null>;
     crear(datos: OrdenDeTrabajoNueva): Promise<OrdenDeTrabajo>;
 

@@ -1,4 +1,4 @@
-import { FotoDeRecepcion, Recepcion, RecepcionNueva } from '@/types';
+import { FotoDeRecepcion, PaginaDeRecepciones, Recepcion, RecepcionNueva } from '@/types';
 import { ErrorDeNegocio, RecepcionesService } from '../contratos';
 import { demora, escribirVehiculos, leerClientes, leerVehiculos } from './almacen';
 import { CONFIRMAR_KILOMETRAJE_MENOR, MENSAJE_ARCHIVO_INVALIDO, MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_RECEPCION_INEXISTENTE, TAMANIO_MAXIMO, TIPOS_DE_IMAGEN } from '../../data/recepciones';
@@ -62,6 +62,32 @@ export const recepcionesLocal: RecepcionesService = {
         resultado.sort((a, b) => (b.fechaHoraIngreso ?? '').localeCompare(a.fechaHoraIngreso ?? ''));
 
         return demora(resultado);
+    },
+
+    /** #292: mismo filtrado de `listar`, más búsqueda, orden y paginación en memoria. */
+    async listarPaginado(filtros = {}): Promise<PaginaDeRecepciones> {
+        const base = await recepcionesLocal.listar(filtros);
+        let resultado = base;
+
+        if (filtros.busqueda?.trim()) {
+            const texto = filtros.busqueda.trim().toLowerCase();
+            resultado = resultado.filter((item) =>
+                [item.codigo, item.clienteNombre, item.placa, item.motivoVisita, item.empleadoRecibeNombre]
+                    .filter((campo): campo is string => Boolean(campo))
+                    .some((campo) => campo.toLowerCase().includes(texto))
+            );
+        }
+
+        const pagina = filtros.pagina ?? 1;
+        const tamanioPagina = filtros.tamanioPagina ?? 25;
+        const inicio = (pagina - 1) * tamanioPagina;
+
+        return demora({
+            items: resultado.slice(inicio, inicio + tamanioPagina),
+            total: resultado.length,
+            pagina,
+            tamanioPagina
+        });
     },
 
     async obtener(id) {
