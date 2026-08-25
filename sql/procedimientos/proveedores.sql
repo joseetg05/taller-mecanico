@@ -1102,8 +1102,12 @@ BEGIN
                 c.CodigoCompra,
                 c.NumFacturaProveedor,
                 c.Fecha,
+                c.Subtotal,
+                c.Impuestos,
+                c.Descuentos,
                 c.Total,
                 c.SaldoPendiente,
+                c.EstadoCompraID,
                 Estado = e.Nombre,
                 DiasDesdeLaCompra = DATEDIFF(DAY, c.Fecha, SYSUTCDATETIME())
             FROM dbo.Compras c
