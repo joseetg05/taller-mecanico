@@ -316,10 +316,31 @@ CREATE PROCEDURE dbo.sp_Recepciones_Listar
     @ClienteID   INT      = NULL,
     @VehiculoID  INT      = NULL,
     @Desde       DATETIME2 = NULL,
-    @Hasta       DATETIME2 = NULL
+    @Hasta       DATETIME2 = NULL,
+    /*
+     * #292 (RF-078/TRV-03): mismo molde de `sp_Permisos_Listar`. `@Busqueda` cubre las mismas
+     * columnas que ya usaba el buscador del front (`codigo`, `clienteNombre`, `placa`,
+     * `motivoVisita`, `empleadoRecibeNombre`) — no es un parámetro sin uso real (criterio 3).
+     */
+    @Busqueda      VARCHAR(200) = NULL,
+    @Pagina        INT          = 1,
+    @TamanioPagina INT          = 25,
+    @Orden         VARCHAR(30)  = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
+
+    IF @Pagina IS NULL OR @Pagina < 1
+        SET @Pagina = 1;
+
+    IF @TamanioPagina IS NULL OR @TamanioPagina < 1
+        SET @TamanioPagina = 25;
+
+    IF @TamanioPagina > 5000
+        SET @TamanioPagina = 5000;
+
+    SET @Busqueda = NULLIF(LTRIM(RTRIM(ISNULL(@Busqueda, ''))), '');
+    SET @Orden = LOWER(NULLIF(LTRIM(RTRIM(ISNULL(@Orden, ''))), ''));
 
     SELECT
         re.RecepcionID,
@@ -352,7 +373,8 @@ BEGIN
             WHERE da.RecepcionID = re.RecepcionID
             ORDER BY da.RecepcionDaniosID ASC
             FOR JSON PATH
-        ), '[]')
+        ), '[]'),
+        COUNT(*) OVER () AS TotalRegistros
     FROM dbo.Recepciones re
     INNER JOIN dbo.Clientes         cl ON cl.ClienteID        = re.ClienteID
     INNER JOIN dbo.Vehiculos        v  ON v.VehiculoID        = re.VehiculoID
@@ -364,7 +386,22 @@ BEGIN
       AND (@VehiculoID  IS NULL OR re.VehiculoID  = @VehiculoID)
       AND (@Desde       IS NULL OR re.FechaHoraIngreso >= @Desde)
       AND (@Hasta       IS NULL OR re.FechaHoraIngreso <  @Hasta)
-    ORDER BY re.FechaHoraIngreso DESC, re.RecepcionID DESC;
+      AND (@Busqueda IS NULL
+           OR re.CodigoRecepcion LIKE '%' + @Busqueda + '%'
+           OR cl.Nombre          LIKE '%' + @Busqueda + '%'
+           OR v.Placa            LIKE '%' + @Busqueda + '%'
+           OR re.MotivoVisita    LIKE '%' + @Busqueda + '%'
+           OR em.Nombre          LIKE '%' + @Busqueda + '%')
+    ORDER BY
+        CASE WHEN @Orden = 'fecha'        THEN re.FechaHoraIngreso END ASC,
+        CASE WHEN @Orden = 'fecha_desc'   THEN re.FechaHoraIngreso END DESC,
+        CASE WHEN @Orden = 'cliente'      THEN cl.Nombre END ASC,
+        CASE WHEN @Orden = 'cliente_desc' THEN cl.Nombre END DESC,
+        CASE WHEN @Orden IS NULL OR @Orden NOT IN ('fecha','fecha_desc','cliente','cliente_desc')
+             THEN re.FechaHoraIngreso END DESC,
+        re.RecepcionID DESC
+    OFFSET (@Pagina - 1) * @TamanioPagina ROWS
+    FETCH NEXT @TamanioPagina ROWS ONLY;
 END;
 GO
 
@@ -420,8 +457,16 @@ BEGIN
     SET @Observaciones       = NULLIF(LTRIM(RTRIM(ISNULL(@Observaciones, ''))), '');
     SET @FechaHoraIngreso    = ISNULL(@FechaHoraIngreso, SYSDATETIME());
 
-    /* Criterio 3: cliente, vehículo, kilometraje y persona que recibe. */
+    /*
+     * Criterio 3: cliente, vehículo, kilometraje y persona que recibe. Se agregan acá
+     * `NivelCombustible`, `MotivoVisita`, `DescripcionProblema` y `FechaEstimadaEntrega`
+     * (encontrado en la revisión general en vivo): son `NOT NULL` en la tabla, pero el DTO y
+     * el formulario los trataban como opcionales — el alta rompía con un 515 crudo en cuanto
+     * alguno quedaba en blanco. Mismo patrón ya documentado del #53 en
+     * `docs/DUDAS-121-136.md`, cerrado acá.
+     */
     IF @ClienteID IS NULL OR @VehiculoID IS NULL OR @EmpleadoRecibeID IS NULL OR @KilometrajeActual IS NULL
+       OR @NivelCombustible IS NULL OR @MotivoVisita IS NULL OR @DescripcionProblema IS NULL OR @FechaEstimadaEntrega IS NULL
     BEGIN
         THROW 50701, 'Debe completar los campos obligatorios.', 1;
     END
@@ -458,16 +503,9 @@ BEGIN
 
     BEGIN TRANSACTION;
 
-    /* El consecutivo, con el patrón del #49. Ver `CONTEXTO-DESARROLLO.md` §4. */
-    DECLARE @Anio CHAR(4) = CAST(YEAR(@FechaHoraIngreso) AS CHAR(4));
-    DECLARE @Prefijo VARCHAR(12) = CONCAT('REC-', @Anio, '-');
-
-    DECLARE @Siguiente INT =
-        ISNULL((SELECT MAX(CAST(RIGHT(CodigoRecepcion, 4) AS INT))
-                FROM dbo.Recepciones WITH (UPDLOCK, HOLDLOCK)
-                WHERE CodigoRecepcion LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
-
-    DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
+    /* El consecutivo, centralizado desde el #133 (sql/procedimientos/transversales.sql). */
+    DECLARE @Codigo VARCHAR(20);
+    EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'RECEPCION', @Fecha = @FechaHoraIngreso, @Codigo = @Codigo OUTPUT;
 
     INSERT INTO dbo.Recepciones
         (CodigoRecepcion, ClienteID, VehiculoID, FechaHoraIngreso, KilometrajeActual,

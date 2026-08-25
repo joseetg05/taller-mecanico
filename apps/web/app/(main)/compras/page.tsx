@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Column } from 'primereact/column';
-import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
+import { confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta, DataTablePageEvent } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
@@ -70,7 +70,17 @@ function detalleDelFallo(excepcion: unknown, respaldo: string): string {
 }
 
 const enMoneda = (valor: number): string => valor.toLocaleString('es-CR', { style: 'currency', currency: 'CRC', minimumFractionDigits: 2 });
-const enFecha = (iso: string | null): string => (iso ? new Date(iso).toLocaleDateString('es-CR') : '—');
+/*
+ * Sólo la fecha, sin desplazarla por la zona horaria del navegador (mismo arreglo de
+ * `garantias/page.tsx`, `deDia`): `new Date(iso)` interpreta un ISO sin hora local como medianoche
+ * UTC, y `toLocaleDateString` la vuelve a convertir a la zona del navegador — en cualquier zona
+ * detrás de UTC (Costa Rica, UTC-6) eso muestra el día anterior.
+ */
+const enFecha = (iso: string | null): string => {
+    if (!iso) return '—';
+    const [anio, mes, dia] = iso.slice(0, 10).split('-').map(Number);
+    return new Date(anio, mes - 1, dia).toLocaleDateString('es-CR');
+};
 
 /**
  * El instante que corresponde al día elegido, **en hora del taller**.
@@ -496,7 +506,6 @@ const ComprasPage = () => {
     return (
         <div className="grid">
             <Toast ref={toast} />
-            <ConfirmDialog />
             <div className="col-12">
                 <div className="card">
                     {/*

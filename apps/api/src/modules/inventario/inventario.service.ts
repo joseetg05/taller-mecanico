@@ -598,8 +598,14 @@ export class InventarioService {
                     direccionIp,
                     modulo: MODULO_BITACORA,
                     accion: ACCION_AUTORIZACION_NEGATIVO,
-                    /* El `CHECK` de la tabla no admite otra cosa; lo que distingue la excepción es `accion`. */
-                    tipoOperacion: 'INSERT',
+                    /*
+                     * `UPDATE`, no `INSERT` — hallazgo de la revisión general en vivo: con
+                     * `ValoresAnteriores` poblado, `CH_Bitacoras_CoherenciaValores` exige `UPDATE`
+                     * (un `INSERT` exige que `ValoresAnteriores` sea `NULL`); mandar `INSERT` acá
+                     * rompía con un 500 crudo en cada intento real. Lo que distingue la excepción
+                     * sigue siendo `accion`, no `TipoOperacion`.
+                     */
+                    tipoOperacion: 'UPDATE',
                     tablaAfectada: 'MovimientosInventario',
                     registroAfectadoId: movimiento.id,
                     valoresAnteriores: JSON.stringify({ existencia: movimiento.existenciaAnterior }),
@@ -661,7 +667,9 @@ export class InventarioService {
                     direccionIp,
                     modulo: MODULO_BITACORA,
                     accion,
-                    tipoOperacion: 'INSERT',
+                    /* `UPDATE`, no `INSERT` — mismo hallazgo y misma razón que en `autorizarNegativo`
+                       de arriba: con `ValoresAnteriores` poblado, el `CHECK` exige `UPDATE`. */
+                    tipoOperacion: 'UPDATE',
                     tablaAfectada: 'MovimientosInventario',
                     registroAfectadoId: movimiento.id,
                     valoresAnteriores: JSON.stringify({ existencia: movimiento.existenciaAnterior }),

@@ -9,6 +9,7 @@ import { BitacorasService } from '../bitacoras/bitacoras.service';
 import {
     ACCION_ALTA,
     ACCION_CONVERSION,
+    ACCION_DESCUENTO_AUTORIZADO,
     ACCION_ENVIO,
     ACCION_MODIFICACION,
     ACCION_RESOLUCION,
@@ -360,6 +361,51 @@ export class CotizacionesService {
      * los permisos que el guard ya resolvió para esta sesión. Si viniera en el DTO, cualquiera se
      * autorizaría su propio descuento mandando un `true`.
      */
+    /**
+     * TRV-02 (#134): quién autorizó, cuándo y con qué motivo, cuando el descuento aplicado
+     * superó `LimiteDescuentos`. `sp_Cotizaciones_Recalcular` ya rechaza el descuento sin
+     * autorización (50905, criterio 2); esto es sólo el rastro del criterio 3 —el permiso ya
+     * lo autorizó, el "quién" y el "cuándo" los pone `Bitacoras` (`UsuarioID`, `FechaHora`)—.
+     *
+     * El porcentaje se recalcula acá **sólo para el texto de la auditoría**, nunca para decidir
+     * si algo se permite: esa decisión ya la tomó el procedimiento antes de llegar a este punto.
+     * Si la cotización quedó guardada con un descuento sobre el límite, es porque el permiso ya
+     * lo autorizó — no hace falta volver a preguntar `actual.permisos`.
+     */
+    /** Mismo `SELECT TOP 1 ... ORDER BY ConfiguracionID` que usa `sp_Cotizaciones_Recalcular` para el límite. */
+    private async obtenerLimiteDescuentos(): Promise<number> {
+        const filas: { LimiteDescuentos: number | string | null }[] = await this.ejecutar(
+            'SELECT TOP 1 LimiteDescuentos FROM dbo.ConfiguracionesGenerales ORDER BY ConfiguracionID',
+            []
+        );
+
+        return Number(filas[0]?.LimiteDescuentos ?? 0);
+    }
+
+    private async auditarDescuentoSiHaceFalta(cotizacion: CotizacionRespuesta, motivo: string | undefined, actual: { usuarioId: number }, direccionIp: string | null): Promise<void> {
+        const base = (cotizacion.subtotal ?? 0) + (cotizacion.impuestos ?? 0);
+        const descuentos = cotizacion.descuentos ?? 0;
+        const limite = await this.obtenerLimiteDescuentos();
+        const porcentaje = base > 0 ? (descuentos * 100) / base : 0;
+
+        if (descuentos <= 0 || porcentaje <= limite) {
+            return;
+        }
+
+        await this.bitacoras.registrar({
+            usuarioId: actual.usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_DESCUENTO_AUTORIZADO,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Cotizaciones',
+            registroAfectadoId: cotizacion.id,
+            valoresAnteriores: JSON.stringify({ limiteDescuentos: limite }),
+            valoresNuevos: JSON.stringify({ descuentos, porcentajeAplicado: Number(porcentaje.toFixed(2)) }),
+            descripcion: `Cotización ${cotizacion.codigo}: descuento de ${porcentaje.toFixed(2)}% autorizado sobre el límite de ${limite}%. Motivo: ${motivo?.trim() || 'sin indicar'}.`
+        });
+    }
+
     async crear(datos: CrearCotizacionDto, actual: { usuarioId: number; permisos: string[] }, direccionIp: string | null): Promise<CotizacionRespuesta> {
         const filas: FilaCotizacion[] = await this.ejecutar('EXEC sp_Cotizaciones_Insertar @0, @1, @2, @3, @4, @5, @6', [
             datos.diagnosticoId,
@@ -392,6 +438,8 @@ export class CotizacionesService {
             valoresNuevos: JSON.stringify({ codigo: creada.codigo, total: creada.total, descuentos: creada.descuentos, servicios: creada.servicios.length, repuestos: creada.repuestos.length }),
             descripcion: `Cotización ${creada.codigo} generada desde el diagnóstico ${creada.diagnosticoId}.`
         });
+
+        await this.auditarDescuentoSiHaceFalta(creada, datos.motivoAutorizacionDescuento, actual, direccionIp);
 
         return creada;
     }
@@ -440,6 +488,8 @@ export class CotizacionesService {
             valoresNuevos: JSON.stringify({ total: actualizada.total, descuentos: actualizada.descuentos, servicios: actualizada.servicios.length, repuestos: actualizada.repuestos.length }),
             descripcion: `Cotización ${actualizada.codigo} modificada.`
         });
+
+        await this.auditarDescuentoSiHaceFalta(actualizada, cambios.motivoAutorizacionDescuento, actual, direccionIp);
 
         return actualizada;
     }
@@ -673,6 +723,17 @@ export class CotizacionesService {
         /* Criterio 3 del #63. **409**: el documento está bien, lo que falta es que esté aprobado. */
         if (numero === 50908) {
             return new ConflictException(message ?? MENSAJE_SOLO_APROBADA);
+        }
+
+        /*
+         * Validación previa al alta (revisión general en vivo, post #121-#136): un
+         * `servicioId`/`productoId` inválido en la lista de líneas de una cotización nueva
+         * desaparecía en silencio (mismo bug ya corregido en Diagnósticos). **400, no 409**: es un
+         * dato mal formado, no un documento en un estado inesperado — mismo criterio que usa
+         * Diagnósticos para su equivalente (50805 → `BadRequestException`).
+         */
+        if (numero === 50910) {
+            return new BadRequestException(message);
         }
 
         /*

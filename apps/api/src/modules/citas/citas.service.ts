@@ -103,6 +103,37 @@ export interface FiltrosDeCitas {
     clienteId?: number;
 }
 
+/**
+ * Órdenes que entiende `sp_Citas_Listar` (#292). Cualquier otro valor cae en el orden por
+ * defecto del procedimiento (fecha ascendente).
+ */
+export const ORDENES_DE_CITAS = ['fecha', 'fecha_desc', 'cliente', 'cliente_desc', 'estado', 'estado_desc'] as const;
+export type OrdenDeCitas = (typeof ORDENES_DE_CITAS)[number];
+
+/** Filtros y paginación de la pestaña de lista (#292): búsqueda, orden y página, resueltos en la base. */
+export interface FiltrosDeCitasPaginados extends FiltrosDeCitas {
+    busqueda?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    orden?: OrdenDeCitas;
+}
+
+/** Página de citas: lo que consume la grilla lazy de la pestaña de lista. */
+export interface PaginaDeCitas {
+    items: CitaRespuesta[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+}
+
+const PAGINA_POR_DEFECTO = 1;
+const TAMANIO_POR_DEFECTO = 25;
+/**
+ * El tamaño «grande» con el que la agenda (#52) sigue pidiendo el rango completo sin paginar: la
+ * acota el propio rango de fechas, no la paginación. Es el mismo comportamiento de antes del #292.
+ */
+const TAMANIO_SIN_PAGINAR = 5000;
+
 interface FilaConflicto {
     CitaID: number;
     CodigoCita: string;
@@ -132,6 +163,8 @@ interface FilaCita {
     EstadoCitaID: number;
     Estado: string | null;
     Observaciones: string | null;
+    /** Sólo viene cuando se pide con paginación (#292); `sp_Citas_Listar` la calcula con `COUNT(*) OVER()`. */
+    TotalRegistros?: number;
 }
 
 function mensajeDelProcedimiento(error: unknown): string | undefined {
@@ -205,16 +238,57 @@ export class CitasService {
      * El buscador de texto sí es del cliente, por lo del *collation* que explicó el #42.
      */
     async listar(filtros: FiltrosDeCitas = {}): Promise<CitaRespuesta[]> {
-        const filas: FilaCita[] = await this.ejecutar('EXEC sp_Citas_Listar @0, @1, @2, @3, @4, @5', [
+        const filas: FilaCita[] = await this.ejecutar('EXEC sp_Citas_Listar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9', [
             null,
             filtros.desde ?? null,
             filtros.hasta ?? null,
             filtros.empleadoId ?? null,
             filtros.estadoCitaId ?? null,
-            filtros.clienteId ?? null
+            filtros.clienteId ?? null,
+            /*
+             * Sin búsqueda ni orden propios, y un `@TamanioPagina` explícito y grande: la agenda
+             * (#52) sigue trayendo el rango de fechas completo sin paginar, igual que antes del
+             * #292 — la acota el propio rango, no esto.
+             */
+            null,
+            PAGINA_POR_DEFECTO,
+            TAMANIO_SIN_PAGINAR,
+            null
         ]);
 
         return filas.map((fila) => this.deFila(fila));
+    }
+
+    /**
+     * La pestaña de lista (#292, RF-078/TRV-03): búsqueda, orden y paginación resueltos en la
+     * base — `sp_Citas_Listar` nunca trae todas las filas a memoria para esta vista.
+     *
+     * Mismo shape que devuelven los demás módulos ya paginados (`PermisosService.listar`, etc.):
+     * `{ items, total }`.
+     */
+    async listarPaginado(filtros: FiltrosDeCitasPaginados = {}): Promise<PaginaDeCitas> {
+        const pagina = filtros.pagina ?? PAGINA_POR_DEFECTO;
+        const tamanioPagina = filtros.tamanioPagina ?? TAMANIO_POR_DEFECTO;
+
+        const filas: FilaCita[] = await this.ejecutar('EXEC sp_Citas_Listar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9', [
+            null,
+            filtros.desde ?? null,
+            filtros.hasta ?? null,
+            filtros.empleadoId ?? null,
+            filtros.estadoCitaId ?? null,
+            filtros.clienteId ?? null,
+            filtros.busqueda?.trim() || null,
+            pagina,
+            tamanioPagina,
+            filtros.orden ?? null
+        ]);
+
+        return {
+            items: filas.map((fila) => this.deFila(fila)),
+            total: filas[0]?.TotalRegistros ?? 0,
+            pagina,
+            tamanioPagina
+        };
     }
 
     /** La fila suelta, por el mismo procedimiento. El 404 lo decide acá. */

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
-import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
+import { confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { FilterMatchMode } from 'primereact/api';
@@ -158,7 +158,6 @@ const PuestosEmpleadosPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
-                    <ConfirmDialog />
                     <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3 mb-4">
                         <div className="flex align-items-center gap-2">
                             <h5 className="m-0">Puestos de empleados</h5>

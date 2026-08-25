@@ -3,6 +3,9 @@ import {
     ConversionEnOrden,
     EventoDeOrden,
     FiltrosDeOrdenes,
+    FiltrosDeOrdenesPaginados,
+    OrdenDeOrdenes,
+    PaginaDeOrdenes,
     MecanicoAsignable,
     MecanicoDeOrden,
     LineaDeOrdenNueva,
@@ -28,6 +31,9 @@ import {
     Diagnostico,
     DiagnosticoNuevo,
     FiltrosDeDiagnosticos,
+    FiltrosDeDiagnosticosPaginados,
+    OrdenDeDiagnosticos,
+    PaginaDeDiagnosticos,
     MecanicoDelDiagnostico,
     RepuestoDelDiagnostico,
     ServicioDelDiagnostico,
@@ -38,6 +44,9 @@ import {
     RecepcionNueva,
     UltimoKilometraje,
     FiltrosDeRecepciones,
+    FiltrosDeRecepcionesPaginados,
+    OrdenDeRecepciones,
+    PaginaDeRecepciones,
     ConflictoDeAgenda,
     DisponibilidadDelMecanico,
     CambiosDeCita,
@@ -46,6 +55,9 @@ import {
     Cita,
     CitaNueva,
     FiltrosDeCitas,
+    FiltrosDeCitasPaginados,
+    OrdenDeCitas,
+    PaginaDeCitas,
     OpcionDeCita,
     CambiosDeElemento,
     ClaveDeCatalogo,
@@ -193,7 +205,22 @@ import {
     LineaDeCobro,
     PagoNuevo,
     FiltrosDeFacturas,
-    PaginaDeFacturas
+    PaginaDeFacturas,
+    CategoriaDeOrdenes,
+    ClienteConVisitas,
+    VehiculoPorMarcaYModelo,
+    VentaPorCategoria,
+    ServicioMasSolicitado,
+    FacturaPendiente,
+    VentaPorPeriodo,
+    IngresoPorServicio,
+    IngresoPorProducto,
+    VehiculosEnTaller,
+    ReporteDelCatalogo,
+    FilaDeReporte,
+    FiltroDeReporte,
+    HistorialCompletoVehiculo,
+    ConfiguracionRespuesta
 } from './dominio';
 
 export type { PuestoEmpleado, PuestoEmpleadoNuevo, CambiosDePuestoEmpleado } from './dominio';
@@ -218,16 +245,20 @@ type ChildContainerProps = {
 
 export type {
     // Órdenes / Cotizaciones / Diagnósticos / Recepciones / Citas
-    ConversionEnOrden, EventoDeOrden, FiltrosDeOrdenes, MecanicoAsignable, MecanicoDeOrden,
+    ConversionEnOrden, EventoDeOrden, FiltrosDeOrdenes, FiltrosDeOrdenesPaginados, OrdenDeOrdenes, PaginaDeOrdenes,
+    MecanicoAsignable, MecanicoDeOrden,
     LineaDeOrdenNueva, OrdenDeTrabajo, OrdenDeTrabajoNueva, RepuestoDeOrden, ServicioDeOrden,
     ResolucionDeCotizacion, TipoDeResolucion, CambiosDeCotizacion, Cotizaciones, CotizacionNueva,
     FiltrosDeCotizaciones, PrecargaDeCotizacion, RepuestoDeCotizacion, RepuestoDeCotizacionNuevo,
     RepuestoPrecargado, ServicioDeCotizacion, ServicioDeCotizacionNuevo, ServicioPrecargado,
     CambiosDeDiagnostico, EventoDeDiagnostico, Diagnostico, DiagnosticoNuevo, FiltrosDeDiagnosticos,
+    FiltrosDeDiagnosticosPaginados, OrdenDeDiagnosticos, PaginaDeDiagnosticos,
     MecanicoDelDiagnostico, RepuestoDelDiagnostico, ServicioDelDiagnostico,
     FotoDeRecepcion, AccesorioDeRecepcion, DanioDeRecepcion, Recepcion, RecepcionNueva,
-    UltimoKilometraje, FiltrosDeRecepciones, ConflictoDeAgenda, DisponibilidadDelMecanico,
-    CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas, OpcionDeCita,
+    UltimoKilometraje, FiltrosDeRecepciones, FiltrosDeRecepcionesPaginados, OrdenDeRecepciones, PaginaDeRecepciones,
+    ConflictoDeAgenda, DisponibilidadDelMecanico,
+    CambiosDeCita, CambioDeEstadoDeCita, CatalogosDeCitas, Cita, CitaNueva, FiltrosDeCitas,
+    FiltrosDeCitasPaginados, OrdenDeCitas, PaginaDeCitas, OpcionDeCita,
 
     // Catálogos de vehículos / Historial
     CambiosDeElemento, ClaveDeCatalogo, DefinicionDeCatalogo, ElementoDeCatalogo, ElementoNuevo,
@@ -283,8 +314,23 @@ export type {
     GarantiaListada, FiltrosDeGarantias, PaginaDeGarantias, ReclamoDeGarantia, ReclamoNuevo,
     ContextoDeOrdenDeGarantia, ResolucionDeReclamoNueva, ResolucionDeReclamo,
     Notificacion, PaginaDeNotificaciones, ResultadoDelBarrido,
-
+      
     // Layout
     MenuProps, MenuModel, LayoutConfig, LayoutState, LayoutContextProps, MenuContextProps,
-    AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, AppMenuItem, ChildContainerProps
+    AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, AppMenuItem, ChildContainerProps,
+      
+    // Categorías de Productos y Unidades de Medida (#84)
+    CategoriaProducto, CategoriaProductoNuevo, CambiosDeCategoriaProducto,
+    UnidadMedida, UnidadMedidaNueva, CambiosDeUnidadMedida,
+      
+    // Reportes / Panel (#121-#136, #291)
+    CategoriaDeOrdenes, ClienteConVisitas, VehiculoPorMarcaYModelo, VentaPorCategoria,
+    ServicioMasSolicitado, FacturaPendiente, VentaPorPeriodo, IngresoPorServicio,
+    IngresoPorProducto, VehiculosEnTaller,
+      
+    // Reportes: catálogo completo y pantalla genérica (#290)
+    ReporteDelCatalogo, FilaDeReporte, FiltroDeReporte, HistorialCompletoVehiculo,
+    
+    // Reportes: vista de impresión (#289)
+    ConfiguracionRespuesta
 };

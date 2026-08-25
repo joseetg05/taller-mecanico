@@ -188,7 +188,7 @@ BEGIN
 
     SELECT
         p.ProveedorID,
-        p.TipoIdentificacion,
+        p.TipoIdentificacionID,
         p.Identificacion,
         p.RazonSocial,
         p.Telefono,
@@ -342,7 +342,12 @@ GO
 CREATE PROCEDURE dbo.sp_Proveedores_Insertar
     @Identificacion     VARCHAR(20),
     @RazonSocial        VARCHAR(150),
-    @TipoIdentificacion VARCHAR(15)  = NULL,
+    /*
+     * FK contra `TiposIdentificaciones` (#198, mergeado a `main` después de escrito este módulo):
+     * reemplazó `TipoIdentificacion VARCHAR(15)`, `NOT NULL`. Mismo gap y mismo fix ya aplicado a
+     * Empleados — ver docs/DUDAS-121-136.md.
+     */
+    @TipoIdentificacionID INT,
     @Telefono           VARCHAR(20)  = NULL,
     @Correo             VARCHAR(100) = NULL,
     @Direccion          VARCHAR(200) = NULL,
@@ -368,7 +373,6 @@ BEGIN
 
         SET @Identificacion     = NULLIF(LTRIM(RTRIM(ISNULL(@Identificacion, ''))), '');
         SET @RazonSocial        = NULLIF(LTRIM(RTRIM(ISNULL(@RazonSocial, ''))), '');
-        SET @TipoIdentificacion = NULLIF(LTRIM(RTRIM(ISNULL(@TipoIdentificacion, ''))), '');
         SET @Telefono           = NULLIF(LTRIM(RTRIM(ISNULL(@Telefono, ''))), '');
         SET @Correo             = NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), '');
         SET @Direccion          = NULLIF(LTRIM(RTRIM(ISNULL(@Direccion, ''))), '');
@@ -376,11 +380,16 @@ BEGIN
 
         /*
          * Criterio 2, con el literal exacto. La regla es **de aplicación además del DTO**: un `curl` no
-         * pasa por el DTO, y las dos columnas son `NOT NULL` — sin esto el usuario vería un 500.
+         * pasa por el DTO, y las columnas son `NOT NULL` — sin esto el usuario vería un 500.
          */
-        IF @Identificacion IS NULL OR @RazonSocial IS NULL
+        IF @Identificacion IS NULL OR @RazonSocial IS NULL OR @TipoIdentificacionID IS NULL
         BEGIN
             THROW 51601, 'Debe completar los campos obligatorios.', 1;
+        END
+
+        IF NOT EXISTS (SELECT 1 FROM dbo.TiposIdentificaciones WHERE TipoIdentificacionID = @TipoIdentificacionID)
+        BEGIN
+            THROW 51615, 'El tipo de identificación indicado no existe.', 1;
         END
 
         /*
@@ -393,9 +402,9 @@ BEGIN
         END
 
         INSERT INTO dbo.Proveedores
-            (TipoIdentificacion, Identificacion, RazonSocial, Telefono, Correo, Direccion, CondicionesPago, Estado)
+            (TipoIdentificacionID, Identificacion, RazonSocial, Telefono, Correo, Direccion, CondicionesPago, Estado)
         VALUES
-            (@TipoIdentificacion, @Identificacion, @RazonSocial, @Telefono, @Correo, @Direccion, @CondicionesPago, ISNULL(@Estado, 1));
+            (@TipoIdentificacionID, @Identificacion, @RazonSocial, @Telefono, @Correo, @Direccion, @CondicionesPago, ISNULL(@Estado, 1));
 
         DECLARE @ProveedorID INT = SCOPE_IDENTITY();
 
@@ -444,7 +453,8 @@ CREATE PROCEDURE dbo.sp_Proveedores_Actualizar
     @ProveedorID        INT,
     @Identificacion     VARCHAR(20),
     @RazonSocial        VARCHAR(150),
-    @TipoIdentificacion VARCHAR(15)  = NULL,
+    /* FK NOT NULL contra `TiposIdentificaciones` (#198) — ver `sp_Proveedores_Insertar`. */
+    @TipoIdentificacionID INT,
     @Telefono           VARCHAR(20)  = NULL,
     @Correo             VARCHAR(100) = NULL,
     @Direccion          VARCHAR(200) = NULL,
@@ -473,15 +483,19 @@ BEGIN
 
         SET @Identificacion     = NULLIF(LTRIM(RTRIM(ISNULL(@Identificacion, ''))), '');
         SET @RazonSocial        = NULLIF(LTRIM(RTRIM(ISNULL(@RazonSocial, ''))), '');
-        SET @TipoIdentificacion = NULLIF(LTRIM(RTRIM(ISNULL(@TipoIdentificacion, ''))), '');
         SET @Telefono           = NULLIF(LTRIM(RTRIM(ISNULL(@Telefono, ''))), '');
         SET @Correo             = NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), '');
         SET @Direccion          = NULLIF(LTRIM(RTRIM(ISNULL(@Direccion, ''))), '');
         SET @CondicionesPago    = NULLIF(LTRIM(RTRIM(ISNULL(@CondicionesPago, ''))), '');
 
-        IF @Identificacion IS NULL OR @RazonSocial IS NULL
+        IF @Identificacion IS NULL OR @RazonSocial IS NULL OR @TipoIdentificacionID IS NULL
         BEGIN
             THROW 51601, 'Debe completar los campos obligatorios.', 1;
+        END
+
+        IF NOT EXISTS (SELECT 1 FROM dbo.TiposIdentificaciones WHERE TipoIdentificacionID = @TipoIdentificacionID)
+        BEGIN
+            THROW 51615, 'El tipo de identificación indicado no existe.', 1;
         END
 
         /* El propio proveedor no cuenta como repetido: editar sin tocar la cédula tiene que pasar. */
@@ -492,7 +506,7 @@ BEGIN
         END
 
         UPDATE dbo.Proveedores
-        SET TipoIdentificacion = @TipoIdentificacion,
+        SET TipoIdentificacionID = @TipoIdentificacionID,
             Identificacion     = @Identificacion,
             RazonSocial        = @RazonSocial,
             Telefono           = @Telefono,
@@ -1088,8 +1102,12 @@ BEGIN
                 c.CodigoCompra,
                 c.NumFacturaProveedor,
                 c.Fecha,
+                c.Subtotal,
+                c.Impuestos,
+                c.Descuentos,
                 c.Total,
                 c.SaldoPendiente,
+                c.EstadoCompraID,
                 Estado = e.Nombre,
                 DiasDesdeLaCompra = DATEDIFF(DAY, c.Fecha, SYSUTCDATETIME())
             FROM dbo.Compras c

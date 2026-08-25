@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
-import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
+import { confirmDialog } from 'primereact/confirmdialog';
 import { DataTable } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
@@ -76,7 +76,17 @@ const soloFecha = (valor: Date | null): string | undefined => {
     return `${valor.getFullYear()}-${mes}-${dia}`;
 };
 
-const enFecha = (iso: string | null): string => (iso ? new Date(iso).toLocaleDateString('es-CR') : '—');
+/*
+ * Sólo la fecha, sin desplazarla por la zona horaria del navegador (mismo arreglo de
+ * `garantias/page.tsx`, `deDia`): `new Date(iso)` interpreta un ISO sin hora local como medianoche
+ * UTC, y `toLocaleDateString` la vuelve a convertir a la zona del navegador — en cualquier zona
+ * detrás de UTC (Costa Rica, UTC-6) eso muestra el día anterior.
+ */
+const enFecha = (iso: string | null): string => {
+    if (!iso) return '—';
+    const [anio, mes, dia] = iso.slice(0, 10).split('-').map(Number);
+    return new Date(anio, mes - 1, dia).toLocaleDateString('es-CR');
+};
 
 const CONTACTO_VACIO: ContactoNuevo = { nombre: '', cargo: '', telefono: '', correo: '' };
 
@@ -353,7 +363,6 @@ const DetalleProveedorPage = () => {
     return (
         <div className="grid">
             <Toast ref={toast} />
-            <ConfirmDialog />
 
             <div className="col-12">
                 <div className="card">

@@ -1,4 +1,4 @@
-import { Diagnostico, DiagnosticoNuevo, EventoDeDiagnostico } from '@/types';
+import { Diagnostico, DiagnosticoNuevo, EventoDeDiagnostico, PaginaDeDiagnosticos } from '@/types';
 import { DiagnosticosService, ErrorDeNegocio } from '../contratos';
 import { demora } from './almacen';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
@@ -57,6 +57,32 @@ export const diagnosticosLocal: DiagnosticosService = {
         resultado.sort((a, b) => (b.fechaHora ?? '').localeCompare(a.fechaHora ?? ''));
 
         return demora(resultado);
+    },
+
+    /** #292: mismo filtrado de `listar`, más búsqueda, orden y paginación en memoria. */
+    async listarPaginado(filtros = {}): Promise<PaginaDeDiagnosticos> {
+        const base = await diagnosticosLocal.listar(filtros);
+        let resultado = base;
+
+        if (filtros.busqueda?.trim()) {
+            const texto = filtros.busqueda.trim().toLowerCase();
+            resultado = resultado.filter((item) =>
+                [item.codigoRecepcion, item.clienteNombre, item.placa, item.empleadoResponsableNombre, item.problemasEncontrados, item.estado]
+                    .filter((campo): campo is string => Boolean(campo))
+                    .some((campo) => campo.toLowerCase().includes(texto))
+            );
+        }
+
+        const pagina = filtros.pagina ?? 1;
+        const tamanioPagina = filtros.tamanioPagina ?? 25;
+        const inicio = (pagina - 1) * tamanioPagina;
+
+        return demora({
+            items: resultado.slice(inicio, inicio + tamanioPagina),
+            total: resultado.length,
+            pagina,
+            tamanioPagina
+        });
     },
 
     async obtener(id) {

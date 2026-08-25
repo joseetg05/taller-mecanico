@@ -788,9 +788,6 @@ IF OBJECT_ID('dbo.Empleados', 'U') IS NULL
         CONSTRAINT UQ_Empleados_Identificacion
             UNIQUE (Identificacion),
 
-        CONSTRAINT FK_Empleados_PuestoEmpleado
-            FOREIGN KEY (PuestoEmpleadoID) REFERENCES PuestosEmpleados(PuestoEmpleadoID),
-
         CONSTRAINT CH_Empleados_Identificacion_Formato
             CHECK (LEN(TRIM(Identificacion)) >= 9
                     AND Identificacion NOT LIKE ' %'

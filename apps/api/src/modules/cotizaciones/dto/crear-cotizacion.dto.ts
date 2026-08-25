@@ -103,6 +103,20 @@ export class CrearCotizacionDto {
     @ApiProperty({ type: Number, required: false, description: 'El descuento del criterio 3, en **monto**, no en porcentaje: así es la columna (`Cotizaciones.Descuentos` es `decimal`). El límite configurado sí es un porcentaje, y el procedimiento hace la comparación.' })
     descuentos?: number;
 
+    /**
+     * Motivo de la autorización cuando el descuento supera el límite configurado (#134,
+     * criterio 3). No es obligatorio a nivel de DTO —el límite lo valida el procedimiento con
+     * el 50905 sin importar si viene o no— pero si el descuento resulta autorizado y este
+     * campo llega vacío, la bitácora lo deja anotado como "sin indicar".
+     */
+    @VacioEsAusente()
+    @IsOptional()
+    @IsString()
+    @MaxLength(300)
+    @SinEtiquetas()
+    @ApiProperty({ type: String, required: false, description: 'Motivo de la autorización cuando el descuento supera el límite configurado.' })
+    motivoAutorizacionDescuento?: string;
+
     @IsOptional()
     @IsArray()
     @ArrayMaxSize(MAXIMO_LINEAS)

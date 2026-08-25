@@ -19,5 +19,5 @@ export class ActualizarPuestoEmpleadoDto {
 
 	@IsBoolean()
 	@ApiProperty({ type: Boolean })
-	estado!: boolean;
+	activo!: boolean;
 }

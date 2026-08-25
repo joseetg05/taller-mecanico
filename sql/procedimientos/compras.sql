@@ -503,26 +503,21 @@ BEGIN
             THROW 51708, 'Falta el estado ''Pendiente de confirmación'' en el catálogo. Aplique sql/procedimientos/compras.sql.', 1;
         END
 
-        /* ---- El consecutivo, con candado (§2.e) ---- */
-        DECLARE @Anio CHAR(4) = CAST(YEAR(@Fecha) AS CHAR(4));
-        DECLARE @Prefijo VARCHAR(12) = CONCAT('COM-', @Anio, '-');
+        /* ---- El consecutivo, centralizado desde el #133 (sql/procedimientos/transversales.sql) ---- */
+        DECLARE @Codigo VARCHAR(20);
+        EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'COMPRA', @Fecha = @Fecha, @Codigo = @Codigo OUTPUT;
 
         /*
-         * `UPDLOCK, HOLDLOCK`: sin esto, dos altas simultáneas leen el mismo máximo y **sacan el mismo
-         * código**. Es la lección del #65 §2.d, y sigue siendo una mitigación —no una garantía— porque
-         * la columna no tiene índice único.
+         * `NumFacturaProveedor` es `NOT NULL` en el esquema oficial, pero el criterio la trata como
+         * opcional (una compra puede registrarse antes de tener el número de factura del proveedor)
+         * — mismo patrón del #53 ya visto en recepciones/diagnósticos. `ISNULL(..., '')` cumple la
+         * columna sin inventar un número real; `NumFacturaProveedor` normalizado a `NULL` arriba
+         * sigue siendo la señal de "no informado" para quien lea la fila más adelante.
          */
-        DECLARE @Siguiente INT =
-            ISNULL((SELECT MAX(CAST(RIGHT(c.CodigoCompra, 4) AS INT))
-                    FROM dbo.Compras c WITH (UPDLOCK, HOLDLOCK)
-                    WHERE c.CodigoCompra LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
-
-        DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT('0000' + CAST(@Siguiente AS VARCHAR(10)), 4));
-
         INSERT INTO dbo.Compras
             (CodigoCompra, ProveedorID, NumFacturaProveedor, Fecha, Subtotal, Impuestos, Descuentos, Total, SaldoPendiente, EstadoCompraID, UsuarioID)
         VALUES
-            (@Codigo, @ProveedorID, @NumFacturaProveedor, @Fecha, @Subtotal, @MontoImpuestos, @MontoDescuentos, @Total, @Total - @Abonado, @EstadoInicial, @UsuarioID);
+            (@Codigo, @ProveedorID, ISNULL(@NumFacturaProveedor, ''), @Fecha, @Subtotal, @MontoImpuestos, @MontoDescuentos, @Total, @Total - @Abonado, @EstadoInicial, @UsuarioID);
 
         DECLARE @CompraID INT = SCOPE_IDENTITY();
 

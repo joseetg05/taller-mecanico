@@ -178,6 +178,7 @@ BEGIN
     SELECT
         e.EmpleadoID,
         e.Identificacion,
+        e.TipoIdentificacionID,
         e.Nombre,
         e.Telefono,
         e.Correo,
@@ -288,6 +289,13 @@ CREATE PROCEDURE dbo.sp_Empleados_Insertar
     @Identificacion     VARCHAR(20),
     @Nombre             VARCHAR(150),
     @PuestoEmpleadoID   INT,
+    /*
+     * #198 (mergeado a `main` después de escrito este módulo) agregó esta FK a
+     * `Empleados`, `NOT NULL`, contra `TiposIdentificaciones` — el mismo catálogo que ya
+     * usan `Clientes` y `Proveedores`. Se agrega acá porque sin ella el `INSERT` de más
+     * abajo rompe con un 515 crudo; no es parte del #73 original.
+     */
+    @TipoIdentificacionID INT,
     @Telefono           VARCHAR(20)  = NULL,
     @Correo             VARCHAR(100) = NULL,
     @Direccion          VARCHAR(200) = NULL,
@@ -307,9 +315,9 @@ BEGIN
     SET @Correo         = NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), '');
     SET @Direccion      = NULLIF(LTRIM(RTRIM(ISNULL(@Direccion, ''))), '');
 
-    /* Criterio 2, con el literal de todo el proyecto. `PuestoEmpleadoID` (FK) y `FechaContratacion`
-       (NOT NULL directo en el esquema oficial) entran acá como obligatorios. */
-    IF @Identificacion IS NULL OR @Nombre IS NULL OR @PuestoEmpleadoID IS NULL OR @FechaContratacion IS NULL
+    /* Criterio 2, con el literal de todo el proyecto. `PuestoEmpleadoID` (FK), `TipoIdentificacionID`
+       (FK) y `FechaContratacion` (NOT NULL directo en el esquema oficial) entran acá como obligatorios. */
+    IF @Identificacion IS NULL OR @Nombre IS NULL OR @PuestoEmpleadoID IS NULL OR @TipoIdentificacionID IS NULL OR @FechaContratacion IS NULL
     BEGIN
         THROW 51101, 'Debe completar los campos obligatorios.', 1;
     END
@@ -322,6 +330,22 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM dbo.PuestosEmpleados WHERE PuestoEmpleadoID = @PuestoEmpleadoID AND Estado = 1)
     BEGIN
         THROW 51106, 'El puesto indicado no existe.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.TiposIdentificaciones WHERE TipoIdentificacionID = @TipoIdentificacionID)
+    BEGIN
+        THROW 51108, 'El tipo de identificación indicado no existe.', 1;
+    END
+
+    /*
+     * `CH_Empleados_Telefono_Correo` exige uno de los dos. Sin esta validación explícita, el INSERT
+     * de más abajo rompe con un 515 crudo en vez de un 400 con mensaje — mismo patrón ya conocido en
+     * recepciones/diagnósticos/proveedores/compras (#53). Revisión general en vivo posterior al
+     * bloque #121-#136, reproducido creando un empleado real sin ninguno de los dos.
+     */
+    IF @Telefono IS NULL AND @Correo IS NULL
+    BEGIN
+        THROW 51109, 'Debe indicar al menos un teléfono o un correo.', 1;
     END
 
     EXEC dbo.sp_Empleados_ValidarIdentificacion @Identificacion = @Identificacion;
@@ -352,9 +376,9 @@ BEGIN
     BEGIN TRANSACTION;
 
     INSERT INTO dbo.Empleados
-        (Identificacion, Nombre, Telefono, Correo, Direccion, FechaContratacion, PuestoEmpleadoID, EstadoLaboral)
+        (Identificacion, Nombre, TipoIdentificacionID, Telefono, Correo, Direccion, FechaContratacion, PuestoEmpleadoID, EstadoLaboral)
     VALUES
-        (@Identificacion, @Nombre, @Telefono, @Correo, @Direccion, @FechaContratacion, @PuestoEmpleadoID, ISNULL(@EstadoLaboral, 1));
+        (@Identificacion, @Nombre, @TipoIdentificacionID, @Telefono, @Correo, @Direccion, @FechaContratacion, @PuestoEmpleadoID, ISNULL(@EstadoLaboral, 1));
 
     DECLARE @EmpleadoID INT = CAST(SCOPE_IDENTITY() AS INT);
 
@@ -468,6 +492,8 @@ CREATE PROCEDURE dbo.sp_Empleados_Actualizar
     @Identificacion    VARCHAR(20)  = NULL,
     @Nombre            VARCHAR(150) = NULL,
     @PuestoEmpleadoID  INT          = NULL,
+    /* Igual que `PuestoEmpleadoID`: FK obligatoria, `NULL` conserva el valor actual, nunca lo vacía. */
+    @TipoIdentificacionID INT       = NULL,
     @Telefono          VARCHAR(20)  = NULL,
     @Correo            VARCHAR(100) = NULL,
     @Direccion         VARCHAR(200) = NULL,
@@ -499,6 +525,11 @@ BEGIN
         THROW 51106, 'El puesto indicado no existe.', 1;
     END
 
+    IF @TipoIdentificacionID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM dbo.TiposIdentificaciones WHERE TipoIdentificacionID = @TipoIdentificacionID)
+    BEGIN
+        THROW 51108, 'El tipo de identificación indicado no existe.', 1;
+    END
+
     IF @FechaContratacion IS NOT NULL AND @FechaContratacion > CAST(SYSDATETIME() AS DATE)
     BEGIN
         THROW 51107, 'La fecha de contratación no puede ser futura.', 1;
@@ -514,6 +545,17 @@ BEGIN
     END
 
     /*
+     * Mismo `CH_Empleados_Telefono_Correo` que el alta: calculado sobre lo que la fila **va a
+     * quedar** después de este `UPDATE` (no sobre lo que llegó), porque limpiar el único de los dos
+     * que la fila ya tenía también viola el CHECK.
+     */
+    IF (CASE WHEN @LimpiarTelefono = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Telefono, ''))), ''), (SELECT Telefono FROM dbo.Empleados WHERE EmpleadoID = @EmpleadoID)) END) IS NULL
+       AND (CASE WHEN @LimpiarCorreo = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), ''), (SELECT Correo FROM dbo.Empleados WHERE EmpleadoID = @EmpleadoID)) END) IS NULL
+    BEGIN
+        THROW 51109, 'Debe indicar al menos un teléfono o un correo.', 1;
+    END
+
+    /*
      * Los obligatorios **no se pueden vaciar**. Mandar `''` en `nombre` no es «borrar el nombre», es un
      * error: el DTO lo convierte en ausente y acá el `NULL` conserva. Lo que sí se impide es que el
      * llamador los ponga en blanco por otra vía.
@@ -522,6 +564,7 @@ BEGIN
     SET Identificacion    = ISNULL(@Identificacion, Identificacion),
         Nombre            = ISNULL(@Nombre, Nombre),
         PuestoEmpleadoID  = ISNULL(@PuestoEmpleadoID, PuestoEmpleadoID),
+        TipoIdentificacionID = ISNULL(@TipoIdentificacionID, TipoIdentificacionID),
         Telefono          = CASE WHEN @LimpiarTelefono = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Telefono, ''))), ''), Telefono) END,
         Correo            = CASE WHEN @LimpiarCorreo = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Correo, ''))), ''), Correo) END,
         Direccion         = CASE WHEN @LimpiarDireccion = 1 THEN NULL ELSE ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(@Direccion, ''))), ''), Direccion) END,

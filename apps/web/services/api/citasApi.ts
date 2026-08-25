@@ -1,4 +1,4 @@
-import { CatalogosDeCitas, Cita, DisponibilidadDelMecanico, FiltrosDeCitas } from '@/types';
+import { CatalogosDeCitas, Cita, DisponibilidadDelMecanico, FiltrosDeCitas, FiltrosDeCitasPaginados, PaginaDeCitas } from '@/types';
 import { CitasService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -13,6 +13,8 @@ const consulta = (filtros: FiltrosDeCitas = {}): string => {
 
 export const citasApi: CitasService = {
     listar: (filtros) => pedir<Cita[]>(`/citas${consulta(filtros)}`),
+    /** #292: la pestaña de lista. Con `pagina`/`tamanioPagina`/`orden`/`busqueda` la API devuelve `{ items, total }`. */
+    listarPaginado: (filtros: FiltrosDeCitasPaginados = {}) => pedir<PaginaDeCitas>(`/citas${consulta(filtros as never)}`),
     obtener: (id) => pedir<Cita | null>(`/citas/${id}`),
     crear: (datos) => pedir<Cita>('/citas', { method: 'POST', body: JSON.stringify(datos) }),
     listarCatalogos: (citaId) => pedir<CatalogosDeCitas>(`/citas/catalogos${citaId ? `?citaId=${citaId}` : ''}`),

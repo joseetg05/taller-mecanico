@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { Request } from 'express';
-import { CitasService } from './citas.service';
+import { CitasService, ORDENES_DE_CITAS, OrdenDeCitas } from './citas.service';
 import { ActualizarCitaDto } from './dto/actualizar-cita.dto';
 import { CambiarEstadoCitaDto } from './dto/cambiar-estado-cita.dto';
 import { CrearCitaDto } from './dto/crear-cita.dto';
@@ -21,28 +21,54 @@ export class CitasController {
      * **cerrado-abierto** —`>= desde`, `< hasta`— que es lo que hace que «el día 5» sea
      * `desde=2026-09-05&hasta=2026-09-06` sin tener que pensar en el último milisegundo.
      */
+    /**
+     * #292 (RF-078/TRV-03): si la petición manda `pagina`, `tamanioPagina`, `orden` o `busqueda`
+     * —los que usa la pestaña de lista—, la respuesta es `{ items, total }` y la resuelve
+     * `sp_Citas_Listar` con `OFFSET/FETCH`. Sin ellos, se mantiene el arreglo de siempre: es lo
+     * que sigue consumiendo la agenda (#52), que necesita el rango completo para el calendario.
+     */
     @RequierePermiso('citas/consultar')
-    @ApiOperation({ summary: 'Listar citas', description: 'Filtra por rango de fechas, mecánico, estado y cliente del lado del servidor: la agenda crece sin techo y traerla completa no escala.' })
+    @ApiOperation({ summary: 'Listar citas', description: 'Filtra por rango de fechas, mecánico, estado y cliente del lado del servidor. Con pagina/tamanioPagina/orden/busqueda devuelve una página paginada en la base (RNF-020); sin ellos, el arreglo completo del rango que usa la agenda.' })
     @ApiQuery({ name: 'desde', required: false, type: String })
     @ApiQuery({ name: 'hasta', required: false, type: String })
     @ApiQuery({ name: 'empleadoId', required: false, type: String })
     @ApiQuery({ name: 'estadoCitaId', required: false, type: String })
     @ApiQuery({ name: 'clienteId', required: false, type: String })
+    @ApiQuery({ name: 'busqueda', required: false, type: String })
+    @ApiQuery({ name: 'pagina', required: false, type: String })
+    @ApiQuery({ name: 'tamanioPagina', required: false, type: String })
+    @ApiQuery({ name: 'orden', required: false, type: String, enum: ORDENES_DE_CITAS })
     @Get()
     listar(
         @Query('desde') desde?: string,
         @Query('hasta') hasta?: string,
         @Query('empleadoId') empleadoId?: string,
         @Query('estadoCitaId') estadoCitaId?: string,
-        @Query('clienteId') clienteId?: string
+        @Query('clienteId') clienteId?: string,
+        @Query('busqueda') busqueda?: string,
+        @Query('pagina') pagina?: string,
+        @Query('tamanioPagina') tamanioPagina?: string,
+        @Query('orden') orden?: string
     ) {
-        return this.citasService.listar({
+        const filtros = {
             desde,
             hasta,
             empleadoId: empleadoId ? Number(empleadoId) : undefined,
             estadoCitaId: estadoCitaId ? Number(estadoCitaId) : undefined,
             clienteId: clienteId ? Number(clienteId) : undefined
-        });
+        };
+
+        if (pagina || tamanioPagina || orden || busqueda) {
+            return this.citasService.listarPaginado({
+                ...filtros,
+                busqueda,
+                pagina: pagina ? Number(pagina) : undefined,
+                tamanioPagina: tamanioPagina ? Number(tamanioPagina) : undefined,
+                orden: (ORDENES_DE_CITAS as readonly string[]).includes(orden ?? '') ? (orden as OrdenDeCitas) : undefined
+            });
+        }
+
+        return this.citasService.listar(filtros);
     }
 
     /**

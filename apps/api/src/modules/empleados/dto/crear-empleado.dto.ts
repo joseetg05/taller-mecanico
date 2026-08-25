@@ -2,6 +2,7 @@ import { Transform } from 'class-transformer';
 import { IsBoolean, IsDateString, IsDefined, IsEmail, IsInt, IsOptional, IsPositive, IsString, MaxLength, MinLength } from 'class-validator';
 import { MENSAJE_CAMPOS_OBLIGATORIOS } from '../mensajes';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
+import { TelefonoValido } from '../../../common/validadores/telefono-valido.decorator';
 
 const VacioEsAusente = () => Transform(({ value }) => (typeof value === 'string' && value.trim() === '' ? undefined : value));
 
@@ -40,11 +41,21 @@ export class CrearEmpleadoDto {
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     puestoEmpleadoId: number;
 
+    /**
+     * FK contra `TiposIdentificaciones` (#198): mismo catálogo que ya usan clientes y proveedores.
+     * El endpoint para consultarlo es `GET /tipos-identificaciones`.
+     */
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    tipoIdentificacionId: number;
+
     @VacioEsAusente()
     @IsOptional()
     @IsString()
     @MaxLength(20)
     @SinEtiquetas()
+    @TelefonoValido()
     telefono?: string;
 
     @VacioEsAusente()

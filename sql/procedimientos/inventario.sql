@@ -644,8 +644,22 @@ BEGIN
              */
             SET @Observaciones = LEFT(
                 CONCAT('Existencia negativa autorizada. Motivo: ', @MotivoAutorizacion,
+                       ' (déficit real: ', CAST(@ExistenciaPosterior AS VARCHAR(20)), ')',
                        CASE WHEN @Observaciones IS NULL THEN '' ELSE CONCAT(' | ', @Observaciones) END),
                 300);
+
+            /*
+             * **Topa en 0 acá, no antes.** El esquema oficial exige `>= 0` en **las dos** tablas que
+             * este procedimiento escribe —`CH_ExistenciasProductos_ExistenciaActual` y
+             * `CH_MovimientosInventario_Existencias`— desde el primer commit del schema; no es un
+             * `CHECK` que este proyecto pueda relajar (§4.2: "la base manda"). Escribir el valor
+             * negativo real revienta con un 547 crudo **incluso ya autorizado con motivo**: es el
+             * defecto que encontró el #93 al verificar la autorización de punta a punta, no un caso
+             * hipotético. El déficit real queda igual, sólo que en la observación (arriba) en vez de
+             * en la columna — y sigue siendo reconstruible como `ExistenciaAnterior - Cantidad` para
+             * quien audite el movimiento.
+             */
+            SET @ExistenciaPosterior = 0;
         END
 
         /*
@@ -1078,6 +1092,15 @@ BEGIN
     END
 
     /*
+     * `MovimientosInventario.DocumentoReferencia` es `NOT NULL` desde el primer commit del esquema
+     * (no es drift del #198) — hallazgo de la revisión general en vivo: este procedimiento le mandaba
+     * `NULL` desde que se escribió el #88, y como nunca se había ejercitado de punta a punta contra
+     * hosting, el 515 crudo nunca se había visto. Un ajuste no tiene documento real; se genera uno
+     * sintético con el mismo prefijo `AJU-` y timestamp para que quede identificable en el kárdex.
+     */
+    DECLARE @DocumentoAjuste VARCHAR(50) = CONCAT('AJU-', FORMAT(SYSUTCDATETIME(), 'yyyyMMddHHmmssfff'));
+
+    /*
      * **La cantidad viaja en positivo**: el signo lo pone el tipo (§2.e del #87). Mandarla negativa
      * convertiría un «ajuste positivo» en una salida sin rastro de que lo fue.
      *
@@ -1090,7 +1113,7 @@ BEGIN
             /* **En positivo**: el signo ya está en el tipo elegido arriba (§2.e del #87). */
             @Cantidad            = @CantidadPositiva,
             @UsuarioID           = @UsuarioID,
-            @DocumentoReferencia = NULL,
+            @DocumentoReferencia = @DocumentoAjuste,
             @Observaciones       = @Motivo,
             @PermiteNegativo     = @PermiteNegativo,
             /*
@@ -1148,13 +1171,17 @@ BEGIN
         THROW 51523, 'Falta el tipo de movimiento ''Producto dañado'' en el catálogo. Aplique sql/procedimientos/inventario.sql.', 1;
     END
 
+    /* Mismo hallazgo y misma solución que en `sp_MovimientosInventario_RegistrarAjuste` de arriba:
+       `DocumentoReferencia` es `NOT NULL` desde el esquema original. */
+    DECLARE @DocumentoDanio VARCHAR(50) = CONCAT('DAN-', FORMAT(SYSUTCDATETIME(), 'yyyyMMddHHmmssfff'));
+
     EXEC dbo.sp_MovimientosInventario_Insertar
             @ProductoID          = @ProductoID,
             @BodegaID            = @BodegaID,
             @TipoMovInventarioID = @TipoID,
             @Cantidad            = @Cantidad,
             @UsuarioID           = @UsuarioID,
-            @DocumentoReferencia = NULL,
+            @DocumentoReferencia = @DocumentoDanio,
             @Observaciones       = @Motivo,
             @PermiteNegativo     = @PermiteNegativo,
             /*
@@ -1344,18 +1371,11 @@ BEGIN
     END
 
     /*
-     * El consecutivo que **liga las dos filas** (§2.c), con el patrón de los cinco consecutivos del
-     * proyecto: `UPDLOCK, HOLDLOCK` y contador por año sobre el propio documento.
+     * El consecutivo que **liga las dos filas** (§2.c), centralizado desde el #133 en
+     * `sp_Consecutivos_Generar` (sql/procedimientos/transversales.sql).
      */
-    DECLARE @Anio CHAR(4) = CAST(YEAR(SYSUTCDATETIME()) AS CHAR(4));
-    DECLARE @Prefijo VARCHAR(12) = CONCAT('TRA-', @Anio, '-');
-
-    DECLARE @Siguiente INT =
-        ISNULL((SELECT MAX(CAST(RIGHT(DocumentoReferencia, 4) AS INT))
-                FROM dbo.MovimientosInventario WITH (UPDLOCK, HOLDLOCK)
-                WHERE DocumentoReferencia LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
-
-    DECLARE @Documento VARCHAR(50) = CONCAT(@Prefijo, RIGHT(CONCAT('000', @Siguiente), 4));
+    DECLARE @Documento VARCHAR(50);
+    EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'MOVIMIENTO_INVENTARIO', @Fecha = NULL, @Codigo = @Documento OUTPUT;
 
     /*
      * Las dos filas, **delegando en `_Insertar`** (§2.a): el `MERGE`, la existencia anterior y posterior

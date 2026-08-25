@@ -68,6 +68,9 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
      * tiquete de estas fases se topa con un permiso que no existe.
      */
     { nombre: 'diagnosticos/modificar', descripcion: 'Modificar diagnósticos existentes', modulo: 'diagnosticos' },
+    /* Faltaba acá aunque `diagnosticos.controller.ts` la exige desde siempre: revisión general en
+       vivo posterior al bloque #121-#136 (espejo API estaba igual de desactualizado). */
+    { nombre: 'diagnosticos/rechazar', descripcion: 'Rechazar diagnósticos', modulo: 'diagnosticos' },
     /*
      * Las cuatro de cotizaciones las estrena el #60. El catálogo **no tenía módulo
      * `cotizaciones`** —sí tiene `ordenes/*`, `facturas/*` y `diagnosticos/*`—, así que las agrega
@@ -117,10 +120,16 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
     { nombre: 'ordenes/registrar', descripcion: 'Crear órdenes de trabajo', modulo: 'ordenes' },
     { nombre: 'ordenes/aprobar', descripcion: 'Aprobar órdenes de trabajo', modulo: 'ordenes' },
     { nombre: 'ordenes/cerrar', descripcion: 'Cerrar órdenes de trabajo', modulo: 'ordenes' },
+    /* Faltaba acá (espejo API estaba igual): #77, sólo se asigna a Administrador y Supervisor en
+       `entregas.sql`. */
+    { nombre: 'ordenes/autorizar-entrega', descripcion: 'Autorizar la entrega de un vehículo con requisitos pendientes', modulo: 'ordenes' },
 
     // Inventario y compras
     { nombre: 'inventario/consultar', descripcion: 'Consultar existencias', modulo: 'inventario' },
     { nombre: 'inventario/ajustar', descripcion: 'Registrar movimientos y ajustes de inventario', modulo: 'inventario' },
+    /* Faltaba acá (espejo API estaba igual): #68/#93, requerir autorización al pasarse de la
+       existencia disponible. */
+    { nombre: 'inventario/autorizar-negativo', descripcion: 'Autorizar trabajo por encima de la existencia disponible', modulo: 'inventario' },
     { nombre: 'compras/consultar', descripcion: 'Ver compras a proveedores', modulo: 'compras' },
     { nombre: 'compras/registrar', descripcion: 'Registrar compras a proveedores', modulo: 'compras' },
 
@@ -148,5 +157,11 @@ export const CATALOGO_PERMISOS: PermisoDeCatalogo[] = [
     { nombre: 'garantias/resolver', descripcion: 'Resolver reclamos de garantía', modulo: 'garantias' },
 
     // Reportes
-    { nombre: 'reportes/consultar', descripcion: 'Consultar los reportes del sistema', modulo: 'reportes' }
+    { nombre: 'reportes/consultar', descripcion: 'Consultar los reportes del sistema', modulo: 'reportes' },
+
+    // Auditoría (la estrena el #129: antes no había ninguna clave de auditoría).
+    { nombre: 'auditoria/consultar', descripcion: 'Consultar y filtrar la bitácora de auditoría', modulo: 'auditoria' },
+
+    // Configuración (la estrena el #130: antes no había ninguna clave de configuración).
+    { nombre: 'configuracion/administrar', descripcion: 'Configurar los parámetros generales del taller', modulo: 'configuracion' }
 ];

@@ -172,10 +172,32 @@ CREATE PROCEDURE dbo.sp_Diagnosticos_Listar
      * los que Ana trabajó sin ser la responsable — y el criterio 4 del #55 existe justamente porque
      * un diagnóstico puede tener varios mecánicos.
      */
-    @EmpleadoID          INT      = NULL
+    @EmpleadoID          INT      = NULL,
+    /*
+     * #292 (RF-078/TRV-03): mismo molde de `sp_Permisos_Listar`. `@Busqueda` cubre las mismas
+     * columnas que ya usaba el buscador del front (`codigoRecepcion`, `clienteNombre`, `placa`,
+     * `empleadoResponsableNombre`, `problemasEncontrados`, `estado`) — no es un parámetro sin uso
+     * real (criterio 3).
+     */
+    @Busqueda            VARCHAR(200) = NULL,
+    @Pagina              INT          = 1,
+    @TamanioPagina       INT          = 25,
+    @Orden               VARCHAR(30)  = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
+
+    IF @Pagina IS NULL OR @Pagina < 1
+        SET @Pagina = 1;
+
+    IF @TamanioPagina IS NULL OR @TamanioPagina < 1
+        SET @TamanioPagina = 25;
+
+    IF @TamanioPagina > 5000
+        SET @TamanioPagina = 5000;
+
+    SET @Busqueda = NULLIF(LTRIM(RTRIM(ISNULL(@Busqueda, ''))), '');
+    SET @Orden = LOWER(NULLIF(LTRIM(RTRIM(ISNULL(@Orden, ''))), ''));
 
     SELECT
         d.DiagnosticoID,
@@ -246,7 +268,8 @@ BEGIN
             WHERE mxd.DiagnosticoID = d.DiagnosticoID
             ORDER BY me.Nombre ASC
             FOR JSON PATH
-        ), '[]')
+        ), '[]'),
+        COUNT(*) OVER () AS TotalRegistros
     FROM dbo.Diagnosticos d
     INNER JOIN dbo.Recepciones          re ON re.RecepcionID        = d.RecepcionID
     INNER JOIN dbo.Clientes             cl ON cl.ClienteID          = re.ClienteID
@@ -265,7 +288,25 @@ BEGIN
            OR d.EmpleadoResponsableID = @EmpleadoID
            OR EXISTS (SELECT 1 FROM dbo.MecanicosXDiagnosticos mx
                       WHERE mx.DiagnosticoID = d.DiagnosticoID AND mx.EmpleadoID = @EmpleadoID))
-    ORDER BY d.FechaHora DESC, d.DiagnosticoID DESC;
+      AND (@Busqueda IS NULL
+           OR re.CodigoRecepcion LIKE '%' + @Busqueda + '%'
+           OR cl.Nombre          LIKE '%' + @Busqueda + '%'
+           OR v.Placa            LIKE '%' + @Busqueda + '%'
+           OR em.Nombre          LIKE '%' + @Busqueda + '%'
+           OR d.ProblemasEncontrados LIKE '%' + @Busqueda + '%'
+           OR ed.Nombre          LIKE '%' + @Busqueda + '%')
+    ORDER BY
+        CASE WHEN @Orden = 'fecha'        THEN d.FechaHora END ASC,
+        CASE WHEN @Orden = 'fecha_desc'   THEN d.FechaHora END DESC,
+        CASE WHEN @Orden = 'cliente'      THEN cl.Nombre END ASC,
+        CASE WHEN @Orden = 'cliente_desc' THEN cl.Nombre END DESC,
+        CASE WHEN @Orden = 'estado'       THEN ed.Nombre END ASC,
+        CASE WHEN @Orden = 'estado_desc'  THEN ed.Nombre END DESC,
+        CASE WHEN @Orden IS NULL OR @Orden NOT IN ('fecha','fecha_desc','cliente','cliente_desc','estado','estado_desc')
+             THEN d.FechaHora END DESC,
+        d.DiagnosticoID DESC
+    OFFSET (@Pagina - 1) * @TamanioPagina ROWS
+    FETCH NEXT @TamanioPagina ROWS ONLY;
 END;
 GO
 
@@ -467,11 +508,27 @@ BEGIN
     SET XACT_ABORT ON;
 
     SET @ProblemasEncontrados     = NULLIF(LTRIM(RTRIM(ISNULL(@ProblemasEncontrados, ''))), '');
-    SET @PruebasRealizadas        = NULLIF(LTRIM(RTRIM(ISNULL(@PruebasRealizadas, ''))), '');
-    SET @PosiblesCausas           = NULLIF(LTRIM(RTRIM(ISNULL(@PosiblesCausas, ''))), '');
-    SET @Recomendaciones          = NULLIF(LTRIM(RTRIM(ISNULL(@Recomendaciones, ''))), '');
-    SET @TiempoEstimadoReparacion = NULLIF(LTRIM(RTRIM(ISNULL(@TiempoEstimadoReparacion, ''))), '');
     SET @FechaHora                = ISNULL(@FechaHora, SYSDATETIME());
+
+    /*
+     * `PruebasRealizadas`, `PosiblesCausas`, `Recomendaciones`, `ManoObraEstimadaHoras`,
+     * `TiempoEstimadoReparacion` y `CostoEstimado` son `NOT NULL` en el esquema oficial, pero el
+     * criterio 5 (y el propio DTO, `CrearDiagnosticoDto`) los declara opcionales a propósito: un
+     * diagnóstico nace con el problema y el responsable, y estos seis se completan progresivamente
+     * a medida que el mecánico investiga — no se pueden pedir todos de entrada sin contradecir esa
+     * decisión ya tomada. En vez de forzarlos a obligatorios (que sí correspondería si fueran datos
+     * reales que siempre se conocen al momento del alta, como pasó con `Vehiculos`/`Recepciones` en
+     * esta misma ronda), se usa un valor por defecto neutro —cadena vacía, `0`— para cumplir el
+     * `NOT NULL` sin inventar un dato que no se tiene. Es el mismo criterio que ya usa este archivo
+     * para otros casos: la falta de dato no se esconde como un valor real, se representa con el
+     * "nada" más literal que el tipo permite.
+     */
+    SET @PruebasRealizadas        = ISNULL(LTRIM(RTRIM(@PruebasRealizadas)), '');
+    SET @PosiblesCausas           = ISNULL(LTRIM(RTRIM(@PosiblesCausas)), '');
+    SET @Recomendaciones          = ISNULL(LTRIM(RTRIM(@Recomendaciones)), '');
+    SET @TiempoEstimadoReparacion = ISNULL(LTRIM(RTRIM(@TiempoEstimadoReparacion)), '');
+    SET @ManoObraEstimadaHoras    = ISNULL(@ManoObraEstimadaHoras, 0);
+    SET @CostoEstimado            = ISNULL(@CostoEstimado, 0);
 
     /* Criterio 5: el problema encontrado y el mecánico responsable. */
     IF @RecepcionID IS NULL OR @EmpleadoResponsableID IS NULL OR @ProblemasEncontrados IS NULL

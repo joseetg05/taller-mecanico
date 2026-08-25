@@ -4,12 +4,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
 import { Column } from 'primereact/column';
-import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
-import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
+import { confirmDialog } from 'primereact/confirmdialog';
+import { DataTable, DataTablePageEvent, DataTableSortEvent } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Divider } from 'primereact/divider';
 import { Dropdown } from 'primereact/dropdown';
-import { FilterMatchMode } from 'primereact/api';
 import { InputNumber } from 'primereact/inputnumber';
 import { InputText } from 'primereact/inputtext';
 import { InputTextarea } from 'primereact/inputtextarea';
@@ -46,7 +45,9 @@ import {
 import { ErrorDeNegocio, ErrorHttp, citasService, clientesService, recepcionesService, vehiculosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
-type Errores = Partial<Record<'clienteId' | 'vehiculoId' | 'empleadoRecibeId' | 'kilometrajeActual', string>>;
+type Errores = Partial<
+    Record<'clienteId' | 'vehiculoId' | 'empleadoRecibeId' | 'kilometrajeActual' | 'nivelCombustible' | 'motivoVisita' | 'descripcionProblema' | 'fechaEstimadaEntrega', string>
+>;
 
 /** Un renglón del sub-formulario de accesorios o de daños, antes de guardarse. */
 interface Renglon {
@@ -65,13 +66,49 @@ function detalleDelFallo(excepcion: unknown, respaldo: string): string {
 }
 
 const enFechaHora = (iso: string | null): string => (iso ? new Date(iso).toLocaleString('es-CR') : '—');
-const enFecha = (iso: string | null): string => (iso ? new Date(iso).toLocaleDateString('es-CR') : '—');
+/*
+ * Sólo la fecha, sin desplazarla por la zona horaria del navegador (mismo arreglo de
+ * `garantias/page.tsx`, `deDia`): `new Date(iso)` interpreta un ISO sin hora local como medianoche
+ * UTC, y `toLocaleDateString` la vuelve a convertir a la zona del navegador — en cualquier zona
+ * detrás de UTC (Costa Rica, UTC-6) eso muestra el día anterior.
+ */
+const enFecha = (iso: string | null): string => {
+    if (!iso) return '—';
+    const [anio, mes, dia] = iso.slice(0, 10).split('-').map(Number);
+    return new Date(anio, mes - 1, dia).toLocaleDateString('es-CR');
+};
+
+const TAMANIO_INICIAL = 10;
+
+/** El SP entiende `campo` y `campo_desc`; la grilla manda 1 o -1. */
+const CAMPOS_ORDENABLES: Record<string, string> = { fechaHoraIngreso: 'fecha', clienteNombre: 'cliente' };
+
+const ordenParaLaApi = (campo: string | undefined, direccion: number | undefined | null): string | undefined => {
+    const base = campo ? CAMPOS_ORDENABLES[campo] : undefined;
+
+    if (!base) {
+        return undefined;
+    }
+
+    return direccion === -1 ? `${base}_desc` : base;
+};
 
 const RecepcionesPage = () => {
     const [recepciones, setRecepciones] = useState<Recepcion[]>([]);
+    const [total, setTotal] = useState(0);
     const [cargando, setCargando] = useState(true);
     const [filtro, setFiltro] = useState('');
     const [errorDeCarga, setErrorDeCarga] = useState<string | null>(null);
+
+    /*
+     * #292 (RF-078/TRV-03): la grilla es lazy — búsqueda, orden y paginación los resuelve
+     * `sp_Recepciones_Listar` en la base, no un `paginator` en memoria sobre la lista completa.
+     */
+    const [primeraFila, setPrimeraFila] = useState(0);
+    const [tamanioPagina, setTamanioPagina] = useState(TAMANIO_INICIAL);
+    const [campoOrden, setCampoOrden] = useState<string | undefined>('fechaHoraIngreso');
+    const [direccionOrden, setDireccionOrden] = useState<1 | -1>(-1);
+    const [busqueda, setBusqueda] = useState('');
 
     const [clientes, setClientes] = useState<Cliente[]>([]);
     /** «Persona que recibe»: los empleados activos, que sirve `sp_Citas_ListarCatalogos`. */
@@ -124,9 +161,17 @@ const RecepcionesPage = () => {
         setErrorDeCarga(null);
 
         try {
-            setRecepciones(await recepcionesService.listar());
+            const pagina = await recepcionesService.listarPaginado({
+                busqueda: busqueda || undefined,
+                pagina: Math.floor(primeraFila / tamanioPagina) + 1,
+                tamanioPagina,
+                orden: ordenParaLaApi(campoOrden, direccionOrden) as never
+            });
+            setRecepciones(pagina.items);
+            setTotal(pagina.total);
         } catch (error) {
             setRecepciones([]);
+            setTotal(0);
             setErrorDeCarga(detalleDelFallo(error, MENSAJE_CARGA_FALLIDA));
         } finally {
             setCargando(false);
@@ -136,7 +181,17 @@ const RecepcionesPage = () => {
     useEffect(() => {
         cargar();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [primeraFila, tamanioPagina, campoOrden, direccionOrden, busqueda]);
+
+    // La búsqueda espera a que la persona deje de escribir antes de pegarle a la API.
+    useEffect(() => {
+        const temporizador = setTimeout(() => {
+            setBusqueda(filtro.trim());
+            setPrimeraFila(0);
+        }, 350);
+
+        return () => clearTimeout(temporizador);
+    }, [filtro]);
 
     /**
      * Clientes y empleados, **en peticiones separadas**: piden permisos de módulos distintos, así
@@ -283,6 +338,27 @@ const RecepcionesPage = () => {
             nuevos.kilometrajeActual = MENSAJE_CAMPOS_OBLIGATORIOS;
         }
 
+        /*
+         * NivelCombustible, MotivoVisita, DescripcionProblema y FechaEstimadaEntrega son
+         * NOT NULL en la tabla (corregido en la revisión general en vivo — antes se
+         * trataban como opcionales y el alta rompía con un 500 crudo).
+         */
+        if (!nivelCombustible) {
+            nuevos.nivelCombustible = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!motivoVisita.trim()) {
+            nuevos.motivoVisita = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!descripcionProblema.trim()) {
+            nuevos.descripcionProblema = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!fechaEstimadaEntrega) {
+            nuevos.fechaEstimadaEntrega = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
         setErrores(nuevos);
 
         return Object.keys(nuevos).length === 0;
@@ -290,7 +366,16 @@ const RecepcionesPage = () => {
 
     /** El payload, armado campo por campo. `confirmado` es la marca del criterio 4. */
     const armarDatos = (confirmado: boolean): RecepcionNueva | null => {
-        if (!clienteId || !vehiculoId || !empleadoRecibeId || kilometrajeActual === null) {
+        if (
+            !clienteId ||
+            !vehiculoId ||
+            !empleadoRecibeId ||
+            kilometrajeActual === null ||
+            !nivelCombustible ||
+            !motivoVisita.trim() ||
+            !descripcionProblema.trim() ||
+            !fechaEstimadaEntrega
+        ) {
             return null;
         }
 
@@ -302,10 +387,10 @@ const RecepcionesPage = () => {
             empleadoRecibeId,
             kilometrajeActual,
             fechaHoraIngreso: fechaHoraIngreso?.toISOString(),
-            nivelCombustible: nivelCombustible || null,
-            motivoVisita: motivoVisita.trim() || null,
-            descripcionProblema: descripcionProblema.trim() || null,
-            fechaEstimadaEntrega: fechaEstimadaEntrega?.toISOString() ?? null,
+            nivelCombustible,
+            motivoVisita: motivoVisita.trim(),
+            descripcionProblema: descripcionProblema.trim(),
+            fechaEstimadaEntrega: fechaEstimadaEntrega.toISOString(),
             observaciones: observaciones.trim() || null,
             accesorios: conTexto(accesorios).map((renglon) => ({ descripcion: renglon.descripcion.trim() })),
             danios: conTexto(danios).map((renglon) => ({ descripcion: renglon.descripcion.trim(), zona: renglon.zona?.trim() || undefined })),
@@ -324,7 +409,8 @@ const RecepcionesPage = () => {
 
         try {
             const creada = await recepcionesService.crear(datos);
-            setRecepciones((previas) => [creada, ...previas]);
+            // La grilla es lazy: se recarga desde el servidor en vez de insertar en memoria.
+            await cargar();
 
             /*
              * Criterio 2: «mostrarlo en pantalla». El código va en el toast **y** el detalle se
@@ -472,7 +558,16 @@ const RecepcionesPage = () => {
 
     /* --- render --- */
 
-    const filtros = useMemo<DataTableFilterMeta>(() => ({ global: { value: filtro, matchMode: FilterMatchMode.CONTAINS } }), [filtro]);
+    const alPaginar = (evento: DataTablePageEvent) => {
+        setPrimeraFila(evento.first);
+        setTamanioPagina(evento.rows);
+    };
+
+    const alOrdenar = (evento: DataTableSortEvent) => {
+        setCampoOrden(evento.sortField || undefined);
+        setDireccionOrden(evento.sortOrder === -1 ? -1 : 1);
+        setPrimeraFila(0);
+    };
 
     const mensajeDeGrillaVacia = errorDeCarga ? MENSAJE_NO_SE_PUDO_LEER : filtro.trim() ? MENSAJE_SIN_COINCIDENCIAS : MENSAJE_SIN_RECEPCIONES;
 
@@ -550,7 +645,6 @@ const RecepcionesPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
-                    <ConfirmDialog />
 
                     {errorDeCarga && (
                         <Message
@@ -570,30 +664,39 @@ const RecepcionesPage = () => {
                         loading={cargando || permisos.cargando}
                         dataKey="id"
                         header={encabezado}
-                        filters={filtros}
-                        globalFilterFields={['codigo', 'clienteNombre', 'placa', 'motivoVisita', 'empleadoRecibeNombre']}
+                        /*
+                         * #292 (RF-078/TRV-03): lazy de verdad — búsqueda, orden y paginación los
+                         * resuelve `sp_Recepciones_Listar` en la base, no un `paginator` sobre la
+                         * lista completa ya traída (RNF-020).
+                         */
+                        lazy
                         paginator
-                        rows={10}
+                        first={primeraFila}
+                        rows={tamanioPagina}
+                        totalRecords={total}
+                        onPage={alPaginar}
+                        onSort={alOrdenar}
+                        sortField={campoOrden}
+                        sortOrder={direccionOrden}
                         rowsPerPageOptions={[10, 25, 50]}
                         emptyMessage={mensajeDeGrillaVacia}
                         responsiveLayout="scroll"
                         selectionMode="single"
                         onSelectionChange={(e) => abrirDetalle(e.value as Recepcion)}
                     >
-                        <Column field="codigo" header="Código" sortable style={{ width: '11rem' }} />
+                        <Column field="codigo" header="Código" style={{ width: '11rem' }} />
                         <Column field="fechaHoraIngreso" header="Ingreso" sortable style={{ width: '13rem' }} body={(r: Recepcion) => enFechaHora(r.fechaHoraIngreso)} />
                         <Column field="clienteNombre" header="Cliente" sortable />
-                        <Column header="Vehículo" sortable sortField="placa" body={(r: Recepcion) => `${r.placa}${r.marca ? ` — ${r.marca} ${r.modelo ?? ''}`.trimEnd() : ''}`} />
+                        <Column header="Vehículo" body={(r: Recepcion) => `${r.placa}${r.marca ? ` — ${r.marca} ${r.modelo ?? ''}`.trimEnd() : ''}`} />
                         <Column
                             field="kilometrajeActual"
                             header="Kilometraje"
-                            sortable
                             align="right"
                             style={{ width: '9rem' }}
                             body={(r: Recepcion) => (r.kilometrajeActual === null ? <span className="text-500">—</span> : r.kilometrajeActual.toLocaleString('es-CR'))}
                         />
                         <Column field="motivoVisita" header="Motivo" body={(r: Recepcion) => r.motivoVisita ?? <span className="text-500">—</span>} />
-                        <Column field="empleadoRecibeNombre" header="Recibió" sortable style={{ width: '11rem' }} body={(r: Recepcion) => r.empleadoRecibeNombre ?? <span className="text-500">—</span>} />
+                        <Column field="empleadoRecibeNombre" header="Recibió" style={{ width: '11rem' }} body={(r: Recepcion) => r.empleadoRecibeNombre ?? <span className="text-500">—</span>} />
                     </DataTable>
 
                     {/* --- el diálogo de alta: los doce campos del criterio 1 --- */}
@@ -712,25 +815,32 @@ const RecepcionesPage = () => {
                               * `varchar(20)` y no hay catálogo, así que estas opciones son de la UI.
                               */}
                             <div className="field col-12 md:col-6">
-                                <label htmlFor="nivelCombustible">Nivel de combustible</label>
+                                <label htmlFor="nivelCombustible">Nivel de combustible *</label>
                                 <Dropdown
                                     inputId="nivelCombustible"
                                     value={nivelCombustible}
                                     options={NIVELES_DE_COMBUSTIBLE}
-                                    showClear
                                     placeholder="Seleccione"
                                     onChange={(e) => setNivelCombustible((e.value as string) ?? null)}
-                                    className="w-full"
+                                    className={classNames('w-full', { 'p-invalid': errores.nivelCombustible })}
                                 />
+                                {error('nivelCombustible')}
                             </div>
 
                             <div className="field col-12 md:col-6">
-                                <label htmlFor="motivoVisita">Motivo de la visita</label>
-                                <InputText id="motivoVisita" value={motivoVisita} maxLength={200} onChange={(e) => setMotivoVisita(e.target.value)} className="w-full" />
+                                <label htmlFor="motivoVisita">Motivo de la visita *</label>
+                                <InputText
+                                    id="motivoVisita"
+                                    value={motivoVisita}
+                                    maxLength={200}
+                                    onChange={(e) => setMotivoVisita(e.target.value)}
+                                    className={classNames('w-full', { 'p-invalid': errores.motivoVisita })}
+                                />
+                                {error('motivoVisita')}
                             </div>
 
                             <div className="field col-12 md:col-6">
-                                <label htmlFor="fechaEstimadaEntrega">Fecha estimada de entrega</label>
+                                <label htmlFor="fechaEstimadaEntrega">Fecha estimada de entrega *</label>
                                 <Calendar
                                     inputId="fechaEstimadaEntrega"
                                     value={fechaEstimadaEntrega}
@@ -738,13 +848,23 @@ const RecepcionesPage = () => {
                                     dateFormat="dd/mm/yy"
                                     showIcon
                                     showButtonBar
-                                    className="w-full"
+                                    className={classNames('w-full', { 'p-invalid': errores.fechaEstimadaEntrega })}
                                 />
+                                {error('fechaEstimadaEntrega')}
                             </div>
 
                             <div className="field col-12">
-                                <label htmlFor="descripcionProblema">Problema indicado por el cliente</label>
-                                <InputTextarea id="descripcionProblema" value={descripcionProblema} maxLength={500} rows={2} onChange={(e) => setDescripcionProblema(e.target.value)} className="w-full" autoResize />
+                                <label htmlFor="descripcionProblema">Problema indicado por el cliente *</label>
+                                <InputTextarea
+                                    id="descripcionProblema"
+                                    value={descripcionProblema}
+                                    maxLength={500}
+                                    rows={2}
+                                    onChange={(e) => setDescripcionProblema(e.target.value)}
+                                    className={classNames('w-full', { 'p-invalid': errores.descripcionProblema })}
+                                    autoResize
+                                />
+                                {error('descripcionProblema')}
                             </div>
 
                             <Divider />

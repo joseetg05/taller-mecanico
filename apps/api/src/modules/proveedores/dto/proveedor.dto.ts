@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsDefined, IsEmail, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsDefined, IsEmail, IsInt, IsNotEmpty, IsOptional, IsPositive, IsString, MaxLength } from 'class-validator';
 import {
     LARGO_CONDICIONES_PAGO,
     LARGO_CONTACTO_CARGO,
@@ -10,9 +10,9 @@ import {
     LARGO_IDENTIFICACION,
     LARGO_RAZON_SOCIAL,
     LARGO_TELEFONO,
-    LARGO_TIPO_IDENTIFICACION,
     MENSAJE_CAMPOS_OBLIGATORIOS
 } from '../mensajes';
+import { TelefonoValido } from '../../../common/validadores/telefono-valido.decorator';
 
 /**
  * Cadena vacía = campo ausente, el mismo helper que ya usan clientes, empleados y vehículos.
@@ -84,19 +84,20 @@ export class CrearProveedorDto extends ContactoPrincipalDto {
     razonSocial: string;
 
     /**
-     * Texto libre en la base (`varchar(15)` sin `CHECK` ni catálogo). El **#198** lo convierte en
-     * catálogo e incluye explícitamente esta columna; mientras tanto el front ofrece un desplegable
-     * con los valores de ese tiquete, para no tener que migrar datos después.
+     * FK contra `TiposIdentificaciones` (#198, mergeado a `main` después de escrito este módulo):
+     * reemplazó el texto libre `TipoIdentificacion VARCHAR(15)` por esta columna `NOT NULL`. El
+     * catálogo se consulta en `GET /tipos-identificaciones`.
      */
-    @IsOptional()
-    @IsString()
-    @MaxLength(LARGO_TIPO_IDENTIFICACION)
-    @ApiPropertyOptional({ type: String, maxLength: LARGO_TIPO_IDENTIFICACION })
-    tipoIdentificacion?: string;
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: Number })
+    tipoIdentificacionId: number;
 
     @IsOptional()
     @IsString()
     @MaxLength(LARGO_TELEFONO)
+    @TelefonoValido()
     @ApiPropertyOptional({ type: String, maxLength: LARGO_TELEFONO })
     telefono?: string;
 

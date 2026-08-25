@@ -279,6 +279,8 @@ export interface FiltrosDeMovimientos {
 export interface Empleado {
     id: number;
     identificacion: string;
+    /** FK contra `TiposIdentificaciones` (#198). Espejo del mismo campo en `Cliente`/`Proveedor`. */
+    tipoIdentificacionId: number;
     nombre: string;
     correo?: string | null;
     telefono?: string | null;
@@ -398,6 +400,8 @@ export interface CompatibilidadNueva {
 export interface Empleado {
     id: number;
     identificacion: string;
+    /** FK contra `TiposIdentificaciones` (#198). Espejo del mismo campo en `Cliente`/`Proveedor`. */
+    tipoIdentificacionId: number;
     nombre: string;
     correo?: string | null;
     telefono?: string | null;
@@ -426,6 +430,7 @@ export interface Empleado {
  */
 export interface EmpleadoNuevo {
     identificacion: string;
+    tipoIdentificacionId: number;
     nombre: string;
     puestoEmpleadoId: number;
     telefono?: string;
@@ -443,6 +448,7 @@ export interface EmpleadoNuevo {
  */
 export interface CambiosDeEmpleado {
     identificacion?: string;
+    tipoIdentificacionId?: number;
     nombre?: string;
     puestoEmpleadoId?: number;
     telefono?: string | null;
@@ -945,6 +951,25 @@ export interface FiltrosDeCitas {
     clienteId?: number;
 }
 
+/** Órdenes que entiende `sp_Citas_Listar` (#292). */
+export type OrdenDeCitas = 'fecha' | 'fecha_desc' | 'cliente' | 'cliente_desc' | 'estado' | 'estado_desc';
+
+/** Filtros de la grilla lazy de la pestaña de lista (#292): búsqueda, orden y página, resueltos en la base. */
+export interface FiltrosDeCitasPaginados extends FiltrosDeCitas {
+    busqueda?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    orden?: OrdenDeCitas;
+}
+
+/** Página devuelta por `GET /citas` cuando se pide paginada: la pestaña de lista pagina contra el servidor. */
+export interface PaginaDeCitas {
+    items: Cita[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+}
+
 /**
  * Lo que acepta el PATCH general de una cita (#50). **Sin `estadoCitaId` ni `codigo`**: el
  * estado tiene su propio método —es el que valida la máquina de estados— y el código lo generó
@@ -1081,10 +1106,14 @@ export interface RecepcionNueva {
     empleadoRecibeId: number;
     kilometrajeActual: number;
     fechaHoraIngreso?: string;
-    nivelCombustible?: string | null;
-    motivoVisita?: string | null;
-    descripcionProblema?: string | null;
-    fechaEstimadaEntrega?: string | null;
+    /**
+     * `NivelCombustible`, `MotivoVisita`, `DescripcionProblema` y `FechaEstimadaEntrega` son
+     * `NOT NULL` en la tabla (corregido en la revisión general en vivo).
+     */
+    nivelCombustible: string;
+    motivoVisita: string;
+    descripcionProblema: string;
+    fechaEstimadaEntrega: string;
     observaciones?: string | null;
     accesorios?: { descripcion: string }[];
     danios?: { descripcion: string; zona?: string }[];
@@ -1103,6 +1132,25 @@ export interface FiltrosDeRecepciones {
     vehiculoId?: number;
     desde?: string;
     hasta?: string;
+}
+
+/** Órdenes que entiende `sp_Recepciones_Listar` (#292). */
+export type OrdenDeRecepciones = 'fecha' | 'fecha_desc' | 'cliente' | 'cliente_desc';
+
+/** Filtros de la grilla lazy de recepciones (#292): búsqueda, orden y página, resueltos en la base. */
+export interface FiltrosDeRecepcionesPaginados extends FiltrosDeRecepciones {
+    busqueda?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    orden?: OrdenDeRecepciones;
+}
+
+/** Página devuelta por `GET /recepciones` cuando se pide paginada: la grilla pagina contra el servidor. */
+export interface PaginaDeRecepciones {
+    items: Recepcion[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
 }
 
 /* ------------------------------------------------------------------
@@ -1219,6 +1267,25 @@ export interface FiltrosDeDiagnosticos {
      * la responsable — y el criterio 4 del #55 existe justamente porque puede haber varios.
      */
     empleadoId?: number;
+}
+
+/** Órdenes que entiende `sp_Diagnosticos_Listar` (#292). */
+export type OrdenDeDiagnosticos = 'fecha' | 'fecha_desc' | 'cliente' | 'cliente_desc' | 'estado' | 'estado_desc';
+
+/** Filtros de la grilla lazy de diagnósticos (#292): búsqueda, orden y página, resueltos en la base. */
+export interface FiltrosDeDiagnosticosPaginados extends FiltrosDeDiagnosticos {
+    busqueda?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    orden?: OrdenDeDiagnosticos;
+}
+
+/** Página devuelta por `GET /diagnosticos` cuando se pide paginada: la grilla pagina contra el servidor. */
+export interface PaginaDeDiagnosticos {
+    items: Diagnostico[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
 }
 
 /**
@@ -1786,6 +1853,25 @@ export interface FiltrosDeOrdenes {
     empleadoId?: number;
 }
 
+/** Órdenes (de ordenamiento) que entiende `sp_OrdenesTrabajo_Listar` (#292). */
+export type OrdenDeOrdenes = 'fecha' | 'fecha_desc' | 'cliente' | 'cliente_desc' | 'estado' | 'estado_desc';
+
+/** Filtros de la grilla lazy de órdenes de trabajo (#292): búsqueda, orden y página, resueltos en la base. */
+export interface FiltrosDeOrdenesPaginados extends FiltrosDeOrdenes {
+    busqueda?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+    orden?: OrdenDeOrdenes;
+}
+
+/** Página devuelta por `GET /ordenes` cuando se pide paginada: la grilla pagina contra el servidor. */
+export interface PaginaDeOrdenes {
+    items: OrdenDeTrabajo[];
+    total: number;
+    pagina: number;
+    tamanioPagina: number;
+}
+
 /**
  * La conversión del #63.
  *
@@ -1816,7 +1902,7 @@ export interface ConversionEnOrden {
  */
 export interface Proveedor {
     id: number;
-    tipoIdentificacion: string | null;
+    tipoIdentificacionId: number;
     identificacion: string;
     razonSocial: string;
     telefono: string | null;
@@ -1838,7 +1924,7 @@ export interface Proveedor {
 export interface ProveedorNuevo {
     identificacion: string;
     razonSocial: string;
-    tipoIdentificacion?: string;
+    tipoIdentificacionId: number;
     telefono?: string;
     correo?: string;
     direccion?: string;
@@ -2578,7 +2664,6 @@ export interface ResultadoDelBarrido {
 /* ============================================================
    Categorías de Productos y Unidades de Medida (#84)
    ============================================================ */
-
 export interface CategoriaProducto {
     id: number;
     nombre: string;
@@ -2612,4 +2697,178 @@ export interface CambiosDeUnidadMedida {
     nombre: string;
     abreviatura: string;
     activo: boolean;
+}
+=======
+/**
+ * Los tres reportes con gráfico del #126 (RF-069: "al menos tres reportes deberán incluir
+ * gráficos"). Son los únicos tres del catálogo de 21 que tienen pantalla propia en este bloque;
+ * el resto queda como deuda declarada (docs/DUDAS-121-136.md, sección #126).
+ */
+export interface CategoriaDeOrdenes {
+    categoria: string;
+    cantidad: number;
+}
+
+export interface ClienteConVisitas {
+    clienteId: number;
+    cliente: string;
+    visitas: number;
+}
+
+export interface VehiculoPorMarcaYModelo {
+    marcaId: number;
+    marca: string;
+    modeloId: number;
+    modelo: string;
+    cantidadVehiculos: number;
+}
+
+/** #127: los dos gráficos del panel (PAN-03) y el indicador de facturas pendientes (PAN-02). */
+export interface VentaPorCategoria {
+    categoriaId: number;
+    categoria: string;
+    cantidadVendida: number;
+    totalVendido: number;
+}
+
+export interface ServicioMasSolicitado {
+    servicioId: number;
+    servicio: string;
+    vecesSolicitado: number;
+    cantidadTotal: number;
+}
+
+export interface FacturaPendiente {
+    facturaId: number;
+    codigo: string;
+    fechaHora: string | null;
+    cliente: string;
+    total: number;
+    saldoPendiente: number;
+    estado: string;
+    diasDesdeEmision: number;
+}
+
+/** REP-08: ventas por período (#291, PAN-02 lo reusa para "ventas del día"). */
+export interface VentaPorPeriodo {
+    ventaId: number;
+    codigo: string;
+    fechaHora: string | null;
+    cliente: string;
+    total: number;
+}
+
+/** REP-15: ingresos por servicios (#291, PAN-02 lo reusa para "ingresos del mes"). */
+export interface IngresoPorServicio {
+    servicioId: number;
+    servicio: string;
+    cantidadFacturada: number;
+    totalIngresos: number;
+}
+
+/** REP-16: ingresos por venta de productos (#291, PAN-02 lo reusa para "ingresos del mes"). */
+export interface IngresoPorProducto {
+    productoId: number;
+    producto: string;
+    cantidadFacturada: number;
+    totalIngresos: number;
+}
+
+/** #291, PAN-02: "vehículos en taller" — ver `docs/DUDAS-289-292.md` sección #291. */
+export interface VehiculosEnTaller {
+    cantidad: number;
+}
+
+/**
+ * #290: catálogo completo de los 21 reportes de RF-068 (`GET /reportes/catalogo`), tal cual lo
+ * describe `apps/api/src/modules/reportes/catalogo-reportes.ts`. `ruta` es `null` mientras el
+ * reporte no tenga endpoint todavía (hoy los 21 ya lo tienen).
+ */
+export interface ReporteDelCatalogo {
+    codigo: string;
+    nombre: string;
+    descripcion: string;
+    tiquete: number;
+    ruta: string | null;
+    tieneGrafico: boolean;
+}
+
+/**
+ * #290: una fila de cualquiera de los 18 reportes sin pantalla propia (no REP-05/06/20, que
+ * tienen gráfico, ni REP-21, que es una ficha con listas anidadas, no una tabla). El valor de
+ * cada campo lo decide el `codigo` del reporte —no hay una forma común entre los 18— así que la
+ * pantalla genérica lee las claves que le describe `CONFIG_FILTROS_REPORTES`/`CONFIG_COLUMNAS_REPORTES`
+ * (`apps/web/app/(main)/reportes/config-reportes.ts`) en vez de tipar cada reporte por separado.
+ */
+export type FilaDeReporte = Record<string, string | number | boolean | null>;
+
+/** #290: filtros que la pantalla genérica manda — subconjunto de `FiltroReporteDto` (API). */
+export interface FiltroDeReporte {
+    desde?: string;
+    hasta?: string;
+    pagina?: number;
+    tamanioPagina?: number;
+}
+
+/** #290, REP-21: ficha de historial completo de un vehículo (`GET /reportes/historial-vehiculo/:id`). */
+export interface HistorialCompletoVehiculo {
+    vehiculoId: number;
+    placa: string;
+    marca: string;
+    modelo: string;
+    kilometrajeActual: number;
+    cliente: string;
+    recepciones: {
+        recepcionId: number;
+        codigo: string;
+        fechaHoraIngreso: string | null;
+        kilometraje: number;
+        motivoVisita: string;
+    }[];
+    diagnosticos: {
+        diagnosticoId: number;
+        fechaHora: string | null;
+        problemasEncontrados: string;
+        estado: string;
+    }[];
+    servicios: {
+        servicioId: number;
+        nombre: string;
+        ordenTrabajo: string;
+        fecha: string | null;
+    }[];
+    repuestos: {
+        productoId: number;
+        nombre: string;
+        cantidad: number;
+        ordenTrabajo: string;
+        fecha: string | null;
+    }[];
+}
+
+/**
+ * #289: datos del taller para el encabezado de las vistas de impresión de reportes —
+ * mismos campos que devuelve `GET /api/configuracion` (#130). Sólo se leen los de encabezado;
+ * el resto (horarios, límites, etc.) no importa para esta pantalla, pero se tipan igual porque
+ * es la misma respuesta.
+ */
+export interface ConfiguracionRespuesta {
+    id: number;
+    nombreTaller: string;
+    identificacionJuridica: string | null;
+    direccion: string;
+    telefono: string;
+    correo: string;
+    rutaLogotipo: string | null;
+    moneda: string;
+    formatoCodigos: string;
+    limiteDescuentos: number | null;
+    porcentajeImpuestoDefault: number | null;
+    horarioApertura: string;
+    horarioCierre: string;
+    plazoGarantiasDefault: number | null;
+    existenciaMinimaDefault: number | null;
+    costoManoObraHoraDefault: number | null;
+    maxIntentosFallidosSesion: number | null;
+    minutosBloqueoSesion: number | null;
 }

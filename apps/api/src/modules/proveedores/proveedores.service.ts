@@ -23,6 +23,7 @@ import {
     MENSAJE_CAMPOS_OBLIGATORIOS,
     MENSAJE_IDENTIFICACION_REPETIDA,
     MENSAJE_PROVEEDOR_INEXISTENTE,
+    MENSAJE_TIPO_IDENTIFICACION_INEXISTENTE,
     MODULO_BITACORA
 } from './mensajes';
 
@@ -35,7 +36,7 @@ import {
  */
 export interface ProveedorRespuesta {
     id: number;
-    tipoIdentificacion: string | null;
+    tipoIdentificacionId: number;
     identificacion: string;
     razonSocial: string;
     telefono: string | null;
@@ -163,7 +164,7 @@ interface FilaCompra {
 
 interface FilaProveedor {
     ProveedorID: number;
-    TipoIdentificacion: string | null;
+    TipoIdentificacionID: number;
     Identificacion: string;
     RazonSocial: string;
     Telefono: string | null;
@@ -236,7 +237,7 @@ export class ProveedoresService {
         const filas: FilaProveedor[] = await this.ejecutar('EXEC sp_Proveedores_Insertar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11', [
             datos.identificacion.trim(),
             datos.razonSocial.trim(),
-            datos.tipoIdentificacion?.trim() || null,
+            datos.tipoIdentificacionId,
             datos.telefono?.trim() || null,
             datos.correo?.trim() || null,
             datos.direccion?.trim() || null,
@@ -277,7 +278,7 @@ export class ProveedoresService {
             id,
             datos.identificacion.trim(),
             datos.razonSocial.trim(),
-            datos.tipoIdentificacion?.trim() || null,
+            datos.tipoIdentificacionId,
             datos.telefono?.trim() || null,
             datos.correo?.trim() || null,
             datos.direccion?.trim() || null,
@@ -564,8 +565,7 @@ export class ProveedoresService {
     private deFila(fila: FilaProveedor): ProveedorRespuesta {
         return {
             id: fila.ProveedorID,
-            /* §11.2: las claves nulas no vienen del `FOR JSON`, pero el contrato promete `null`. */
-            tipoIdentificacion: fila.TipoIdentificacion ?? null,
+            tipoIdentificacionId: fila.TipoIdentificacionID,
             identificacion: fila.Identificacion,
             razonSocial: fila.RazonSocial,
             telefono: fila.Telefono ?? null,
@@ -609,6 +609,11 @@ export class ProveedoresService {
 
         if (numero === 51603) {
             return new NotFoundException(message ?? MENSAJE_PROVEEDOR_INEXISTENTE);
+        }
+
+        /* #198. **400**: el id de tipo de identificación no existe en el catálogo. */
+        if (numero === 51615) {
+            return new BadRequestException(message ?? MENSAJE_TIPO_IDENTIFICACION_INEXISTENTE);
         }
 
         /* #95. **409**: el producto está bien; lo que pasa es que ya está asociado (§4.3). */

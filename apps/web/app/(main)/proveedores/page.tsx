@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
-import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
+import { confirmDialog } from 'primereact/confirmdialog';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { Dropdown } from 'primereact/dropdown';
@@ -13,7 +13,7 @@ import { InputTextarea } from 'primereact/inputtextarea';
 import { Message } from 'primereact/message';
 import { Tag } from 'primereact/tag';
 import { Toast } from 'primereact/toast';
-import { Proveedor, ProveedorNuevo } from '@/types';
+import { Proveedor, ProveedorNuevo, TipoIdentificacion } from '@/types';
 import { MENSAJE_ERROR_INESPERADO } from '../../../data/errores';
 import {
     ANCHO_CONFIRMACION,
@@ -38,11 +38,10 @@ import {
     MENSAJE_PROVEEDOR_REGISTRADO,
     MENSAJE_SIN_PROVEEDORES,
     MENSAJE_SIN_PROVEEDORES_FILTRADOS,
-    TIPOS_DE_IDENTIFICACION,
     TITULO_PROVEEDORES
 } from '../../../data/proveedores';
 import { useRouter } from 'next/navigation';
-import { ErrorDeNegocio, ErrorHttp, proveedoresService } from '../../../services';
+import { ErrorDeNegocio, ErrorHttp, proveedoresService, tiposIdentificacionesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
 function detalleDelFallo(excepcion: unknown, respaldo: string): string {
@@ -53,10 +52,9 @@ function detalleDelFallo(excepcion: unknown, respaldo: string): string {
     return excepcion instanceof ErrorDeNegocio ? excepcion.message : respaldo;
 }
 
-const FORMULARIO_VACIO: ProveedorNuevo = {
+const FORMULARIO_VACIO: Omit<ProveedorNuevo, 'tipoIdentificacionId'> = {
     identificacion: '',
     razonSocial: '',
-    tipoIdentificacion: '',
     telefono: '',
     correo: '',
     direccion: '',
@@ -87,7 +85,9 @@ const ProveedoresPage = () => {
 
     const [dialogoVisible, setDialogoVisible] = useState(false);
     const [editando, setEditando] = useState<Proveedor | null>(null);
-    const [formulario, setFormulario] = useState<ProveedorNuevo>(FORMULARIO_VACIO);
+    const [formulario, setFormulario] = useState<Omit<ProveedorNuevo, 'tipoIdentificacionId'>>(FORMULARIO_VACIO);
+    const [tipoIdentificacionId, setTipoIdentificacionId] = useState<number | null>(null);
+    const [tiposIdentificacion, setTiposIdentificacion] = useState<TipoIdentificacion[]>([]);
     const [errores, setErrores] = useState<Record<string, string>>({});
     const [guardando, setGuardando] = useState(false);
 
@@ -117,15 +117,26 @@ const ProveedoresPage = () => {
         void cargar();
     }, [cargar]);
 
+    /* Mismo patrón que el catálogo de puestos de Empleados, para `tipoIdentificacionId` (#198). */
+    useEffect(() => {
+        (async () => {
+            try {
+                setTiposIdentificacion(await tiposIdentificacionesService.listar());
+            } catch {
+                /* Sin el catálogo el dropdown queda vacío; el guardado sigue validando igual. */
+            }
+        })();
+    }, []);
+
     const abrir = (proveedor: Proveedor | null) => {
         setEditando(proveedor);
         setErrores({});
+        setTipoIdentificacionId(proveedor ? proveedor.tipoIdentificacionId : null);
         setFormulario(
             proveedor
                 ? {
                       identificacion: proveedor.identificacion,
                       razonSocial: proveedor.razonSocial,
-                      tipoIdentificacion: proveedor.tipoIdentificacion ?? '',
                       telefono: proveedor.telefono ?? '',
                       correo: proveedor.correo ?? '',
                       direccion: proveedor.direccion ?? '',
@@ -140,7 +151,7 @@ const ProveedoresPage = () => {
         setDialogoVisible(true);
     };
 
-    const campo = (clave: keyof ProveedorNuevo, valor: string) => {
+    const campo = (clave: keyof Omit<ProveedorNuevo, 'tipoIdentificacionId'>, valor: string) => {
         setFormulario((previo) => ({ ...previo, [clave]: valor }));
         setErrores((previos) => {
             const { [clave]: _descartado, ...resto } = previos;
@@ -159,6 +170,11 @@ const ProveedoresPage = () => {
 
         if (!formulario.razonSocial.trim()) {
             nuevos.razonSocial = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        /* `TipoIdentificacionID` es FK obligatoria desde el #198. */
+        if (!tipoIdentificacionId) {
+            nuevos.tipoIdentificacion = MENSAJE_CAMPOS_OBLIGATORIOS;
         }
 
         if (Object.keys(nuevos).length > 0) {
@@ -183,12 +199,14 @@ const ProveedoresPage = () => {
 
         setGuardando(true);
 
+        const datos: ProveedorNuevo = { ...formulario, tipoIdentificacionId: tipoIdentificacionId as number };
+
         try {
             if (editando) {
-                await proveedoresService.actualizar(editando.id, formulario);
+                await proveedoresService.actualizar(editando.id, datos);
                 toast.current?.show({ severity: 'success', summary: MENSAJE_PROVEEDOR_ACTUALIZADO, life: 4000 });
             } else {
-                await proveedoresService.crear(formulario);
+                await proveedoresService.crear(datos);
                 toast.current?.show({ severity: 'success', summary: MENSAJE_PROVEEDOR_REGISTRADO, life: 4000 });
             }
 
@@ -250,7 +268,6 @@ const ProveedoresPage = () => {
     return (
         <div className="grid">
             <Toast ref={toast} />
-            <ConfirmDialog />
             <div className="col-12">
                 <div className="card">
                     <DataTable
@@ -336,21 +353,17 @@ const ProveedoresPage = () => {
             >
                 <div className="formgrid grid">
                     <div className="field col-12 md:col-4">
-                        <label htmlFor="tipoIdentificacion">Tipo de identificación</label>
-                        {/*
-                         * §2.c — **desplegable, no texto libre.** La columna es `varchar(15)` sin
-                         * catálogo; el #198 lo convierte en uno e incluye esta columna. Escribirlo
-                         * libre ahora obligaría a migrar datos después.
-                         */}
+                        <label htmlFor="tipoIdentificacion">Tipo de identificación *</label>
+                        {/* FK obligatoria contra `TiposIdentificaciones` (#198): ver el mismo patrón en Empleados. */}
                         <Dropdown
                             inputId="tipoIdentificacion"
-                            value={formulario.tipoIdentificacion || null}
-                            options={TIPOS_DE_IDENTIFICACION}
-                            showClear
+                            value={tipoIdentificacionId}
+                            options={tiposIdentificacion.map((t) => ({ label: t.nombre, value: t.id }))}
                             placeholder="Elegí un tipo"
-                            onChange={(evento) => campo('tipoIdentificacion', evento.value ?? '')}
-                            className="w-full"
+                            onChange={(evento) => setTipoIdentificacionId(evento.value ?? null)}
+                            className={`w-full ${errores.tipoIdentificacion ? 'p-invalid' : ''}`}
                         />
+                        {errores.tipoIdentificacion && <small className="p-error block mt-1">{errores.tipoIdentificacion}</small>}
                     </div>
 
                     <div className="field col-12 md:col-4">

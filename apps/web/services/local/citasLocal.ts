@@ -1,4 +1,4 @@
-import { CatalogosDeCitas, Cita, CitaNueva } from '@/types';
+import { CatalogosDeCitas, Cita, CitaNueva, PaginaDeCitas } from '@/types';
 import { CitasService, ErrorDeNegocio } from '../contratos';
 import { demora, leerClientes, leerVehiculos } from './almacen';
 import { CATALOGOS_DE_CITAS, CITAS_SEMILLA } from '../../data/citas-semilla';
@@ -60,6 +60,35 @@ export const citasLocal: CitasService = {
         resultado.sort((a, b) => (a.fechaHora ?? '').localeCompare(b.fechaHora ?? ''));
 
         return demora(resultado);
+    },
+
+    /**
+     * #292: el mismo filtrado de `listar`, más búsqueda, orden y paginación en memoria — el mock
+     * no tiene base de datos que pagine de verdad, pero el *shape* `{ items, total }` es el mismo.
+     */
+    async listarPaginado(filtros = {}): Promise<PaginaDeCitas> {
+        const base = await citasLocal.listar(filtros);
+        let resultado = base;
+
+        if (filtros.busqueda?.trim()) {
+            const texto = filtros.busqueda.trim().toLowerCase();
+            resultado = resultado.filter((cita) =>
+                [cita.codigo, cita.clienteNombre, cita.placa, cita.servicio, cita.empleadoNombre, cita.estado]
+                    .filter((campo): campo is string => Boolean(campo))
+                    .some((campo) => campo.toLowerCase().includes(texto))
+            );
+        }
+
+        const pagina = filtros.pagina ?? 1;
+        const tamanioPagina = filtros.tamanioPagina ?? 25;
+        const inicio = (pagina - 1) * tamanioPagina;
+
+        return demora({
+            items: resultado.slice(inicio, inicio + tamanioPagina),
+            total: resultado.length,
+            pagina,
+            tamanioPagina
+        });
     },
 
     async obtener(id) {

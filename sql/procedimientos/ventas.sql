@@ -96,13 +96,22 @@ BEGIN
      * §2.a — el cliente genérico para la venta de mostrador. `Identificacion` lo identifica de forma
      * estable: el nombre podría editarse desde la pantalla de clientes y la venta seguiría funcionando.
      *
-     * **`TipoCliente` va en `'Fisico'` y no en algo como `'Contado'`**: la tabla tiene un `CHECK`
-     * —`CK_Clientes_TipoCliente`— que sólo admite `'Fisico'` o `'Juridico'`. Medido al aplicarlo: el
-     * primer intento falló con un `547`. La base manda (§4.2).
+     * **`TipoIdentificacionID` (no `TipoCliente`)**: el #198, mergeado a `main` después de escrito
+     * este bloque, reemplazó `Clientes.TipoCliente VARCHAR(10)` (CHECK `'Fisico'|'Juridico'`) por una
+     * FK a `TiposIdentificaciones`. Se usa el id de `'CEDULA'` (persona física) resuelto por
+     * subconsulta contra el catálogo en vez de un número hardcodeado, para no depender de que el
+     * `IDENTITY` arranque siempre en 1 en cada entorno.
+     *
+     * **`'CONTADO'` (7 caracteres) tampoco pasaba.** Medido contra hosting: `CH_Clientes_Identificacion_Formato`
+     * exige 9 o más, y `CH_Clientes_Telefono_Correo` exige teléfono o correo — ninguno de los dos lo
+     * traía. `'CONTADO0000'` (11, alfanumérico) y un teléfono de relleno resuelven los dos sin
+     * inventar un dato real.
      */
-    INSERT INTO dbo.Clientes (TipoCliente, Identificacion, Nombre, Estado, FechaRegistro)
-    SELECT 'Fisico', 'CONTADO', 'Cliente de contado', 1, SYSUTCDATETIME()
-    WHERE NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE Identificacion = 'CONTADO');
+    INSERT INTO dbo.Clientes (TipoIdentificacionID, Identificacion, Nombre, Telefono, Estado, FechaRegistro)
+    SELECT (SELECT TipoIdentificacionID FROM dbo.TiposIdentificaciones WHERE Codigo = 'CEDULA'),
+           'CONTADO0000', 'Cliente de contado', '00000000', 1, SYSUTCDATETIME()
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE Identificacion = 'CONTADO0000')
+      AND EXISTS (SELECT 1 FROM dbo.TiposIdentificaciones WHERE Codigo = 'CEDULA');
 
     SELECT EstadoVentaID, Nombre, Estado FROM dbo.EstadosVentas ORDER BY EstadoVentaID;
 END;
@@ -165,7 +174,7 @@ BEGIN
         PorcentajeImpuestoDefault = ISNULL(PorcentajeImpuestoDefault, 0),
         Moneda                    = ISNULL(Moneda, 'CRC'),
         /* El cliente genérico, para que la pantalla lo preseleccione sin adivinar su id. */
-        ClienteContadoID          = (SELECT TOP 1 ClienteID FROM dbo.Clientes WHERE Identificacion = 'CONTADO')
+        ClienteContadoID          = (SELECT TOP 1 ClienteID FROM dbo.Clientes WHERE Identificacion = 'CONTADO0000')
     FROM dbo.ConfiguracionesGenerales
     ORDER BY ConfiguracionID;
 END;
@@ -360,7 +369,7 @@ BEGIN
         /* §2.a — sin cliente, el genérico. Que exista lo garantiza la semilla de este mismo archivo. */
         IF @ClienteID IS NULL
         BEGIN
-            SET @ClienteID = (SELECT TOP 1 ClienteID FROM dbo.Clientes WHERE Identificacion = 'CONTADO');
+            SET @ClienteID = (SELECT TOP 1 ClienteID FROM dbo.Clientes WHERE Identificacion = 'CONTADO0000');
         END
 
         IF @ClienteID IS NULL OR NOT EXISTS (SELECT 1 FROM dbo.Clientes WHERE ClienteID = @ClienteID)
@@ -478,16 +487,9 @@ BEGIN
             THROW 51810, 'Falta el estado ''Confirmada'' en el catálogo. Aplique sql/procedimientos/ventas.sql.', 1;
         END
 
-        /* El consecutivo, con candado. */
-        DECLARE @Anio CHAR(4) = CAST(YEAR(@FechaHora) AS CHAR(4));
-        DECLARE @Prefijo VARCHAR(12) = CONCAT('VEN-', @Anio, '-');
-
-        DECLARE @Siguiente INT =
-            ISNULL((SELECT MAX(CAST(RIGHT(v.CodigoVenta, 4) AS INT))
-                    FROM dbo.Ventas v WITH (UPDLOCK, HOLDLOCK)
-                    WHERE v.CodigoVenta LIKE @Prefijo + '[0-9][0-9][0-9][0-9]'), 0) + 1;
-
-        DECLARE @Codigo VARCHAR(20) = CONCAT(@Prefijo, RIGHT('0000' + CAST(@Siguiente AS VARCHAR(10)), 4));
+        /* El consecutivo, centralizado desde el #133 (sql/procedimientos/transversales.sql). */
+        DECLARE @Codigo VARCHAR(20);
+        EXEC dbo.sp_Consecutivos_Generar @TipoDocumento = 'VENTA', @Fecha = @FechaHora, @Codigo = @Codigo OUTPUT;
 
         INSERT INTO dbo.Ventas
             (CodigoVenta, ClienteID, OrdenTrabajoID, EmpleadoVendedorID, EmpleadoCajeroID, FechaHora,
@@ -1015,9 +1017,33 @@ BEGIN
              * porque la devolución cambia lo que se debe cobrar. `sp_Facturas_ActualizarEstadoYSaldo`
              * rearma el saldo desde los pagos, así que un abono previo no se pierde y el estado queda
              * consistente con lo pagado.
+             *
+             * **`Subtotal` baja junto con `Total`, no sólo éste.** `CH_Facturas_TotalCalculado` exige
+             * `Total = Subtotal + Impuestos - Descuentos`; tocar sólo `Total` (como hacía antes)
+             * rompe ese `CHECK` con un 547 crudo en cualquier devolución sobre una factura ya emitida
+             * —no es un caso hipotético, es el primero que se probó de punta a punta—. `Impuestos` y
+             * `Descuentos` no se tocan: repartir el impuesto exacto de la línea devuelta exigiría saber
+             * qué porción de `Impuestos` corresponde a ese producto, y la factura no lo guarda por
+             * línea; se deja como una simplificación, igual que ya declara el comentario de arriba
+             * sobre por qué el total es "delicado".
+             */
+            DECLARE @SubtotalNuevo DECIMAL(12, 2) = (
+                SELECT CASE WHEN Subtotal - @Devuelto < 0 THEN 0 ELSE Subtotal - @Devuelto END
+                FROM dbo.Facturas WHERE FacturaID = @FacturaID
+            );
+            DECLARE @TotalNuevo DECIMAL(12, 2) = @SubtotalNuevo + (SELECT Impuestos - Descuentos FROM dbo.Facturas WHERE FacturaID = @FacturaID);
+
+            /*
+             * **`SaldoPendiente` también se topa acá, en la misma sentencia.** `CH_Facturas_SaldoPendiente`
+             * exige `SaldoPendiente <= Total`: si el `Total` baja por debajo del saldo que ya tenía
+             * (factura sin pagos, o con un abono menor a lo devuelto), dejar `SaldoPendiente` como
+             * estaba rompe el mismo `CHECK` en esta misma sentencia, antes de que
+             * `sp_Facturas_ActualizarEstadoYSaldo` (que corre después) llegue a corregirlo.
              */
             UPDATE dbo.Facturas
-            SET Total = CASE WHEN Total - @Devuelto < 0 THEN 0 ELSE Total - @Devuelto END
+            SET Subtotal = @SubtotalNuevo,
+                Total = @TotalNuevo,
+                SaldoPendiente = CASE WHEN SaldoPendiente > @TotalNuevo THEN @TotalNuevo ELSE SaldoPendiente END
             WHERE FacturaID = @FacturaID;
 
             EXEC dbo.sp_Facturas_ActualizarEstadoYSaldo @FacturaID = @FacturaID;

@@ -3,6 +3,7 @@ import { IsBoolean, IsDateString, IsDefined, IsEmail, IsIn, IsInt, IsOptional, I
 import { MENSAJE_CAMPOS_OBLIGATORIOS, MENSAJE_MOTIVO_LARGO, MENSAJE_SITUACION_INVALIDA, SITUACIONES_LABORALES } from '../mensajes';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { SinEtiquetas } from '../../../common/validadores/sin-etiquetas.decorator';
+import { TelefonoValido } from '../../../common/validadores/telefono-valido.decorator';
 
 /**
  * Cuerpo de `PATCH /empleados/:id` (#74).
@@ -37,6 +38,12 @@ export class ActualizarEmpleadoDto {
     @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     puestoEmpleadoId?: number;
 
+    /** FK contra `TiposIdentificaciones` (#198), obligatoria si viaja. */
+    @IsOptional()
+    @IsInt({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsPositive({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    tipoIdentificacionId?: number;
+
     /**
      * Los opcionales aceptan `null` **y** cadena vacía como «borrar»: la pantalla manda lo segundo
      * cuando el usuario limpia el campo, y un cliente de API lo primero.
@@ -46,6 +53,7 @@ export class ActualizarEmpleadoDto {
     @IsString()
     @MaxLength(20)
     @SinEtiquetas()
+    @TelefonoValido()
     telefono?: string | null;
 
     @IsOptional()

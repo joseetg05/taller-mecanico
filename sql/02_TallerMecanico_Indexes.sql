@@ -67,6 +67,14 @@ GO
 /* ============================================================
    5. TABLAS CENTRALES
    ============================================================ */
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Empleados_TipoIdentificacionID' AND object_id = OBJECT_ID('dbo.Empleados'))
+BEGIN
+    -- Índice para FK Empleados.TipoIdentificacionID -> TiposIdentificaciones
+    CREATE NONCLUSTERED INDEX IX_Empleados_TipoIdentificacionID
+        ON dbo.Empleados (TipoIdentificacionID);
+END
+GO
+
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Empleados_PuestoEmpleadoID' AND object_id = OBJECT_ID('dbo.Empleados'))
 BEGIN
     CREATE NONCLUSTERED INDEX IX_Empleados_PuestoEmpleadoID
@@ -83,6 +91,14 @@ BEGIN
         ON dbo.Empleados (Nombre)
         INCLUDE (PuestoEmpleadoID)
         WHERE EstadoLaboral = 1;
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Clientes_TipoIdentificacionID' AND object_id = OBJECT_ID('dbo.Clientes'))
+BEGIN
+    -- Índice para FK Clientes.TipoIdentificacionID -> TiposIdentificaciones
+    CREATE NONCLUSTERED INDEX IX_Clientes_TipoIdentificacionID
+        ON dbo.Clientes (TipoIdentificacionID);
 END
 GO
 
@@ -383,6 +399,14 @@ BEGIN
 END
 GO
 
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Proveedores_TipoIdentificacionID' AND object_id = OBJECT_ID('dbo.Proveedores'))
+BEGIN
+    -- Índice para FK Proveedores.TipoIdentificacionID -> TiposIdentificaciones
+    CREATE NONCLUSTERED INDEX IX_Proveedores_TipoIdentificacionID
+        ON dbo.Proveedores (TipoIdentificacionID);
+END
+GO
+
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Proveedores_Estado_Filtrado' AND object_id = OBJECT_ID('dbo.Proveedores'))
 BEGIN
     -- Índice filtrado: proveedores activos
@@ -393,6 +417,15 @@ BEGIN
 END
 GO
 
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_ContactosProveedor_ProveedorID' AND object_id = OBJECT_ID('dbo.ContactosProveedor'))
+BEGIN
+    -- Índice para FK ContactosProveedor.ProveedorID -> Proveedores
+    -- (listado de contactos por proveedor).
+    CREATE NONCLUSTERED INDEX IX_ContactosProveedor_ProveedorID
+        ON dbo.ContactosProveedor (ProveedorID)
+        INCLUDE (Nombre, Telefono, Correo, Cargo);
+END
+GO
 
 
 /* ============================================================
@@ -442,6 +475,15 @@ BEGIN
     CREATE NONCLUSTERED INDEX IX_Citas_EstadoCitaID_FechaHora
         ON dbo.Citas (EstadoCitaID, FechaHora)
         INCLUDE (ClienteID, VehiculoID, EmpleadoAsignadoID);
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Citas_FechaHora' AND object_id = OBJECT_ID('dbo.Citas'))
+BEGIN
+    -- Reportes / agenda por rango de fechas sin filtrar por estado.
+    CREATE NONCLUSTERED INDEX IX_Citas_FechaHora
+        ON dbo.Citas (FechaHora)
+        INCLUDE (ClienteID, VehiculoID, EmpleadoAsignadoID, EstadoCitaID);
 END
 GO
 
