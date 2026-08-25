@@ -298,3 +298,43 @@ por API con el payload exacto del front, y alta + edición repetidas desde el na
 
 **Dónde quedó:** `apps/api/src/modules/puestos-empleados/dto/crear-puesto-empleado.dto.ts`,
 `dto/actualizar-puesto-empleado.dto.ts`, `puestos-empleados.service.ts`.
+
+## [ROTO] Transversal — fechas-sólo (sin hora) mostraban el día anterior en zonas detrás de UTC
+
+**Qué se probó:** alta de un empleado en `Taller > Empleados`, eligiendo el día 20 de agosto en el
+selector de fecha de contratación.
+
+**Qué falló:** la base guardó `2026-08-20` correcto (confirmado por `SELECT` directo), pero la
+grilla mostraba `19/8/2026`. La causa, repetida idéntica en **6 archivos**: `const enFecha = (iso)
+=> new Date(iso).toLocaleDateString('es-CR')`. Cuando `iso` es una fecha sin hora
+(`2026-08-20T00:00:00.000Z`, que es lo que devuelve la API para cualquier columna `DATE`),
+`new Date(...)` la interpreta como medianoche UTC, y `toLocaleDateString` la vuelve a convertir a
+la **zona horaria del navegador** para mostrarla — en cualquier zona detrás de UTC (Costa Rica,
+UTC-6), medianoche UTC del día 20 es las 18:00 del día 19 en hora local, así que se muestra el 19.
+No es un problema de un solo dato: afecta a **cualquier fecha-sólo mostrada con ese patrón**, en
+cualquier navegador cuya zona esté detrás de UTC — que es la zona real del taller.
+
+Se encontró que `garantias/page.tsx` **ya tenía el arreglo correcto** (`deDia`, con un comentario
+explícito: "Día suelto -> `Date` local, sin pasar por UTC por la misma razón") desde antes de esta
+ronda — alguien ya se topó con este mismo bug en ese módulo y lo resolvió ahí, pero el arreglo
+nunca se replicó a los otros seis archivos que repetían el patrón viejo.
+
+**Corrección:** aplicado el mismo patrón de `garantias/page.tsx` a los 6 archivos: parsear
+año/mes/día directo del string ISO (los primeros 10 caracteres) y construir la fecha con el
+constructor `Date(año, mes-1, día)` (que interpreta esos tres números como **hora local**, no
+UTC), evitando la conversión de zona por completo. Afecta a: fecha de contratación (Empleados),
+fecha de compra y fecha de pago de compra (Compras y el detalle de Proveedores), fecha de apertura
+y fecha estimada de entrega (Órdenes de trabajo), fecha de emisión y vencimiento (Cotizaciones), y
+fecha estimada de entrega (Recepciones). **No se tocó** ningún `enFechaHora` (fecha con hora real,
+como `FechaHora` de ventas o citas) — esos sí necesitan la conversión de zona, es la parte que
+funciona correctamente hoy.
+
+**Cómo se confirmó:** repetido el alta del empleado de prueba con fecha 20/08/2026 elegida en el
+calendario real; la grilla pasó de mostrar `19/8/2026` a `20/8/2026`. De paso, el empleado
+`admin` ya existente (fecha real `2026-08-23`) pasó de mostrarse como `22/8/2026` a `23/8/2026` —
+confirma que el bug afectaba también a datos que ya estaban en la base, no sólo a los nuevos.
+`npx tsc --noEmit` limpio en `apps/web` después del cambio.
+
+**Dónde quedó:** `apps/web/app/(main)/empleados/page.tsx`, `compras/page.tsx`, `ordenes/page.tsx`,
+`cotizaciones/page.tsx`, `proveedores/[id]/page.tsx`, `recepciones/page.tsx` (los 6 `enFecha`).
+`garantias/page.tsx` ya lo tenía bien, no se tocó.
