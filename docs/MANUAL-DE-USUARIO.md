@@ -38,9 +38,9 @@ paso, y qué mensajes de error puede mostrar y por qué.
 - [x] Inventario: Bajo mínimo
 - [x] Inventario: Kardex
 - [x] Taller: Órdenes de trabajo
-- [ ] Gestión: Reportes
-- [ ] Gestión: Configuración general
-- [ ] Gestión: Auditoría
+- [x] Gestión: Reportes
+- [x] Gestión: Configuración general
+- [x] Gestión: Auditoría
 
 ---
 
@@ -846,3 +846,99 @@ montadas sin condición. Corregido eliminando el bloque más viejo; confirmado q
 una sola vez.
 
 ---
+
+## Gestión: Reportes
+
+**Para qué sirve:** ver, en la pantalla `/reportes`, tres de los 21 reportes del sistema con
+gráfico (estado de órdenes, clientes con más visitas, vehículos por marca y modelo). El catálogo
+completo de los 21 está disponible por API (`GET /api/reportes/catalogo`), pero **18 no tienen
+pantalla propia todavía** — deuda declarada del bloque #121-#136, con un tiquete de seguimiento ya
+creado ([#290](https://github.com/joseetg05/taller-mecanico/issues/290)).
+
+**Quién puede usarlo:** `reportes/consultar`.
+
+**Cómo se usa:** ir a Gestión > Reportes. Los tres gráficos cargan solos; si no hay datos para
+graficar (por ejemplo, cero órdenes), la torta y las barras se ven vacías, sin error.
+
+**Verificado en vivo:** repaso visual contra hosting después de todos los fixes de esta ronda —
+carga sin error, sin bugs nuevos. El cruce numérico exhaustivo ya se hizo en el cierre del bloque
+#121-#136 (ver `docs/DUDAS-121-136.md`).
+
+---
+
+## Gestión: Configuración general
+
+**Para qué sirve:** guardar los datos generales del taller (nombre, identificación jurídica,
+dirección, contacto, moneda, horario, límite de descuentos, existencia mínima por defecto, etc.)
+que varios módulos leen como configuración compartida.
+
+**Quién puede usarlo:** `configuracion/administrar` (el único permiso: es una pantalla de
+administración, no de consulta abierta).
+
+**Cómo se usa:** **no tiene pantalla propia en el frontend todavía** — se administra por API
+(`GET`/`PATCH /api/configuracion`). Es una fila única: el `PATCH` es siempre parcial (sólo cambia lo
+que se manda) y cualquier valor inválido (por ejemplo, horario de cierre antes que el de apertura)
+lo rechaza la base con un 400 traducido.
+
+**Verificado en vivo:** `GET /api/configuracion` devuelve la fila real de hosting; un `PATCH` de
+prueba (`telefono`) se aplicó y se revirtió correctamente, confirmado por lectura posterior.
+
+---
+
+## Gestión: Auditoría
+
+**Para qué sirve:** consultar la bitácora de todo el sistema — quién hizo qué, cuándo, y con qué
+valores antes/después — filtrando por usuario, módulo, acción y fecha.
+
+**Quién puede usarlo:** `auditoria/consultar` (sólo Administrador en el catálogo de roles semilla).
+
+**Cómo se usa:** **no tiene pantalla propia en el frontend todavía** (mismo caso que
+Configuración) — se consulta por API (`GET /api/auditoria`, con `GET /api/auditoria/modulos` y
+`/acciones` para poblar filtros). Es deuda ya declarada desde el propio tiquete #129.
+
+**Verificado en vivo:** `GET /api/auditoria?tamanioPagina=3` devolvió filas reales, incluida la del
+`PATCH` de configuración probado un momento antes — coincide con lo esperado (usuario, módulo,
+acción, valores antes/después).
+
+---
+
+## Cierre de la revisión general
+
+Los **29 módulos** del índice de este manual quedaron verificados en vivo contra la base de
+hosting real (no contra mocks ni sólo por lectura de código), con cada dato numérico mostrado en
+pantalla cruzado contra un `SELECT` directo cuando correspondía. El sistema está **operativo de
+punta a punta**: se armaron y ejecutaron en vivo, entre otros, el ciclo completo de ventas, el de
+compras, y el ciclo completo de una orden de trabajo (cotización aprobada → orden → mecánico →
+actividad → aprobación → entrega), además de decenas de altas/ediciones/bajas puntuales en cada
+módulo administrativo y de catálogo.
+
+**Patrones de bugs recurrentes encontrados en toda la revisión** (para quien continúe el proyecto,
+son las categorías a revisar primero en cualquier módulo nuevo o no cubierto todavía):
+
+1. **Columnas `NOT NULL` de la tabla real (sin default) tratadas como opcionales en el DTO o el
+   formulario.** El síntoma es siempre un 500 crudo al dar de alta. Apareció en Vehículos,
+   Recepciones, Diagnósticos, Cotizaciones y Movimientos de inventario.
+2. **Fechas mostrando el día anterior** por no convertir UTC a la zona horaria de Costa Rica antes
+   de formatear (`enFecha`). Apareció en 7 pantallas distintas (empleados, compras, órdenes,
+   cotizaciones, proveedores, recepciones) — el patrón correcto ya existía en `garantias/page.tsx` y
+   sólo había que replicarlo.
+3. **Procedimientos `.sql` que existen en el repo pero nunca se aplicaron contra hosting.** Pasó con
+   `notificaciones.sql`, `productos.sql`, `pagos.sql` y `garantias.sql` — cada uno rompía la pantalla
+   entera con un 500 hasta que se desplegó, sin que hiciera falta ningún cambio de código.
+4. **El gap del #198** (`TipoCliente`/`TipoIdentificacion` viejos en vez de `TipoIdentificacionID`),
+   encontrado y corregido en Empleados y Proveedores — el mismo patrón podría reaparecer en
+   cualquier módulo nuevo que use ese catálogo.
+5. **`ConfirmDialog` de PrimeReact duplicado.** Un componente global (la campana de notificaciones,
+   montada en todas las pantallas) y cada pantalla individual montaban su propia instancia del
+   mismo servicio global de confirmación, duplicando cada diálogo de "¿Desea continuar?" en el
+   sistema entero. Corregido dejando una sola instancia global.
+6. **Componentes JSX completos duplicados por un tiquete posterior que extendió una funcionalidad
+   copiando en vez de editando** — visto una vez (la sección "Entrega" de Órdenes de trabajo, #77
+   sobre #76), pero es el tipo de defecto que un `grep` del mismo comentario o encabezado repetido
+   detecta rápido si aparece en otro lado.
+
+**Deuda declarada, no arreglada en esta revisión** (fuera de alcance de "arreglar bugs" — son
+decisiones de producto o trabajo nuevo, no defectos): Productos no tiene alta/edición desde la
+aplicación (sólo lectura); Configuración general y Auditoría no tienen pantalla propia (se
+administran por API); 18 de los 21 reportes no tienen pantalla; 3 tickets de seguimiento ya creados
+para esto (#289, #290, #291) y uno para la paginación restante (#292) — ver `docs/DUDAS-121-136.md`.
