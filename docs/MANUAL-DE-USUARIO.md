@@ -31,11 +31,11 @@ paso, y qué mensajes de error puede mostrar y por qué.
 - [x] Taller: Compras
 - [x] Taller: Ventas
 - [x] Taller: Facturas
-- [ ] Taller: Pagos
-- [ ] Taller: Garantías
-- [ ] Inventario: Bodegas
-- [ ] Inventario: Movimientos
-- [ ] Inventario: Bajo mínimo
+- [x] Taller: Pagos
+- [x] Taller: Garantías
+- [x] Inventario: Bodegas
+- [x] Inventario: Movimientos
+- [x] Inventario: Bajo mínimo
 - [ ] Inventario: Kardex
 - [ ] Taller: Órdenes de trabajo
 - [ ] Gestión: Reportes
@@ -634,5 +634,145 @@ sin cambio de código, mismo patrón que Productos y Compras en esta misma ronda
 archivo completo. Confirmado con una emisión real (`POST /api/facturas` → `201`, `FAC-2026-0001`,
 2 unidades a `₡10.000` + 13% = `₡22.600,00` — coincide exacto, saldo completo al nacer). Datos de
 prueba limpiados después.
+
+---
+
+## Taller: Pagos
+
+**Para qué sirve:** registrar el cobro de una factura pendiente (simple o combinado, con varias
+formas de pago en el mismo cobro), y ver el arqueo total por forma de pago del período filtrado.
+
+**Quién puede usarlo:** `pagos/consultar` para ver el listado y el arqueo; `pagos/registrar` para
+cobrar. El cobro se hace desde el detalle de la factura (`POST /api/facturas/:id/pagos`), no desde
+esta pantalla — acá sólo se consulta lo ya cobrado.
+
+**Cómo se usa:**
+1. Ir a Taller > Pagos para ver el historial y el arqueo, con filtros por forma de pago, quién lo
+   recibió, cliente y rango de fechas.
+2. Para registrar un cobro nuevo: desde la factura, indicar el monto y una o más formas de pago (un
+   pago combinado son varias filas de forma de pago dentro del mismo cobro).
+3. El saldo y el estado de la factura se recalculan solos apenas se guarda el pago — no hay que
+   tocarlos a mano.
+
+**Errores comunes:**
+- Un pago sin ninguna forma de pago indicada no se guarda ("Debe indicar al menos una forma de
+  pago.").
+- El total de las formas de pago tiene que coincidir con el monto del cobro.
+
+**Verificado en vivo:** ciclo completo contra hosting — factura de `₡20.000` en "Pendiente" →
+registrado un pago en efectivo por el monto completo → factura pasó a "Pagada" con saldo `₡0`. La
+pantalla de Pagos mostró la fila con el monto, forma de pago y quién la recibió, y el arqueo total
+"₡20.000,00 en Efectivo" — coincide exacto contra el pago insertado. La fecha del pago se mostró
+convertida correctamente a hora de Costa Rica. Datos de prueba limpiados después.
+
+---
+
+## Taller: Garantías
+
+**Para qué sirve:** registrar la garantía que cubre una orden de trabajo (o una venta) — con qué se
+cubre (repuesto, mano de obra, servicio, producto vendido, o combinaciones), desde cuándo y hasta
+cuándo, y generar avisos cuando está por vencer.
+
+**Quién puede usarlo:** `garantias/consultar` para ver; `garantias/registrar` para crear reclamos y
+garantías; `garantias/resolver` para resolver un reclamo.
+
+**Cómo se usa:**
+1. Ir a Taller > Garantías.
+2. "Nueva garantía": elegir si cubre una orden de trabajo o una venta, la orden/venta concreta
+   (de ahí sale el cliente automáticamente), fecha de inicio, y uno o más tipos de cobertura.
+3. Si no se indica fecha de vencimiento, el sistema la calcula sumando el plazo configurado (90 días
+   por omisión) a la fecha de inicio.
+4. "Generar avisos de vencimiento": dispara manualmente la notificación de las garantías por vencer
+   (también corre por proceso diario) — no se genera solo al abrir la pantalla, para no duplicar la
+   notificación en cada recarga.
+5. Las garantías que cuelgan de una venta no muestran vehículo (el vehículo sale de la orden de
+   trabajo, no de la venta).
+
+**Verificado en vivo, con un bug real encontrado y corregido:** la pantalla completa rompía con un
+500 al abrirse ("Ocurrió un error inesperado"). Causa: `sql/procedimientos/garantias.sql` (los 10
+procedimientos de Garantías y Reclamos de Garantía) nunca se había desplegado contra hosting — mismo
+gap de despliegue puro visto ya varias veces en esta revisión (Productos, Compras, Pagos/Facturas).
+Redesplegado el archivo completo (0 → 10 procedimientos). Confirmado con un ciclo real completo:
+Cita→Diagnóstico aprobado→Cotización aprobada→Orden de trabajo→Garantía con cobertura "Servicio",
+inicio 24/08/2026 → vencimiento calculado 22/11/2026 (90 días exacto). Datos de prueba limpiados
+después.
+
+---
+
+## Inventario: Bodegas
+
+**Para qué sirve:** administrar los lugares físicos donde se guarda el inventario (bodega principal,
+de repuestos, de lubricantes, etc.).
+
+**Quién puede usarlo:** `inventario/bodegas` para crear, editar y activar/desactivar.
+
+**Cómo se usa:**
+1. Ir a Inventario > Bodegas.
+2. "Nueva bodega": nombre y ubicación.
+3. Las bodegas **no se eliminan**, sólo se desactivan (con el interruptor de la fila) — para no
+   perder el historial de movimientos que ya tuvieron.
+
+**Verificado en vivo:** alta real contra hosting (`POST /api/inventario/bodegas` → `201`), visible
+en la grilla con "0 productos / 0 unidades" (coherente, recién creada); borrada después. Las 3
+bodegas reales del taller se listan con su ubicación y estado correctos.
+
+---
+
+## Inventario: Movimientos
+
+**Para qué sirve:** ver el historial de entradas y salidas de inventario (ajustes, productos
+dañados, traslados entre bodegas, consumo de repuestos en órdenes) y registrar ajustes o bajas por
+daño manualmente.
+
+**Quién puede usarlo:** `inventario/consultar` para ver; `inventario/ajustar` para registrar ajustes,
+daños y traslados; `inventario/autorizar-negativo` para autorizar una salida que deja la existencia
+en negativo.
+
+**Cómo se usa:**
+1. Ir a Inventario > Movimientos.
+2. "Ajuste": elegir producto y bodega, la cantidad con signo (positiva suma, negativa resta) y el
+   motivo (siempre obligatorio — es lo que queda en la bitácora de auditoría).
+3. "Producto dañado": mismo formulario, siempre resta, con su propio motivo.
+4. "Traslado": mueve cantidad de una bodega a otra, quedando como dos movimientos enlazados por el
+   mismo número de documento.
+5. Cada movimiento muestra la existencia antes → después y un documento de referencia generado
+   automáticamente para poder rastrearlo.
+
+**Verificado en vivo, con dos bugs reales encontrados y corregidos:**
+1. Todo ajuste o baja por daño rompía con un 500 crudo: `MovimientosInventario.DocumentoReferencia`
+   es `NOT NULL` desde el esquema original (no es un cambio del #198), pero
+   `sp_MovimientosInventario_RegistrarAjuste`/`_RegistrarDanio` le mandaban `NULL` desde que se
+   escribieron — nunca se había ejercitado de punta a punta contra una base real. Corregido
+   generando un documento sintético (`AJU-`/`DAN-` + fecha/hora) para estos dos casos, que no tienen
+   un documento de negocio real detrás.
+2. Con el primero corregido, el ajuste seguía rompiendo con un segundo 500: la bitácora se registraba
+   como `TipoOperacion: 'INSERT'` pero mandaba también `ValoresAnteriores` — el `CHECK` de
+   coherencia de `Bitacoras` exige que un `INSERT` tenga `ValoresAnteriores` en `NULL`. Como sí hay
+   un antes/después real (la existencia), correspondía `UPDATE`, el mismo patrón ya usado en otros
+   módulos de esta revisión. Corregido en `registrarConAuditoria` y `autorizarNegativo`.
+
+Confirmado con un ajuste positivo real (existencia 0→10) y uno negativo (10→3), ambos con su
+documento de referencia y su fila de bitácora correctas, visibles en la pantalla con el antes/después
+y la alerta de existencia mínima integrada arriba de la grilla. Datos de prueba limpiados después.
+
+---
+
+## Inventario: Bajo mínimo
+
+**Para qué sirve:** ver de un vistazo qué productos activos están en o por debajo de su existencia
+mínima configurada, para saber qué reabastecer.
+
+**Quién puede usarlo:** `inventario/consultar`.
+
+**Cómo se usa:**
+1. Ir a Inventario > Bajo mínimo.
+2. La grilla muestra código, nombre, existencia actual, mínimo configurado, la diferencia, y un
+   proveedor sugerido si el producto tiene alguno registrado.
+3. "Actualizar" refresca la lista sin recargar toda la pantalla.
+
+**Verificado en vivo:** con el producto de prueba en existencia 3 y mínimo 5, apareció correctamente
+con diferencia 2 y "Sin proveedor registrado" (no tenía ninguno vinculado). Al subir la existencia
+por encima del mínimo, desapareció de la lista — coincide con `SELECT` directo contra
+`ExistenciasProductos`/`Productos.ExistenciaMinima`.
 
 ---
