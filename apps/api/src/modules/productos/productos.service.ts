@@ -1,20 +1,31 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AgregarCompatibilidadDto } from './dto/compatibilidad.dto';
+import { CrearProductoDto } from './dto/crear-producto.dto';
+import { ActualizarProductoDto } from './dto/actualizar-producto.dto';
 import { BitacorasService } from '../bitacoras/bitacoras.service';
 import {
     ACCION_COMPATIBILIDAD_AGREGADA,
     ACCION_COMPATIBILIDAD_ELIMINADA,
+    ACCION_PRODUCTO_CREADO,
+    ACCION_PRODUCTO_ACTUALIZADO,
+    ACCION_PRODUCTO_ESTADO_CAMBIADO,
+    ACCION_PRODUCTO_ELIMINADO,
     MENSAJE_ANIOS_INVERTIDOS,
     MENSAJE_ANIO_FUERA_DE_RANGO,
+    MENSAJE_CAMPOS_OBLIGATORIOS_PRODUCTO,
+    MENSAJE_CODIGO_DUPLICADO,
     MENSAJE_COMPATIBILIDAD_DUPLICADA,
     MENSAJE_COMPATIBILIDAD_INEXISTENTE,
     MENSAJE_MODELO_DE_OTRA_MARCA,
+    MENSAJE_NOMBRE_DUPLICADO,
+    MENSAJE_PRODUCTO_EN_USO,
     MENSAJE_PRODUCTO_INEXISTENTE,
+    MENSAJE_PRODUCTO_NO_EXISTE,
     MODULO_BITACORA
 } from './mensajes';
 
-/** Un producto del catálogo (#83). */
+/** Un producto del catálogo (#83, #82). */
 export interface ProductoRespuesta {
     id: number;
     codigoInterno: string;
@@ -26,22 +37,9 @@ export interface ProductoRespuesta {
     bodegaId: number | null;
     marca: string | null;
     categoria: string | null;
-    /** Sumada entre bodegas, con el criterio del #55 y del #68. */
     existencia: number | null;
     compatibilidades: number;
-    /**
-     * Criterio 4 del #83. **`null` no es `false`**: `null` significa «no se preguntó por ningún
-     * vehículo», y `false`, «este producto no sirve para ese vehículo».
-     *
-     * Y un producto con `false` y **cero compatibilidades registradas** no es incompatible: es un
-     * producto sin datos. La pantalla advierte, no bloquea.
-     */
     esCompatible: boolean | null;
-    /**
-     * #95, criterio 4 — el costo de referencia **del proveedor consultado**.
-     *
-     * `null` cuando no se preguntó por proveedor, o cuando ese proveedor no suministra el producto.
-     */
     precioCompraProveedor: number | null;
     activo: boolean;
 }
@@ -87,18 +85,18 @@ interface FilaCompatibilidad {
 
 function mensajeDelProcedimiento(error: unknown): string | undefined {
     const { message, originalError } = error as { message?: string; originalError?: { message?: string } };
-
     return originalError?.message ?? message?.replace(/^Error:\s*/, '');
 }
 
-const numero = (valor: number | string | null | undefined): number | null => (valor === null || valor === undefined ? null : Number(valor));
+const numero = (valor: number | string | null | undefined): number | null =>
+    (valor === null || valor === undefined ? null : Number(valor));
 
 /**
- * Productos y su compatibilidad con vehículos (#83).
+ * Productos y su compatibilidad con vehículos (#83, #82).
  *
- * Sólo lo que la compatibilidad necesita: la lectura del catálogo —con el filtro del criterio 4— y las
- * tres operaciones de compatibilidad. **El alta y la edición del producto son el #82**, que extiende
- * este módulo.
+ * El #83 estrenó la lectura del catálogo y las operaciones de compatibilidad.
+ * El #82 agrega el alta, edición, cambio de estado y eliminación del producto.
+ * Todo pasa por `sql/procedimientos/productos.sql`; no hay entidad.
  */
 @Injectable()
 export class ProductosService {
@@ -123,7 +121,9 @@ export class ProductosService {
             compatibilidades: Number(fila.Compatibilidades ?? 0),
             esCompatible: fila.EsCompatible === null || fila.EsCompatible === undefined ? null : Boolean(fila.EsCompatible),
             precioCompraProveedor:
-                fila.PrecioCompraProveedor === null || fila.PrecioCompraProveedor === undefined ? null : Number(fila.PrecioCompraProveedor),
+                fila.PrecioCompraProveedor === null || fila.PrecioCompraProveedor === undefined
+                    ? null
+                    : Number(fila.PrecioCompraProveedor),
             activo: Boolean(fila.Estado)
         };
     }
@@ -140,42 +140,182 @@ export class ProductosService {
         };
     }
 
-    /**
-     * El catálogo, con el filtro del criterio 4 (#83, §2.d).
-     *
-     * **`soloCompatibles` es opcional y apagado por omisión**, y eso es lo importante: hoy la tabla de
-     * compatibilidades está **vacía**, así que filtrar siempre no devolvería ningún producto y la
-     * búsqueda de repuestos de la orden (#68) parecería rota.
-     */
+    /* ============================================================
+       LECTURA — heredado del #83
+       ============================================================ */
+
     async listar(vehiculoId?: number, soloCompatibles = false, proveedorId?: number): Promise<ProductoRespuesta[]> {
         const filas: FilaProducto[] = await this.ejecutar('EXEC sp_Productos_Listar @0, @1, @2, @3', [
             null,
             vehiculoId ?? null,
             soloCompatibles ? 1 : 0,
-            /* #95, criterio 4. `null` = no filtra: la asociación está vacía hasta que se cargue. */
             proveedorId ?? null
         ]);
-
         return filas.map((fila) => this.deFila(fila));
     }
 
     async obtener(id: number): Promise<ProductoRespuesta> {
-        const filas: FilaProducto[] = await this.ejecutar('EXEC sp_Productos_Listar @0, @1, @2', [id, null, 0]);
-
+        const filas: FilaProducto[] = await this.ejecutar('EXEC sp_Productos_Listar @0, @1, @2, @3', [id, null, 0, null]);
         if (filas.length === 0) {
             throw new NotFoundException(MENSAJE_PRODUCTO_INEXISTENTE);
         }
-
         return this.deFila(filas[0]);
     }
 
     async listarCompatibilidades(productoId: number): Promise<CompatibilidadRespuesta[]> {
         const filas: FilaCompatibilidad[] = await this.ejecutar('EXEC sp_ProductosXVehiculosCompatibles_ListarPorProducto @0', [productoId]);
-
         return filas.map((fila) => this.deFilaCompatibilidad(fila));
     }
 
-    /** Criterios 1, 2 y 3 del #83. Devuelve la lista completa, para que la pestaña se refresque sola. */
+    /* ============================================================
+       ESCRITURA — #82: alta, edición, estado, eliminación
+       ============================================================ */
+
+    async crear(datos: CrearProductoDto, usuarioId: number, direccionIp: string | null): Promise<ProductoRespuesta> {
+        const filas: FilaProducto[] = await this.ejecutar(
+            'EXEC sp_Productos_Insertar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11, @12, @13, @14, @15, @16',
+            [
+                datos.codigoInterno.trim(),
+                datos.codigoBarras.trim(),
+                datos.nombre.trim(),
+                datos.descripcion?.trim() ?? null,
+                datos.marcaProductoId,
+                datos.categoriaProductoId,
+                datos.tipoProductoId,
+                datos.unidadMedidaId,
+                datos.precioVenta,
+                datos.impuestoId,
+                datos.existenciaMinima ?? 0,
+                datos.existenciaMaxima ?? null,
+                datos.bodegaId,
+                datos.ubicacionBodega.trim(),
+                datos.estado ?? true,
+                datos.proveedorId ?? null,
+                datos.precioCompra ?? null
+            ]
+        );
+
+        const creado = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_PRODUCTO_CREADO,
+            tipoOperacion: 'INSERT',
+            tablaAfectada: 'Productos',
+            registroAfectadoId: creado.id,
+            valoresNuevos: JSON.stringify({
+                codigoInterno: datos.codigoInterno,
+                nombre: datos.nombre,
+                precioVenta: datos.precioVenta,
+                proveedorId: datos.proveedorId ?? null,
+                precioCompra: datos.precioCompra ?? null
+            }),
+            descripcion: `Producto "${datos.nombre}" (${datos.codigoInterno}) creado.`
+        });
+
+        return creado;
+    }
+
+    async actualizar(
+        id: number,
+        datos: ActualizarProductoDto,
+        usuarioId: number,
+        direccionIp: string | null
+    ): Promise<ProductoRespuesta> {
+        const filas: FilaProducto[] = await this.ejecutar(
+            'EXEC sp_Productos_Actualizar @0, @1, @2, @3, @4, @5, @6, @7, @8, @9, @10, @11, @12, @13, @14, @15, @16, @17',
+            [
+                id,
+                datos.codigoInterno.trim(),
+                datos.codigoBarras.trim(),
+                datos.nombre.trim(),
+                datos.descripcion?.trim() ?? null,
+                datos.marcaProductoId,
+                datos.categoriaProductoId,
+                datos.tipoProductoId,
+                datos.unidadMedidaId,
+                datos.precioVenta,
+                datos.impuestoId,
+                datos.existenciaMinima ?? 0,
+                datos.existenciaMaxima ?? null,
+                datos.bodegaId,
+                datos.ubicacionBodega.trim(),
+                datos.estado,
+                datos.proveedorId ?? null,
+                datos.precioCompra ?? null
+            ]
+        );
+
+        const actualizado = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_PRODUCTO_ACTUALIZADO,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Productos',
+            registroAfectadoId: id,
+            valoresNuevos: JSON.stringify({
+                codigoInterno: datos.codigoInterno,
+                nombre: datos.nombre,
+                precioVenta: datos.precioVenta,
+                proveedorId: datos.proveedorId ?? null,
+                precioCompra: datos.precioCompra ?? null
+            }),
+            descripcion: `Producto ${id} actualizado.`
+        });
+
+        return actualizado;
+    }
+
+    async cambiarEstado(
+        id: number,
+        estado: boolean,
+        usuarioId: number,
+        direccionIp: string | null
+    ): Promise<ProductoRespuesta> {
+        const filas: FilaProducto[] = await this.ejecutar('EXEC sp_Productos_CambiarEstado @0, @1', [id, estado]);
+
+        const actualizado = this.deFila(filas[0]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_PRODUCTO_ESTADO_CAMBIADO,
+            tipoOperacion: 'UPDATE',
+            tablaAfectada: 'Productos',
+            registroAfectadoId: id,
+            valoresNuevos: JSON.stringify({ estado }),
+            descripcion: `Producto ${id} ${estado ? 'activado' : 'desactivado'}.`
+        });
+
+        return actualizado;
+    }
+
+    async eliminar(id: number, usuarioId: number, direccionIp: string | null): Promise<void> {
+        await this.ejecutar('EXEC sp_Productos_Eliminar @0', [id]);
+
+        await this.bitacoras.registrar({
+            usuarioId,
+            direccionIp,
+            modulo: MODULO_BITACORA,
+            accion: ACCION_PRODUCTO_ELIMINADO,
+            tipoOperacion: 'DELETE',
+            tablaAfectada: 'Productos',
+            registroAfectadoId: id,
+            valoresAnteriores: JSON.stringify({ productoId: id }),
+            descripcion: `Producto ${id} eliminado.`
+        });
+    }
+
+    /* ============================================================
+       COMPATIBILIDAD — heredado del #83
+       ============================================================ */
+
     async agregarCompatibilidad(
         productoId: number,
         datos: AgregarCompatibilidadDto,
@@ -193,7 +333,6 @@ export class ProductosService {
         const compatibilidades = filas.map((fila) => this.deFilaCompatibilidad(fila));
         const agregada = compatibilidades.find((item) => item.modeloVehiculoId === datos.modeloVehiculoId);
 
-        /* Best-effort: la compatibilidad tiene su fila, así que el dato no vive sólo en la bitácora. */
         await this.bitacoras.registrar({
             usuarioId,
             direccionIp,
@@ -214,12 +353,6 @@ export class ProductosService {
         return compatibilidades;
     }
 
-    /**
-     * Criterios 5 y 6 del #83.
-     *
-     * **Recibe las tres claves y no un id**, porque la tabla no tiene columna de identificador propio
-     * (§2.a). Es el único borrado del proyecto con esta forma.
-     */
     async eliminarCompatibilidad(
         productoId: number,
         marcaVehiculoId: number,
@@ -248,6 +381,10 @@ export class ProductosService {
         return filas.map((fila) => this.deFilaCompatibilidad(fila));
     }
 
+    /* ============================================================
+       INFRAESTRUCTURA
+       ============================================================ */
+
     protected async ejecutar<T>(sentencia: string, parametros: unknown[]): Promise<T> {
         try {
             return (await this.dataSource.query(sentencia, parametros)) as T;
@@ -256,16 +393,16 @@ export class ProductosService {
         }
     }
 
-    /** Los `THROW` del rango `514xx`. */
+    /** Los `THROW` de los rangos `514xx` (#83) y `516xx` (#82). */
     protected traducir(error: unknown): unknown {
         const { number: numeroDeError } = error as { number?: number };
         const message = mensajeDelProcedimiento(error);
 
+        /* ─── 514xx: compatibilidad (#83) ─── */
         if (numeroDeError === 51401) {
             return new NotFoundException(message ?? MENSAJE_PRODUCTO_INEXISTENTE);
         }
 
-        /* Criterios 2 y 3: **400**, el dato está mal y hay que corregirlo. */
         if (numeroDeError === 51402) {
             return new BadRequestException(message ?? MENSAJE_MODELO_DE_OTRA_MARCA);
         }
@@ -278,16 +415,52 @@ export class ProductosService {
             return new BadRequestException(message ?? MENSAJE_ANIO_FUERA_DE_RANGO);
         }
 
-        /*
-         * §2.a: **409 y no 400.** El dato está bien formado; lo que no admite otra fila es la llave
-         * primaria, y el mensaje dice qué hacer en su lugar.
-         */
         if (numeroDeError === 51405) {
             return new ConflictException(message ?? MENSAJE_COMPATIBILIDAD_DUPLICADA);
         }
 
         if (numeroDeError === 51406) {
             return new NotFoundException(message ?? MENSAJE_COMPATIBILIDAD_INEXISTENTE);
+        }
+
+        /* ─── 516xx: catálogo de productos (#82) ─── */
+        if (numeroDeError === 51601) {
+            return new BadRequestException(message ?? MENSAJE_CAMPOS_OBLIGATORIOS_PRODUCTO);
+        }
+
+        if (numeroDeError === 51602 || numeroDeError === 51603) {
+            return new BadRequestException(message ?? MENSAJE_CODIGO_DUPLICADO);
+        }
+
+        if (numeroDeError === 51604) {
+            return new BadRequestException(message ?? MENSAJE_NOMBRE_DUPLICADO);
+        }
+
+        if (numeroDeError === 51605 || numeroDeError === 51606 || numeroDeError === 51607 ||
+            numeroDeError === 51608 || numeroDeError === 51609 || numeroDeError === 51610 ||
+            numeroDeError === 51611 || numeroDeError === 51612 || numeroDeError === 51613 ||
+            numeroDeError === 51614 || numeroDeError === 51615 || numeroDeError === 51619) {
+            return new BadRequestException(message);
+        }
+
+        if (numeroDeError === 51616 || numeroDeError === 51617) {
+            return new ConflictException(message ?? MENSAJE_CODIGO_DUPLICADO);
+        }
+
+        if (numeroDeError === 51618) {
+            return new ConflictException(message ?? MENSAJE_NOMBRE_DUPLICADO);
+        }
+
+        if (numeroDeError === 51620) {
+            return new BadRequestException(message);
+        }
+
+        if (numeroDeError === 51621 || numeroDeError === 51622 || numeroDeError === 51623) {
+            return new NotFoundException(message ?? MENSAJE_PRODUCTO_NO_EXISTE);
+        }
+
+        if (numeroDeError === 51624) {
+            return new ConflictException(message ?? MENSAJE_PRODUCTO_EN_USO);
         }
 
         return error;

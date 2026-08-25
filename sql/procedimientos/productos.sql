@@ -227,7 +227,7 @@ BEGIN
 
     IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID)
     BEGIN
-        THROW 51401, 'El producto indicado no existe.', 1;
+        ;THROW 51401, 'El producto indicado no existe.', 1;
     END
 
     SELECT
@@ -267,7 +267,7 @@ BEGIN
 
     IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID)
     BEGIN
-        THROW 51401, 'El producto indicado no existe.', 1;
+        ;THROW 51401, 'El producto indicado no existe.', 1;
     END
 
     /*
@@ -278,7 +278,7 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM dbo.ModelosVehiculos mo
                    WHERE mo.ModeloVehiculoID = @ModeloVehiculoID AND mo.MarcaID = @MarcaVehiculoID AND mo.Estado = 1)
     BEGIN
-        THROW 51402, 'El modelo seleccionado no pertenece a la marca indicada.', 1;
+        ;THROW 51402, 'El modelo seleccionado no pertenece a la marca indicada.', 1;
     END
 
     /*
@@ -288,7 +288,7 @@ BEGIN
      */
     IF @AnioDesde IS NOT NULL AND @AnioHasta IS NOT NULL AND @AnioDesde > @AnioHasta
     BEGIN
-        THROW 51403, 'El año inicial no puede ser mayor al año final.', 1;
+        ;THROW 51403, 'El año inicial no puede ser mayor al año final.', 1;
     END
 
     /*
@@ -300,7 +300,7 @@ BEGIN
     IF (@AnioDesde IS NOT NULL AND (@AnioDesde < 1950 OR @AnioDesde > @AnioMaximo))
        OR (@AnioHasta IS NOT NULL AND (@AnioHasta < 1950 OR @AnioHasta > @AnioMaximo))
     BEGIN
-        THROW 51404, 'El año debe estar entre 1950 y el año próximo.', 1;
+        ;THROW 51404, 'El año debe estar entre 1950 y el año próximo.', 1;
     END
 
     /*
@@ -310,7 +310,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM dbo.ProductosXVehiculosCompatibles
                WHERE ProductoID = @ProductoID AND MarcaVehiculoID = @MarcaVehiculoID AND ModeloVehiculoID = @ModeloVehiculoID)
     BEGIN
-        THROW 51405, 'Ese modelo ya tiene una compatibilidad registrada para este producto; modifíquela en lugar de agregar otra.', 1;
+        ;THROW 51405, 'Ese modelo ya tiene una compatibilidad registrada para este producto; modifíquela en lugar de agregar otra.', 1;
     END
 
     INSERT INTO dbo.ProductosXVehiculosCompatibles (ProductoID, MarcaVehiculoID, ModeloVehiculoID, AnioDesde, AnioHasta)
@@ -348,7 +348,7 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM dbo.ProductosXVehiculosCompatibles
                    WHERE ProductoID = @ProductoID AND MarcaVehiculoID = @MarcaVehiculoID AND ModeloVehiculoID = @ModeloVehiculoID)
     BEGIN
-        THROW 51406, 'La compatibilidad indicada no existe.', 1;
+        ;THROW 51406, 'La compatibilidad indicada no existe.', 1;
     END
 
     DELETE FROM dbo.ProductosXVehiculosCompatibles
@@ -356,4 +356,715 @@ BEGIN
 
     EXEC dbo.sp_ProductosXVehiculosCompatibles_ListarPorProducto @ProductoID = @ProductoID;
 END;
+GO
+
+/* ============================================================
+   Productos — alta, edición, cambio de estado y eliminación (#82)
+   ============================================================
+
+   Rango de códigos de error: **`516xx`**.
+
+   Estos procedimientos extienden el catálogo que el #83 estrenó.
+   El `sp_Productos_Listar` ya existe y se reutiliza; acá van las
+   cuatro operaciones de escritura que el #82 necesita.
+
+   ------------------------------------------------------------
+   PROVEEDOR PRINCIPAL Y PRECIO DE COMPRA
+   ------------------------------------------------------------
+
+   La tabla `Productos` no tiene columna de precio de compra ni de
+   proveedor principal. Ambos viven en `ProductosXProveedores`,
+   que es una relación de muchos a muchos.
+
+   El criterio del #82 pide «proveedor principal» y «precio de
+   compra» en el mismo formulario del producto. La API los envía
+   como parámetros opcionales; el `_Insertar` y el `_Actualizar`
+   sincronizan la tabla puente. Si no se envía proveedor, se
+   eliminan todas las asociaciones existentes.
+
+   ------------------------------------------------------------
+   EXISTENCIAS
+   ------------------------------------------------------------
+
+   `Productos` guarda `ExistenciaMinima` y `ExistenciaMaxima`
+   (límites), pero la existencia real vive en
+   `ExistenciasProductos`. Al crear un producto se inicializa el
+   registro en cero para la bodega indicada. Al cambiar de bodega
+   en una actualización, se asegura que exista el registro en la
+   nueva bodega (sin mover existencia: eso es inventario, no
+   catálogo).
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   sp_Productos_Validar  (#82)
+
+   Validaciones centralizadas que usan `_Insertar` y `_Actualizar`.
+   No toca la base de datos: solo lanza `THROW` cuando algo falla.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Productos_Validar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Productos_Validar;
+GO
+
+CREATE PROCEDURE dbo.sp_Productos_Validar
+    @CodigoInterno       VARCHAR(20),
+    @CodigoBarras        VARCHAR(30),
+    @Nombre              VARCHAR(150),
+    @Descripcion         VARCHAR(300)    = NULL,
+    @MarcaProductoID     INT,
+    @CategoriaProductoID INT,
+    @TipoProductoID      INT,
+    @UnidadMedidaID      INT,
+    @PrecioVenta         DECIMAL(12,2),
+    @ImpuestoID          INT,
+    @ExistenciaMinima    DECIMAL(10,2)   = 0,
+    @ExistenciaMaxima    DECIMAL(10,2)   = NULL,
+    @BodegaID            INT,
+    @UbicacionBodega     VARCHAR(100),
+    @Estado              BIT             = 1,
+    @ProveedorID         INT             = NULL,
+    @PrecioCompra        DECIMAL(12,2)   = NULL,
+    @ProductoID          INT             = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SET @CodigoInterno   = TRIM(ISNULL(@CodigoInterno,   ''));
+    SET @CodigoBarras    = TRIM(ISNULL(@CodigoBarras,    ''));
+    SET @Nombre          = TRIM(ISNULL(@Nombre,          ''));
+    SET @Descripcion     = NULLIF(TRIM(ISNULL(@Descripcion, '')), '');
+    SET @UbicacionBodega = TRIM(ISNULL(@UbicacionBodega, ''));
+
+    /* --------------------------------------------------------
+       Campos obligatorios (#82, criterio 2)
+       -------------------------------------------------------- */
+    IF @CodigoInterno = ''
+    BEGIN
+        ;THROW 51601, 'Debe completar los campos obligatorios.', 1;
+    END
+
+    IF @Nombre = ''
+    BEGIN
+        ;THROW 51601, 'Debe completar los campos obligatorios.', 1;
+    END
+
+    IF @CategoriaProductoID IS NULL
+    BEGIN
+        ;THROW 51601, 'Debe completar los campos obligatorios.', 1;
+    END
+
+    IF @PrecioVenta IS NULL OR @PrecioVenta < 0
+    BEGIN
+        ;THROW 51601, 'Debe completar los campos obligatorios.', 1;
+    END
+
+    /* --------------------------------------------------------
+       Longitud y formato
+       -------------------------------------------------------- */
+    IF LEN(@CodigoInterno) > 20
+    BEGIN
+        ;THROW 51602, 'El código interno es demasiado grande (máximo 20 caracteres).', 1;
+    END
+
+    IF @CodigoInterno LIKE '% %'
+    BEGIN
+        ;THROW 51602, 'El código interno no debe contener espacios.', 1;
+    END
+
+    IF LEN(@CodigoBarras) > 30
+    BEGIN
+        ;THROW 51603, 'El código de barras es demasiado grande (máximo 30 caracteres).', 1;
+    END
+
+    IF @CodigoBarras LIKE '% %'
+    BEGIN
+        ;THROW 51603, 'El código de barras no debe contener espacios.', 1;
+    END
+
+    IF LEN(@Nombre) > 150
+    BEGIN
+        ;THROW 51604, 'El nombre es demasiado grande (máximo 150 caracteres).', 1;
+    END
+
+    IF @Nombre LIKE '%  %'
+    BEGIN
+        ;THROW 51604, 'El nombre no debe contener espacios dobles.', 1;
+    END
+
+    IF LEN(@UbicacionBodega) > 100
+    BEGIN
+        ;THROW 51605, 'La ubicación en bodega es demasiado grande (máximo 100 caracteres).', 1;
+    END
+
+    IF @UbicacionBodega LIKE '%  %'
+    BEGIN
+        ;THROW 51605, 'La ubicación en bodega no debe contener espacios dobles.', 1;
+    END
+
+    /* --------------------------------------------------------
+       Catálogos relacionados
+       -------------------------------------------------------- */
+    IF NOT EXISTS (SELECT 1 FROM dbo.MarcasProductos     WHERE MarcaProductoID     = @MarcaProductoID)
+    BEGIN
+        ;THROW 51606, 'La marca de producto seleccionada no existe.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.CategoriasProductos WHERE CategoriaProductoID = @CategoriaProductoID)
+    BEGIN
+        ;THROW 51607, 'La categoría de producto seleccionada no existe.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.TiposProductos      WHERE TipoProductoID      = @TipoProductoID)
+    BEGIN
+        ;THROW 51608, 'El tipo de producto seleccionado no existe.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.UnidadesMedida      WHERE UnidadMedidaID      = @UnidadMedidaID)
+    BEGIN
+        ;THROW 51609, 'La unidad de medida seleccionada no existe.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Impuestos           WHERE ImpuestoID          = @ImpuestoID)
+    BEGIN
+        ;THROW 51610, 'El impuesto seleccionado no existe.', 1;
+    END
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Bodegas             WHERE BodegaID            = @BodegaID)
+    BEGIN
+        ;THROW 51611, 'La bodega seleccionada no existe.', 1;
+    END
+
+    /* --------------------------------------------------------
+       Proveedor principal
+       -------------------------------------------------------- */
+    IF @ProveedorID IS NOT NULL
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM dbo.Proveedores WHERE ProveedorID = @ProveedorID)
+        BEGIN
+            ;THROW 51612, 'El proveedor principal seleccionado no existe.', 1;
+        END
+
+        IF @PrecioCompra IS NULL OR @PrecioCompra < 0
+        BEGIN
+            ;THROW 51613, 'Debe indicar un precio de compra válido para el proveedor principal.', 1;
+        END
+    END
+
+    /* --------------------------------------------------------
+       Existencias
+       -------------------------------------------------------- */
+    IF @ExistenciaMinima < 0
+    BEGIN
+        ;THROW 51614, 'La existencia mínima no puede ser negativa.', 1;
+    END
+
+    IF @ExistenciaMaxima IS NOT NULL AND @ExistenciaMaxima < @ExistenciaMinima
+    BEGIN
+        ;THROW 51615, 'La existencia máxima no puede ser menor que la existencia mínima.', 1;
+    END
+
+    /* --------------------------------------------------------
+       Duplicados: código interno (#82, criterio 3)
+       -------------------------------------------------------- */
+    IF EXISTS (
+        SELECT 1
+        FROM dbo.Productos
+        WHERE CodigoInterno COLLATE Latin1_General_CI_AI = @CodigoInterno COLLATE Latin1_General_CI_AI
+          AND (@ProductoID IS NULL OR ProductoID <> @ProductoID)
+    )
+    BEGIN
+        ;THROW 51616, 'Ya existe un producto con ese código.', 1;
+    END
+
+    /* --------------------------------------------------------
+       Duplicados: código de barras (#82, criterio 3)
+       -------------------------------------------------------- */
+    IF EXISTS (
+        SELECT 1
+        FROM dbo.Productos
+        WHERE CodigoBarras COLLATE Latin1_General_CI_AI = @CodigoBarras COLLATE Latin1_General_CI_AI
+          AND (@ProductoID IS NULL OR ProductoID <> @ProductoID)
+    )
+    BEGIN
+        ;THROW 51617, 'Ya existe un producto con ese código.', 1;
+    END
+
+    /* --------------------------------------------------------
+       Duplicados: nombre
+       -------------------------------------------------------- */
+    IF EXISTS (
+        SELECT 1
+        FROM dbo.Productos
+        WHERE Nombre COLLATE Latin1_General_CI_AI = @Nombre COLLATE Latin1_General_CI_AI
+          AND (@ProductoID IS NULL OR ProductoID <> @ProductoID)
+    )
+    BEGIN
+        ;THROW 51618, 'Ya existe un producto con ese nombre.', 1;
+    END
+
+    /* --------------------------------------------------------
+       Precio de venta (#82, criterio 4)
+       
+       El SP no bloquea precio venta < precio compra. La
+       advertencia se maneja en la API / frontend.
+       -------------------------------------------------------- */
+    IF @PrecioVenta < 0
+    BEGIN
+        ;THROW 51619, 'El precio de venta no puede ser negativo.', 1;
+    END
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Productos_Insertar  (#82)
+
+   Inserta el producto, inicializa existencia en bodega y
+   vincula el proveedor principal si se proporcionó.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Productos_Insertar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Productos_Insertar;
+GO
+
+CREATE PROCEDURE dbo.sp_Productos_Insertar
+    @CodigoInterno       VARCHAR(20),
+    @CodigoBarras        VARCHAR(30),
+    @Nombre              VARCHAR(150),
+    @Descripcion         VARCHAR(300)    = NULL,
+    @MarcaProductoID     INT,
+    @CategoriaProductoID INT,
+    @TipoProductoID      INT,
+    @UnidadMedidaID      INT,
+    @PrecioVenta         DECIMAL(12,2),
+    @ImpuestoID          INT,
+    @ExistenciaMinima    DECIMAL(10,2)   = 0,
+    @ExistenciaMaxima    DECIMAL(10,2)   = NULL,
+    @BodegaID            INT,
+    @UbicacionBodega     VARCHAR(100),
+    @Estado              BIT             = 1,
+    @ProveedorID         INT             = NULL,
+    @PrecioCompra        DECIMAL(12,2)   = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF @Estado IS NULL
+    BEGIN
+        ;THROW 51620, 'El estado no puede ser nulo.', 1;
+    END
+
+    EXEC dbo.sp_Productos_Validar
+        @CodigoInterno       = @CodigoInterno,
+        @CodigoBarras        = @CodigoBarras,
+        @Nombre              = @Nombre,
+        @Descripcion         = @Descripcion,
+        @MarcaProductoID     = @MarcaProductoID,
+        @CategoriaProductoID = @CategoriaProductoID,
+        @TipoProductoID      = @TipoProductoID,
+        @UnidadMedidaID      = @UnidadMedidaID,
+        @PrecioVenta         = @PrecioVenta,
+        @ImpuestoID          = @ImpuestoID,
+        @ExistenciaMinima    = @ExistenciaMinima,
+        @ExistenciaMaxima    = @ExistenciaMaxima,
+        @BodegaID            = @BodegaID,
+        @UbicacionBodega     = @UbicacionBodega,
+        @Estado              = @Estado,
+        @ProveedorID         = @ProveedorID,
+        @PrecioCompra        = @PrecioCompra,
+        @ProductoID          = NULL;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        INSERT INTO dbo.Productos (
+            CodigoInterno, CodigoBarras, Nombre, Descripcion,
+            MarcaProductoID, CategoriaProductoID, TipoProductoID,
+            UnidadMedidaID, PrecioVenta, ImpuestoID,
+            ExistenciaMinima, ExistenciaMaxima,
+            BodegaID, UbicacionBodega, Estado
+        )
+        VALUES (
+            TRIM(@CodigoInterno), TRIM(@CodigoBarras), TRIM(@Nombre), NULLIF(TRIM(@Descripcion), ''),
+            @MarcaProductoID, @CategoriaProductoID, @TipoProductoID,
+            @UnidadMedidaID, @PrecioVenta, @ImpuestoID,
+            ISNULL(@ExistenciaMinima, 0), @ExistenciaMaxima,
+            @BodegaID, TRIM(@UbicacionBodega), @Estado
+        );
+
+        DECLARE @NuevoProductoID INT = SCOPE_IDENTITY();
+
+        INSERT INTO dbo.ExistenciasProductos (ProductoID, BodegaID, ExistenciaActual)
+        VALUES (@NuevoProductoID, @BodegaID, 0);
+
+        IF @ProveedorID IS NOT NULL
+        BEGIN
+            INSERT INTO dbo.ProductosXProveedores (ProductoID, ProveedorID, PrecioCompra)
+            VALUES (@NuevoProductoID, @ProveedorID, @PrecioCompra);
+        END
+
+        COMMIT TRANSACTION;
+
+        EXEC dbo.sp_Productos_Listar @ProductoID = @NuevoProductoID, @VehiculoID = NULL, @SoloCompatibles = 0, @ProveedorID = NULL;
+
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Productos_Actualizar  (#82)
+
+   Actualiza el producto, sincroniza cambio de bodega en
+   existencias y gestiona el proveedor principal.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Productos_Actualizar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Productos_Actualizar;
+GO
+
+CREATE PROCEDURE dbo.sp_Productos_Actualizar
+    @ProductoID          INT,
+    @CodigoInterno       VARCHAR(20),
+    @CodigoBarras        VARCHAR(30),
+    @Nombre              VARCHAR(150),
+    @Descripcion         VARCHAR(300)    = NULL,
+    @MarcaProductoID     INT,
+    @CategoriaProductoID INT,
+    @TipoProductoID      INT,
+    @UnidadMedidaID      INT,
+    @PrecioVenta         DECIMAL(12,2),
+    @ImpuestoID          INT,
+    @ExistenciaMinima    DECIMAL(10,2)   = 0,
+    @ExistenciaMaxima    DECIMAL(10,2)   = NULL,
+    @BodegaID            INT,
+    @UbicacionBodega     VARCHAR(100),
+    @Estado              BIT,
+    @ProveedorID         INT             = NULL,
+    @PrecioCompra        DECIMAL(12,2)   = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID)
+    BEGIN
+        ;THROW 51621, 'El producto no existe.', 1;
+    END
+
+    IF @Estado IS NULL
+    BEGIN
+        ;THROW 51620, 'El estado no puede ser nulo.', 1;
+    END
+
+    EXEC dbo.sp_Productos_Validar
+        @CodigoInterno       = @CodigoInterno,
+        @CodigoBarras        = @CodigoBarras,
+        @Nombre              = @Nombre,
+        @Descripcion         = @Descripcion,
+        @MarcaProductoID     = @MarcaProductoID,
+        @CategoriaProductoID = @CategoriaProductoID,
+        @TipoProductoID      = @TipoProductoID,
+        @UnidadMedidaID      = @UnidadMedidaID,
+        @PrecioVenta         = @PrecioVenta,
+        @ImpuestoID          = @ImpuestoID,
+        @ExistenciaMinima    = @ExistenciaMinima,
+        @ExistenciaMaxima    = @ExistenciaMaxima,
+        @BodegaID            = @BodegaID,
+        @UbicacionBodega     = @UbicacionBodega,
+        @Estado              = @Estado,
+        @ProveedorID         = @ProveedorID,
+        @PrecioCompra        = @PrecioCompra,
+        @ProductoID          = @ProductoID;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM dbo.Productos
+            WHERE ProductoID          = @ProductoID
+              AND CodigoInterno       = TRIM(@CodigoInterno)
+              AND CodigoBarras        = TRIM(@CodigoBarras)
+              AND Nombre              = TRIM(@Nombre)
+              AND ISNULL(Descripcion, '') = ISNULL(NULLIF(TRIM(@Descripcion), ''), '')
+              AND MarcaProductoID     = @MarcaProductoID
+              AND CategoriaProductoID = @CategoriaProductoID
+              AND TipoProductoID      = @TipoProductoID
+              AND UnidadMedidaID      = @UnidadMedidaID
+              AND PrecioVenta         = @PrecioVenta
+              AND ImpuestoID          = @ImpuestoID
+              AND ExistenciaMinima    = ISNULL(@ExistenciaMinima, 0)
+              AND ISNULL(ExistenciaMaxima, -1) = ISNULL(@ExistenciaMaxima, -1)
+              AND BodegaID            = @BodegaID
+              AND UbicacionBodega     = TRIM(@UbicacionBodega)
+              AND Estado              = @Estado
+        )
+        BEGIN
+            UPDATE dbo.Productos
+            SET CodigoInterno       = TRIM(@CodigoInterno),
+                CodigoBarras        = TRIM(@CodigoBarras),
+                Nombre              = TRIM(@Nombre),
+                Descripcion         = NULLIF(TRIM(@Descripcion), ''),
+                MarcaProductoID     = @MarcaProductoID,
+                CategoriaProductoID = @CategoriaProductoID,
+                TipoProductoID      = @TipoProductoID,
+                UnidadMedidaID      = @UnidadMedidaID,
+                PrecioVenta         = @PrecioVenta,
+                ImpuestoID          = @ImpuestoID,
+                ExistenciaMinima    = ISNULL(@ExistenciaMinima, 0),
+                ExistenciaMaxima    = @ExistenciaMaxima,
+                BodegaID            = @BodegaID,
+                UbicacionBodega     = TRIM(@UbicacionBodega),
+                Estado              = @Estado
+            WHERE ProductoID = @ProductoID;
+        END
+
+        DECLARE @BodegaAnterior INT;
+        SELECT @BodegaAnterior = BodegaID FROM dbo.Productos WHERE ProductoID = @ProductoID;
+
+        IF @BodegaAnterior <> @BodegaID
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM dbo.ExistenciasProductos
+                WHERE ProductoID = @ProductoID AND BodegaID = @BodegaID
+            )
+            BEGIN
+                INSERT INTO dbo.ExistenciasProductos (ProductoID, BodegaID, ExistenciaActual)
+                VALUES (@ProductoID, @BodegaID, 0);
+            END
+        END
+
+        IF @ProveedorID IS NOT NULL
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM dbo.ProductosXProveedores
+                WHERE ProductoID = @ProductoID AND ProveedorID = @ProveedorID
+            )
+            BEGIN
+                UPDATE dbo.ProductosXProveedores
+                SET PrecioCompra = @PrecioCompra
+                WHERE ProductoID = @ProductoID AND ProveedorID = @ProveedorID;
+            END
+            ELSE
+            BEGIN
+                INSERT INTO dbo.ProductosXProveedores (ProductoID, ProveedorID, PrecioCompra)
+                VALUES (@ProductoID, @ProveedorID, @PrecioCompra);
+            END
+        END
+        ELSE
+        BEGIN
+            DELETE FROM dbo.ProductosXProveedores WHERE ProductoID = @ProductoID;
+        END
+
+        COMMIT TRANSACTION;
+
+        EXEC dbo.sp_Productos_Listar @ProductoID = @ProductoID, @VehiculoID = NULL, @SoloCompatibles = 0, @ProveedorID = NULL;
+
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Productos_CambiarEstado  (#82)
+
+   Activa o desactiva un producto. Al desactivar, deja de
+   ofrecerse en ventas y órdenes nuevas pero se conserva en
+   documentos históricos (#82, criterio 5).
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Productos_CambiarEstado', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Productos_CambiarEstado;
+GO
+
+CREATE PROCEDURE dbo.sp_Productos_CambiarEstado
+    @ProductoID  INT,
+    @NuevoEstado BIT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID)
+    BEGIN
+        ;THROW 51622, 'El producto no existe.', 1;
+    END
+
+    IF @NuevoEstado IS NULL
+    BEGIN
+        ;THROW 51620, 'El estado no puede ser nulo.', 1;
+    END
+
+    IF EXISTS (
+        SELECT 1
+        FROM dbo.Productos
+        WHERE ProductoID = @ProductoID
+          AND Estado = @NuevoEstado
+    )
+    BEGIN
+        EXEC dbo.sp_Productos_Listar @ProductoID = @ProductoID, @VehiculoID = NULL, @SoloCompatibles = 0, @ProveedorID = NULL;
+        RETURN;
+    END
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        UPDATE dbo.Productos
+        SET Estado = @NuevoEstado
+        WHERE ProductoID = @ProductoID;
+
+        COMMIT TRANSACTION;
+
+        EXEC dbo.sp_Productos_Listar @ProductoID = @ProductoID, @VehiculoID = NULL, @SoloCompatibles = 0, @ProveedorID = NULL;
+
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH
+END;
+GO
+
+/* ------------------------------------------------------------
+   sp_Productos_Eliminar  (#82)
+
+   Elimina el producto solo si no tiene registros históricos.
+   ------------------------------------------------------------ */
+IF OBJECT_ID('dbo.sp_Productos_Eliminar', 'P') IS NOT NULL
+    DROP PROCEDURE dbo.sp_Productos_Eliminar;
+GO
+
+CREATE PROCEDURE dbo.sp_Productos_Eliminar
+    @ProductoID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM dbo.Productos WHERE ProductoID = @ProductoID)
+    BEGIN
+        ;THROW 51623, 'El producto no existe.', 1;
+    END
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        DECLARE @Detalle VARCHAR(400) = (
+            SELECT STRING_AGG(asoc.Detalle, ', ')
+            FROM (
+                SELECT CONCAT(COUNT(*), ' detalle(s) de compra') AS Detalle
+                FROM dbo.DetallesCompras
+                WHERE ProductoID = @ProductoID
+                HAVING COUNT(*) > 0
+
+                UNION ALL
+
+                SELECT CONCAT(COUNT(*), ' detalle(s) de venta')
+                FROM dbo.DetallesVentas
+                WHERE ProductoID = @ProductoID
+                HAVING COUNT(*) > 0
+
+                UNION ALL
+
+                SELECT CONCAT(COUNT(*), ' repuesto(s) en diagnóstico(s)')
+                FROM dbo.RepuestosXDiagnosticos
+                WHERE ProductoID = @ProductoID
+                HAVING COUNT(*) > 0
+
+                UNION ALL
+
+                SELECT CONCAT(COUNT(*), ' repuesto(s) en orden(es) de trabajo')
+                FROM dbo.RepuestosXOrdenTrabajo
+                WHERE ProductoID = @ProductoID
+                HAVING COUNT(*) > 0
+
+                UNION ALL
+
+                SELECT CONCAT(COUNT(*), ' producto(s) en cotización(es)')
+                FROM dbo.ProductosXCotizaciones
+                WHERE ProductoID = @ProductoID
+                HAVING COUNT(*) > 0
+
+                UNION ALL
+
+                SELECT CONCAT(COUNT(*), ' detalle(s) de factura')
+                FROM dbo.DetalleProductosXFacturas
+                WHERE ProductoID = @ProductoID
+                HAVING COUNT(*) > 0
+
+                UNION ALL
+
+                SELECT CONCAT(COUNT(*), ' movimiento(s) de inventario')
+                FROM dbo.MovimientosInventario
+                WHERE ProductoID = @ProductoID
+                HAVING COUNT(*) > 0
+            ) AS asoc
+        );
+
+        IF @Detalle IS NOT NULL
+        BEGIN
+            DECLARE @MensajeEnUso VARCHAR(500) =
+                CONCAT('No se puede eliminar: el producto está asociado a información histórica. Tiene ', @Detalle, '.');
+
+            THROW 51624, @MensajeEnUso, 1;
+        END
+
+        DELETE FROM dbo.ProductosXVehiculosCompatibles WHERE ProductoID = @ProductoID;
+        DELETE FROM dbo.ProductosXProveedores          WHERE ProductoID = @ProductoID;
+        DELETE FROM dbo.ExistenciasProductos           WHERE ProductoID = @ProductoID;
+        DELETE FROM dbo.Productos                      WHERE ProductoID = @ProductoID;
+
+        COMMIT TRANSACTION;
+
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH
+END;
+GO
+
+/* ------------------------------------------------------------
+   Permisos adicionales del módulo productos (#82)
+
+   El #83 sembró `productos/consultar` y `productos/modificar`.
+   El #82 necesita `productos/registrar` y `productos/desactivar`
+   para los endpoints de alta, edición, cambio de estado y
+   eliminación del catálogo de productos.
+   ------------------------------------------------------------ */
+
+/* Registrar productos */
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT 'PRODUCTOS_REGISTRAR', 'productos/registrar', 'Registrar productos y repuestos', 'productos', 1
+WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos WHERE Nombre = 'productos/registrar');
+GO
+
+/* Desactivar o eliminar productos */
+INSERT INTO dbo.Permisos (Codigo, Nombre, Descripcion, ModuloRuta, Estado)
+SELECT 'PRODUCTOS_DESACTIVAR', 'productos/desactivar', 'Desactivar o eliminar productos', 'productos', 1
+WHERE NOT EXISTS (SELECT 1 FROM dbo.Permisos WHERE Nombre = 'productos/desactivar');
+GO
+
+/* Asignar a quienes ya tienen inventario/ajustar (mismo criterio del #83) */
+INSERT INTO dbo.PermisosXRoles (RolID, PermisoID)
+SELECT r.RolID, p.PermisoID
+FROM dbo.Roles r
+CROSS JOIN dbo.Permisos p
+WHERE p.Nombre IN ('productos/registrar', 'productos/desactivar')
+  AND EXISTS (
+      SELECT 1 FROM dbo.PermisosXRoles pr
+      INNER JOIN dbo.Permisos pp ON pp.PermisoID = pr.PermisoID
+      WHERE pr.RolID = r.RolID AND pp.Nombre = 'inventario/ajustar'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM dbo.PermisosXRoles pr2
+      WHERE pr2.RolID = r.RolID AND pr2.PermisoID = p.PermisoID
+  );
 GO

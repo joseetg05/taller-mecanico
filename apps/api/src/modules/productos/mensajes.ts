@@ -1,4 +1,6 @@
-/** Literales y códigos del módulo de productos (#83). Rango `514xx`. */
+/** Literales y códigos del módulo de productos (#83, #82). Rango `514xx` y `516xx`. */
+
+/* ─── 514xx: compatibilidad con vehículos (#83) ─── */
 
 export const MENSAJE_PRODUCTO_INEXISTENTE = 'El producto indicado no existe.';
 
@@ -26,6 +28,29 @@ export const MENSAJE_COMPATIBILIDAD_DUPLICADA = 'Ese modelo ya tiene una compati
 
 export const MENSAJE_COMPATIBILIDAD_INEXISTENTE = 'La compatibilidad indicada no existe.';
 
+/* ─── 516xx: catálogo de productos (#82) ─── */
+
+/** Criterio 2 del #82: campos obligatorios vacíos. */
+export const MENSAJE_CAMPOS_OBLIGATORIOS_PRODUCTO = 'Debe completar los campos obligatorios.';
+
+/** Criterio 3 del #82: código interno o código de barras duplicado. */
+export const MENSAJE_CODIGO_DUPLICADO = 'Ya existe un producto con ese código.';
+
+/** Nombre de producto duplicado. */
+export const MENSAJE_NOMBRE_DUPLICADO = 'Ya existe un producto con ese nombre.';
+
+/** Producto no encontrado (51621, 51622, 51623). */
+export const MENSAJE_PRODUCTO_NO_EXISTE = 'El producto no existe.';
+
+/** Producto con registros históricos (51624). */
+export const MENSAJE_PRODUCTO_EN_USO = 'No se puede eliminar: el producto está asociado a información histórica.';
+
+/* ─── Bitácora ─── */
+
 export const MODULO_BITACORA = 'productos';
 export const ACCION_COMPATIBILIDAD_AGREGADA = 'Compatibilidad de repuesto agregada';
 export const ACCION_COMPATIBILIDAD_ELIMINADA = 'Compatibilidad de repuesto eliminada';
+export const ACCION_PRODUCTO_CREADO = 'Producto creado';
+export const ACCION_PRODUCTO_ACTUALIZADO = 'Producto actualizado';
+export const ACCION_PRODUCTO_ESTADO_CAMBIADO = 'Estado de producto cambiado';
+export const ACCION_PRODUCTO_ELIMINADO = 'Producto eliminado';
