@@ -2710,3 +2710,33 @@ export interface FacturaPendiente {
     estado: string;
     diasDesdeEmision: number;
 }
+
+/** REP-08: ventas por período (#291, PAN-02 lo reusa para "ventas del día"). */
+export interface VentaPorPeriodo {
+    ventaId: number;
+    codigo: string;
+    fechaHora: string | null;
+    cliente: string;
+    total: number;
+}
+
+/** REP-15: ingresos por servicios (#291, PAN-02 lo reusa para "ingresos del mes"). */
+export interface IngresoPorServicio {
+    servicioId: number;
+    servicio: string;
+    cantidadFacturada: number;
+    totalIngresos: number;
+}
+
+/** REP-16: ingresos por venta de productos (#291, PAN-02 lo reusa para "ingresos del mes"). */
+export interface IngresoPorProducto {
+    productoId: number;
+    producto: string;
+    cantidadFacturada: number;
+    totalIngresos: number;
+}
+
+/** #291, PAN-02: "vehículos en taller" — ver `docs/DUDAS-289-292.md` sección #291. */
+export interface VehiculosEnTaller {
+    cantidad: number;
+}

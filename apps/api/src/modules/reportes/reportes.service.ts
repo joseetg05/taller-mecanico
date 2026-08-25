@@ -167,6 +167,10 @@ interface FilaEstadoDeOrdenes {
     Cantidad: number;
 }
 
+interface FilaVehiculosEnTaller {
+    Cantidad: number;
+}
+
 /**
  * REP-01 a REP-04 (#122). Cada método es un `EXEC` directo: son reportes de sólo lectura, sin
  * reglas de negocio que traducir más allá de las que ya resuelve el procedimiento.
@@ -477,5 +481,17 @@ export class ReportesService {
             categoria: fila.Categoria,
             cantidad: fila.Cantidad
         }));
+    }
+
+    /**
+     * #291, PAN-02: "vehículos en taller" — definición acordada en `docs/DUDAS-289-292.md`
+     * sección #291. Un vehículo cuenta desde que existe una `OrdenTrabajo` en estado no
+     * terminal sin fila en `EntregasVehiculos`; no desde la recepción (no hay ese vínculo
+     * en el esquema hoy).
+     */
+    async vehiculosEnTaller() {
+        const filas: FilaVehiculosEnTaller[] = await this.dataSource.query('EXEC sp_Reportes_VehiculosEnTaller');
+
+        return { cantidad: Number(filas[0]?.Cantidad ?? 0) };
     }
 }

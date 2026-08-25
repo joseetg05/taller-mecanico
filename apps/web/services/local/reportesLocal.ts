@@ -1,4 +1,15 @@
-import { CategoriaDeOrdenes, ClienteConVisitas, FacturaPendiente, ServicioMasSolicitado, VehiculoPorMarcaYModelo, VentaPorCategoria } from '@/types';
+import {
+    CategoriaDeOrdenes,
+    ClienteConVisitas,
+    FacturaPendiente,
+    ServicioMasSolicitado,
+    VehiculoPorMarcaYModelo,
+    VentaPorCategoria,
+    VentaPorPeriodo,
+    IngresoPorServicio,
+    IngresoPorProducto,
+    VehiculosEnTaller
+} from '@/types';
 import { ReportesService } from '../contratos';
 import { demora } from './almacen';
 
@@ -38,11 +49,21 @@ const FACTURAS_PENDIENTES: FacturaPendiente[] = [
     { facturaId: 1, codigo: 'FAC-2026-0002', fechaHora: new Date().toISOString(), cliente: 'Taller Hermanos S.A.', total: 33900, saldoPendiente: 33900, estado: 'Pendiente', diasDesdeEmision: 0 }
 ];
 
+/** #291. El mock no tiene ventas ni facturas con historial real: se devuelve vacío/cero a propósito. */
+const VENTAS_POR_PERIODO: VentaPorPeriodo[] = [];
+const INGRESOS_POR_SERVICIOS: IngresoPorServicio[] = [];
+const INGRESOS_POR_VENTA_DE_PRODUCTOS: IngresoPorProducto[] = [];
+const VEHICULOS_EN_TALLER: VehiculosEnTaller = { cantidad: 0 };
+
 export const reportesLocal: ReportesService = {
     estadoDeOrdenes: () => demora(ESTADO_DE_ORDENES),
     clientesConMasVisitas: () => demora(CLIENTES_CON_MAS_VISITAS),
     vehiculosPorMarcaYModelo: () => demora(VEHICULOS_POR_MARCA_Y_MODELO),
     ventasPorCategoria: () => demora(VENTAS_POR_CATEGORIA),
     serviciosMasSolicitados: () => demora(SERVICIOS_MAS_SOLICITADOS),
-    facturasPendientesDePago: () => demora(FACTURAS_PENDIENTES)
+    facturasPendientesDePago: () => demora(FACTURAS_PENDIENTES),
+    ventasPorPeriodo: () => demora(VENTAS_POR_PERIODO),
+    ingresosPorServicios: () => demora(INGRESOS_POR_SERVICIOS),
+    ingresosPorVentaDeProductos: () => demora(INGRESOS_POR_VENTA_DE_PRODUCTOS),
+    vehiculosEnTaller: () => demora(VEHICULOS_EN_TALLER)
 };

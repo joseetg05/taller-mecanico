@@ -5,8 +5,28 @@ import Link from 'next/link';
 import { Chart } from 'primereact/chart';
 import { Skeleton } from 'primereact/skeleton';
 import { CONTEO_NO_DISPONIBLE, TARJETA_BAJO_MINIMO } from '../../data/inventario';
-import { citasService, movimientosService, reportesService } from '../../services';
+import { citasService, movimientosService, ordenesService, reportesService } from '../../services';
 import { usePermisos } from '../../hooks/usePermisos';
+import { useSesion } from '../../layout/context/sesioncontext';
+
+/**
+ * Fecha de HOY en formato `AAAA-MM-DD`, sin pasar por UTC (#291).
+ *
+ * `getFullYear`/`getMonth`/`getDate` leen la fecha en la **zona horaria local del
+ * navegador** (la del taller); `toISOString` la convierte primero a UTC y, en cualquier
+ * zona detrás de UTC (Costa Rica, UTC-6), eso adelanta la fecha después de las 18:00 —
+ * el mismo bug ya documentado y corregido varias veces en `docs/REVISION-GENERAL-HALLAZGOS.md`.
+ * Mismo patrón que ya usan `ventas/page.tsx`, `compras/page.tsx`, etc.
+ */
+const formatoFecha = (valor: Date): string => {
+    const mes = String(valor.getMonth() + 1).padStart(2, '0');
+    const dia = String(valor.getDate()).padStart(2, '0');
+
+    return `${valor.getFullYear()}-${mes}-${dia}`;
+};
+
+/** Estados terminales de una orden: ni "en taller" ni "pendiente" cuentan más allá de éstos. */
+const ESTADOS_TERMINALES = ['cancelada', 'entregada', 'facturada'];
 
 /**
  * La tarjeta de indicador del panel (#91, criterio 2).
@@ -166,6 +186,41 @@ const Dashboard = () => {
     const permisosReportes = usePermisos('reportes');
     const puedeVerReportes = permisosReportes.tiene('reportes/consultar');
 
+    const permisosVentas = usePermisos('ventas');
+    const puedeVerVentas = permisosVentas.tiene('ventas/consultar');
+
+    /*
+     * #291: "trabajos asignados" es sólo para un empleado que **es mecánico** (criterio 4). Todo
+     * usuario tiene `empleadoId` (`Usuarios.EmpleadoID` es `NOT NULL`), así que ese dato solo no
+     * alcanza para distinguir al Administrador o un Cajero de un mecánico real: se cruza contra
+     * el mismo catálogo que ya usa la asignación de mecánicos de una orden (#67,
+     * `listarMecanicosAsignables`, que filtra por puesto). Empieza en `false` a propósito: la
+     * tarjeta nunca aparece antes de confirmar que sí es mecánico (nunca "aparece y desaparece").
+     */
+    const { usuario } = useSesion();
+    const empleadoId = usuario?.empleadoId ?? null;
+    const [esMecanico, setEsMecanico] = useState(false);
+
+    useEffect(() => {
+        if (!empleadoId || !puedeVerOrdenes) {
+            setEsMecanico(false);
+            return;
+        }
+
+        let vigente = true;
+
+        ordenesService
+            .listarMecanicosAsignables()
+            .then((lista) => vigente && setEsMecanico(lista.some((m) => m.empleadoId === empleadoId)))
+            .catch(() => undefined);
+
+        return () => {
+            vigente = false;
+        };
+    }, [empleadoId, puedeVerOrdenes]);
+
+    const puedeVerTrabajosAsignados = esMecanico;
+
     /* `null` es «no se pudo saber», que no es lo mismo que cero. El cero es un dato; el guion, un fallo. */
     const [bajoMinimo, setBajoMinimo] = useState<number | null>(null);
     const [cargandoBajoMinimo, setCargandoBajoMinimo] = useState(true);
@@ -198,8 +253,14 @@ const Dashboard = () => {
         };
     }, [puedeVerInventario]);
 
-    /* Citas del día: mismo filtro desde/hasta con la fecha de hoy, en hora del taller. */
-    const hoy = new Date().toISOString().slice(0, 10);
+    /*
+     * Citas del día: mismo filtro desde/hasta con la fecha de hoy, en hora del taller.
+     *
+     * `toISOString()` convertía primero a UTC: detrás de UTC (Costa Rica) eso mostraba "hoy"
+     * como el día anterior después de las 18:00 — el mismo bug de `REVISION-GENERAL-HALLAZGOS.md`
+     * que el #291 tuvo que evitar en las tarjetas nuevas. Se corrige acá de paso (`formatoFecha`).
+     */
+    const hoy = formatoFecha(new Date());
     const { conteo: citasHoy, cargando: cargandoCitas } = useConteo(puedeVerCitas, async () => (await citasService.listar({ desde: hoy, hasta: hoy })).length);
 
     const { conteo: ordenesPendientesYAtrasadas, cargando: cargandoOrdenes } = useConteo(puedeVerOrdenes, async () => {
@@ -209,6 +270,40 @@ const Dashboard = () => {
     });
 
     const { conteo: facturasPendientes, cargando: cargandoFacturas } = useConteo(puedeVerFacturas, async () => (await reportesService.facturasPendientesDePago()).length);
+
+    /* #291: "vehículos en taller" — conteo dedicado (sp_Reportes_VehiculosEnTaller), mismo
+     * permiso que las demás tarjetas de órdenes. */
+    const { conteo: vehiculosEnTaller, cargando: cargandoVehiculosEnTaller } = useConteo(puedeVerOrdenes, async () => (await reportesService.vehiculosEnTaller()).cantidad);
+
+    /* #291: "ventas del día" — REP-08 con `desde=hasta=hoy`, en hora del taller (no UTC). */
+    const { conteo: ventasHoy, cargando: cargandoVentasHoy } = useConteo(puedeVerVentas, async () => {
+        const hoy = formatoFecha(new Date());
+        const filas = await reportesService.ventasPorPeriodo(hoy, hoy);
+
+        return filas.reduce((suma, f) => suma + f.total, 0);
+    });
+
+    /* #291: "ingresos del mes" — suma de REP-15 (servicios) + REP-16 (productos) del mes en curso. */
+    const { conteo: ingresosMes, cargando: cargandoIngresosMes } = useConteo(puedeVerReportes, async () => {
+        const hoy = new Date();
+        const desde = formatoFecha(new Date(hoy.getFullYear(), hoy.getMonth(), 1));
+        const hasta = formatoFecha(hoy);
+
+        const [servicios, productos] = await Promise.all([reportesService.ingresosPorServicios(desde, hasta), reportesService.ingresosPorVentaDeProductos(desde, hasta)]);
+
+        const totalServicios = servicios.reduce((suma, f) => suma + f.totalIngresos, 0);
+        const totalProductos = productos.reduce((suma, f) => suma + f.totalIngresos, 0);
+
+        return totalServicios + totalProductos;
+    });
+
+    /* #291: "trabajos asignados" — órdenes donde el empleado de la sesión está asignado como
+     * mecánico y todavía no llegaron a un estado terminal. */
+    const { conteo: trabajosAsignados, cargando: cargandoTrabajosAsignados } = useConteo(puedeVerTrabajosAsignados, async () => {
+        const filas = await ordenesService.listar({ empleadoId: empleadoId as number });
+
+        return filas.filter((f) => !ESTADOS_TERMINALES.includes((f.estado ?? '').toLowerCase())).length;
+    });
 
     return (
         <div className="grid">
@@ -250,6 +345,51 @@ const Dashboard = () => {
                     conteo={facturasPendientes}
                     cargando={cargandoFacturas}
                     ruta="/facturas"
+                />
+            )}
+
+            {/* #291: los tres indicadores que quedaron pendientes del #127 — ver docs/DUDAS-289-292.md, sección #291. */}
+            {puedeVerOrdenes && (
+                <TarjetaIndicador
+                    titulo="Vehículos en taller"
+                    icono="pi pi-car text-blue-500"
+                    severidad="var(--blue-100)"
+                    conteo={vehiculosEnTaller}
+                    cargando={cargandoVehiculosEnTaller}
+                    ruta="/ordenes"
+                />
+            )}
+
+            {puedeVerVentas && (
+                <TarjetaIndicador
+                    titulo="Ventas del día"
+                    icono="pi pi-shopping-cart text-green-500"
+                    severidad="var(--green-100)"
+                    conteo={ventasHoy}
+                    cargando={cargandoVentasHoy}
+                    ruta="/ventas"
+                />
+            )}
+
+            {puedeVerReportes && (
+                <TarjetaIndicador
+                    titulo="Ingresos del mes"
+                    icono="pi pi-dollar text-green-500"
+                    severidad="var(--green-100)"
+                    conteo={ingresosMes}
+                    cargando={cargandoIngresosMes}
+                    ruta="/reportes"
+                />
+            )}
+
+            {puedeVerTrabajosAsignados && (
+                <TarjetaIndicador
+                    titulo="Trabajos asignados"
+                    icono="pi pi-cog text-orange-500"
+                    severidad="var(--orange-100)"
+                    conteo={trabajosAsignados}
+                    cargando={cargandoTrabajosAsignados}
+                    ruta="/ordenes"
                 />
             )}
 

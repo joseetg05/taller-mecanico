@@ -293,4 +293,16 @@ export class ReportesController {
 
         respuesta.json(filas);
     }
+
+    /**
+     * #291, PAN-02: "vehículos en taller". Permiso `ordenes/consultar` y no
+     * `reportes/consultar`: es el mismo criterio que ya usan "citas de hoy" y "órdenes
+     * pendientes y atrasadas" del panel — el dato es de órdenes, no del módulo de reportes.
+     */
+    @RequierePermiso('ordenes/consultar')
+    @ApiOperation({ summary: 'Vehículos en taller (#291)', description: 'Vehículos con una orden de trabajo en estado no terminal y sin entrega registrada.' })
+    @Get('vehiculos-en-taller')
+    vehiculosEnTaller() {
+        return this.reportesService.vehiculosEnTaller();
+    }
 }
