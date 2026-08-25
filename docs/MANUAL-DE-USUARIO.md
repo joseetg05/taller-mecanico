@@ -16,11 +16,11 @@ paso, y qué mensajes de error puede mostrar y por qué.
 - [x] Administración: Roles y permisos
 - [x] Administración: Catálogo de permisos
 - [x] Administración: Tipos de identificación
-- [ ] Taller: Clientes
-- [ ] Taller: Vehículos
-- [ ] Taller: Catálogos de vehículos
-- [ ] Taller: Citas
-- [ ] Taller: Recepciones
+- [x] Taller: Clientes
+- [x] Taller: Vehículos
+- [x] Taller: Catálogos de vehículos
+- [x] Taller: Citas
+- [x] Taller: Recepciones
 - [ ] Taller: Diagnósticos
 - [ ] Taller: Cotizaciones
 - [ ] Taller: Empleados
@@ -174,6 +174,136 @@ ver, `catalogos/registrar` para crear/editar, `catalogos/desactivar` para desact
 rutas del front (ver `docs/REVISION-GENERAL-HALLAZGOS.md`). Corregido; se probó un alta real
 (`POST /api/tipos-identificaciones` → `201`, código `TESTQA`) contra hosting, confirmada en la grilla
 y borrada después.
+
+---
+
+## Taller: Clientes
+
+**Para qué sirve:** registrar clientes (personas físicas o jurídicas) para poder asociarles
+vehículos, citas, órdenes y facturas.
+
+**Quién puede usarlo:** `clientes/consultar` para ver; `clientes/registrar` para crear;
+`clientes/modificar` para editar; `clientes/desactivar` para desactivar.
+
+**Cómo se usa:**
+1. Ir a Taller > Clientes.
+2. Para crear uno: botón "Nuevo", elegir el tipo de identificación (Cédula física, Cédula
+   jurídica, DIMEX, NITE, Pasaporte), completar identificación y nombre/razón social, y
+   opcionalmente teléfono, correo y dirección. Guardar.
+3. Para editar o desactivar: íconos de la fila.
+
+**Errores comunes:**
+- Falta tipo de identificación, identificación o nombre: "Debe completar los campos obligatorios."
+- Identificación repetida: rechaza el alta.
+
+**Verificado en vivo:** alta real contra hosting (`POST /api/clientes` → `201`), edición
+(`PATCH`), desactivar/reactivar y baja (`DELETE`) — probados y revertidos, sin dejar datos de
+prueba. El tipo de identificación se muestra correctamente por su nombre ("Cédula física").
+
+---
+
+## Taller: Vehículos
+
+**Para qué sirve:** registrar los vehículos de cada cliente, con su marca, modelo, año,
+combustible y demás datos, para poder atenderlos en citas, recepciones y órdenes de trabajo.
+
+**Quién puede usarlo:** `vehiculos/consultar`, `vehiculos/registrar`, `vehiculos/modificar`,
+`vehiculos/desactivar`.
+
+**Cómo se usa:**
+1. Ir a Taller > Vehículos.
+2. "Nuevo": elegir cliente, placa, marca (el modelo se filtra según la marca elegida), VIN,
+   año, tipo de vehículo, combustible, categoría, color, cilindraje y kilometraje — **todos
+   son obligatorios** salvo observaciones. Guardar.
+3. Editar/desactivar: íconos de la fila. Se puede filtrar la grilla por cliente.
+
+**Errores comunes:**
+- Falta cualquiera de los campos marcados con `*`: "Debe completar los campos obligatorios."
+- Placa o VIN ya usados por otro vehículo: "Ya existe un vehículo con esa placa o VIN."
+
+**Verificado en vivo, con un bug real encontrado y corregido:** el alta rompía con un `500`
+crudo en cuanto se dejaba VIN, año, color, cilindraje o kilometraje en blanco — el formulario
+(y la API) los trataba como opcionales, pero la tabla real los tiene `NOT NULL`. Corregido:
+ahora son obligatorios en el formulario, con su asterisco y su mensaje. Verificado con un alta
+completa contra hosting (`201`) y un `PATCH` parcial (sólo kilometraje, el resto se conservó);
+dato de prueba borrado después.
+
+---
+
+## Taller: Catálogos de vehículos
+
+**Para qué sirve:** administrar los cinco catálogos que usa el módulo de vehículos: marcas,
+modelos (cada uno con su marca), tipos de vehículo, tipos de combustible y categorías.
+
+**Quién puede usarlo:** `catalogos/consultar`, `catalogos/registrar`, `catalogos/desactivar`.
+
+**Cómo se usa:**
+1. Ir a Taller > Catálogos de vehículos, elegir la pestaña.
+2. "Nuevo": nombre (y, en Modelos, la marca a la que pertenece). Guardar.
+3. Editar/desactivar desde la fila.
+
+**Verificado en vivo, con un bug real encontrado y corregido:** la pestaña "Tipos de
+combustible" respondía `500` ("Could not find stored procedure") — los seis procedimientos de
+ese catálogo se habían creado con un nombre en singular (`sp_TiposCombustible_*`) distinto de
+los otros cuatro catálogos del mismo archivo, todos en plural. Corregido (renombrados a
+`sp_TiposCombustibles_*`); verificado con el listado y un alta/desactivar/baja de prueba contra
+hosting. Los otros cuatro catálogos (marcas, modelos, tipos de vehículo, categorías) ya
+funcionaban correctamente.
+
+---
+
+## Taller: Citas
+
+**Para qué sirve:** agendar citas de un cliente y su vehículo, con el servicio solicitado, el
+mecánico asignado y la duración estimada.
+
+**Quién puede usarlo:** `citas/consultar`, `citas/registrar`, `citas/modificar`, `citas/cancelar`.
+
+**Cómo se usa:**
+1. Ir a Taller > Citas. La agenda se ve en calendario o en lista; se puede filtrar por rango
+   (hoy, próximos 7/30 días, todas), por mecánico y por estado.
+2. "Nueva": elegir cliente (el vehículo se filtra por ese cliente), fecha y hora, duración
+   estimada, servicio solicitado y mecánico asignado. La cita nace en estado "Programada".
+3. El estado se cambia después desde la lista (Confirmada, Atendida, Cancelada, Reprogramada,
+   Cliente ausente).
+
+**Verificado en vivo:** alta real contra hosting (`POST /api/citas` → `201`), con la hora
+convertida correctamente a UTC (18:00 hora de Costa Rica → `00:00Z` del día siguiente,
+confirmado contra `SELECT FechaHora`), y cambio de estado (`PATCH /citas/:id/estado` → `200`).
+Dato de prueba borrado después.
+
+---
+
+## Taller: Recepciones
+
+**Para qué sirve:** registrar el ingreso físico de un vehículo al taller — quién lo recibió, en
+qué estado (kilometraje, combustible), el motivo de la visita y el problema que reporta el
+cliente, más los accesorios y daños visibles al momento de recibirlo.
+
+**Quién puede usarlo:** `recepciones/consultar`, `recepciones/registrar`.
+
+**Cómo se usa:**
+1. Ir a Taller > Recepciones. Botón "Recibir vehículo".
+2. Elegir cliente (filtra los vehículos), vehículo, persona que recibe, kilometraje actual,
+   nivel de combustible, motivo de la visita, fecha estimada de entrega y el problema indicado
+   por el cliente — **todos obligatorios**. Se pueden agregar renglones de accesorios
+   entregados y daños visibles (opcionales, con "Agregar").
+3. Si el kilometraje ingresado es menor al último registrado para ese vehículo, el sistema
+   avisa y pide confirmar antes de guardar (no lo rechaza: puede ser un error de digitación
+   real que se quiere corregir después).
+
+**Errores comunes:**
+- Falta cualquiera de los seis campos obligatorios: "Debe completar los campos obligatorios."
+- Kilometraje menor al último: aviso de confirmación, no error — se puede continuar.
+
+**Verificado en vivo, con un bug real encontrado y corregido:** el alta rompía con un `500`
+crudo en cuanto se dejaban en blanco el nivel de combustible, el motivo de la visita, la fecha
+estimada de entrega o el problema indicado por el cliente — la tabla real los tiene los cuatro
+`NOT NULL`, pero el formulario (y la API) los trataba como opcionales. Mismo patrón ya
+documentado antes para este módulo en `docs/DUDAS-121-136.md` (#53), cerrado ahora: los cuatro
+son obligatorios en el procedimiento, el DTO y el formulario, con su asterisco. Verificado con
+un alta completa contra hosting (`201`), valores exactos contra `SELECT` directo; dato de
+prueba borrado después junto con el vehículo y servicio de prueba usados para la verificación.
 
 ---
 

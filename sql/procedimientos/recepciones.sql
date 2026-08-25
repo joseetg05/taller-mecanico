@@ -420,8 +420,16 @@ BEGIN
     SET @Observaciones       = NULLIF(LTRIM(RTRIM(ISNULL(@Observaciones, ''))), '');
     SET @FechaHoraIngreso    = ISNULL(@FechaHoraIngreso, SYSDATETIME());
 
-    /* Criterio 3: cliente, vehículo, kilometraje y persona que recibe. */
+    /*
+     * Criterio 3: cliente, vehículo, kilometraje y persona que recibe. Se agregan acá
+     * `NivelCombustible`, `MotivoVisita`, `DescripcionProblema` y `FechaEstimadaEntrega`
+     * (encontrado en la revisión general en vivo): son `NOT NULL` en la tabla, pero el DTO y
+     * el formulario los trataban como opcionales — el alta rompía con un 515 crudo en cuanto
+     * alguno quedaba en blanco. Mismo patrón ya documentado del #53 en
+     * `docs/DUDAS-121-136.md`, cerrado acá.
+     */
     IF @ClienteID IS NULL OR @VehiculoID IS NULL OR @EmpleadoRecibeID IS NULL OR @KilometrajeActual IS NULL
+       OR @NivelCombustible IS NULL OR @MotivoVisita IS NULL OR @DescripcionProblema IS NULL OR @FechaEstimadaEntrega IS NULL
     BEGIN
         THROW 50701, 'Debe completar los campos obligatorios.', 1;
     END

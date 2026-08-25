@@ -170,3 +170,90 @@ Los 9 roles reales de hosting, con sus conteos de permisos exactos, coinciden co
   bloquea el uso normal de notificaciones pero sí el barrido automático de vencimiento de garantías —
   queda para quien cubra el módulo de Garantías.
 
+
+---
+
+## Alcance: Clientes, Vehículos, Catálogos de vehículos, Citas, Recepciones
+
+Verificado en vivo contra hosting con el navegador real (Chrome DevTools MCP) y `curl` con sesión de
+admin, cruzando cada dato contra la base cuando correspondía. Datos de prueba insertados se limpiaron
+al terminar cada verificación.
+
+## [OK] Clientes
+
+Alta, edición, desactivar/reactivar y baja probados contra hosting (`POST`/`PATCH`/`DELETE`), todos
+`2xx`. El tipo de identificación (del #198) se resuelve y muestra correctamente. Único ajuste: la
+descripción de Swagger de `POST /clientes` seguía mencionando `TipoCliente Fisico/Juridico` (removido
+por el #198) — corregida.
+
+## [ROTO] Vehículos — VIN/año/color/cilindraje/kilometraje tratados como opcionales
+
+**Qué se probó:** alta real de un vehículo desde la pantalla, con todos los campos que el
+formulario mostraba como no obligatorios.
+
+**Qué falló:** `POST /api/vehiculos` → `500` crudo, `Cannot insert the value NULL into column
+'VIN'`. Medido contra `INFORMATION_SCHEMA.COLUMNS` de hosting: `VIN`, `Anio`, `Color`,
+`Cilindraje` y `KilometrajeActual` son **`NOT NULL`** en `Vehiculos` desde el primer commit del
+schema (confirmado con `git log -p`, no es drift ni cambio del #198) — el módulo #44/#45 se
+escribió sobre la premisa incorrecta de que estas columnas admitían `NULL`, con todo un mecanismo
+de "vaciar con cadena vacía / interruptor `@LimpiarAnio`" construido sobre esa premisa falsa.
+
+**Corrección:** `sp_Vehiculos_Insertar` y `sp_Vehiculos_Actualizar` ahora exigen los cinco campos
+(rechazando vacío con el mismo 50401 que ya usa el criterio 3); se quitaron los interruptores
+`@LimpiarAnio`/`@LimpiarKilometraje` (ya no aplican: no se puede vaciar lo que es `NOT NULL`).
+`CrearVehiculoDto` los marca `@IsDefined`; `ActualizarVehiculoDto` los deja opcionales en el PATCH
+pero no vaciables (`@VacioEsAusente`, igual que `Placa`). El formulario (`vehiculos/page.tsx`) los
+marca con `*`, valida antes de guardar, y ya no manda `null`. `CambiosDeVehiculo` (contrato del
+front) perdió el `| null` de los dos numéricos.
+
+**Cómo se confirmó:** alta completa contra hosting → `201`, valores exactos vs.
+`SELECT ... FROM Vehiculos` directo. `PATCH` parcial (sólo `kilometrajeActual`) → el resto de la
+fila se conservó sin cambios. Vehículo de prueba borrado después.
+
+## [ROTO] Catálogos de vehículos — `sp_TiposCombustible_*` en singular
+
+**Qué se probó:** las cinco pestañas del catálogo de vehículos, incluida "Tipos de combustible".
+
+**Qué falló:** `GET /api/catalogos-vehiculos/combustibles` → `500`, `Could not find stored
+procedure 'sp_TiposCombustibles_Listar'`. El servicio compone el nombre del procedimiento como
+`sp_<entidad>_<operacion>` con `entidad: 'TiposCombustibles'` (plural, igual que la tabla real),
+pero los seis procedimientos de este catálogo específico se habían escrito en singular
+(`sp_TiposCombustible_Listar`, `_Insertar`, `_Actualizar`, `_CambiarEstado`, `_Eliminar`,
+`_Validar`) — inconsistente con los otros cuatro catálogos del mismo archivo, todos en plural.
+
+**Corrección:** renombrados los seis procedimientos a plural
+(`sql/procedimientos/catalogos-vehiculos.sql`), con un `DROP` explícito de los viejos en singular
+al inicio del archivo por si ya estaban creados en alguna base.
+
+**Cómo se confirmó:** aplicado sin error contra Docker local y hosting;
+`GET /api/catalogos-vehiculos/combustibles` → `200` con los 5 tipos reales; alta, desactivar y
+baja de un tipo de combustible de prueba, `2xx` los tres, dato borrado después.
+
+
+## [OK] Citas
+
+Alta real contra hosting (con fixtures propios: un servicio y un vehículo insertados para la
+prueba, borrados después), cambio de estado, y conversión de zona horaria confirmada exacta
+contra `SELECT FechaHora` directo (18:00 CR → `00:00Z` del día siguiente).
+
+## [ROTO] Recepciones — NivelCombustible/MotivoVisita/DescripcionProblema/FechaEstimadaEntrega tratados como opcionales
+
+**Qué se probó:** alta real de una recepción desde la pantalla, con los cuatro campos que el
+formulario mostraba sin asterisco.
+
+**Qué falló:** `POST /api/recepciones` habría roto con un 515 crudo (`NOT NULL` violado) —
+medido contra `INFORMATION_SCHEMA.COLUMNS`: `NivelCombustible`, `MotivoVisita`,
+`DescripcionProblema` y `FechaEstimadaEntrega` son las cuatro `NOT NULL` en `Recepciones`. Es
+el mismo hallazgo que ya había quedado documentado como deuda en `docs/DUDAS-121-136.md` (#53,
+sección de bugs preexistentes encontrados durante la verificación de reportes) — esta ronda lo
+cerró en vez de dejarlo repetido.
+
+**Corrección:** `sp_Recepciones_Insertar` ahora exige los cuatro (mismo código 50701 del
+criterio 3); `CrearRecepcionDto` los marca `@IsDefined`; el formulario
+(`recepciones/page.tsx`) los valida antes de guardar y los marca con `*` (se le quitó
+`showClear` al desplegable de nivel de combustible, ya no aplica si es obligatorio).
+
+**Cómo se confirmó:** alta completa contra hosting (con un servicio y un vehículo de prueba
+creados para poder ejercitar el flujo completo, ya que `Servicios`/`Vehiculos` estaban vacíos
+en hosting) → `201`, valores exactos contra `SELECT` directo. Todo el fixture (recepción,
+vehículo, servicio) borrado después.
