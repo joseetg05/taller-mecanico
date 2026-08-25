@@ -12,7 +12,7 @@ import {
     MENSAJE_NOMBRE_CATEGORIA_DUPLICADO,
     MENSAJE_NOMBRE_CATEGORIA_OBLIGATORIO,
     MODULO_BITACORA_CATEGORIAS,
-} from './mensajes-categorias';
+} from './mensajes';
 
 /**
  * Una categoría de servicios del catálogo.
