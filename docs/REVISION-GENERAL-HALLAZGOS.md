@@ -693,3 +693,40 @@ punta a punta: total final ₡10 000 (₡5 000 cotizados + ₡5 000 de mano de o
 "Entregada", fila en `EntregasVehiculos` con kilometraje de salida 50 000 y aceptación del cliente —
 todo verificado contra `SELECT` directo. Datos de prueba (vehículo, recepción, diagnóstico,
 cotización, orden, empleado mecánico, servicio) limpiados después.
+
+## [OK] Reportes (repaso final)
+
+**Qué se probó:** carga visual de `/reportes` contra hosting, después de todos los fixes de esta
+ronda (incluido el de `ConfirmDialog`, que no aplica a esta pantalla por no tener diálogos de
+confirmación).
+
+**Resultado:** sin bugs nuevos. Los tres gráficos cargan sin error; el cruce numérico exhaustivo ya
+se había hecho en el cierre del bloque #121-#136 (`docs/DUDAS-121-136.md`), no se repitió completo
+acá por no encontrarse nada raro en el repaso visual.
+
+## [OK] Configuración general
+
+**Qué se probó:** `GET /api/configuracion` y un `PATCH` de prueba (`telefono`) contra hosting.
+
+**Resultado:** sin bugs. La fila real se lee correctamente, el `PATCH` parcial aplicó sólo el campo
+enviado y se revirtió sin dejar rastro. Confirmado: **no tiene pantalla propia en el frontend**
+(deuda ya declarada, no un bug de esta ronda).
+
+## [OK] Auditoría
+
+**Qué se probó:** `GET /api/auditoria?tamanioPagina=3` contra hosting, inmediatamente después del
+`PATCH` de configuración de arriba.
+
+**Resultado:** sin bugs. La fila del `PATCH` de prueba apareció en la bitácora con el usuario,
+módulo, acción y valores antes/después correctos. Confirmado: **no tiene pantalla propia en el
+frontend** (deuda ya declarada desde el propio #129, no un bug de esta ronda).
+
+---
+
+## Cierre — total acumulado de la revisión
+
+**21 bugs reales encontrados y corregidos** en los 6 grupos de esta revisión (7 + 4 + 6 + 5 + 4 + 2
+— sumando el `ConfirmDialog` duplicado y la sección "Entrega" duplicada de este último grupo), todos
+verificados en vivo contra hosting con cruce numérico o funcional, no sólo por lectura de código.
+Los 29 módulos del índice quedaron cubiertos. Ver el cierre completo, con los 6 patrones recurrentes
+identificados, al final de `docs/MANUAL-DE-USUARIO.md`.
