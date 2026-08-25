@@ -143,7 +143,13 @@ import {
     PaginaDeGarantias,
     FiltrosDePagos,
     PaginaDePagos,
-    CajeroConPagos
+    CajeroConPagos,
+    CategoriaProducto,
+    CategoriaProductoNuevo,
+    CambiosDeCategoriaProducto,
+    UnidadMedida,
+    UnidadMedidaNueva,
+    CambiosDeUnidadMedida
 } from '@/types';
 
 /**
@@ -228,6 +234,24 @@ export interface PuestosEmpleadosService {
     crear(datos: PuestoEmpleadoNuevo): Promise<PuestoEmpleado>;
     actualizar(id: number, cambios: CambiosDePuestoEmpleado): Promise<PuestoEmpleado>;
     cambiarEstado(id: number, activo: boolean): Promise<PuestoEmpleado>;
+    eliminar(id: number): Promise<void>;
+}
+
+export interface CategoriasProductosService {
+    listar(): Promise<CategoriaProducto[]>;
+    obtener(id: number): Promise<CategoriaProducto | null>;
+    crear(datos: CategoriaProductoNuevo): Promise<CategoriaProducto>;
+    actualizar(id: number, cambios: CambiosDeCategoriaProducto): Promise<CategoriaProducto>;
+    cambiarEstado(id: number, activo: boolean): Promise<CategoriaProducto>;
+    eliminar(id: number): Promise<void>;
+}
+
+export interface UnidadesMedidaService {
+    listar(): Promise<UnidadMedida[]>;
+    obtener(id: number): Promise<UnidadMedida | null>;
+    crear(datos: UnidadMedidaNueva): Promise<UnidadMedida>;
+    actualizar(id: number, cambios: CambiosDeUnidadMedida): Promise<UnidadMedida>;
+    cambiarEstado(id: number, activo: boolean): Promise<UnidadMedida>;
     eliminar(id: number): Promise<void>;
 }
 

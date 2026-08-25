@@ -42,7 +42,7 @@ const MENU: EntradaDelMenu[] = [
             { label: 'Servicios', icon: 'pi pi-fw pi-wrench', to: '/servicios', modulo: 'servicios' },
 
             { label: 'Productos', icon: 'pi pi-fw pi-box', to: '/productos', modulo: 'productos' },
-
+            { label: 'Categorías y unidades', icon: 'pi pi-fw pi-tags', to: '/productos-repuestos', modulo: 'productos' },
             { label: 'Proveedores', icon: 'pi pi-fw pi-truck', to: '/proveedores', modulo: 'proveedores' },
             { label: 'Compras', icon: 'pi pi-fw pi-shopping-cart', to: '/compras', modulo: 'compras' },
             { label: 'Ventas', icon: 'pi pi-fw pi-dollar', to: '/ventas', modulo: 'ventas' },

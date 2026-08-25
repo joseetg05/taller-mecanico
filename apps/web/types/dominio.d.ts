@@ -2574,3 +2574,42 @@ export interface ResultadoDelBarrido {
     /** Claves de permiso que el mapa de eventos usa y que no existen o no están asignadas. */
     clavesFaltantes: string[];
 }
+
+/* ============================================================
+   Categorías de Productos y Unidades de Medida (#84)
+   ============================================================ */
+
+export interface CategoriaProducto {
+    id: number;
+    nombre: string;
+    activo: boolean; 
+}
+
+export interface CategoriaProductoNuevo {
+    nombre: string;
+    activo?: boolean;
+}
+
+export interface CambiosDeCategoriaProducto {
+    nombre: string;
+    activo: boolean;
+}
+
+export interface UnidadMedida {
+    id: number;
+    nombre: string;
+    abreviatura: string;
+    activo: boolean;
+}
+
+export interface UnidadMedidaNueva {
+    nombre: string;
+    abreviatura: string;
+    activo?: boolean;
+}
+
+export interface CambiosDeUnidadMedida {
+    nombre: string;
+    abreviatura: string;
+    activo: boolean;
+}

@@ -106,6 +106,12 @@ import {
     Producto,
     CompatibilidadDeProducto,
     CompatibilidadNueva,
+    CategoriaProducto,
+    CategoriaProductoNuevo,
+    CambiosDeCategoriaProducto,
+    UnidadMedida,
+    UnidadMedidaNueva,
+    CambiosDeUnidadMedida,
     Bodega,
     BodegaNueva,
     CambiosDeBodega,
@@ -251,6 +257,8 @@ export type {
 
     // Servicios / Productos / Inventario
     Servicio, Producto, CompatibilidadDeProducto, CompatibilidadNueva,
+    CategoriaProducto, CategoriaProductoNuevo, CambiosDeCategoriaProducto,
+    UnidadMedida, UnidadMedidaNueva, CambiosDeUnidadMedida,
     Bodega, BodegaNueva, CambiosDeBodega, TipoDeMovimiento, MovimientoDeInventario,
     ExistenciaDeProducto, MovimientoNuevo, FiltrosDeMovimientos, AjusteDeInventario,
     BajaPorDanio, TrasladoEntreBodegas, AlertaDeInventario, ProductoBajoMinimo,

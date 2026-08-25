@@ -9,13 +9,6 @@ import { sesionGuardada } from './sesionGuardada';
  * Acceso a `localStorage` con la semilla inicial. Es el back-end temporal hasta que
  * exista la API: sólo lo usan los servicios de `services/local/`.
  */
-
-export const CLAVE_USUARIOS = 'taller.usuarios';
-export const CLAVE_ROLES = 'taller.roles';
-export const CLAVE_EMPLEADOS = 'taller.empleados';
-export const CLAVE_PERMISOS = 'taller.permisos';
-export const CLAVE_CLIENTES = 'taller.clientes';
-export const CLAVE_VEHICULOS = 'taller.vehiculos';
 export const CLAVE_USUARIOS = 'taller.usuarios';
 export const CLAVE_ROLES = 'taller.roles';
 export const CLAVE_EMPLEADOS = 'taller.empleados';
