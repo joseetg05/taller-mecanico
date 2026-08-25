@@ -6,7 +6,7 @@ import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
 import { DataTable, DataTableFilterMeta } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
-import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
+import { confirmDialog } from 'primereact/confirmdialog';
 import { Divider } from 'primereact/divider';
 import { Dropdown } from 'primereact/dropdown';
 import { FilterMatchMode } from 'primereact/api';
@@ -681,7 +681,6 @@ const CotizacionesPage = () => {
             <div className="col-12">
                 <div className="card">
                     <Toast ref={toast} />
-                    <ConfirmDialog />
 
                     {errorDeCarga && (
                         <Message

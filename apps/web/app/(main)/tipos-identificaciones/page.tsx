@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Column } from 'primereact/column';
-import { ConfirmDialog, confirmDialog } from 'primereact/confirmdialog';
+import { confirmDialog } from 'primereact/confirmdialog';
 import { DataTable } from 'primereact/datatable';
 import { Dialog } from 'primereact/dialog';
 import { FilterMatchMode } from 'primereact/api';
@@ -94,7 +94,7 @@ export default function TiposIdentificacionesPage() {
     });
 
     return <div className="grid"><div className="col-12"><div className="card">
-        <Toast ref={toast} /><ConfirmDialog />
+        <Toast ref={toast} />
         <div className="flex flex-column sm:flex-row sm:align-items-center sm:justify-content-between gap-3 mb-3">
             <h5 className="m-0">Tipos de identificación</h5>
             <div className="flex gap-2"><span className="p-input-icon-left"><i className="pi pi-search" /><InputText value={filtro} onChange={(event) => setFiltro(event.target.value)} placeholder="Buscar..." /></span>
