@@ -29,7 +29,7 @@ const conPrincipal = (todos: ContactoDelProveedor[], proveedorId: number): Conta
 
 const conContacto = (base: Proveedor, datos: ProveedorNuevo): Proveedor => ({
     ...base,
-    tipoIdentificacion: datos.tipoIdentificacion?.trim() || null,
+    tipoIdentificacionId: datos.tipoIdentificacionId,
     identificacion: datos.identificacion.trim(),
     razonSocial: datos.razonSocial.trim(),
     telefono: datos.telefono?.trim() || null,
@@ -78,7 +78,7 @@ export const proveedoresLocal: ProveedoresService = {
         const nuevo = conContacto(
             {
                 id: Math.max(0, ...lista.map((p) => p.id)) + 1,
-                tipoIdentificacion: null,
+                tipoIdentificacionId: datos.tipoIdentificacionId,
                 identificacion: '',
                 razonSocial: '',
                 telefono: null,
