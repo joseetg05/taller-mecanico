@@ -644,8 +644,22 @@ BEGIN
              */
             SET @Observaciones = LEFT(
                 CONCAT('Existencia negativa autorizada. Motivo: ', @MotivoAutorizacion,
+                       ' (déficit real: ', CAST(@ExistenciaPosterior AS VARCHAR(20)), ')',
                        CASE WHEN @Observaciones IS NULL THEN '' ELSE CONCAT(' | ', @Observaciones) END),
                 300);
+
+            /*
+             * **Topa en 0 acá, no antes.** El esquema oficial exige `>= 0` en **las dos** tablas que
+             * este procedimiento escribe —`CH_ExistenciasProductos_ExistenciaActual` y
+             * `CH_MovimientosInventario_Existencias`— desde el primer commit del schema; no es un
+             * `CHECK` que este proyecto pueda relajar (§4.2: "la base manda"). Escribir el valor
+             * negativo real revienta con un 547 crudo **incluso ya autorizado con motivo**: es el
+             * defecto que encontró el #93 al verificar la autorización de punta a punta, no un caso
+             * hipotético. El déficit real queda igual, sólo que en la observación (arriba) en vez de
+             * en la columna — y sigue siendo reconstruible como `ExistenciaAnterior - Cantidad` para
+             * quien audite el movimiento.
+             */
+            SET @ExistenciaPosterior = 0;
         END
 
         /*
