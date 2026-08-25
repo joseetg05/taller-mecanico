@@ -191,6 +191,19 @@ GO
  * #116; están acá para que el archivo alcance por sí solo.
  */
 CREATE PROCEDURE dbo.sp_TiposNotificaciones_Sembrar
+    /**
+     * `1` cuando se llama directo (por omisión); `0` cuando lo llama otro procedimiento que ya va a
+     * devolver su propio conjunto de resultados.
+     *
+     * **No es `@@NESTLEVEL`, a propósito.** Ese fue el diseño original y se veía bien en `sqlcmd`, pero
+     * el driver de la API (`mssql`/TypeORM) ejecuta cada `.query()` **vía `sp_executesql`**, que ya
+     * suma un nivel de anidamiento por sí solo — medido: una llamada "directa" desde la API llega a
+     * este procedimiento en `@@NESTLEVEL = 2`, no `1`. Con la guarda vieja, `IF @@NESTLEVEL <= 1`
+     * nunca era cierto llamado desde la API, así que el `SELECT` final no salía nunca y
+     * `GET /notificaciones/tipos` reventaba con un 500 (`filas` quedaba `undefined`). Por `sqlcmd` sí
+     * funcionaba, que es por qué pasó desapercibido hasta que se probó vía HTTP real.
+     */
+    @ConSelect BIT = 1
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -216,7 +229,7 @@ BEGIN
      * entrega sólo ése: el barrido reportaría cero generadas aunque hubiera insertado. Pasó, y por eso
      * está la guarda.
      */
-    IF @@NESTLEVEL <= 1
+    IF @ConSelect = 1
     BEGIN
         SELECT TipoNotificacionID, Nombre, Estado FROM dbo.TiposNotificaciones ORDER BY TipoNotificacionID;
     END
@@ -330,7 +343,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
-    EXEC dbo.sp_TiposNotificaciones_Sembrar;
+    EXEC dbo.sp_TiposNotificaciones_Sembrar @ConSelect = 0;
 
     SET @Generadas = 0;
 
@@ -526,7 +539,7 @@ BEGIN
     BEGIN
         DECLARE @Garantias INT;
 
-        EXEC dbo.sp_Garantias_NotificarProximasAVencer @Generadas = @Garantias OUTPUT;
+        EXEC dbo.sp_Garantias_NotificarProximasAVencer @Generadas = @Garantias OUTPUT, @ConSelect = 0;
         SET @Generadas = @Generadas + ISNULL(@Garantias, 0);
     END
 
