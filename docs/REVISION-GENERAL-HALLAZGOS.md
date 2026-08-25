@@ -528,3 +528,107 @@ correcto en Docker local).
 nacer (pendiente de pago). Datos de prueba limpiados después.
 
 **Dónde quedó:** sin cambios de código — sólo redespliegue de `sql/procedimientos/pagos.sql`.
+
+---
+
+## Ronda: Pagos, Garantías, Bodegas, Movimientos, Bajo mínimo
+
+## [OK] Pagos
+
+**Qué se probó:** ciclo completo contra hosting — creación de una factura de servicio (`₡20.000`) y
+registro de un pago en efectivo por el monto completo.
+
+**Resultado:** sin bugs. La factura pasó de "Pendiente" (saldo `₡20.000`) a "Pagada" (saldo `₡0`)
+automáticamente. La pantalla de Pagos mostró la fila con monto, forma de pago y quién la recibió, y
+el resumen "Total cobrado por forma de pago" en `₡20.000,00` para Efectivo — coincide exacto. La
+fecha se mostró convertida correctamente a hora de Costa Rica (`2026-08-25T01:00:35.549Z` UTC →
+"24/8/2026, 7:00:35 p.m." en pantalla). Datos de prueba limpiados después.
+
+## [ROTO] `sql/procedimientos/garantias.sql` — nunca desplegado a hosting
+
+**Qué se probó:** abrir la pantalla de Garantías.
+
+**Qué falló:** la pantalla entera rompía con `500` ("Ocurrió un error inesperado") al listar.
+`GET /api/garantias` → `500`, `QueryFailedError: Could not find stored procedure
+'sp_Garantias_Listar'`. Confirmado con `SELECT COUNT(*) FROM sys.procedures WHERE name LIKE
+'sp_Garantias%' OR name LIKE 'sp_ReclamosGarantias%'` → `0`. Mismo patrón de gap de despliegue puro
+ya visto varias veces en esta revisión (Productos, Compras, Pagos), sin cambio de código.
+
+**Corrección:** redesplegado `sql/procedimientos/garantias.sql` completo contra hosting (10
+procedimientos: `sp_Garantias_ListarCatalogos`, `sp_Garantias_Insertar`, `sp_Garantias_Listar`,
+`sp_Garantias_Obtener`, `sp_Garantias_ActualizarEstado`, `sp_Garantias_GenerarAvisosVencimiento`,
+`sp_ReclamosGarantias_ListarEstados`, `sp_ReclamosGarantias_Insertar`,
+`sp_ReclamosGarantias_ListarPorGarantia`, `sp_ReclamosGarantias_Resolver`).
+
+**Cómo se confirmó:** ciclo real completo contra hosting para poder llegar a una garantía de
+verdad — no había ninguna orden de trabajo en hosting, así que se construyó la cadena completa:
+Vehículo (alta real) → Recepción → Diagnóstico (aprobado) → Cotización (con una línea de servicio,
+aprobada) → conversión en Orden de trabajo → Garantía sobre esa orden, cobertura "Servicio", inicio
+24/08/2026. El vencimiento calculado (sin indicarlo) salió `22/11/2026` — exactamente 90 días,
+coincide con `SELECT FechaInicio, FechaVencimiento FROM Garantias`. Verificado visualmente en la
+grilla. Todos los datos de prueba de la cadena completa se limpiaron después.
+
+**Dónde quedó:** sin cambios de código — sólo redespliegue de `sql/procedimientos/garantias.sql`.
+
+## [OK] Bodegas
+
+**Qué se probó:** alta real de una bodega contra hosting.
+
+**Resultado:** sin bugs. `POST /api/inventario/bodegas` → `201`, visible en la grilla con "0
+producto(s) / 0 unidades" (coherente, recién creada). Las 3 bodegas reales del taller (principal,
+repuestos, lubricantes) se listan correctamente con su ubicación y estado. Bodega de prueba borrada
+después.
+
+## [ROTO] `sp_MovimientosInventario_RegistrarAjuste`/`_RegistrarDanio` — dos bugs encadenados,
+`DocumentoReferencia NULL` y bitácora `INSERT` con `ValoresAnteriores`
+
+**Qué se probó:** registrar un ajuste positivo de inventario sobre un producto de prueba (existencia
+0 → 10).
+
+**Qué falló (bug 1):** `POST /api/inventario/ajustes` → `500` crudo, `Cannot insert the value NULL
+into column 'DocumentoReferencia'`. La columna `MovimientosInventario.DocumentoReferencia` es
+`NOT NULL` **desde el primer commit del esquema** (no es drift del #198) — el comentario del propio
+procedimiento decía *"aunque la columna admita nulos"*, una premisa falsa que nunca se había
+verificado contra una base real porque este camino nunca se había ejercitado de punta a punta. Un
+ajuste o una baja por daño no tienen un documento de negocio real detrás (a diferencia de una
+compra o una venta), así que no hay ningún valor natural para mandar.
+
+**Corrección 1:** se genera un documento sintético (`AJU-<fecha/hora>` para ajustes,
+`DAN-<fecha/hora>` para bajas por daño) dentro de cada procedimiento, sólo para satisfacer el
+`NOT NULL` sin inventar un documento de negocio que no existe.
+
+**Qué falló (bug 2, apareció al corregir el primero):** con el `DocumentoReferencia` resuelto, el
+mismo ajuste volvió a romper con otro `500`: `The INSERT statement conflicted with the CHECK
+constraint "CH_Bitacoras_CoherenciaValores"`. Causa: `registrarConAuditoria` (y también
+`autorizarNegativo`, mismo patrón) registraba el evento como `TipoOperacion: 'INSERT'` pero mandaba
+`ValoresAnteriores` poblado — el `CHECK` de coherencia exige que un `INSERT` tenga
+`ValoresAnteriores IS NULL`; con un antes/después real (la existencia), lo que corresponde es
+`UPDATE`, el mismo patrón ya usado en otros módulos de este proyecto (por ejemplo, el login del
+#128 en `docs/DUDAS-121-136.md`).
+
+**Corrección 2:** cambiado `tipoOperacion` de `'INSERT'` a `'UPDATE'` en
+`inventario.service.ts` (`registrarConAuditoria` y `autorizarNegativo`) — lo que distingue la
+excepción sigue siendo el campo `accion`, no `TipoOperacion` (el `CHECK` de esa columna no admite
+más valores).
+
+**Cómo se confirmó:** ajuste positivo real (0 → 10) y luego negativo (10 → 3), ambos con su
+`DocumentoReferencia` sintético y su fila de bitácora correcta —
+`SELECT TOP 1 Accion, TipoOperacion, ValoresAnteriores, ValoresNuevos FROM Bitacoras` mostró
+`UPDATE`, `{"existencia":0}` → `{"existencia":10,...}`, coincide exacto—. Visible en la pantalla de
+Movimientos con el antes/después, el documento, y la alerta de existencia mínima integrada arriba
+de la grilla. Datos de prueba limpiados después.
+
+**Dónde quedó:** `sql/procedimientos/inventario.sql`
+(`sp_MovimientosInventario_RegistrarAjuste`, `sp_MovimientosInventario_RegistrarDanio`);
+`apps/api/src/modules/inventario/inventario.service.ts` (`registrarConAuditoria`,
+`autorizarNegativo`).
+
+## [OK] Bajo mínimo
+
+**Qué se probó:** el mismo producto de prueba del ajuste de arriba, llevado a existencia 3 con
+mínimo configurado en 5.
+
+**Resultado:** sin bugs. Apareció en la grilla con diferencia `2` y "Sin proveedor registrado"
+(coherente, no tenía ninguno vinculado) — coincide con `SELECT` directo contra
+`ExistenciasProductos`/`Productos.ExistenciaMinima`. Al subir la existencia por encima del mínimo
+en una prueba posterior, desapareció de la lista correctamente.
