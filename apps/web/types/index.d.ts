@@ -209,7 +209,12 @@ import {
     VentaPorPeriodo,
     IngresoPorServicio,
     IngresoPorProducto,
-    VehiculosEnTaller
+    VehiculosEnTaller,
+    ReporteDelCatalogo,
+    FilaDeReporte,
+    FiltroDeReporte,
+    HistorialCompletoVehiculo,
+    ConfiguracionRespuesta
 } from './dominio';
 
 export type { PuestoEmpleado, PuestoEmpleadoNuevo, CambiosDePuestoEmpleado } from './dominio';
@@ -309,5 +314,11 @@ export type {
     // Reportes / Panel (#121-#136, #291)
     CategoriaDeOrdenes, ClienteConVisitas, VehiculoPorMarcaYModelo, VentaPorCategoria,
     ServicioMasSolicitado, FacturaPendiente, VentaPorPeriodo, IngresoPorServicio,
-    IngresoPorProducto, VehiculosEnTaller
+    IngresoPorProducto, VehiculosEnTaller,
+
+    // Reportes: catálogo completo y pantalla genérica (#290)
+    ReporteDelCatalogo, FilaDeReporte, FiltroDeReporte, HistorialCompletoVehiculo,
+
+    // Reportes: vista de impresión (#289)
+    ConfiguracionRespuesta
 };
