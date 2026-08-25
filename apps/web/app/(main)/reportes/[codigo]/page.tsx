@@ -4,13 +4,21 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
+import { Chart } from 'primereact/chart';
 import { Column } from 'primereact/column';
 import { DataTable } from 'primereact/datatable';
 import { Skeleton } from 'primereact/skeleton';
+import { SelectButton } from 'primereact/selectbutton';
 import { FilaDeReporte, ReporteDelCatalogo } from '@/types';
 import { reportesService } from '../../../../services';
 import { usePermisos } from '../../../../hooks/usePermisos';
 import { CONFIG_REPORTES } from '../config-reportes';
+import { construirDatosDeGrafico } from '../construir-grafico';
+
+const OPCIONES_DE_VISTA = [
+    { label: 'Tabla', value: 'tabla' as const, icon: 'pi pi-table' },
+    { label: 'Gráfico', value: 'grafico' as const, icon: 'pi pi-chart-bar' }
+];
 
 /**
  * #290: pantalla genérica para los 18 reportes sin gráfico (no REP-05/06/20, que tienen su
@@ -75,6 +83,7 @@ const ReportePorCodigoPage = () => {
     const [desde, setDesde] = useState<Date | null>(null);
     const [hasta, setHasta] = useState<Date | null>(null);
     const [pagina, setPagina] = useState(1);
+    const [vista, setVista] = useState<'tabla' | 'grafico'>('tabla');
 
     const tieneFechas = config?.filtros.includes('fechas') ?? false;
     const tienePaginado = config?.filtros.includes('paginado') ?? false;
@@ -124,6 +133,14 @@ const ReportePorCodigoPage = () => {
             vigente = false;
         };
     }, [reporte?.ruta, filtro]);
+
+    const datosDelGrafico = useMemo(() => {
+        if (!config?.grafico || !filas) {
+            return null;
+        }
+
+        return construirDatosDeGrafico(config.grafico, config.columnas, filas);
+    }, [config, filas]);
 
     const urlImprimir = useMemo(() => {
         const params = new URLSearchParams();
@@ -190,6 +207,7 @@ const ReportePorCodigoPage = () => {
                 </h5>
 
                 <div className="reportes-acciones flex gap-2">
+                    {config.grafico && <SelectButton value={vista} onChange={(e) => e.value && setVista(e.value)} options={OPCIONES_DE_VISTA} allowEmpty={false} />}
                     <Button icon="pi pi-download" label="Exportar CSV" outlined loading={exportando} onClick={exportarCsv} />
                     {/* #289: la vista de impresión recibe los mismos filtros que se ven en pantalla. */}
                     <Button icon="pi pi-print" label="Imprimir / PDF" outlined onClick={() => window.open(urlImprimir, '_blank')} />
@@ -237,17 +255,27 @@ const ReportePorCodigoPage = () => {
 
             {error && <p className="text-red-500">{error}</p>}
 
-            <DataTable
-                value={filas ?? []}
-                loading={cargandoFilas}
-                dataKey={config.columnas[0]?.campo ?? 'codigo'}
-                responsiveLayout="scroll"
-                emptyMessage="Sin datos para los filtros seleccionados."
-            >
-                {config.columnas.map((columna) => (
-                    <Column key={columna.campo} field={columna.campo} header={columna.header} body={(fila: FilaDeReporte) => formatearValor(fila[columna.campo], columna.formato)} />
-                ))}
-            </DataTable>
+            {vista === 'grafico' && config.grafico ? (
+                cargandoFilas ? (
+                    <Skeleton width="100%" height="20rem" />
+                ) : (filas?.length ?? 0) === 0 ? (
+                    <p className="text-500">Sin datos para los filtros seleccionados.</p>
+                ) : (
+                    datosDelGrafico && <Chart type={datosDelGrafico.type} data={datosDelGrafico.data} options={datosDelGrafico.options} style={{ maxHeight: '28rem' }} />
+                )
+            ) : (
+                <DataTable
+                    value={filas ?? []}
+                    loading={cargandoFilas}
+                    dataKey={config.columnas[0]?.campo ?? 'codigo'}
+                    responsiveLayout="scroll"
+                    emptyMessage="Sin datos para los filtros seleccionados."
+                >
+                    {config.columnas.map((columna) => (
+                        <Column key={columna.campo} field={columna.campo} header={columna.header} body={(fila: FilaDeReporte) => formatearValor(fila[columna.campo], columna.formato)} />
+                    ))}
+                </DataTable>
+            )}
 
             {tienePaginado && (
                 <div className="flex justify-content-between align-items-center mt-3">
