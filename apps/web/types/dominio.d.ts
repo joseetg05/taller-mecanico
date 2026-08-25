@@ -1826,7 +1826,7 @@ export interface ConversionEnOrden {
  */
 export interface Proveedor {
     id: number;
-    tipoIdentificacion: string | null;
+    tipoIdentificacionId: number;
     identificacion: string;
     razonSocial: string;
     telefono: string | null;
@@ -1848,7 +1848,7 @@ export interface Proveedor {
 export interface ProveedorNuevo {
     identificacion: string;
     razonSocial: string;
-    tipoIdentificacion?: string;
+    tipoIdentificacionId: number;
     telefono?: string;
     correo?: string;
     direccion?: string;

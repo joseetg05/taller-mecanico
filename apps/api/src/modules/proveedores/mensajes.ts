@@ -18,6 +18,7 @@ export const MENSAJE_IDENTIFICACION_REPETIDA = 'Ya existe un proveedor con esa i
 export const MENSAJE_TIENE_COMPRAS = 'No se puede eliminar: el proveedor tiene compras asociadas.';
 
 export const MENSAJE_PROVEEDOR_INEXISTENTE = 'El proveedor indicado no existe.';
+export const MENSAJE_TIPO_IDENTIFICACION_INEXISTENTE = 'El tipo de identificación indicado no existe.';
 
 /* --- Acciones de bitácora --- */
 
