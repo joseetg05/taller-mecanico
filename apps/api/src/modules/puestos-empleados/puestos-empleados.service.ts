@@ -57,7 +57,7 @@ export class PuestosEmpleadosService {
 		const filas = await this.ejecutar<FilaPuestoEmpleado[]>('EXEC sp_PuestosEmpleados_Insertar @0, @1, @2', [
 			datos.codigo.trim(),
 			datos.nombre.trim(),
-			datos.estado ?? true
+			datos.activo ?? true
 		]);
 
 		return this.deFila(filas[0]);
@@ -68,7 +68,7 @@ export class PuestosEmpleadosService {
 			id,
 			datos.codigo.trim(),
 			datos.nombre.trim(),
-			datos.estado
+			datos.activo
 		]);
 
 		return this.deFila(filas[0]);
