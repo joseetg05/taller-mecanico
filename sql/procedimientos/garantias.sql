@@ -581,7 +581,21 @@ GO
  */
 CREATE PROCEDURE dbo.sp_Garantias_NotificarProximasAVencer
     @Ventanas   VARCHAR(100) = '30,7',
-    @Generadas  INT = NULL OUTPUT
+    @Generadas  INT = NULL OUTPUT,
+    /**
+     * `1` cuando se llama directo (por omisión); `0` cuando lo llama `sp_Notificaciones_GenerarPendientes`,
+     * que ya devuelve su propio conjunto de resultados.
+     *
+     * **No es `@@NESTLEVEL`, a propósito** — mismo motivo que `sp_TiposNotificaciones_Sembrar`: el
+     * driver de la API ejecuta cada `.query()` vía `sp_executesql`, que ya suma un nivel de anidamiento
+     * por sí solo. Medido: `POST /garantias/notificar-por-vencer` llegaba a este procedimiento en
+     * `@@NESTLEVEL = 2`, no `1`, así que la guarda vieja (`IF @@NESTLEVEL <= 1`) nunca era cierta desde
+     * la API — el `SELECT` final no salía nunca, el driver devolvía ningún `recordset`, y el servicio
+     * reventaba con `TypeError: Cannot read properties of undefined (reading '0')` al leer `filas[0]`.
+     * Por `sqlcmd` sí funcionaba (batch plano, sin `sp_executesql`), que es por qué pasó desapercibido
+     * hasta que se probó el botón real de la pantalla.
+     */
+    @ConSelect  BIT = 1
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -675,7 +689,7 @@ BEGIN
          * `sp_Notificaciones_GenerarPendientes` (#118) ensuciaría su salida: el driver entrega el primer
          * conjunto y el del barrido dejaría de ser el primero.
          */
-        IF @@NESTLEVEL <= 1
+        IF @ConSelect = 1
         BEGIN
             SELECT Generadas = @Generadas;
         END

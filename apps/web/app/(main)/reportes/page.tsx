@@ -5,118 +5,87 @@ import React, { useEffect, useState } from 'react';
 import { Button } from 'primereact/button';
 import { Chart } from 'primereact/chart';
 import { Skeleton } from 'primereact/skeleton';
-import { CategoriaDeOrdenes, ClienteConVisitas, ReporteDelCatalogo, VehiculoPorMarcaYModelo } from '@/types';
+import { FilaDeReporte, ReporteDelCatalogo } from '@/types';
 import { reportesService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
-import { rutaFrontDelReporte, SECCIONES_REPORTES } from './config-reportes';
+import { CODIGOS_CON_GRAFICO, CONFIG_REPORTES, rutaFrontDelReporte, SECCIONES_REPORTES } from './config-reportes';
+import { construirDatosDeGrafico } from './construir-grafico';
 
 /**
- * RF-069 (#126): "al menos tres reportes deberán incluir gráficos". Son los tres de este
- * bloque —REP-20, REP-06 y REP-05— porque ya existían en el #122/#123 y sus formas
- * (una categoría, un top de clientes, un cruce marca/modelo) son las que un gráfico de torta o
- * de barras explica mejor que una tabla.
+ * RF-069 (#126) pedía "al menos tres reportes con gráfico" — ya se cumplía con REP-05/06/20. Esta
+ * pantalla ahora muestra **todos** los reportes que tienen un `grafico` declarado en
+ * `CONFIG_REPORTES` (`CODIGOS_CON_GRAFICO`), no sólo esos tres: cada tarjeta trae sus propias filas
+ * (sin filtros, el rango completo) y las grafica con el mismo helper que usa el toggle
+ * Tabla/Gráfico de la pantalla genérica (`construirDatosDeGrafico`). Agregar un gráfico a un
+ * reporte nuevo es sólo declarar `grafico` en `config-reportes.ts` — esta pantalla lo recoge sola.
  *
- * El listado completo de los 21 (criterio 1 del #290) va debajo de los tres gráficos, agrupado
- * por sección (`SECCIONES_REPORTES`); los 18 restantes enlazan a la pantalla genérica
+ * El listado completo de los 21 (criterio 1 del #290) va debajo, agrupado por sección
+ * (`SECCIONES_REPORTES`); los reportes sin gráfico enlazan a la pantalla genérica
  * (`./[codigo]/page.tsx`) y REP-21 a su propia ficha (`./historial-vehiculo/page.tsx`).
  */
 
-const COLORES = ['#3B82F6', '#F59E0B', '#10B981', '#EF4444', '#8B5CF6', '#EC4899'];
-
 const GraficoDeCarga = () => <Skeleton width="100%" height="16rem" />;
 
-const GraficoEstadoDeOrdenes = () => {
-    const [datos, setDatos] = useState<CategoriaDeOrdenes[] | null>(null);
+const TarjetaDeGrafico = ({ codigo }: { codigo: string }) => {
+    const [reporte, setReporte] = useState<ReporteDelCatalogo | null>(null);
+    const [filas, setFilas] = useState<FilaDeReporte[] | null>(null);
+    const config = CONFIG_REPORTES[codigo];
 
     useEffect(() => {
         let vigente = true;
 
         reportesService
-            .estadoDeOrdenes()
-            .then((filas) => vigente && setDatos(filas))
-            .catch(() => vigente && setDatos([]));
+            .obtenerCatalogo()
+            .then((catalogo) => vigente && setReporte(catalogo.find((r) => r.codigo === codigo) ?? null));
 
         return () => {
             vigente = false;
         };
-    }, []);
-
-    if (datos === null) {
-        return <GraficoDeCarga />;
-    }
-
-    return (
-        <Chart
-            type="pie"
-            data={{
-                labels: datos.map((d) => d.categoria),
-                datasets: [{ data: datos.map((d) => d.cantidad), backgroundColor: COLORES }]
-            }}
-        />
-    );
-};
-
-const GraficoClientesConMasVisitas = () => {
-    const [datos, setDatos] = useState<ClienteConVisitas[] | null>(null);
+    }, [codigo]);
 
     useEffect(() => {
+        if (!reporte?.ruta) {
+            return;
+        }
+
         let vigente = true;
 
         reportesService
-            .clientesConMasVisitas()
-            .then((filas) => vigente && setDatos(filas))
-            .catch(() => vigente && setDatos([]));
+            .obtenerFilas(reporte.ruta, {})
+            .then((datos) => vigente && setFilas(datos))
+            .catch(() => vigente && setFilas([]));
 
         return () => {
             vigente = false;
         };
-    }, []);
+    }, [reporte?.ruta]);
 
-    if (datos === null) {
-        return <GraficoDeCarga />;
+    if (!config?.grafico) {
+        return null;
     }
 
     return (
-        <Chart
-            type="bar"
-            data={{
-                labels: datos.map((d) => d.cliente),
-                datasets: [{ label: 'Visitas', data: datos.map((d) => d.visitas), backgroundColor: '#3B82F6' }]
-            }}
-            options={{ plugins: { legend: { display: false } }, indexAxis: 'y' }}
-        />
-    );
-};
+        <div className="col-12 lg:col-4">
+            <div className="card h-full">
+                <div className="flex justify-content-between align-items-start">
+                    <h5>
+                        {codigo} — {reporte?.nombre ?? '…'}
+                    </h5>
+                    <Button icon="pi pi-print" outlined text onClick={() => window.open(`/reportes/${codigo}/imprimir`, '_blank')} aria-label="Imprimir / PDF" />
+                </div>
+                {filas === null ? (
+                    <GraficoDeCarga />
+                ) : filas.length === 0 ? (
+                    <p className="text-500">Sin datos para mostrar.</p>
+                ) : (
+                    (() => {
+                        const datos = construirDatosDeGrafico(config.grafico!, config.columnas, filas);
 
-const GraficoVehiculosPorMarcaYModelo = () => {
-    const [datos, setDatos] = useState<VehiculoPorMarcaYModelo[] | null>(null);
-
-    useEffect(() => {
-        let vigente = true;
-
-        reportesService
-            .vehiculosPorMarcaYModelo()
-            .then((filas) => vigente && setDatos(filas))
-            .catch(() => vigente && setDatos([]));
-
-        return () => {
-            vigente = false;
-        };
-    }, []);
-
-    if (datos === null) {
-        return <GraficoDeCarga />;
-    }
-
-    return (
-        <Chart
-            type="bar"
-            data={{
-                labels: datos.map((d) => `${d.marca} ${d.modelo}`),
-                datasets: [{ label: 'Vehículos', data: datos.map((d) => d.cantidadVehiculos), backgroundColor: '#10B981' }]
-            }}
-            options={{ plugins: { legend: { display: false } } }}
-        />
+                        return <Chart type={datos.type} data={datos.data} options={datos.options} />;
+                    })()
+                )}
+            </div>
+        </div>
     );
 };
 
@@ -199,34 +168,9 @@ const ReportesPage = () => {
 
     return (
         <div className="grid">
-            <div className="col-12 lg:col-4">
-                <div className="card">
-                    <div className="flex justify-content-between align-items-start">
-                        <h5>REP-20 — Estado de órdenes</h5>
-                        {/* #289: la vista de impresión reusa el mismo `ruta` del catálogo (estado-de-ordenes). */}
-                        <Button icon="pi pi-print" outlined text onClick={() => window.open('/reportes/REP-20/imprimir', '_blank')} aria-label="Imprimir / PDF" />
-                    </div>
-                    <GraficoEstadoDeOrdenes />
-                </div>
-            </div>
-            <div className="col-12 lg:col-4">
-                <div className="card">
-                    <div className="flex justify-content-between align-items-start">
-                        <h5>REP-06 — Clientes con más visitas</h5>
-                        <Button icon="pi pi-print" outlined text onClick={() => window.open('/reportes/REP-06/imprimir', '_blank')} aria-label="Imprimir / PDF" />
-                    </div>
-                    <GraficoClientesConMasVisitas />
-                </div>
-            </div>
-            <div className="col-12 lg:col-4">
-                <div className="card">
-                    <div className="flex justify-content-between align-items-start">
-                        <h5>REP-05 — Vehículos por marca y modelo</h5>
-                        <Button icon="pi pi-print" outlined text onClick={() => window.open('/reportes/REP-05/imprimir', '_blank')} aria-label="Imprimir / PDF" />
-                    </div>
-                    <GraficoVehiculosPorMarcaYModelo />
-                </div>
-            </div>
+            {CODIGOS_CON_GRAFICO.map((codigo) => (
+                <TarjetaDeGrafico key={codigo} codigo={codigo} />
+            ))}
             <div className="col-12">
                 <ListadoDeCatalogo />
             </div>
