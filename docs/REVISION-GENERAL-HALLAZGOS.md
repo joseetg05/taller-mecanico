@@ -632,3 +632,64 @@ mínimo configurado en 5.
 (coherente, no tenía ninguno vinculado) — coincide con `SELECT` directo contra
 `ExistenciasProductos`/`Productos.ExistenciaMinima`. Al subir la existencia por encima del mínimo
 en una prueba posterior, desapareció de la lista correctamente.
+
+## [ROTO] `ConfirmDialog` duplicado en ~20 pantallas
+
+**Qué se probó:** el ajuste de inventario (Movimientos), al presionar "Continuar" para abrir la
+confirmación final.
+
+**Qué falló:** aparecían **dos diálogos de confirmación idénticos apilados**
+(`document.querySelectorAll('.p-confirm-dialog').length === 2`). Causa: `CampanaDeNotificaciones.tsx`
+(montada en el layout de **todas** las pantallas) renderiza su propio `<ConfirmDialog />`, y
+`confirmDialog()` de PrimeReact es un servicio global — cualquier `<ConfirmDialog />` montada en la
+página lo escucha y renderiza. Con una instancia en el layout y otra en la propia pantalla, cada
+`confirmDialog()` mostraba el mismo diálogo dos veces. Afectaba potencialmente a las ~20 pantallas
+que también montan su propio `<ConfirmDialog />` (usuarios, roles, permisos, catálogos de vehículos,
+tipos de identificación, clientes, vehículos, empleados, puestos de empleados, servicios, productos,
+proveedores (lista y detalle), compras, cotizaciones, diagnósticos, citas, recepciones, bodegas,
+movimientos).
+
+**Corrección:** se dejó una sola instancia global (la del layout) y se quitó `<ConfirmDialog />` de
+cada una de esas 20 pantallas, manteniendo el import de la función `confirmDialog` en cada una
+(commit `dd8aac8`).
+
+**Cómo se confirmó:** repetido el mismo ajuste de inventario después del fix —
+`document.querySelectorAll('.p-confirm-dialog').length === 1` — y se completó el flujo entero sin
+duplicados en ningún otro diálogo de confirmación probado después (aprobar orden, cambiar estado,
+registrar entrega).
+
+## [OK] Kardex
+
+**Qué se probó:** el mismo producto de prueba, después del ajuste de +10 unidades.
+
+**Resultado:** sin bugs. El kardex mostró la fila exacta del movimiento (existencia 0 → 10, mismo
+documento `AJU-...`) y el aviso "El kardex cuadra con la existencia actual en todas las bodegas" —
+verificación automática de la pantalla, confirmada correcta.
+
+## [ROTO] Órdenes de trabajo — sección "Entrega" duplicada
+
+**Qué se probó:** ciclo completo contra hosting: Vehículo→Recepción→Diagnóstico (aprobado
+vía `PATCH /diagnosticos/:id/estado` a Finalizado, luego `POST /:id/aprobar`)→Cotización
+(`POST /cotizaciones`, `POST /:id/resolucion` con `tipo:'total'`)→Orden (`Nueva orden` en la
+pantalla, precarga de la cotización)→mecánico asignado (se creó un empleado con puesto
+`MECANICO_GENERAL` para tener uno disponible en el catálogo)→actividad registrada (1 hora,
+₡5 000/hora, estado Finalizada)→orden aprobada→estado cambiado a En proceso→Finalizada→entrega
+registrada.
+
+**Qué falló:** el detalle de la orden mostraba el encabezado "Entrega" y el botón "Registrar
+entrega" **dos veces**, con dos bloques de aviso de pendientes duplicados. Causa:
+`apps/web/app/(main)/ordenes/page.tsx` tenía dos secciones completas con el comentario idéntico
+`{/* --- Entrega del vehículo (#76) --- */}` — el #77 (autorizar entrega con pendientes) agregó su
+propia sección entera en vez de extender la del #76, y ambas quedaron montadas sin condición alguna
+entre ellas.
+
+**Corrección:** se eliminó el bloque más viejo (la versión simple del #76, sin el aviso de
+pendientes ni el botón de autorizar), dejando sólo la versión completa del #77 (commit `38161ed`).
+
+**Cómo se confirmó:** antes del fix, `document.querySelectorAll('h6')` sobre el detalle de la orden
+traía "Entrega" dos veces entre los 7 encabezados; después del fix, una sola vez entre 6. El ciclo
+completo (aprobar → cambiar estado → entregar) se volvió a correr después del fix y funcionó de
+punta a punta: total final ₡10 000 (₡5 000 cotizados + ₡5 000 de mano de obra real), estado
+"Entregada", fila en `EntregasVehiculos` con kilometraje de salida 50 000 y aceptación del cliente —
+todo verificado contra `SELECT` directo. Datos de prueba (vehículo, recepción, diagnóstico,
+cotización, orden, empleado mecánico, servicio) limpiados después.

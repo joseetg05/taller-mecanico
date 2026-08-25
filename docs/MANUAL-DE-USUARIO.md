@@ -36,8 +36,8 @@ paso, y qué mensajes de error puede mostrar y por qué.
 - [x] Inventario: Bodegas
 - [x] Inventario: Movimientos
 - [x] Inventario: Bajo mínimo
-- [ ] Inventario: Kardex
-- [ ] Taller: Órdenes de trabajo
+- [x] Inventario: Kardex
+- [x] Taller: Órdenes de trabajo
 - [ ] Gestión: Reportes
 - [ ] Gestión: Configuración general
 - [ ] Gestión: Auditoría
@@ -774,5 +774,75 @@ mínima configurada, para saber qué reabastecer.
 con diferencia 2 y "Sin proveedor registrado" (no tenía ninguno vinculado). Al subir la existencia
 por encima del mínimo, desapareció de la lista — coincide con `SELECT` directo contra
 `ExistenciasProductos`/`Productos.ExistenciaMinima`.
+
+---
+
+## Inventario: Kardex
+
+**Para qué sirve:** ver el historial completo de movimientos de un producto (entradas, salidas,
+ajustes, traslados) con la existencia anterior y posterior de cada uno, para auditar por qué un
+producto quedó en la existencia que tiene.
+
+**Quién puede usarlo:** `inventario/consultar`.
+
+**Cómo se usa:**
+1. Ir a Inventario > Kardex.
+2. Elegir un producto (obligatorio). Opcionalmente filtrar por bodega, tipo de movimiento y rango de
+   fechas.
+3. La tabla muestra, por movimiento: fecha y hora, tipo, bodega, cantidad, existencia anterior y
+   posterior, documento de referencia y usuario. Se puede exportar a CSV.
+4. Un aviso arriba de la tabla confirma si "el kardex cuadra con la existencia actual en todas las
+   bodegas" — es una verificación automática de que la suma de movimientos coincide con lo que
+   `ExistenciasProductos` tiene guardado.
+
+**Verificado en vivo:** se registró un ajuste real de +10 unidades para un producto de prueba desde
+Movimientos, y el Kardex de ese producto mostró exactamente esa fila (existencia 0 → 10, mismo
+documento `AJU-...`), con el aviso de "cuadra con la existencia actual".
+
+---
+
+## Taller: Órdenes de trabajo
+
+**Para qué sirve:** ejecutar el trabajo ya cotizado y aprobado — asignar mecánicos, registrar horas
+y repuestos consumidos, seguir el estado del trabajo, y finalmente entregar el vehículo al cliente.
+
+**Quién puede usarlo:** `ordenes/consultar` para ver; `ordenes/registrar` para crear (convertir una
+cotización aprobada); `ordenes/aprobar` para aprobarla; `ordenes/cerrar` para cambiar su estado y
+registrar la entrega; `ordenes/autorizar-entrega` para entregar un vehículo con requisitos pendientes.
+
+**Cómo se usa:**
+1. Ir a Taller > Órdenes de trabajo > "Nueva orden".
+2. Elegir una **cotización aprobada** (es el único camino de alta: toda orden nace de una
+   cotización). Sus líneas de servicio se precargan solas. Completar la fecha de entrega estimada y
+   la prioridad.
+3. En el detalle de la orden: asignar uno o más mecánicos, y para cada uno registrar su actividad
+   (horas, costo por hora, estado — Pendiente/En proceso/Finalizada). Marcar "Finalizada" exige
+   indicar la fecha de finalización.
+4. "Aprobar" la orden cuando el trabajo ya está definido, y "Cambiar estado" para moverla por
+   En proceso / Suspendida / Finalizada / Cancelada / En espera de repuestos, con una observación
+   obligatoria en cada cambio (aprobar y entregar tienen su propio botón, no pasan por acá).
+5. Con la orden Finalizada, "Registrar entrega": kilometraje de salida, persona que recibe, estado de
+   pago, y dos confirmaciones obligatorias (trabajo realizado, cliente acepta). Si la orden tiene
+   requisitos pendientes (por ejemplo, una factura con saldo), el botón normal se deshabilita y
+   aparece "Autorizar entrega con pendientes" para quien tenga esa clave.
+6. El historial de estados, al pie del detalle, deja constancia de cada transición con fecha, usuario
+   y observación.
+
+**Errores comunes:**
+- "No se puede entregar el vehículo: la orden tiene requisitos pendientes" — normal si la orden no
+  está Finalizada o Facturada, o si hay una factura con saldo. Revisar el detalle del pendiente en el
+  aviso.
+- "No se pueden cambiar las líneas/asignaciones de una orden finalizada, facturada, entregada o
+  cancelada" — las órdenes cerradas quedan de sólo lectura en esos aspectos.
+
+**Verificado en vivo, con un bug real encontrado y corregido:** se construyó el ciclo completo contra
+hosting — Vehículo→Recepción→Diagnóstico (aprobado)→Cotización (aprobada)→Orden→mecánico
+asignado→actividad registrada (1 hora, ₡5 000)→aprobación→cambio de estado a Finalizada→entrega
+registrada. El total de la orden pasó de ₡5 000 (sólo la cotización) a ₡10 000 al sumar la mano de
+obra real registrada, coincidiendo con `SELECT` directo en cada paso. El bug: **el detalle de la
+orden mostraba la sección "Entrega" duplicada dos veces** (encabezado y botón "Registrar entrega"
+repetidos) — el #77 agregó su propia sección completa en vez de extender la del #76, dejando las dos
+montadas sin condición. Corregido eliminando el bloque más viejo; confirmado que `Entrega` aparece
+una sola vez.
 
 ---
