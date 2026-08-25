@@ -1087,10 +1087,14 @@ export interface RecepcionNueva {
     empleadoRecibeId: number;
     kilometrajeActual: number;
     fechaHoraIngreso?: string;
-    nivelCombustible?: string | null;
-    motivoVisita?: string | null;
-    descripcionProblema?: string | null;
-    fechaEstimadaEntrega?: string | null;
+    /**
+     * `NivelCombustible`, `MotivoVisita`, `DescripcionProblema` y `FechaEstimadaEntrega` son
+     * `NOT NULL` en la tabla (corregido en la revisión general en vivo).
+     */
+    nivelCombustible: string;
+    motivoVisita: string;
+    descripcionProblema: string;
+    fechaEstimadaEntrega: string;
     observaciones?: string | null;
     accesorios?: { descripcion: string }[];
     danios?: { descripcion: string; zona?: string }[];

@@ -46,7 +46,9 @@ import {
 import { ErrorDeNegocio, ErrorHttp, citasService, clientesService, recepcionesService, vehiculosService } from '../../../services';
 import { usePermisos } from '../../../hooks/usePermisos';
 
-type Errores = Partial<Record<'clienteId' | 'vehiculoId' | 'empleadoRecibeId' | 'kilometrajeActual', string>>;
+type Errores = Partial<
+    Record<'clienteId' | 'vehiculoId' | 'empleadoRecibeId' | 'kilometrajeActual' | 'nivelCombustible' | 'motivoVisita' | 'descripcionProblema' | 'fechaEstimadaEntrega', string>
+>;
 
 /** Un renglón del sub-formulario de accesorios o de daños, antes de guardarse. */
 interface Renglon {
@@ -283,6 +285,27 @@ const RecepcionesPage = () => {
             nuevos.kilometrajeActual = MENSAJE_CAMPOS_OBLIGATORIOS;
         }
 
+        /*
+         * NivelCombustible, MotivoVisita, DescripcionProblema y FechaEstimadaEntrega son
+         * NOT NULL en la tabla (corregido en la revisión general en vivo — antes se
+         * trataban como opcionales y el alta rompía con un 500 crudo).
+         */
+        if (!nivelCombustible) {
+            nuevos.nivelCombustible = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!motivoVisita.trim()) {
+            nuevos.motivoVisita = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!descripcionProblema.trim()) {
+            nuevos.descripcionProblema = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
+        if (!fechaEstimadaEntrega) {
+            nuevos.fechaEstimadaEntrega = MENSAJE_CAMPOS_OBLIGATORIOS;
+        }
+
         setErrores(nuevos);
 
         return Object.keys(nuevos).length === 0;
@@ -290,7 +313,16 @@ const RecepcionesPage = () => {
 
     /** El payload, armado campo por campo. `confirmado` es la marca del criterio 4. */
     const armarDatos = (confirmado: boolean): RecepcionNueva | null => {
-        if (!clienteId || !vehiculoId || !empleadoRecibeId || kilometrajeActual === null) {
+        if (
+            !clienteId ||
+            !vehiculoId ||
+            !empleadoRecibeId ||
+            kilometrajeActual === null ||
+            !nivelCombustible ||
+            !motivoVisita.trim() ||
+            !descripcionProblema.trim() ||
+            !fechaEstimadaEntrega
+        ) {
             return null;
         }
 
@@ -302,10 +334,10 @@ const RecepcionesPage = () => {
             empleadoRecibeId,
             kilometrajeActual,
             fechaHoraIngreso: fechaHoraIngreso?.toISOString(),
-            nivelCombustible: nivelCombustible || null,
-            motivoVisita: motivoVisita.trim() || null,
-            descripcionProblema: descripcionProblema.trim() || null,
-            fechaEstimadaEntrega: fechaEstimadaEntrega?.toISOString() ?? null,
+            nivelCombustible,
+            motivoVisita: motivoVisita.trim(),
+            descripcionProblema: descripcionProblema.trim(),
+            fechaEstimadaEntrega: fechaEstimadaEntrega.toISOString(),
             observaciones: observaciones.trim() || null,
             accesorios: conTexto(accesorios).map((renglon) => ({ descripcion: renglon.descripcion.trim() })),
             danios: conTexto(danios).map((renglon) => ({ descripcion: renglon.descripcion.trim(), zona: renglon.zona?.trim() || undefined })),
@@ -712,25 +744,32 @@ const RecepcionesPage = () => {
                               * `varchar(20)` y no hay catálogo, así que estas opciones son de la UI.
                               */}
                             <div className="field col-12 md:col-6">
-                                <label htmlFor="nivelCombustible">Nivel de combustible</label>
+                                <label htmlFor="nivelCombustible">Nivel de combustible *</label>
                                 <Dropdown
                                     inputId="nivelCombustible"
                                     value={nivelCombustible}
                                     options={NIVELES_DE_COMBUSTIBLE}
-                                    showClear
                                     placeholder="Seleccione"
                                     onChange={(e) => setNivelCombustible((e.value as string) ?? null)}
-                                    className="w-full"
+                                    className={classNames('w-full', { 'p-invalid': errores.nivelCombustible })}
                                 />
+                                {error('nivelCombustible')}
                             </div>
 
                             <div className="field col-12 md:col-6">
-                                <label htmlFor="motivoVisita">Motivo de la visita</label>
-                                <InputText id="motivoVisita" value={motivoVisita} maxLength={200} onChange={(e) => setMotivoVisita(e.target.value)} className="w-full" />
+                                <label htmlFor="motivoVisita">Motivo de la visita *</label>
+                                <InputText
+                                    id="motivoVisita"
+                                    value={motivoVisita}
+                                    maxLength={200}
+                                    onChange={(e) => setMotivoVisita(e.target.value)}
+                                    className={classNames('w-full', { 'p-invalid': errores.motivoVisita })}
+                                />
+                                {error('motivoVisita')}
                             </div>
 
                             <div className="field col-12 md:col-6">
-                                <label htmlFor="fechaEstimadaEntrega">Fecha estimada de entrega</label>
+                                <label htmlFor="fechaEstimadaEntrega">Fecha estimada de entrega *</label>
                                 <Calendar
                                     inputId="fechaEstimadaEntrega"
                                     value={fechaEstimadaEntrega}
@@ -738,13 +777,23 @@ const RecepcionesPage = () => {
                                     dateFormat="dd/mm/yy"
                                     showIcon
                                     showButtonBar
-                                    className="w-full"
+                                    className={classNames('w-full', { 'p-invalid': errores.fechaEstimadaEntrega })}
                                 />
+                                {error('fechaEstimadaEntrega')}
                             </div>
 
                             <div className="field col-12">
-                                <label htmlFor="descripcionProblema">Problema indicado por el cliente</label>
-                                <InputTextarea id="descripcionProblema" value={descripcionProblema} maxLength={500} rows={2} onChange={(e) => setDescripcionProblema(e.target.value)} className="w-full" autoResize />
+                                <label htmlFor="descripcionProblema">Problema indicado por el cliente *</label>
+                                <InputTextarea
+                                    id="descripcionProblema"
+                                    value={descripcionProblema}
+                                    maxLength={500}
+                                    rows={2}
+                                    onChange={(e) => setDescripcionProblema(e.target.value)}
+                                    className={classNames('w-full', { 'p-invalid': errores.descripcionProblema })}
+                                    autoResize
+                                />
+                                {error('descripcionProblema')}
                             </div>
 
                             <Divider />

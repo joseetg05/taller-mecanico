@@ -90,38 +90,41 @@ export class CrearRecepcionDto {
     @ApiProperty({ type: String, required: false, description: 'Si no viene, el procedimiento usa `SYSDATETIME()`: el vehículo entró ahora.' })
     fechaHoraIngreso?: string;
 
+    /*
+     * `NivelCombustible`, `MotivoVisita`, `DescripcionProblema` y `FechaEstimadaEntrega` son
+     * `NOT NULL` en la tabla (corregido en la revisión general en vivo — antes se trataban
+     * como opcionales y el alta rompía con un 515 crudo). Obligatorios de verdad, con el
+     * mismo literal del criterio 3.
+     */
     /** «Nivel aproximado», así que es texto: `'1/2'`, `'Reserva'`, `'Lleno'`. */
-    @VacioEsAusente()
-    @IsOptional()
-    @IsString()
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsString({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     /* `Recepciones.NivelCombustible` es varchar(10). Las opciones de la pantalla —`Reserva`,
        `1/4`, `1/2`, `3/4`, `Lleno`— entran de sobra; el tope de 20 dejaba pasar textos que la
        columna rechazaba con un 500. */
     @MaxLength(10)
     @SinEtiquetas()
-    @ApiProperty({ type: String, required: false, description: '«Nivel aproximado», así que es texto: `\'1/2\'`, `\'Reserva\'`, `\'Lleno\'`.' })
-    nivelCombustible?: string;
+    @ApiProperty({ type: String, required: true, description: '«Nivel aproximado», así que es texto: `\'1/2\'`, `\'Reserva\'`, `\'Lleno\'`.' })
+    nivelCombustible: string;
 
-    @VacioEsAusente()
-    @IsOptional()
-    @IsString()
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsString({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @MaxLength(200)
     @SinEtiquetas()
-    @ApiProperty({ type: String, required: false })
-    motivoVisita?: string;
+    @ApiProperty({ type: String, required: true })
+    motivoVisita: string;
 
-    @VacioEsAusente()
-    @IsOptional()
-    @IsString()
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsString({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
     @MaxLength(500)
     @SinEtiquetas()
-    @ApiProperty({ type: String, required: false })
-    descripcionProblema?: string;
+    @ApiProperty({ type: String, required: true })
+    descripcionProblema: string;
 
-    @IsOptional()
-    @IsDateString()
-    @ApiProperty({ type: String, required: false })
-    fechaEstimadaEntrega?: string;
+    @IsDefined({ message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @IsDateString({}, { message: MENSAJE_CAMPOS_OBLIGATORIOS })
+    @ApiProperty({ type: String, required: true })
+    fechaEstimadaEntrega: string;
 
     @VacioEsAusente()
     @IsOptional()
