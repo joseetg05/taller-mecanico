@@ -23,7 +23,7 @@ paso, y qué mensajes de error puede mostrar y por qué.
 - [x] Taller: Recepciones
 - [ ] Taller: Diagnósticos
 - [ ] Taller: Cotizaciones
-- [ ] Taller: Empleados
+- [x] Taller: Empleados
 - [x] Taller: Puestos de empleados
 - [x] Taller: Servicios
 - [ ] Taller: Productos
@@ -359,6 +359,49 @@ categoría, etc.) no tienen pantalla propia todavía — el catálogo se siembra
 **Verificado en vivo:** alta directa en base (no hay pantalla de alta), listado, cambio de precio
 por API y por la pantalla real — el nuevo precio se refleja de inmediato en la grilla. Dato de
 prueba borrado después.
+
+---
+
+## Taller: Empleados
+
+**Para qué sirve:** administrar el personal del taller: alta, edición, y el estado laboral
+(activo/inactivo). El vínculo con una cuenta de usuario del sistema se hace desde la pantalla de
+Usuarios, no desde acá.
+
+**Quién puede usarlo:** `empleados/consultar` para ver, `empleados/registrar` para crear,
+`empleados/modificar` para editar, `empleados/desactivar` para cambiar el estado laboral.
+
+**Cómo se usa:**
+1. Ir a Taller > Empleados. Se puede filtrar por puesto y hay un atajo "Solo mecánicos".
+2. "Nuevo empleado": identificación, nombre, puesto (catálogo), **tipo de identificación**
+   (catálogo — cédula física/jurídica, DIMEX, NITE, pasaporte), teléfono o correo (al menos uno),
+   fecha de contratación (no puede ser futura) y dirección (opcional).
+3. Para editar: ícono de lápiz. Es una edición parcial — sólo lo que se cambia se envía.
+4. Para dar de baja o reactivar: ícono de estado laboral, con motivo obligatorio al desactivar.
+   La pantalla avisa si el empleado tiene un usuario del sistema activo, para desactivarlo también
+   desde Usuarios si corresponde (son dos pasos separados a propósito).
+
+**Errores comunes:**
+- Falta identificación, nombre, puesto, tipo de identificación o fecha de contratación: "Debe
+  completar los campos obligatorios."
+- Ni teléfono ni correo: "Debe indicar al menos un teléfono o un correo."
+- Fecha de contratación futura: rechazada.
+- El estado «Suspendido» no existe todavía en la base — sólo Activo/Inactivo.
+
+**Verificado en vivo, con dos bugs reales encontrados y corregidos:**
+1. **`Empleados.TipoIdentificacionID`** (columna nueva del #198) no llegaba desde el formulario ni
+   la API — toda alta rompía con `500`. Cerrado en la ronda anterior de esta revisión; confirmado
+   de nuevo acá con un alta completa por navegador (botón "Crear empleado" → "Empleado creado
+   correctamente.").
+2. **La fecha de contratación se mostraba un día antes** del real (se elegía el 20 en el
+   calendario, la base guardaba `2026-08-20` correcto, la grilla mostraba `19/8/2026`) — mismo bug
+   de zona horaria documentado abajo en "Hallazgos transversales". Corregido; confirmado que la
+   grilla ya muestra la fecha correcta, incluso para el empleado admin ya existente (que también
+   estaba corrida un día).
+
+Edición y cambio de estado laboral probados por API contra hosting (empleado de prueba: alta,
+`PATCH` de teléfono, baja con motivo) — los tres funcionan. Todos los datos de prueba borrados
+después.
 
 ---
 
