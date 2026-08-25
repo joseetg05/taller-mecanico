@@ -21,7 +21,6 @@ import { OrdenesModule } from './modules/ordenes/ordenes.module';
 import { EntregasModule } from './modules/entregas/entregas.module';
 import { EmpleadosModule } from './modules/empleados/empleados.module';
 import { ServiciosModule } from './modules/servicios/servicios.module';
-
 import { ProductosModule } from './modules/productos/productos.module';
 import { ProveedoresModule } from './modules/proveedores/proveedores.module';
 import { ComprasModule } from './modules/compras/compras.module';
@@ -30,7 +29,6 @@ import { FacturasModule } from './modules/facturas/facturas.module';
 import { PagosModule } from './modules/pagos/pagos.module';
 import { GarantiasModule } from './modules/garantias/garantias.module';
 import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
-
 import { InventarioModule } from './modules/inventario/inventario.module';
 import { PermisosModule } from './modules/permisos/permisos.module';
 import { RecepcionesModule } from './modules/recepciones/recepciones.module';
@@ -43,6 +41,8 @@ import { Permiso } from './modules/permisos/permiso.entity';
 import { Rol } from './modules/roles/rol.entity';
 import { Usuario } from './modules/usuarios/usuario.entity';
 import { TiposIdentificacionesModule } from './modules/tiposIdentificaciones/tiposIdentificaciones.module';
+import { UnidadesMedidaModule } from './modules/unidades-medida/unidades-medida.module';
+import { CategoriasProductosModule } from './modules/categorias-productos/categorias-productos.module'; 
 
 @Module({
     /*
@@ -99,6 +99,8 @@ import { TiposIdentificacionesModule } from './modules/tiposIdentificaciones/tip
         PermisosModule,
         AuthModule,
         TiposIdentificacionesModule,
+        UnidadesMedidaModule,
+        CategoriasProductosModule,
         TypeOrmModule.forFeature([Rol, Empleado, Permiso, Usuario])
     ]
 })

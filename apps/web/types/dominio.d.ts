@@ -2661,6 +2661,44 @@ export interface ResultadoDelBarrido {
     clavesFaltantes: string[];
 }
 
+/* ============================================================
+   Categorías de Productos y Unidades de Medida (#84)
+   ============================================================ */
+export interface CategoriaProducto {
+    id: number;
+    nombre: string;
+    activo: boolean; 
+}
+
+export interface CategoriaProductoNuevo {
+    nombre: string;
+    activo?: boolean;
+}
+
+export interface CambiosDeCategoriaProducto {
+    nombre: string;
+    activo: boolean;
+}
+
+export interface UnidadMedida {
+    id: number;
+    nombre: string;
+    abreviatura: string;
+    activo: boolean;
+}
+
+export interface UnidadMedidaNueva {
+    nombre: string;
+    abreviatura: string;
+    activo?: boolean;
+}
+
+export interface CambiosDeUnidadMedida {
+    nombre: string;
+    abreviatura: string;
+    activo: boolean;
+}
+=======
 /**
  * Los tres reportes con gráfico del #126 (RF-069: "al menos tres reportes deberán incluir
  * gráficos"). Son los únicos tres del catálogo de 21 que tienen pantalla propia en este bloque;

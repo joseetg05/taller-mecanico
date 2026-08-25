@@ -165,7 +165,13 @@ import {
     PaginaDeGarantias,
     FiltrosDePagos,
     PaginaDePagos,
-    CajeroConPagos
+    CajeroConPagos,
+    CategoriaProducto,
+    CategoriaProductoNuevo,
+    CambiosDeCategoriaProducto,
+    UnidadMedida,
+    UnidadMedidaNueva,
+    CambiosDeUnidadMedida
 } from '@/types';
 
 /**
@@ -250,6 +256,24 @@ export interface PuestosEmpleadosService {
     crear(datos: PuestoEmpleadoNuevo): Promise<PuestoEmpleado>;
     actualizar(id: number, cambios: CambiosDePuestoEmpleado): Promise<PuestoEmpleado>;
     cambiarEstado(id: number, activo: boolean): Promise<PuestoEmpleado>;
+    eliminar(id: number): Promise<void>;
+}
+
+export interface CategoriasProductosService {
+    listar(): Promise<CategoriaProducto[]>;
+    obtener(id: number): Promise<CategoriaProducto | null>;
+    crear(datos: CategoriaProductoNuevo): Promise<CategoriaProducto>;
+    actualizar(id: number, cambios: CambiosDeCategoriaProducto): Promise<CategoriaProducto>;
+    cambiarEstado(id: number, activo: boolean): Promise<CategoriaProducto>;
+    eliminar(id: number): Promise<void>;
+}
+
+export interface UnidadesMedidaService {
+    listar(): Promise<UnidadMedida[]>;
+    obtener(id: number): Promise<UnidadMedida | null>;
+    crear(datos: UnidadMedidaNueva): Promise<UnidadMedida>;
+    actualizar(id: number, cambios: CambiosDeUnidadMedida): Promise<UnidadMedida>;
+    cambiarEstado(id: number, activo: boolean): Promise<UnidadMedida>;
     eliminar(id: number): Promise<void>;
 }
 
@@ -1228,44 +1252,33 @@ export interface ReportesService {
     estadoDeOrdenes(): Promise<CategoriaDeOrdenes[]>;
     clientesConMasVisitas(): Promise<ClienteConVisitas[]>;
     vehiculosPorMarcaYModelo(): Promise<VehiculoPorMarcaYModelo[]>;
-
     /** #127, PAN-03: los dos gráficos del panel reusan estos dos reportes ya existentes. */
     ventasPorCategoria(): Promise<VentaPorCategoria[]>;
     serviciosMasSolicitados(): Promise<ServicioMasSolicitado[]>;
-
     /** #127, PAN-02: el indicador de facturas pendientes reusa REP-17 tal cual. */
     facturasPendientesDePago(): Promise<FacturaPendiente[]>;
-
     /**
      * #291, PAN-02: "ventas del día". REP-08 con `desde=hasta=hoy` (calculado por quien llama,
      * en hora del taller — ver `Dashboard` en `app/(main)/page.tsx`).
      */
     ventasPorPeriodo(desde: string, hasta: string): Promise<VentaPorPeriodo[]>;
-
     /** #291, PAN-02: "ingresos del mes" — mitad servicios de REP-15. */
     ingresosPorServicios(desde: string, hasta: string): Promise<IngresoPorServicio[]>;
-
     /** #291, PAN-02: "ingresos del mes" — mitad productos de REP-16. */
     ingresosPorVentaDeProductos(desde: string, hasta: string): Promise<IngresoPorProducto[]>;
-
     /** #291, PAN-02: "vehículos en taller" — ver docs/DUDAS-289-292.md sección #291. */
     vehiculosEnTaller(): Promise<VehiculosEnTaller>;
-
     /* --- #290: catálogo completo y pantalla genérica para los 18 reportes sin gráfico --- */
-
     /** Los 21 reportes de RF-068, con su `ruta` y si ya tiene pantalla con gráfico. */
     obtenerCatalogo(): Promise<ReporteDelCatalogo[]>;
-
     /**
      * Filas de cualquiera de los 18 reportes sin pantalla propia — `ruta` es el segmento del
      * catálogo (p. ej. `ventas-por-vendedor`). El shape de cada fila lo decide el reporte; por
      * eso la pantalla genérica no tipa el resultado más que `FilaDeReporte[]`.
      */
     obtenerFilas(ruta: string, filtro: FiltroDeReporte): Promise<FilaDeReporte[]>;
-
     /** Mismo endpoint que `obtenerFilas`, con `?formato=csv` — devuelve el archivo, no JSON. */
     descargarCsv(ruta: string, filtro: FiltroDeReporte): Promise<Blob>;
-
     /** REP-21: ficha de historial completo de un vehículo (no es una tabla). */
     historialVehiculo(vehiculoId: number): Promise<HistorialCompletoVehiculo>;
 }

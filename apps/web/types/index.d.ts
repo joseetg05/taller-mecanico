@@ -118,6 +118,12 @@ import {
     Producto,
     CompatibilidadDeProducto,
     CompatibilidadNueva,
+    CategoriaProducto,
+    CategoriaProductoNuevo,
+    CambiosDeCategoriaProducto,
+    UnidadMedida,
+    UnidadMedidaNueva,
+    CambiosDeUnidadMedida,
     Bodega,
     BodegaNueva,
     CambiosDeBodega,
@@ -282,6 +288,8 @@ export type {
 
     // Servicios / Productos / Inventario
     Servicio, Producto, CompatibilidadDeProducto, CompatibilidadNueva,
+    CategoriaProducto, CategoriaProductoNuevo, CambiosDeCategoriaProducto,
+    UnidadMedida, UnidadMedidaNueva, CambiosDeUnidadMedida,
     Bodega, BodegaNueva, CambiosDeBodega, TipoDeMovimiento, MovimientoDeInventario,
     ExistenciaDeProducto, MovimientoNuevo, FiltrosDeMovimientos, AjusteDeInventario,
     BajaPorDanio, TrasladoEntreBodegas, AlertaDeInventario, ProductoBajoMinimo,
@@ -306,19 +314,23 @@ export type {
     GarantiaListada, FiltrosDeGarantias, PaginaDeGarantias, ReclamoDeGarantia, ReclamoNuevo,
     ContextoDeOrdenDeGarantia, ResolucionDeReclamoNueva, ResolucionDeReclamo,
     Notificacion, PaginaDeNotificaciones, ResultadoDelBarrido,
-
+      
     // Layout
     MenuProps, MenuModel, LayoutConfig, LayoutState, LayoutContextProps, MenuContextProps,
     AppConfigProps, NodeRef, AppTopbarRef, AppMenuItemProps, AppMenuItem, ChildContainerProps,
-
+      
+    // Categorías de Productos y Unidades de Medida (#84)
+    CategoriaProducto, CategoriaProductoNuevo, CambiosDeCategoriaProducto,
+    UnidadMedida, UnidadMedidaNueva, CambiosDeUnidadMedida,
+      
     // Reportes / Panel (#121-#136, #291)
     CategoriaDeOrdenes, ClienteConVisitas, VehiculoPorMarcaYModelo, VentaPorCategoria,
     ServicioMasSolicitado, FacturaPendiente, VentaPorPeriodo, IngresoPorServicio,
     IngresoPorProducto, VehiculosEnTaller,
-
+      
     // Reportes: catálogo completo y pantalla genérica (#290)
     ReporteDelCatalogo, FilaDeReporte, FiltroDeReporte, HistorialCompletoVehiculo,
-
+    
     // Reportes: vista de impresión (#289)
     ConfiguracionRespuesta
 };
