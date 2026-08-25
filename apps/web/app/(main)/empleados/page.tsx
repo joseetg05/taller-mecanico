@@ -55,7 +55,18 @@ function detalleDelFallo(excepcion: unknown, respaldo: string): string {
     return excepcion instanceof ErrorDeNegocio ? excepcion.message : respaldo;
 }
 
-const enFecha = (iso: string | null | undefined): string => (iso ? new Date(iso).toLocaleDateString('es-CR') : '—');
+/*
+ * Sólo la fecha, sin desplazarla por la zona horaria del navegador: `new Date(iso)` interpreta un
+ * ISO sin hora local como medianoche UTC, y `toLocaleDateString` la vuelve a convertir a la zona
+ * del navegador — en cualquier zona detrás de UTC (Costa Rica, UTC-6) eso muestra el día anterior.
+ * Mismo arreglo ya usado en `garantias/page.tsx` (`deDia`), aplicado acá con el mismo criterio:
+ * tomar el año/mes/día tal cual vienen y construir la fecha en hora local, sin pasar por UTC.
+ */
+const enFecha = (iso: string | null | undefined): string => {
+    if (!iso) return '—';
+    const [anio, mes, dia] = iso.slice(0, 10).split('-').map(Number);
+    return new Date(anio, mes - 1, dia).toLocaleDateString('es-CR');
+};
 
 /**
  * Empleados (#73).
