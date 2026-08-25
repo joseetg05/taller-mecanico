@@ -2214,57 +2214,6 @@ const OrdenesPage = () => {
                 </div>
             </Dialog>
 
-            {/* --- Entrega del vehículo (#76) --- */}
-                        <div className="flex flex-wrap align-items-center justify-content-between gap-2">
-                            <h6 className="m-0">Entrega</h6>
-                            {/*
-                              * El botón sólo con `ordenes/cerrar` y **sólo si no hay entrega**: una
-                              * segunda entrega de la misma orden se rechaza (§2.e), así que ofrecerla
-                              * sería ofrecer un 409.
-                              */}
-                            {puedeEntregar && !entrega && <Button label="Registrar entrega" icon="pi pi-flag" size="small" onClick={() => abrirEntrega()} />}
-                        </div>
-
-                        {entrega ? (
-                            <div className="grid">
-                                <div className="col-12 md:col-6">
-                                    <small className="text-500 block">Entregado a</small>
-                                    {entrega.personaRecibe ?? '—'}
-                                </div>
-                                <div className="col-12 md:col-6">
-                                    <small className="text-500 block">Fecha y hora</small>
-                                    {enFechaHora(entrega.fechaHoraEntrega)}
-                                </div>
-                                <div className="col-12 md:col-6">
-                                    <small className="text-500 block">Kilometraje de salida</small>
-                                    {entrega.kilometrajeSalida ?? '—'}
-                                </div>
-                                <div className="col-12 md:col-6">
-                                    <small className="text-500 block">Estado de pago</small>
-                                    {entrega.estadoPago ?? '—'}
-                                </div>
-                                {entrega.recomendaciones && (
-                                    <div className="col-12">
-                                        <small className="text-500 block">Recomendaciones</small>
-                                        {entrega.recomendaciones}
-                                    </div>
-                                )}
-                                {entrega.proximaFechaServicio && (
-                                    <div className="col-12 md:col-6">
-                                        <small className="text-500 block">Próximo servicio sugerido</small>
-                                        {enFecha(entrega.proximaFechaServicio)}
-                                    </div>
-                                )}
-                                {entrega.observaciones && (
-                                    <div className="col-12">
-                                        <small className="text-500 block">Observaciones finales</small>
-                                        {entrega.observaciones}
-                                    </div>
-                                )}
-                            </div>
-                        ) : (
-                            <span className="text-500">{SIN_ENTREGA}</span>
-                        )}
                         {/* --- Entrega del vehículo (#76) --- */}
                         <div className="flex flex-wrap align-items-center justify-content-between gap-2">
                             <h6 className="m-0">Entrega</h6>
