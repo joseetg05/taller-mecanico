@@ -43,6 +43,7 @@ import { Usuario } from './modules/usuarios/usuario.entity';
 import { TiposIdentificacionesModule } from './modules/tiposIdentificaciones/tiposIdentificaciones.module';
 import { UnidadesMedidaModule } from './modules/unidades-medida/unidades-medida.module';
 import { CategoriasProductosModule } from './modules/categorias-productos/categorias-productos.module'; 
+import {CategoriasServiciosModule } from './modules/categorias-servicios/categorias-servicios.module';
 
 @Module({
     /*
@@ -101,6 +102,7 @@ import { CategoriasProductosModule } from './modules/categorias-productos/catego
         TiposIdentificacionesModule,
         UnidadesMedidaModule,
         CategoriasProductosModule,
+        CategoriasServiciosModule,
         TypeOrmModule.forFeature([Rol, Empleado, Permiso, Usuario])
     ]
 })
