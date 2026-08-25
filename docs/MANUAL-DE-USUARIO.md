@@ -24,8 +24,8 @@ paso, y qué mensajes de error puede mostrar y por qué.
 - [ ] Taller: Diagnósticos
 - [ ] Taller: Cotizaciones
 - [ ] Taller: Empleados
-- [ ] Taller: Puestos de empleados
-- [ ] Taller: Servicios
+- [x] Taller: Puestos de empleados
+- [x] Taller: Servicios
 - [ ] Taller: Productos
 - [ ] Taller: Proveedores
 - [ ] Taller: Compras
@@ -304,6 +304,61 @@ documentado antes para este módulo en `docs/DUDAS-121-136.md` (#53), cerrado ah
 son obligatorios en el procedimiento, el DTO y el formulario, con su asterisco. Verificado con
 un alta completa contra hosting (`201`), valores exactos contra `SELECT` directo; dato de
 prueba borrado después junto con el vehículo y servicio de prueba usados para la verificación.
+
+---
+
+## Taller: Puestos de empleados
+
+**Para qué sirve:** administrar el catálogo de puestos de trabajo (código y nombre) al que se
+asigna cada empleado — Asistente administrativo, Cajero, Mecánico general, etc.
+
+**Quién puede usarlo:** `empleados/consultar` para ver, `empleados/registrar`/`empleados/modificar`
+para administrar (comparte permisos con el módulo de Empleados).
+
+**Cómo se usa:**
+1. Ir a Taller > Puestos de empleados.
+2. "Nuevo" para crear uno (código único sin espacios, nombre, y si queda activo).
+3. Ícono de lápiz para editar código/nombre; ícono de interruptor para activar/desactivar; ícono
+   de basurero para eliminar (sólo si no hay ningún empleado con ese puesto).
+
+**Errores comunes:**
+- Código o nombre vacío: "Debe ingresar el código."/"Debe ingresar el nombre."
+- Eliminar un puesto con empleados asignados: rechazado con un mensaje que dice cuántos hay.
+
+**Verificado en vivo, con un bug real encontrado y corregido:** crear o editar un puesto desde
+la pantalla real rompía **siempre** con un `400` — el formulario manda el campo `activo`, pero
+el DTO de la API pedía `estado`, y con la validación estricta del proyecto (`forbidNonWhitelisted`)
+un campo que no está en el DTO se rechaza en vez de ignorarse. Corregido renombrando el campo del
+DTO a `activo` en los dos lados (alta y edición); el endpoint separado de cambiar sólo el
+estado (`PATCH /:id/estado`) no se tocó, porque ese sí espera `estado` y así lo manda el front.
+Verificado con los cuatro flujos reales desde el navegador: alta, edición, cambio de estado y
+eliminación; datos de prueba borrados después.
+
+---
+
+## Taller: Servicios
+
+**Para qué sirve:** consultar el catálogo de servicios que ofrece el taller (tarifa, categoría,
+impuesto aplicable) y, para quien tenga el permiso, corregir el precio base de un servicio.
+
+**Quién puede usarlo:** `servicios/consultar` para ver la lista; `servicios/modificar-precio`
+(sólo Administrador) para cambiar la tarifa. El alta y la edición general del servicio (nombre,
+categoría, etc.) no tienen pantalla propia todavía — el catálogo se siembra directo en la base.
+
+**Cómo se usa:**
+1. Ir a Taller > Servicios.
+2. Para cambiar el precio de un servicio: botón "Precio" en su fila, ingresar el nuevo valor,
+   confirmar. El diálogo de confirmación muestra el precio anterior y el nuevo.
+3. Los documentos ya emitidos (cotizaciones, órdenes) **conservan el precio que tenían** — el
+   cambio sólo aplica a operaciones nuevas.
+
+**Errores comunes:**
+- Precio nuevo igual al actual: no hace falta confirmar el cambio.
+- Precio en cero o negativo: rechazado antes de enviar.
+
+**Verificado en vivo:** alta directa en base (no hay pantalla de alta), listado, cambio de precio
+por API y por la pantalla real — el nuevo precio se refleja de inmediato en la grilla. Dato de
+prueba borrado después.
 
 ---
 

@@ -257,3 +257,44 @@ criterio 3); `CrearRecepcionDto` los marca `@IsDefined`; el formulario
 creados para poder ejercitar el flujo completo, ya que `Servicios`/`Vehiculos` estaban vacíos
 en hosting) → `201`, valores exactos contra `SELECT` directo. Todo el fixture (recepción,
 vehículo, servicio) borrado después.
+
+## Alcance de esta ronda (continuación)
+
+Diagnósticos, Cotizaciones, Empleados, Puestos de empleados, Servicios. Mismo método: navegador
+real logueado como `admin`, cruce contra `SELECT` directo en hosting, datos de prueba limpiados
+al terminar cada verificación.
+
+## [OK] Taller: Servicios
+
+Catálogo (0 filas en hosting — no hay pantalla de alta, sólo edición de precio). Se insertó un
+servicio de prueba directo en base, se verificó `GET /servicios` y el `PATCH .../precio` por API
+y por la pantalla real (el precio nuevo se reflejó de inmediato en la grilla, ₡15 000 → ₡18 000).
+Sin bugs. Dato de prueba borrado.
+
+## [ROTO] Puestos de empleados — DTO pedía `estado`, el front manda `activo`
+
+**Qué se probó:** crear y editar un puesto desde la pantalla real (`Taller > Puestos de
+empleados`).
+
+**Qué falló:** los dos flujos rompían siempre con `400`. `POST /api/puestos-empleados` con el
+payload exacto que manda el formulario (`{codigo, nombre, activo}`) → `"property activo should
+not exist"`. `PATCH /api/puestos-empleados/:id` con el mismo payload → el mismo error, más
+`"estado must be a boolean value"` (el campo que el DTO pedía nunca llegaba). La causa:
+`CrearPuestoEmpleadoDto` y `ActualizarPuestoEmpleadoDto` declaraban el campo como `estado`, pero
+`PuestoEmpleadoNuevo`/`CambiosDePuestoEmpleado` (los tipos que usa el front) y la pantalla real
+siempre mandan `activo` — y el proyecto tiene `forbidNonWhitelisted: true` global (`main.ts`), así
+que un campo que no está en el DTO no se ignora, se **rechaza toda la petición**. Este módulo no
+tenía ninguna forma de crear ni editar un puesto desde que existe la pantalla.
+
+**Corrección:** renombrado el campo a `activo` en ambos DTOs y en `puestos-empleados.service.ts`
+(las dos llamadas al `EXEC`). El endpoint separado `PATCH /:id/estado` no se tocó — ese sí usa
+`estado` a propósito, y así lo manda el front para ese caso.
+
+**Cómo se confirmó:** los cuatro flujos (alta, edición, cambio de estado, eliminación) probados
+por API con el payload exacto del front, y alta + edición repetidas desde el navegador real
+(diálogo "Nuevo puesto", toast "Puesto creado" confirmado visualmente). Datos de prueba
+(`TESTQA2`, `TESTQA_PUESTO`, `TESTQAUI`, `TESTQADEL`) borrados después, catálogo de vuelta a los
+10 puestos originales.
+
+**Dónde quedó:** `apps/api/src/modules/puestos-empleados/dto/crear-puesto-empleado.dto.ts`,
+`dto/actualizar-puesto-empleado.dto.ts`, `puestos-empleados.service.ts`.
