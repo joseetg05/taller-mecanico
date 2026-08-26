@@ -72,3 +72,30 @@ export function rangoDeAnios(desde: number | null, hasta: number | null): string
 
 export const ANIO_MINIMO_COMPATIBILIDAD = 1950;
 export const anioMaximoCompatibilidad = (): number => new Date().getFullYear() + 1;
+
+/* ============================================================
+   #82 — Administrar productos y repuestos (alta, edición, estado y eliminación).
+   ============================================================ */
+
+export const TITULO_NUEVO_PRODUCTO = 'Nuevo producto';
+export const TITULO_EDITAR_PRODUCTO = 'Editar producto';
+
+export const MENSAJE_PRODUCTO_CREADO = 'Producto registrado correctamente.';
+export const MENSAJE_PRODUCTO_ACTUALIZADO = 'Producto actualizado correctamente.';
+export const MENSAJE_PRODUCTO_GUARDADO_FALLIDO = 'No se pudo guardar el producto, intente nuevamente.';
+export const MENSAJE_PRODUCTO_ESTADO_CAMBIADO = 'Estado del producto actualizado.';
+export const MENSAJE_PRODUCTO_ESTADO_FALLIDO = 'No se pudo cambiar el estado del producto.';
+export const MENSAJE_PRODUCTO_ELIMINADO = 'Producto eliminado.';
+export const MENSAJE_PRODUCTO_ELIMINAR_FALLIDO = 'No se pudo eliminar el producto.';
+
+export const confirmarActivarProducto = (nombre: string): string => `¿Desea activar el producto "${nombre}"?`;
+export const confirmarDesactivarProducto = (nombre: string): string => `¿Desea desactivar el producto "${nombre}"?`;
+export const confirmarEliminarProducto = (nombre: string): string => `¿Desea eliminar el producto "${nombre}"? Esta acción no se puede deshacer.`;
+
+/* ============================================================
+   #85 — criterios 3 y 4: resalte de existencia mínima y filtros dedicados.
+   ============================================================ */
+
+/** Mismo criterio visual que la pantalla de bajo mínimo (`inventario/bajo-minimo`): fila en alerta. */
+export const productoBajoMinimo = (producto: { existencia: number | null; existenciaMinima: number | null }): boolean =>
+    producto.existenciaMinima !== null && (producto.existencia ?? 0) <= producto.existenciaMinima;

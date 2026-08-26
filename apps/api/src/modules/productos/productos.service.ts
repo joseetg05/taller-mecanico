@@ -29,12 +29,19 @@ import {
 export interface ProductoRespuesta {
     id: number;
     codigoInterno: string;
+    codigoBarras: string;
     nombre: string;
     descripcion: string | null;
+    marcaProductoId: number;
+    categoriaProductoId: number;
+    tipoProductoId: number;
+    unidadMedidaId: number;
+    impuestoId: number;
     precioVenta: number | null;
     existenciaMinima: number | null;
     existenciaMaxima: number | null;
     bodegaId: number | null;
+    ubicacionBodega: string;
     marca: string | null;
     categoria: string | null;
     existencia: number | null;
@@ -58,12 +65,19 @@ export interface CompatibilidadRespuesta {
 interface FilaProducto {
     ProductoID: number;
     CodigoInterno: string;
+    CodigoBarras: string;
     Nombre: string;
     Descripcion: string | null;
+    MarcaProductoID: number;
+    CategoriaProductoID: number;
+    TipoProductoID: number;
+    UnidadMedidaID: number;
+    ImpuestoID: number;
     PrecioVenta: number | string | null;
     ExistenciaMinima: number | string | null;
     ExistenciaMaxima: number | string | null;
     BodegaID: number | null;
+    UbicacionBodega: string;
     Marca: string | null;
     Categoria: string | null;
     Existencia: number | string | null;
@@ -109,12 +123,19 @@ export class ProductosService {
         return {
             id: fila.ProductoID,
             codigoInterno: fila.CodigoInterno,
+            codigoBarras: fila.CodigoBarras,
             nombre: fila.Nombre,
             descripcion: fila.Descripcion ?? null,
+            marcaProductoId: fila.MarcaProductoID,
+            categoriaProductoId: fila.CategoriaProductoID,
+            tipoProductoId: fila.TipoProductoID,
+            unidadMedidaId: fila.UnidadMedidaID,
+            impuestoId: fila.ImpuestoID,
             precioVenta: numero(fila.PrecioVenta),
             existenciaMinima: numero(fila.ExistenciaMinima),
             existenciaMaxima: numero(fila.ExistenciaMaxima),
             bodegaId: fila.BodegaID ?? null,
+            ubicacionBodega: fila.UbicacionBodega,
             marca: fila.Marca ?? null,
             categoria: fila.Categoria ?? null,
             existencia: numero(fila.Existencia),

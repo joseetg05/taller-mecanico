@@ -97,6 +97,8 @@ import {
     CambioDeEstadoLaboral,
     Servicio,
     Producto,
+    ProductoNuevo,
+    CambiosDeProducto,
     CompatibilidadDeProducto,
     CompatibilidadNueva,
     Bodega,
@@ -171,7 +173,15 @@ import {
     CambiosDeCategoriaProducto,
     UnidadMedida,
     UnidadMedidaNueva,
-    CambiosDeUnidadMedida
+    CambiosDeUnidadMedida,
+    MarcaProducto,
+    TipoProducto,
+    Impuesto,
+    ServicioNuevo,
+    CambiosDeServicio,
+    CategoriaServicio,
+    CategoriaServicioNuevo,
+    CambiosDeCategoriaServicio
 } from '@/types';
 
 /**
@@ -278,6 +288,23 @@ export interface UnidadesMedidaService {
 }
 
 /**
+ * Catálogos de sólo lectura que necesitan los formularios de productos y
+ * servicios (#78/#80/#81/#82/#84/#85). No tienen alta/edición/eliminación:
+ * ningún ticket la pide.
+ */
+export interface MarcasProductosService {
+    listar(): Promise<MarcaProducto[]>;
+}
+
+export interface TiposProductosService {
+    listar(): Promise<TipoProducto[]>;
+}
+
+export interface ImpuestosService {
+    listar(): Promise<Impuesto[]>;
+}
+
+/**
  * Catálogo de servicios (#79).
  *
  * Sólo lo que el cambio de tarifa necesita: la lectura y el precio. **El alta y la edición general son
@@ -288,6 +315,26 @@ export interface ServiciosService {
     obtener(id: number): Promise<Servicio | null>;
 
     /**
+     * #78. Alta general del servicio. **Sin `precioBase` obligatorio distinto**: el alta sí lleva el
+     * precio inicial —lo exige el DTO de la API—, pero la edición posterior de la tarifa es
+     * `actualizarPrecio`, no este método.
+     */
+    crear(datos: ServicioNuevo): Promise<Servicio>;
+
+    /**
+     * #78. Edición general —código, nombre, descripción, categoría, impuesto—. **Sin `precioBase`**: el
+     * precio tiene su propio camino (`actualizarPrecio`, #79) porque `servicios/modificar` y
+     * `servicios/modificar-precio` son permisos distintos a propósito.
+     */
+    actualizar(id: number, cambios: CambiosDeServicio): Promise<Servicio>;
+
+    /** #78. Activar o desactivar. Pide `servicios/modificar`. */
+    cambiarEstado(id: number, activo: boolean): Promise<Servicio>;
+
+    /** #78. Borrado físico. Pide `servicios/modificar`. */
+    eliminar(id: number): Promise<void>;
+
+    /**
      * #79. Pide `servicios/modificar-precio`, que **no es `servicios/modificar`**: se puede poder
      * corregir el nombre de un servicio sin poder cambiar su tarifa.
      *
@@ -295,6 +342,20 @@ export interface ServiciosService {
      * anterior.
      */
     actualizarPrecio(id: number, precioBase: number): Promise<Servicio>;
+}
+
+/**
+ * Categorías de servicios (#80). Mismo shape que `CategoriasProductosService`.
+ *
+ * Lectura con `servicios/consultar`, escritura con `servicios/categorias/modificar`.
+ */
+export interface CategoriasServiciosService {
+    listar(): Promise<CategoriaServicio[]>;
+    obtener(id: number): Promise<CategoriaServicio | null>;
+    crear(datos: CategoriaServicioNuevo): Promise<CategoriaServicio>;
+    actualizar(id: number, cambios: CambiosDeCategoriaServicio): Promise<CategoriaServicio>;
+    cambiarEstado(id: number, activo: boolean): Promise<CategoriaServicio>;
+    eliminar(id: number): Promise<void>;
 }
 
 /**
@@ -311,6 +372,12 @@ export interface ProductosService {
      */
     listar(vehiculoId?: number, soloCompatibles?: boolean): Promise<Producto[]>;
     obtener(id: number): Promise<Producto | null>;
+
+    /* Alta, edición, estado y eliminación del producto (#82). */
+    crear(datos: ProductoNuevo): Promise<Producto>;
+    actualizar(id: number, cambios: CambiosDeProducto): Promise<Producto>;
+    cambiarEstado(id: number, activo: boolean): Promise<Producto>;
+    eliminar(id: number): Promise<void>;
 
     listarCompatibilidades(productoId: number): Promise<CompatibilidadDeProducto[]>;
     agregarCompatibilidad(productoId: number, datos: CompatibilidadNueva): Promise<CompatibilidadDeProducto[]>;
