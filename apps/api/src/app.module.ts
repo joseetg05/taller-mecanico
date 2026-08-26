@@ -44,6 +44,9 @@ import { TiposIdentificacionesModule } from './modules/tiposIdentificaciones/tip
 import { UnidadesMedidaModule } from './modules/unidades-medida/unidades-medida.module';
 import { CategoriasProductosModule } from './modules/categorias-productos/categorias-productos.module'; 
 import {CategoriasServiciosModule } from './modules/categorias-servicios/categorias-servicios.module';
+import { MarcasProductosModule } from './modules/marcas-productos/marcas-productos.module';
+import { TiposProductosModule } from './modules/tipos-productos/tipos-productos.module';
+import { ImpuestosModule } from './modules/impuestos/impuestos.module';
 
 @Module({
     /*
@@ -103,6 +106,9 @@ import {CategoriasServiciosModule } from './modules/categorias-servicios/categor
         UnidadesMedidaModule,
         CategoriasProductosModule,
         CategoriasServiciosModule,
+        MarcasProductosModule,
+        TiposProductosModule,
+        ImpuestosModule,
         TypeOrmModule.forFeature([Rol, Empleado, Permiso, Usuario])
     ]
 })

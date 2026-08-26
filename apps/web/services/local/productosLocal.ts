@@ -1,4 +1,4 @@
-import { CompatibilidadDeProducto, CompatibilidadNueva, Producto } from '@/types';
+import { CambiosDeProducto, CompatibilidadDeProducto, CompatibilidadNueva, Producto, ProductoNuevo } from '@/types';
 import { ErrorDeNegocio, ProductosService } from '../contratos';
 import { demora } from './almacen';
 import { CATALOGOS_DE_DIAGNOSTICOS } from '../../data/diagnosticos-semilla';
@@ -30,7 +30,22 @@ import {
  */
 let compatibilidades: CompatibilidadDeProducto[] = [];
 
-const productos = (): Producto[] =>
+/**
+ * Los productos que llega el #82 a crear/editar en el mock, aparte de la semilla de repuestos.
+ *
+ * **Sin `localStorage`**: el resto de este mock tampoco lo usa —vive todo en memoria— así que un alta
+ * o una edición sólo dura mientras la pestaña esté abierta. Es la misma limitación que ya tenía el
+ * mock de compatibilidades.
+ */
+let creados: Producto[] = [];
+
+/** Ediciones y cambios de estado sobre productos de la semilla o creados en esta sesión. */
+let cambiosPorId: Record<number, Partial<Producto>> = {};
+
+/** Productos de la semilla eliminados en esta sesión: `productosBase` los sigue generando siempre. */
+let eliminados: Set<number> = new Set();
+
+const productosBase = (): Producto[] =>
     CATALOGOS_DE_DIAGNOSTICOS.repuestos.map((item) => ({
         id: item.id,
         codigoInterno: item.codigoInterno,
@@ -49,6 +64,16 @@ const productos = (): Producto[] =>
         activo: true
     }));
 
+const productos = (): Producto[] =>
+    [...productosBase(), ...creados]
+        .filter((producto) => !eliminados.has(producto.id))
+        .map((producto) => ({
+            ...producto,
+            ...cambiosPorId[producto.id]
+        }));
+
+let siguienteId = 1000;
+
 export const productosLocal: ProductosService = {
     async listar() {
         return demora(productos());
@@ -56,6 +81,107 @@ export const productosLocal: ProductosService = {
 
     async obtener(id) {
         return demora(productos().find((producto) => producto.id === id) ?? null);
+    },
+
+    /* #82: alta, edición, estado y eliminación, todo en memoria. */
+    async crear(datos: ProductoNuevo) {
+        if (productos().some((producto) => producto.codigoInterno.toLowerCase() === datos.codigoInterno.trim().toLowerCase())) {
+            throw new ErrorDeNegocio('Ya existe un producto con ese código interno.');
+        }
+
+        const nuevo: Producto = {
+            id: siguienteId++,
+            codigoInterno: datos.codigoInterno.trim(),
+            codigoBarras: datos.codigoBarras.trim(),
+            nombre: datos.nombre.trim(),
+            descripcion: datos.descripcion?.trim() ?? null,
+            precioVenta: datos.precioVenta,
+            existenciaMinima: datos.existenciaMinima ?? 0,
+            existenciaMaxima: datos.existenciaMaxima ?? null,
+            bodegaId: datos.bodegaId,
+            ubicacionBodega: datos.ubicacionBodega.trim(),
+            marca: null,
+            categoria: null,
+            marcaProductoId: datos.marcaProductoId,
+            categoriaProductoId: datos.categoriaProductoId,
+            tipoProductoId: datos.tipoProductoId,
+            unidadMedidaId: datos.unidadMedidaId,
+            impuestoId: datos.impuestoId,
+            proveedorId: datos.proveedorId ?? null,
+            precioCompra: datos.precioCompra ?? null,
+            existencia: 0,
+            compatibilidades: 0,
+            esCompatible: null,
+            activo: datos.estado ?? true
+        };
+
+        creados = [...creados, nuevo];
+        return demora(nuevo);
+    },
+
+    async actualizar(id: number, cambios: CambiosDeProducto) {
+        const existente = productos().find((producto) => producto.id === id);
+
+        if (!existente) {
+            throw new ErrorDeNegocio('El producto indicado no existe.');
+        }
+
+        if (
+            productos().some(
+                (producto) => producto.id !== id && producto.codigoInterno.toLowerCase() === cambios.codigoInterno.trim().toLowerCase()
+            )
+        ) {
+            throw new ErrorDeNegocio('Ya existe un producto con ese código interno.');
+        }
+
+        const actualizado: Partial<Producto> = {
+            codigoInterno: cambios.codigoInterno.trim(),
+            codigoBarras: cambios.codigoBarras.trim(),
+            nombre: cambios.nombre.trim(),
+            descripcion: cambios.descripcion?.trim() ?? null,
+            precioVenta: cambios.precioVenta,
+            existenciaMinima: cambios.existenciaMinima ?? 0,
+            existenciaMaxima: cambios.existenciaMaxima ?? null,
+            bodegaId: cambios.bodegaId,
+            ubicacionBodega: cambios.ubicacionBodega.trim(),
+            marcaProductoId: cambios.marcaProductoId,
+            categoriaProductoId: cambios.categoriaProductoId,
+            tipoProductoId: cambios.tipoProductoId,
+            unidadMedidaId: cambios.unidadMedidaId,
+            impuestoId: cambios.impuestoId,
+            proveedorId: cambios.proveedorId ?? null,
+            precioCompra: cambios.precioCompra ?? null,
+            activo: cambios.estado
+        };
+
+        cambiosPorId = { ...cambiosPorId, [id]: { ...cambiosPorId[id], ...actualizado } };
+        return demora({ ...existente, ...actualizado } as Producto);
+    },
+
+    async cambiarEstado(id: number, activo: boolean) {
+        const existente = productos().find((producto) => producto.id === id);
+
+        if (!existente) {
+            throw new ErrorDeNegocio('El producto indicado no existe.');
+        }
+
+        cambiosPorId = { ...cambiosPorId, [id]: { ...cambiosPorId[id], activo } };
+        return demora({ ...existente, activo });
+    },
+
+    async eliminar(id: number) {
+        const existente = productos().find((producto) => producto.id === id);
+
+        if (!existente) {
+            throw new ErrorDeNegocio('El producto indicado no existe.');
+        }
+
+        creados = creados.filter((producto) => producto.id !== id);
+        eliminados.add(id);
+        const { [id]: _omitido, ...resto } = cambiosPorId;
+        cambiosPorId = resto;
+
+        return demora(undefined);
     },
 
     async listarCompatibilidades(productoId: number) {

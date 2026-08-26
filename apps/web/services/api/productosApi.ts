@@ -1,4 +1,4 @@
-import { CompatibilidadDeProducto, Producto } from '@/types';
+import { CambiosDeProducto, CompatibilidadDeProducto, Producto, ProductoNuevo } from '@/types';
 import { ProductosService } from '../contratos';
 import { pedir } from './cliente';
 
@@ -18,6 +18,15 @@ export const productosApi: ProductosService = {
     },
 
     obtener: (id) => pedir<Producto | null>(`/productos/${id}`),
+
+    /* #82: alta, edición, estado y eliminación. */
+    crear: (datos: ProductoNuevo) => pedir<Producto>('/productos', { method: 'POST', body: JSON.stringify(datos) }),
+
+    actualizar: (id, cambios: CambiosDeProducto) => pedir<Producto>(`/productos/${id}`, { method: 'PATCH', body: JSON.stringify(cambios) }),
+
+    cambiarEstado: (id, activo) => pedir<Producto>(`/productos/${id}/estado`, { method: 'PATCH', body: JSON.stringify({ estado: activo }) }),
+
+    eliminar: (id) => pedir<void>(`/productos/${id}`, { method: 'DELETE' }),
 
     listarCompatibilidades: (productoId) => pedir<CompatibilidadDeProducto[]>(`/productos/${productoId}/compatibilidades`),
 

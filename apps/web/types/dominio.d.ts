@@ -341,6 +341,55 @@ export interface Servicio {
     usosEnCotizaciones: number;
 }
 
+/**
+ * Alta de un servicio (#78). Mismos campos que `CrearServicioDto` de la API.
+ *
+ * **Sin `tiempoEstimado`**: la tabla `Servicios` no tiene esa columna — el comentario del
+ * ticket que la menciona es un error del comentario, no del esquema.
+ */
+export interface ServicioNuevo {
+    codigoInterno: string;
+    nombre: string;
+    descripcion?: string;
+    categoriaServicioId: number;
+    precioBase: number;
+    impuestoId: number;
+    estado?: boolean;
+}
+
+/**
+ * Edición general de un servicio (#78). Mismos campos que `ActualizarServicioDto`, todos
+ * opcionales (PATCH parcial). **Sin `precioBase`**: el precio se cambia por el diálogo
+ * separado del #79 (`servicios/modificar-precio`), no por esta edición general.
+ */
+export interface CambiosDeServicio {
+    codigoInterno?: string;
+    nombre?: string;
+    descripcion?: string;
+    categoriaServicioId?: number;
+    impuestoId?: number;
+    estado?: boolean;
+}
+
+/**
+ * Categoría de servicio (#80). Mismo shape que `CategoriaProducto`.
+ */
+export interface CategoriaServicio {
+    id: number;
+    nombre: string;
+    activo: boolean;
+}
+
+export interface CategoriaServicioNuevo {
+    nombre: string;
+    activo?: boolean;
+}
+
+export interface CambiosDeCategoriaServicio {
+    nombre: string;
+    activo: boolean;
+}
+
 /** Tabla `Empleados`. El nombre de una persona usuaria vive acá, no en `Usuarios`. */
 /** Un producto del catálogo (#83). */
 export interface Producto {
@@ -366,6 +415,69 @@ export interface Producto {
      */
     esCompatible: boolean | null;
     activo: boolean;
+
+    /*
+     * Campos "crudos" del #82, para precargar el diálogo de edición. **Opcionales a propósito**: hoy
+     * `sp_Productos_Listar` (y por lo tanto `obtener`) no los devuelve todavía —sólo trae los nombres
+     * ya resueltos (`marca`, `categoria`)—, así que en la API real llegan `undefined` hasta que el
+     * procedimiento se actualice; el mock local sí los completa.
+     */
+    codigoBarras?: string;
+    marcaProductoId?: number | null;
+    categoriaProductoId?: number | null;
+    tipoProductoId?: number | null;
+    unidadMedidaId?: number | null;
+    impuestoId?: number | null;
+    ubicacionBodega?: string | null;
+    proveedorId?: number | null;
+    precioCompra?: number | null;
+}
+
+/**
+ * Alta de producto (#82). Mismo cuerpo que `CrearProductoDto` de la API.
+ */
+export interface ProductoNuevo {
+    codigoInterno: string;
+    codigoBarras: string;
+    nombre: string;
+    descripcion?: string;
+    marcaProductoId: number;
+    categoriaProductoId: number;
+    tipoProductoId: number;
+    unidadMedidaId: number;
+    precioVenta: number;
+    impuestoId: number;
+    existenciaMinima?: number;
+    existenciaMaxima?: number;
+    bodegaId: number;
+    ubicacionBodega: string;
+    estado?: boolean;
+    proveedorId?: number;
+    precioCompra?: number;
+}
+
+/**
+ * Cambios de un producto (#82). **Reemplazo completo**, como `ActualizarProductoDto`: todos los
+ * campos son obligatorios salvo `descripcion`, `proveedorId` y `precioCompra`.
+ */
+export interface CambiosDeProducto {
+    codigoInterno: string;
+    codigoBarras: string;
+    nombre: string;
+    descripcion?: string;
+    marcaProductoId: number;
+    categoriaProductoId: number;
+    tipoProductoId: number;
+    unidadMedidaId: number;
+    precioVenta: number;
+    impuestoId: number;
+    existenciaMinima?: number;
+    existenciaMaxima?: number;
+    bodegaId: number;
+    ubicacionBodega: string;
+    estado: boolean;
+    proveedorId?: number;
+    precioCompra?: number;
 }
 
 /**
@@ -2696,6 +2808,30 @@ export interface UnidadMedidaNueva {
 export interface CambiosDeUnidadMedida {
     nombre: string;
     abreviatura: string;
+    activo: boolean;
+}
+
+/* ============================================================
+   Marcas y Tipos de Productos, e Impuestos — catálogos de sólo
+   lectura que necesitan los formularios de productos y servicios
+   (#78/#80/#81/#82/#84/#85).
+   ============================================================ */
+export interface MarcaProducto {
+    id: number;
+    nombre: string;
+    activo: boolean;
+}
+
+export interface TipoProducto {
+    id: number;
+    nombre: string;
+    activo: boolean;
+}
+
+export interface Impuesto {
+    id: number;
+    nombre: string;
+    porcentaje: number;
     activo: boolean;
 }
 

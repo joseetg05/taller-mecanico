@@ -115,7 +115,14 @@ import {
     CambiosDeEmpleado,
     CambioDeEstadoLaboral,
     Servicio,
+    ServicioNuevo,
+    CambiosDeServicio,
+    CategoriaServicio,
+    CategoriaServicioNuevo,
+    CambiosDeCategoriaServicio,
     Producto,
+    ProductoNuevo,
+    CambiosDeProducto,
     CompatibilidadDeProducto,
     CompatibilidadNueva,
     CategoriaProducto,
@@ -124,6 +131,9 @@ import {
     UnidadMedida,
     UnidadMedidaNueva,
     CambiosDeUnidadMedida,
+    MarcaProducto,
+    TipoProducto,
+    Impuesto,
     Bodega,
     BodegaNueva,
     CambiosDeBodega,
@@ -287,7 +297,9 @@ export type {
     EmpleadoNuevo, PuestoDeEmpleado, CambiosDeEmpleado, CambioDeEstadoLaboral,
 
     // Servicios / Productos / Inventario
-    Servicio, Producto, CompatibilidadDeProducto, CompatibilidadNueva,
+    Servicio, ServicioNuevo, CambiosDeServicio,
+    CategoriaServicio, CategoriaServicioNuevo, CambiosDeCategoriaServicio,
+    Producto, ProductoNuevo, CambiosDeProducto, CompatibilidadDeProducto, CompatibilidadNueva,
     CategoriaProducto, CategoriaProductoNuevo, CambiosDeCategoriaProducto,
     UnidadMedida, UnidadMedidaNueva, CambiosDeUnidadMedida,
     Bodega, BodegaNueva, CambiosDeBodega, TipoDeMovimiento, MovimientoDeInventario,
@@ -322,7 +334,10 @@ export type {
     // Categorías de Productos y Unidades de Medida (#84)
     CategoriaProducto, CategoriaProductoNuevo, CambiosDeCategoriaProducto,
     UnidadMedida, UnidadMedidaNueva, CambiosDeUnidadMedida,
-      
+
+    // Marcas y Tipos de Productos, e Impuestos (#78/#80/#81/#82/#84/#85)
+    MarcaProducto, TipoProducto, Impuesto,
+
     // Reportes / Panel (#121-#136, #291)
     CategoriaDeOrdenes, ClienteConVisitas, VehiculoPorMarcaYModelo, VentaPorCategoria,
     ServicioMasSolicitado, FacturaPendiente, VentaPorPeriodo, IngresoPorServicio,

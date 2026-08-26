@@ -81,11 +81,19 @@ import { rolesLocal } from './local/rolesLocal';
 import { usuariosLocal } from './local/usuariosLocal';
 import { vehiculosLocal } from './local/vehiculosLocal';
 import { tiposIdentificacionesLocal } from './local/tiposIdentificacionesLocal';
-import { CategoriasProductosService, UnidadesMedidaService } from './contratos';
+import { CategoriasProductosService, UnidadesMedidaService, MarcasProductosService, TiposProductosService, ImpuestosService, CategoriasServiciosService } from './contratos';
 import { categoriasProductosApi } from './api/categoriasProductosApi';
 import { unidadesMedidaApi } from './api/unidadesMedidaApi';
 import { categoriasProductosLocal } from './local/categoriasProductosLocal';
 import { unidadesMedidaLocal } from './local/unidadesMedidaLocal';
+import { marcasProductosApi } from './api/marcasProductosApi';
+import { tiposProductosApi } from './api/tiposProductosApi';
+import { impuestosApi } from './api/impuestosApi';
+import { marcasProductosLocal } from './local/marcasProductosLocal';
+import { tiposProductosLocal } from './local/tiposProductosLocal';
+import { impuestosLocal } from './local/impuestosLocal';
+import { categoriasServiciosApi } from './api/categoriasServiciosApi';
+import { categoriasServiciosLocal } from './local/categoriasServiciosLocal';
 
 /**
  * Punto único de entrada a los datos: las pantallas importan siempre desde acá.
@@ -143,6 +151,12 @@ export const garantiasService: GarantiasService = usaApi ? garantiasApi : garant
 export const notificacionesService: NotificacionesService = usaApi ? notificacionesApi : notificacionesLocal;
 export const categoriasProductosService: CategoriasProductosService = usaApi ? categoriasProductosApi : categoriasProductosLocal;
 export const unidadesMedidaService: UnidadesMedidaService = usaApi ? unidadesMedidaApi : unidadesMedidaLocal;
+export const marcasProductosService: MarcasProductosService = usaApi ? marcasProductosApi : marcasProductosLocal;
+export const tiposProductosService: TiposProductosService = usaApi ? tiposProductosApi : tiposProductosLocal;
+export const impuestosService: ImpuestosService = usaApi ? impuestosApi : impuestosLocal;
+
+/** Categorías de servicios (#80). Lectura con `servicios/consultar`, escritura con `servicios/categorias/modificar`. */
+export const categoriasServiciosService: CategoriasServiciosService = usaApi ? categoriasServiciosApi : categoriasServiciosLocal;
 
 /* #126 — sólo los tres reportes con gráfico; ver docs/DUDAS-121-136.md, sección #126. */
 export const reportesService: ReportesService = usaApi ? reportesApi : reportesLocal;
@@ -166,5 +180,10 @@ export type {
     UsuariosService,
     VehiculosService,
     CategoriasProductosService,
-    UnidadesMedidaService
+    UnidadesMedidaService,
+    MarcasProductosService,
+    TiposProductosService,
+    ImpuestosService,
+    CategoriasServiciosService,
+    ServiciosService
 } from './contratos';
