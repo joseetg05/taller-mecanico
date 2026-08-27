@@ -98,11 +98,11 @@ import { categoriasServiciosLocal } from './local/categoriasServiciosLocal';
 /**
  * Punto único de entrada a los datos: las pantallas importan siempre desde acá.
  *
- * Mientras `NEXT_PUBLIC_API_URL` no esté definida se usa el mock de `localStorage`.
- * Cuando la API NestJS esté lista, alcanza con setear esa variable en `.env.local`
- * para que todas las pantallas pasen a HTTP sin tocar un solo componente.
+ * La API NestJS ya está en producción, así que todas las pantallas usan `services/api/*`
+ * de forma fija. `services/local/*` (mock de `localStorage`) queda solo para desarrollo
+ * puntual sin backend disponible.
  */
-export const usaApi = Boolean(process.env.NEXT_PUBLIC_API_URL);
+export const usaApi = true;
 
 export const usuariosService: UsuariosService = usaApi ? usuariosApi : usuariosLocal;
 export const rolesService: RolesService = usaApi ? rolesApi : rolesLocal;

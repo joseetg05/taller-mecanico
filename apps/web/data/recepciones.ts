@@ -111,7 +111,7 @@ export const urlDeFoto = (ruta: string): string => {
         return ruta;
     }
 
-    const base = (process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/api\/?$/, '').replace(/\/$/, '');
+    const base = '';
 
     return `${base}/fotos/${ruta}`;
 };
