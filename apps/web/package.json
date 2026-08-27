@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "node server.js",
     "format": "prettier --write \"{app,layout,types}/**/*.{js,ts,tsx,d.ts}\"",
     "lint": "next lint"
   },

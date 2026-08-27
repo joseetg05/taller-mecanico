@@ -1,14 +1,13 @@
 import { ErrorDeNegocio } from '../contratos';
 
 /**
- * Cliente HTTP contra la API NestJS. `services/index.ts` sólo lo activa cuando
- * `NEXT_PUBLIC_API_URL` está definida. Ver `.env.example`.
+ * Cliente HTTP contra la API NestJS.
  *
  * La sesión viaja en una cookie `httpOnly` que emite la API (issue #25), así que TODA
  * petición va con `credentials: 'include'`; el front no guarda ni envía credenciales.
  */
 
-export const URL_API = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') ?? '';
+export const URL_API = '/api';
 
 /** Ruta a la que se manda al usuario cuando el servidor da por muerta la sesión. */
 const RUTA_LOGIN = '/auth/login';
