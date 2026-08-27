@@ -36,9 +36,13 @@ paso, y qué mensajes de error puede mostrar y por qué.
 - [x] Inventario: Bodegas
 - [x] Inventario: Movimientos
 - [x] Inventario: Bajo mínimo
-- [x] Inventario: Kardex
+- [x] Inventario: Historial de movimientos
 - [x] Taller: Órdenes de trabajo
+- [x] Panel principal: indicadores de vehículos, ventas, ingresos y trabajos asignados
 - [x] Gestión: Reportes
+- [x] Gestión: Reportes — pantalla de tabla `/reportes/[codigo]`
+- [x] Gestión: Reportes — vista de impresión / PDF
+- [x] Gestión: Reportes — historial de vehículo (REP-21)
 - [x] Gestión: Configuración general
 - [x] Gestión: Auditoría
 
@@ -63,6 +67,8 @@ pendientes necesita `facturas/consultar`).
    ese módulo.
 5. Para salir, usar "Cerrar sesión" en el menú de la esquina superior derecha.
 
+![Pantalla de inicio de sesión](manual-usuario-capturas/01-login.png)
+
 **Errores comunes:**
 - Usuario o contraseña incorrectos: mensaje claro, no se entra.
 - "Los roles asignados no tienen permisos habilitados": el usuario existe y la contraseña es
@@ -75,6 +81,43 @@ pendientes necesita `facturas/consultar`).
 gráficos cargan con datos reales (en `0`/vacíos en el momento de la prueba, coherente con el estado
 real de hosting). Ver `docs/REVISION-GENERAL-HALLAZGOS.md` para el detalle numérico ya verificado en
 el cierre del bloque #121-#136.
+
+---
+
+## Panel principal: indicadores de vehículos, ventas, ingresos y trabajos asignados
+
+**Para qué sirve:** completar el panel principal con cuatro tarjetas nuevas (bloque #289-#292,
+tiquete #291), además de las cuatro que ya existían (productos bajo mínimo, citas de hoy, órdenes
+pendientes y atrasadas, facturas pendientes de pago):
+
+- **Vehículos en taller:** cuenta un vehículo desde que existe una orden de trabajo en un estado no
+  terminal (no Cancelada, no Entregada, no Facturada) que todavía no tiene fila de entrega. **No**
+  cuenta desde la recepción — un vehículo en diagnóstico o cotización, sin orden todavía, no
+  aparece acá (el esquema actual no vincula recepción con orden directamente).
+- **Ventas del día:** total vendido en el día calendario actual, calculado con la hora local del
+  navegador (no UTC), para no mostrar el día anterior después de las 6pm en Costa Rica.
+- **Ingresos del mes:** suma de ingresos por servicios y por venta de productos del mes en curso
+  (mismo cuidado con la zona horaria que "Ventas del día").
+- **Trabajos asignados:** sólo aparece si el usuario de la sesión está vinculado a un empleado con
+  puesto de mecánico (el mismo catálogo que ya usa la asignación de mecánicos de una orden). Para
+  el Administrador y otros roles no mecánicos, la tarjeta no aparece — no aparece "en cero", no se
+  muestra directamente.
+
+**Quién puede usarlo:** "Vehículos en taller" requiere `ordenes/consultar`; "Ventas del día"
+requiere `ventas/consultar`; "Ingresos del mes" requiere `reportes/consultar`; "Trabajos asignados"
+no agrega un permiso nuevo, pero sólo se muestra si la sesión corresponde a un empleado con puesto
+de mecánico.
+
+**Cómo se usa:** no requiere ninguna acción — las cuatro tarjetas cargan solas al entrar al panel
+principal, igual que las cuatro originales.
+
+![Panel principal con los indicadores nuevos (vehículos en taller, ventas del día, ingresos del mes)](manual-usuario-capturas/02-panel-principal.png)
+
+**Verificado en vivo:** con el usuario `admin` (vinculado al Administrador, que no es mecánico), las
+tres primeras tarjetas cargaron con datos reales del entorno de prueba y "Trabajos asignados" no
+apareció — comportamiento esperado, no un error. Ver `docs/DUDAS-289-292.md` (#291) para el detalle
+de verificación, incluido un hallazgo de datos (no de código) sobre por qué esa tarjeta podría
+aparecer para el Administrador en un ambiente sin ningún empleado con puesto de mecánico real.
 
 ---
 
@@ -196,6 +239,8 @@ vehículos, citas, órdenes y facturas.
 - Falta tipo de identificación, identificación o nombre: "Debe completar los campos obligatorios."
 - Identificación repetida: rechaza el alta.
 
+![Listado de clientes](manual-usuario-capturas/clientes.png)
+
 **Verificado en vivo:** alta real contra hosting (`POST /api/clientes` → `201`), edición
 (`PATCH`), desactivar/reactivar y baja (`DELETE`) — probados y revertidos, sin dejar datos de
 prueba. El tipo de identificación se muestra correctamente por su nombre ("Cédula física").
@@ -220,6 +265,8 @@ combustible y demás datos, para poder atenderlos en citas, recepciones y órden
 **Errores comunes:**
 - Falta cualquiera de los campos marcados con `*`: "Debe completar los campos obligatorios."
 - Placa o VIN ya usados por otro vehículo: "Ya existe un vehículo con esa placa o VIN."
+
+![Listado de vehículos](manual-usuario-capturas/vehiculos.png)
 
 **Verificado en vivo, con un bug real encontrado y corregido:** el alta rompía con un `500`
 crudo en cuanto se dejaba VIN, año, color, cilindraje o kilometraje en blanco — el formulario
@@ -267,6 +314,8 @@ mecánico asignado y la duración estimada.
 3. El estado se cambia después desde la lista (Confirmada, Atendida, Cancelada, Reprogramada,
    Cliente ausente).
 
+![Agenda de citas](manual-usuario-capturas/citas.png)
+
 **Verificado en vivo:** alta real contra hosting (`POST /api/citas` → `201`), con la hora
 convertida correctamente a UTC (18:00 hora de Costa Rica → `00:00Z` del día siguiente,
 confirmado contra `SELECT FechaHora`), y cambio de estado (`PATCH /citas/:id/estado` → `200`).
@@ -295,6 +344,8 @@ cliente, más los accesorios y daños visibles al momento de recibirlo.
 **Errores comunes:**
 - Falta cualquiera de los seis campos obligatorios: "Debe completar los campos obligatorios."
 - Kilometraje menor al último: aviso de confirmación, no error — se puede continuar.
+
+![Listado de recepciones](manual-usuario-capturas/recepciones.png)
 
 **Verificado en vivo, con un bug real encontrado y corregido:** el alta rompía con un `500`
 crudo en cuanto se dejaban en blanco el nivel de combustible, el motivo de la visita, la fecha
@@ -431,6 +482,8 @@ moverlo por su flujo: Pendiente → En revisión → Finalizado, y de ahí Aprob
 - Un servicio, repuesto o mecánico que no existe o está inactivo en la lista: rechazado con un
   mensaje claro (no se guarda "a medias").
 
+![Listado de diagnósticos](manual-usuario-capturas/diagnosticos.png)
+
 **Verificado en vivo, con un bug real encontrado y corregido:** el alta rompía **siempre** con un
 `500` crudo, incluso con sólo los dos campos que el criterio pide como obligatorios (problema y
 responsable). La tabla real tiene `PruebasRealizadas`, `PosiblesCausas`, `Recomendaciones`,
@@ -472,6 +525,8 @@ y enviar, `cotizaciones/resolver` para registrar la aprobación/rechazo del clie
 - Descuento sobre el límite sin el permiso de autorización: rechazado.
 - Resolver una cotización vencida sin confirmarlo explícitamente: rechazado (evita aprobar por
   error algo que ya no es válido).
+
+![Listado de cotizaciones](manual-usuario-capturas/cotizaciones.png)
 
 **Verificado en vivo, con un bug real encontrado y corregido:** un `servicioId`/`productoId`
 inválido o inactivo en la lista de líneas al **crear** la cotización se filtraba en silencio — la
@@ -603,6 +658,8 @@ diferencia de Compras, que queda pendiente hasta confirmar).
 3. Al registrar, la venta queda "Confirmada" de inmediato.
 4. Desde el detalle se puede generar el comprobante, devolver o anular.
 
+![Listado de ventas](manual-usuario-capturas/ventas.png)
+
 **Verificado en vivo, sin bugs reales:** alta real (`POST /api/ventas` → `201`, `VEN-2026-0001`,
 3 unidades a `₡10.000` + 13% = `₡33.900` — coincide exacto) con el cliente de contado preseleccionado
 automáticamente (confirma que el fix de `ventas.sql`/`ConfiguracionesGenerales` del cierre del
@@ -626,6 +683,8 @@ venta o una orden). La factura nace pendiente, sin pagos; el cobro se registra a
 3. Al emitir, la factura queda "Pendiente" con el saldo completo.
 4. El saldo y el estado se recalculan automáticamente a medida que se registran pagos (módulo
    Pagos) — no se editan a mano.
+
+![Listado de facturas](manual-usuario-capturas/facturas.png)
 
 **Verificado en vivo, con un bug real encontrado y corregido:** la pantalla completa rompía al
 cargar ("No se pudieron cargar las formas de pago"). Causa: `sp_FormasPago_ListarActivas`
@@ -658,6 +717,8 @@ esta pantalla — acá sólo se consulta lo ya cobrado.
 - Un pago sin ninguna forma de pago indicada no se guarda ("Debe indicar al menos una forma de
   pago.").
 - El total de las formas de pago tiene que coincidir con el monto del cobro.
+
+![Historial y arqueo de pagos](manual-usuario-capturas/pagos.png)
 
 **Verificado en vivo:** ciclo completo contra hosting — factura de `₡20.000` en "Pendiente" →
 registrado un pago en efectivo por el monto completo → factura pasó a "Pagada" con saldo `₡0`. La
@@ -777,7 +838,10 @@ por encima del mínimo, desapareció de la lista — coincide con `SELECT` direc
 
 ---
 
-## Inventario: Kardex
+## Inventario: Historial de movimientos
+
+> Esta pantalla se llamaba "Kardex" (menú, título y mensajes). Se renombró a "Historial de
+> movimientos" en el commit `6883cee` — es el mismo módulo, sin cambios funcionales.
 
 **Para qué sirve:** ver el historial completo de movimientos de un producto (entradas, salidas,
 ajustes, traslados) con la existencia anterior y posterior de cada uno, para auditar por qué un
@@ -786,18 +850,20 @@ producto quedó en la existencia que tiene.
 **Quién puede usarlo:** `inventario/consultar`.
 
 **Cómo se usa:**
-1. Ir a Inventario > Kardex.
+1. Ir a Inventario > Historial de movimientos.
 2. Elegir un producto (obligatorio). Opcionalmente filtrar por bodega, tipo de movimiento y rango de
    fechas.
 3. La tabla muestra, por movimiento: fecha y hora, tipo, bodega, cantidad, existencia anterior y
    posterior, documento de referencia y usuario. Se puede exportar a CSV.
-4. Un aviso arriba de la tabla confirma si "el kardex cuadra con la existencia actual en todas las
-   bodegas" — es una verificación automática de que la suma de movimientos coincide con lo que
+4. Un aviso arriba de la tabla confirma si "el historial cuadra con la existencia actual en todas
+   las bodegas" — es una verificación automática de que la suma de movimientos coincide con lo que
    `ExistenciasProductos` tiene guardado.
 
+![Historial de movimientos de un producto](manual-usuario-capturas/inventario-historial-movimientos.png)
+
 **Verificado en vivo:** se registró un ajuste real de +10 unidades para un producto de prueba desde
-Movimientos, y el Kardex de ese producto mostró exactamente esa fila (existencia 0 → 10, mismo
-documento `AJU-...`), con el aviso de "cuadra con la existencia actual".
+Movimientos, y el Historial de movimientos de ese producto mostró exactamente esa fila (existencia
+0 → 10, mismo documento `AJU-...`), con el aviso de "cuadra con la existencia actual".
 
 ---
 
@@ -835,6 +901,8 @@ registrar la entrega; `ordenes/autorizar-entrega` para entregar un vehículo con
 - "No se pueden cambiar las líneas/asignaciones de una orden finalizada, facturada, entregada o
   cancelada" — las órdenes cerradas quedan de sólo lectura en esos aspectos.
 
+![Listado de órdenes de trabajo](manual-usuario-capturas/ordenes-trabajo.png)
+
 **Verificado en vivo, con un bug real encontrado y corregido:** se construyó el ciclo completo contra
 hosting — Vehículo→Recepción→Diagnóstico (aprobado)→Cotización (aprobada)→Orden→mecánico
 asignado→actividad registrada (1 hora, ₡5 000)→aprobación→cambio de estado a Finalizada→entrega
@@ -849,20 +917,119 @@ una sola vez.
 
 ## Gestión: Reportes
 
-**Para qué sirve:** ver, en la pantalla `/reportes`, tres de los 21 reportes del sistema con
-gráfico (estado de órdenes, clientes con más visitas, vehículos por marca y modelo). El catálogo
-completo de los 21 está disponible por API (`GET /api/reportes/catalogo`), pero **18 no tienen
-pantalla propia todavía** — deuda declarada del bloque #121-#136, con un tiquete de seguimiento ya
-creado ([#290](https://github.com/joseetg05/taller-mecanico/issues/290)).
+**Para qué sirve:** ver, en la pantalla `/reportes`, el catálogo completo de los 21 reportes del
+sistema, agrupados por sección (trabajos/personal, vehículos/clientes, ventas/productos,
+compras/ingresos/utilidad/estado). Tres de ellos (estado de órdenes, clientes con más visitas,
+vehículos por marca y modelo) se muestran con gráfico; los otros 18 se abren en la pantalla
+genérica de tabla `/reportes/[codigo]` (ver más abajo); uno más, historial de vehículo (REP-21),
+tiene su propia pantalla (ver más abajo).
 
 **Quién puede usarlo:** `reportes/consultar`.
 
 **Cómo se usa:** ir a Gestión > Reportes. Los tres gráficos cargan solos; si no hay datos para
-graficar (por ejemplo, cero órdenes), la torta y las barras se ven vacías, sin error.
+graficar (por ejemplo, cero órdenes), la torta y las barras se ven vacías, sin error. Cada reporte
+de la lista tiene un botón "Imprimir / PDF" (ver más abajo) y, los que no tienen gráfico, un enlace
+a su tabla.
+
+![Catálogo de reportes agrupado por sección](manual-usuario-capturas/reportes-principal.png)
 
 **Verificado en vivo:** repaso visual contra hosting después de todos los fixes de esta ronda —
 carga sin error, sin bugs nuevos. El cruce numérico exhaustivo ya se hizo en el cierre del bloque
 #121-#136 (ver `docs/DUDAS-121-136.md`).
+
+---
+
+## Gestión: Reportes — pantalla de tabla `/reportes/[codigo]`
+
+**Para qué sirve:** mostrar, en una sola pantalla parametrizada por el código del reporte
+(`REP-01` a `REP-21`, salvo los tres con gráfico y REP-21), cualquiera de los 18 reportes del
+catálogo que no tienen pantalla propia (bloque #289-#292, tiquete #290). Cada reporte declara sus
+propios filtros y columnas: la mayoría sólo admite un rango de fechas (`desde`/`hasta`); dos
+(REP-01 y REP-17) además paginan de verdad contra la base; el resto no tiene ningún filtro.
+
+**Quién puede usarlo:** `reportes/consultar` (el mismo permiso de toda la sección Reportes).
+
+**Cómo se usa:**
+1. Desde `/reportes`, hacer clic en cualquiera de los 18 reportes sin gráfico (por ejemplo,
+   "Trabajos por período").
+2. Si el reporte admite fechas, elegir el rango con el selector de calendario y la tabla se filtra
+   sola.
+3. Si el reporte pagina (REP-01, REP-17), usar los botones "Anterior"/"Siguiente" — no hay número
+   total de páginas porque el procedimiento no expone el conteo total de filas (ver
+   `docs/DUDAS-289-292.md`, #290 D3); "Siguiente" se deshabilita sólo cuando la página trajo menos
+   filas que el tamaño de página configurado.
+4. "Exportar CSV" descarga la tabla completa con los filtros aplicados.
+5. Si no hay filas para los filtros elegidos, se muestra "Sin datos para los filtros
+   seleccionados." en vez de una tabla vacía sin explicación.
+
+![Pantalla genérica de un reporte de tabla, con filtro de fechas](manual-usuario-capturas/reportes-codigo-tabla.png)
+
+**Verificado en vivo:** el catálogo trae los 21 reportes agrupados; abrir un reporte de la
+pantalla genérica muestra sus filtros y columnas correctas, y un filtro de fecha sin resultados
+muestra el mensaje de "sin datos" en vez de romper. Ver el detalle de verificación por API en
+`docs/DUDAS-289-292.md` (#290).
+
+---
+
+## Gestión: Reportes — vista de impresión / PDF
+
+**Para qué sirve:** generar un documento imprimible (y, desde ahí, un PDF) de cualquiera de los
+20 reportes tabulares del catálogo (los 18 de la pantalla genérica más los 3 que normalmente se
+ven con gráfico), con el encabezado del taller, el título del reporte, la fecha de generación y un
+resumen de los filtros aplicados. Es el criterio del tiquete #289: **no se generó un PDF en el
+servidor** — el botón abre una pantalla HTML normal, con una hoja de estilos `@media print`, y es
+el navegador el que produce el PDF al usar "Guardar como PDF" en su diálogo de impresión (mismo
+mecanismo que ya usaba `facturas/:id/imprimir`).
+
+**Quién puede usarlo:** `reportes/consultar` (no agrega un permiso nuevo).
+
+**Cómo se usa:**
+1. Desde `/reportes` o desde la pantalla de un reporte (`/reportes/[codigo]`), hacer clic en
+   "Imprimir / PDF". Se abre una pestaña nueva con los mismos filtros que estaban aplicados en la
+   pantalla de origen.
+2. La vista de impresión muestra: nombre e identificación jurídica del taller (si el usuario no
+   tiene permiso para leer la configuración general, el encabezado sale sin esos datos, pero el
+   reporte se imprime igual — ver `docs/DUDAS-289-292.md`, #289 E3), el título y código del
+   reporte, la fecha de generación, un resumen en texto de los filtros aplicados, y la tabla
+   completa.
+3. Usar "Imprimir" del navegador (o `Ctrl+P`/`Cmd+P`) y elegir "Guardar como PDF" como destino
+   para obtener el archivo.
+
+**Errores comunes:**
+- Si el usuario no tiene permiso de configuración general, el nombre del taller no aparece en el
+  encabezado — no es un error, es el comportamiento esperado (ver arriba).
+
+**Verificado en vivo:** la vista de impresión abre con el encabezado real del taller (nombre,
+identificación, dirección, teléfono, correo), el título del reporte, la fecha de generación y los
+filtros aplicados; confirmado que la página declara reglas `@media print`. Ver
+`docs/DUDAS-289-292.md` (#289) para el detalle de verificación.
+
+---
+
+## Gestión: Reportes — historial de vehículo (REP-21)
+
+**Para qué sirve:** ver, para un vehículo puntual, su historial completo: recepciones,
+diagnósticos, servicios y repuestos asociados, todo en una sola pantalla. A diferencia de los
+otros 20 reportes, REP-21 no es una tabla de filas homogéneas — es una ficha con cuatro listas
+anidadas — por eso tiene su propia pantalla en vez de usar la genérica de `/reportes/[codigo]`.
+
+**Quién puede usarlo:** `reportes/consultar`.
+
+**Cómo se usa:**
+1. Ir a Gestión > Reportes > "Historial de vehículo" (o entrar directo a
+   `/reportes/historial-vehiculo`).
+2. Elegir el vehículo con el selector (se busca por placa, igual que en Recepciones y
+   Diagnósticos). El botón de generar/consultar queda deshabilitado hasta elegir uno.
+3. La pantalla muestra cuatro tablas: recepciones, diagnósticos, servicios y repuestos asociados
+   al vehículo elegido.
+4. "Imprimir / PDF" abre la misma ficha en una vista con hoja `@media print`, recibiendo el
+   vehículo por parámetro en la URL (`?vehiculoId=`).
+
+**Verificado en vivo:** con el vehículo de prueba placa `ABC123` (id 7, con recepciones,
+diagnósticos, servicios y repuestos reales asociados), la ficha mostró las cuatro listas con datos
+coincidentes con lo esperado. Ver `docs/DUDAS-289-292.md` (#290 D2, #289 E2).
+
+![Historial completo de un vehículo (REP-21)](manual-usuario-capturas/reportes-historial-vehiculo.png)
 
 ---
 
